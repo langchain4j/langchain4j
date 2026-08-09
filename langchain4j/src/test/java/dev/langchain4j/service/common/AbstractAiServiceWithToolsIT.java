@@ -758,7 +758,12 @@ public abstract class AbstractAiServiceWithToolsIT {
         static ToolSpecification EXPECTED_SPECIFICATION = ToolSpecification.builder()
                 .name("getUsernameFromId")
                 .parameters(JsonObjectSchema.builder()
-                        .addStringProperty("arg0", "String in a UUID format")
+                        .addProperty(
+                                "arg0",
+                                JsonStringSchema.builder()
+                                        .description("String in a UUID format")
+                                        .format("uuid")
+                                        .build())
                         .required("arg0")
                         .build())
                 .build();
