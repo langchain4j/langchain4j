@@ -3,6 +3,7 @@ package dev.langchain4j.memory.chat;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -126,6 +127,7 @@ public class TokenWindowChatMemory implements ChatMemory {
 
     @Override
     public void set(Iterable<ChatMessage> iter) {
+        ensureNotNull(iter, "messages");
         if (iter instanceof List) {
             set((List<ChatMessage>) iter);
         } else {
@@ -136,6 +138,7 @@ public class TokenWindowChatMemory implements ChatMemory {
     }
 
     private void set(List<ChatMessage> messages) {
+        ensureNotEmpty(messages, "messages");
         Integer maxTokens = maxTokensProvider.apply(id);
         ensureGreaterThanZero(maxTokens, "maxTokens");
         messages = new ArrayList<>(messages);
@@ -146,6 +149,7 @@ public class TokenWindowChatMemory implements ChatMemory {
     @Override
     public CompletableFuture<Void> setAsync(List<ChatMessage> messages) {
         return failOnThrow(() -> {
+            ensureNotEmpty(messages, "messages");
             Integer maxTokens = maxTokensProvider.apply(id);
             ensureGreaterThanZero(maxTokens, "maxTokens");
             List<ChatMessage> windowed = new ArrayList<>(messages);
