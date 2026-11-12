@@ -12,6 +12,38 @@ import org.junit.jupiter.api.Test;
 class InternalFlowUtilsTest {
 
     @Test
+    void failedPublisher_should_signal_on_subscribe_then_on_error() {
+
+        RuntimeException error = new RuntimeException("failed");
+        List<String> signals = new ArrayList<>();
+
+        InternalFlowUtils.<String>failedPublisher(error).subscribe(new Flow.Subscriber<>() {
+
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                signals.add("onSubscribe");
+            }
+
+            @Override
+            public void onNext(String item) {
+                signals.add("onNext");
+            }
+
+            @Override
+            public void onError(Throwable throwable) {
+                signals.add(throwable == error ? "onError" : "onError(other)");
+            }
+
+            @Override
+            public void onComplete() {
+                signals.add("onComplete");
+            }
+        });
+
+        assertThat(signals).containsExactly("onSubscribe", "onError");
+    }
+
+    @Test
     void failPublisherOnThrow_should_return_the_publisher_of_the_operation() {
         try (SubmissionPublisher<String> publisher = new SubmissionPublisher<>()) {
 
