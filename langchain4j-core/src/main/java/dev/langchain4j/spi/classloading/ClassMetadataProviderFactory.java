@@ -1,5 +1,6 @@
 package dev.langchain4j.spi.classloading;
 
+import dev.langchain4j.Experimental;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.util.Optional;
@@ -56,23 +57,28 @@ public interface ClassMetadataProviderFactory<MethodKey> {
      * <p>
      *     The keys returned by {@link #getNonStaticMethodsOnClass(Class)} are what this factory uses to identify
      *     methods. A caller that only has the {@link Method} (for example, the AI service method being invoked) calls
-     *     this method to find the corresponding key. A factory whose keys are not {@link Method}s overrides it to
-     *     translate one into the other.
+     *     this method to find the corresponding key, which must be equal to the key
+     *     {@link #getNonStaticMethodsOnClass(Class)} returns for that method.
      * </p>
      * <p>
-     *     Callers may cache the result, so the same method must always resolve to the same key.
+     *     A factory whose keys are not {@link Method}s must override this method. Otherwise the guardrail service
+     *     cannot match the AI service method being invoked to the guardrails declared for it, and those guardrails do
+     *     not run. A factory whose keys are {@link Method}s does not need to override it.
      * </p>
      * <p>
-     *     The default implementation returns an empty {@code Optional}, so a caller falls back to the {@link Method}
-     *     itself, which is what a factory whose keys are {@link Method}s needs. Such a factory may also override it to
-     *     return the method, like the reflection based one does.
+     *     This method is called when AI service methods are invoked, possibly concurrently and on threads that must
+     *     not block, so it must be thread-safe and fast, and must not block. Callers may cache the result, so the
+     *     same method must always resolve to the same key.
      * </p>
      *
      * @param method The method to resolve the key of. Never {@code null}.
      * @return An {@code Optional} containing the key this factory uses for the method, or an empty {@code Optional}
-     *         if this factory has no key for it.
+     *         if this factory has no key of its own for it, which is what the default implementation returns. Never
+     *         {@code null}. On an empty result, a caller may still look the {@link Method} itself up among keys it
+     *         compares with {@code equals}, but never passes it to the methods of this factory that take a method key.
      * @since 1.25.0
      */
+    @Experimental
     default Optional<MethodKey> resolveMethodKey(Method method) {
         return Optional.empty();
     }

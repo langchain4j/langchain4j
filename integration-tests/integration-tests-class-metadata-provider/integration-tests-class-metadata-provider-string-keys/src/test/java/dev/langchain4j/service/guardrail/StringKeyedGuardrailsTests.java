@@ -21,7 +21,10 @@ import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.lang.reflect.Method;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
@@ -62,6 +65,19 @@ class StringKeyedGuardrailsTests {
         @UserMessage("Say Hi!")
         @OutputGuardrails(RewritingGuardrail.class)
         TokenStream rewritten();
+
+        @UserMessage("Say Hi!")
+        @OutputGuardrails(RewritingGuardrail.class)
+        Flow.Publisher<String> rewrittenReactive();
+
+        @UserMessage("Say Hi!")
+        @InputGuardrails(KOGuardrail.class)
+        Flow.Publisher<String> koReactive();
+    }
+
+    public interface NoAnnotationsAiService {
+        @UserMessage("Say Hi!")
+        String hi();
     }
 
     @InputGuardrails(KOGuardrail.class)
@@ -161,13 +177,22 @@ class StringKeyedGuardrailsTests {
     }
 
     @Test
-    void outputGuardrailsAreFoundAndRunWhenStreaming() {
-        var streamingAiService = AiServices.builder(MyStreamingAiService.class)
-                .streamingChatModel(MockStreamingChatModel.thatResponds("Hi!"))
+    void guardrailsSetOnTheBuilderAreFoundAndRun() {
+        var before = KO_RUNS.get();
+        var builderLevelAiService = AiServices.builder(NoAnnotationsAiService.class)
+                .chatModel(CHAT_MODEL)
+                .inputGuardrails(new KOGuardrail())
                 .build();
+
+        assertThatThrownBy(builderLevelAiService::hi).hasMessageContaining("KO");
+        assertThat(KO_RUNS.get()).isEqualTo(before + 1);
+    }
+
+    @Test
+    void outputGuardrailsAreFoundAndRunWhenStreaming() {
         var response = new CompletableFuture<ChatResponse>();
 
-        streamingAiService
+        streamingAiService()
                 .rewritten()
                 .onPartialResponse(partialResponse -> {})
                 .onCompleteResponse(response::complete)
@@ -178,5 +203,56 @@ class StringKeyedGuardrailsTests {
                 .succeedsWithin(Duration.ofSeconds(10))
                 .extracting(completeResponse -> completeResponse.aiMessage().text())
                 .isEqualTo("Rewritten!");
+    }
+
+    @Test
+    void outputGuardrailsAreFoundAndRunWhenReactive() {
+        assertThat(collect(streamingAiService().rewrittenReactive()))
+                .succeedsWithin(Duration.ofSeconds(10))
+                .isEqualTo(List.of("Rewritten!"));
+    }
+
+    @Test
+    void inputGuardrailsAreFoundAndRunWhenReactive() {
+        var before = KO_RUNS.get();
+
+        assertThat(collect(streamingAiService().koReactive()))
+                .failsWithin(Duration.ofSeconds(10))
+                .withThrowableThat()
+                .withMessageContaining("KO");
+        assertThat(KO_RUNS.get()).isEqualTo(before + 1);
+    }
+
+    private static MyStreamingAiService streamingAiService() {
+        return AiServices.builder(MyStreamingAiService.class)
+                .streamingChatModel(MockStreamingChatModel.thatResponds("Hi!"))
+                .build();
+    }
+
+    private static CompletableFuture<List<String>> collect(Flow.Publisher<String> publisher) {
+        var items = new ArrayList<String>();
+        var result = new CompletableFuture<List<String>>();
+        publisher.subscribe(new Flow.Subscriber<>() {
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                subscription.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(String item) {
+                items.add(item);
+            }
+
+            @Override
+            public void onError(Throwable throwable) {
+                result.completeExceptionally(throwable);
+            }
+
+            @Override
+            public void onComplete() {
+                result.complete(items);
+            }
+        });
+        return result;
     }
 }

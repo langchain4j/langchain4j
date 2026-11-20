@@ -20,12 +20,18 @@ import dev.langchain4j.guardrail.OutputGuardrailRequest;
 import dev.langchain4j.guardrail.OutputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.service.AiServiceContext;
+import dev.langchain4j.service.AiServiceStreamingEvent;
+import dev.langchain4j.service.AiServices;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Flow;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -38,6 +44,12 @@ class MethodKeyResolutionTest {
         String chat(String message);
 
         String other(String message);
+    }
+
+    interface ReactiveAiService {
+        Flow.Publisher<AiServiceStreamingEvent> events(String message);
+
+        Flow.Publisher<String> text(String message);
     }
 
     private static final InputGuardrail REJECTING = new InputGuardrail() {
@@ -192,5 +204,107 @@ class MethodKeyResolutionTest {
         assertThat(service.hasInputGuardrails(method("other"))).isFalse();
         assertThat(service.hasInputGuardrails(null)).isFalse();
         assertThat(service.executeInputGuardrails(null, REQUEST).isSuccess()).isTrue();
+    }
+
+    @Test
+    void a_subclass_built_with_the_protected_constructor_does_not_translate_a_method() throws Exception {
+        var service = new AbstractGuardrailService(
+                MyAiService.class,
+                Map.of(
+                        "chat",
+                        InputGuardrailExecutor.builder().guardrails(REJECTING).build()),
+                Map.of()) {};
+
+        assertThat(service.hasInputGuardrails("chat")).isTrue();
+        assertThat(service.hasInputGuardrails(method("chat"))).isFalse();
+    }
+
+    @Test
+    void the_key_resolver_is_called_once_per_method_for_input_and_output_guardrails() throws Exception {
+        var resolverCalls = new AtomicInteger();
+        var service = new DefaultGuardrailService(
+                MyAiService.class,
+                Map.of(
+                        "chat",
+                        InputGuardrailExecutor.builder().guardrails(REJECTING).build()),
+                Map.of(
+                        "chat",
+                        OutputGuardrailExecutor.builder()
+                                .guardrails(REJECTING_OUTPUT)
+                                .build()),
+                method -> {
+                    resolverCalls.incrementAndGet();
+                    return Optional.of(method.getName());
+                });
+
+        assertThat(service.hasInputGuardrails(method("chat"))).isTrue();
+        assertThat(service.hasOutputGuardrails(method("chat"))).isTrue();
+        assertThat(service.hasInputGuardrails(method("chat"))).isTrue();
+        assertThat(service.hasOutputGuardrails(method("chat"))).isTrue();
+
+        assertThat(resolverCalls).hasValue(1);
+    }
+
+    @Test
+    void a_failing_key_resolver_fails_a_reactive_stream_of_events() {
+        var failure = new IllegalStateException("the key resolver failed");
+
+        assertThat(terminalSignal(reactiveServiceWithKeyResolverFailing(failure).events("hi")))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .havingRootCause()
+                .isSameAs(failure);
+    }
+
+    @Test
+    void a_failing_key_resolver_fails_a_reactive_stream_of_text_instead_of_throwing() {
+        var failure = new IllegalStateException("the key resolver failed");
+
+        Flow.Publisher<String> text = reactiveServiceWithKeyResolverFailing(failure).text("hi");
+
+        assertThat(terminalSignal(text))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .havingRootCause()
+                .isSameAs(failure);
+    }
+
+    private static ReactiveAiService reactiveServiceWithKeyResolverFailing(RuntimeException failure) {
+        var guardrailService = new DefaultGuardrailService(ReactiveAiService.class, Map.of(), Map.of(), method -> {
+            throw failure;
+        });
+        var context = new AiServiceContext(ReactiveAiService.class) {
+            @Override
+            public GuardrailService guardrailService() {
+                return guardrailService;
+            }
+        };
+        return AiServices.<ReactiveAiService>builder(context)
+                .streamingChatModel(MockStreamingChatModel.thatResponds("hi"))
+                .build();
+    }
+
+    private static <T> CompletableFuture<Void> terminalSignal(Flow.Publisher<T> publisher) {
+        var terminal = new CompletableFuture<Void>();
+        publisher.subscribe(new Flow.Subscriber<T>() {
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                subscription.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(T item) {}
+
+            @Override
+            public void onError(Throwable throwable) {
+                terminal.completeExceptionally(throwable);
+            }
+
+            @Override
+            public void onComplete() {
+                terminal.complete(null);
+            }
+        });
+        return terminal;
     }
 }

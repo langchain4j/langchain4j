@@ -16,11 +16,11 @@ import java.util.stream.Stream;
  * an AI service passes when it is invoked maps to those keys.
  */
 public class StringKeyedClassMetadataProviderFactory implements ClassMetadataProviderFactory<String> {
-    private static final Map<String, Method> METHODS_BY_KEY = new ConcurrentHashMap<>();
+    private final Map<String, Method> methodsByKey = new ConcurrentHashMap<>();
 
     @Override
     public <T extends Annotation> Optional<T> getAnnotation(String methodKey, Class<T> annotationClass) {
-        return Optional.ofNullable(METHODS_BY_KEY.get(methodKey)).map(method -> method.getAnnotation(annotationClass));
+        return Optional.ofNullable(methodsByKey.get(methodKey)).map(method -> method.getAnnotation(annotationClass));
     }
 
     @Override
@@ -34,7 +34,7 @@ public class StringKeyedClassMetadataProviderFactory implements ClassMetadataPro
                 .filter(method -> !Modifier.isStatic(method.getModifiers()))
                 .map(method -> {
                     var key = keyOf(method);
-                    METHODS_BY_KEY.put(key, method);
+                    methodsByKey.put(key, method);
                     return key;
                 })
                 .toList();

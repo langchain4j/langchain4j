@@ -11,11 +11,13 @@ import dev.langchain4j.guardrail.OutputGuardrail;
 import dev.langchain4j.guardrail.OutputGuardrailExecutor;
 import dev.langchain4j.guardrail.OutputGuardrailRequest;
 import dev.langchain4j.guardrail.OutputGuardrailResult;
+import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 /**
@@ -28,12 +30,12 @@ import java.util.function.Function;
  * guardrail logic for the methods of the associated AI service class, ensuring both input
  * and output constraints are applied automatically when methods are invoked.
  * <p>
- *     The executors are registered under the method keys of the
- *     {@link dev.langchain4j.spi.classloading.ClassMetadataProviderFactory ClassMetadataProviderFactory} that scanned
- *     the AI service class. A method may be identified by one of those keys, or by its {@link Method}, which the
- *     service translates into the key with
- *     {@link dev.langchain4j.spi.classloading.ClassMetadataProviderFactory#resolveMethodKey(Method)}. The translation
- *     applies to every lookup, blocking and non-blocking alike.
+ *     The executors are registered under method keys, and every lookup finds the executor by the key it is given.
+ *     The guardrail service that {@link GuardrailService#builder(Class)} builds by default registers them under the
+ *     keys of the {@link ClassMetadataProviderFactory} that scanned the AI service class, and also accepts the
+ *     {@link Method} of the AI service method being invoked: it translates a {@link Method} that is not registered as
+ *     is into the factory's key with {@link ClassMetadataProviderFactory#resolveMethodKey(Method)}, in every lookup,
+ *     blocking and non-blocking alike. A subclass created through the protected constructor does not translate.
  * </p>
  */
 @Internal
@@ -43,7 +45,17 @@ public abstract class AbstractGuardrailService implements GuardrailService {
             inputGuardrails;
     private final KeyedGuardrailExecutors<OutputGuardrailRequest, OutputGuardrailResult, OutputGuardrailExecutor>
             outputGuardrails;
+    private final Map<Method, Optional<?>> keysByMethod = new ConcurrentHashMap<>();
 
+    /**
+     * Creates a service that looks up the executors by the keys it is given, as is: a {@link Method} that is not
+     * registered as is has no guardrails. A subclass whose keys are not {@link Method}s has to translate a
+     * {@link Method} into its key itself, in every lookup method it overrides, the non-blocking ones included.
+     *
+     * @param aiServiceClass   the AI service class
+     * @param inputGuardrails  the input guardrail executor of each method key. {@code null} means none.
+     * @param outputGuardrails the output guardrail executor of each method key. {@code null} means none.
+     */
     protected AbstractGuardrailService(
             Class<?> aiServiceClass,
             Map<Object, InputGuardrailExecutor> inputGuardrails,
@@ -52,8 +64,11 @@ public abstract class AbstractGuardrailService implements GuardrailService {
     }
 
     /**
-     * @param methodKeyResolver finds the key a {@link Method} is registered under, when the method is not registered
-     *                          as is. It is never called with {@code null}, and is called once per method.
+     * Creates a service that translates a {@link Method} that is not registered as is into the key it is registered
+     * under.
+     *
+     * @param methodKeyResolver finds the key a {@link Method} is registered under. It is never called with
+     *                          {@code null}, and its answer is cached, for the input and output guardrails alike.
      */
     AbstractGuardrailService(
             Class<?> aiServiceClass,
@@ -61,10 +76,13 @@ public abstract class AbstractGuardrailService implements GuardrailService {
             Map<Object, OutputGuardrailExecutor> outputGuardrails,
             Function<Method, Optional<?>> methodKeyResolver) {
         this.aiServiceClass = ensureNotNull(aiServiceClass, "aiServiceClass");
+        ensureNotNull(methodKeyResolver, "methodKeyResolver");
+        Function<Method, Optional<?>> cachedResolver =
+                method -> this.keysByMethod.computeIfAbsent(method, methodKeyResolver);
         this.inputGuardrails =
-                new KeyedGuardrailExecutors<>(inputGuardrails, InputGuardrailResult::success, methodKeyResolver);
+                new KeyedGuardrailExecutors<>(inputGuardrails, InputGuardrailResult::success, cachedResolver);
         this.outputGuardrails =
-                new KeyedGuardrailExecutors<>(outputGuardrails, OutputGuardrailResult::success, methodKeyResolver);
+                new KeyedGuardrailExecutors<>(outputGuardrails, OutputGuardrailResult::success, cachedResolver);
     }
 
     @Override

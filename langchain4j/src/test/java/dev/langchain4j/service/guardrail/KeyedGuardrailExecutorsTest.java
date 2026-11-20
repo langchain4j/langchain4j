@@ -10,9 +10,11 @@ import dev.langchain4j.guardrail.InputGuardrailException;
 import dev.langchain4j.guardrail.InputGuardrailExecutor;
 import dev.langchain4j.guardrail.InputGuardrailRequest;
 import dev.langchain4j.guardrail.InputGuardrailResult;
+import dev.langchain4j.guardrail.config.InputGuardrailsConfig;
 import dev.langchain4j.invocation.InvocationContext;
 import java.lang.reflect.Method;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -188,7 +190,7 @@ class KeyedGuardrailExecutorsTest {
     }
 
     @Test
-    void the_key_resolver_is_only_called_for_methods_and_once_per_method_not_registered_as_is() throws Exception {
+    void the_key_resolver_is_only_called_for_methods_not_registered_as_is() throws Exception {
         var resolverCalls = new AtomicInteger();
         var chat = method("chat");
         var executors = executors(Map.of(chat, executorOf(ACCEPTING)), method -> {
@@ -201,11 +203,26 @@ class KeyedGuardrailExecutorsTest {
         executors.executeAsync(chat, REQUEST).join();
         executors.hasGuardrails("a key of another kind");
         executors.execute("a key of another kind", REQUEST);
-        executors.hasGuardrails(method("other"));
-        executors.execute(method("other"), REQUEST);
-        executors.executeAsync(method("other"), REQUEST).join();
+        assertThat(resolverCalls).hasValue(0);
 
+        executors.hasGuardrails(method("other"));
         assertThat(resolverCalls).hasValue(1);
+    }
+
+    @Test
+    void a_null_future_from_the_executor_fails_the_non_blocking_execution() {
+        var executor = new InputGuardrailExecutor(InputGuardrailsConfig.builder().build(), List.of(REJECTING)) {
+            @Override
+            public CompletableFuture<InputGuardrailResult> executeAsync(InputGuardrailRequest request) {
+                return null;
+            }
+        };
+
+        assertThat(executors(Map.of("key", executor)).executeAsync("key", REQUEST))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .havingRootCause()
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
