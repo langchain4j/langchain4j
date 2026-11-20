@@ -62,6 +62,11 @@ public class MapperAgentInvoker extends AbstractAgentInvoker {
     }
 
     @Override
+    public AgentInstance mappedAgent() {
+        return delegate;
+    }
+
+    @Override
     public AgentInvocationArguments toInvocationArguments(AgenticScope agenticScope) throws MissingArgumentException {
         if (injectionKey == null) {
             return AgentUtil.agentInvocationArguments(agenticScope, arguments());

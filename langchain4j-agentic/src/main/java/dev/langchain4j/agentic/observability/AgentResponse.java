@@ -6,6 +6,7 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.decision.response.DecisionResponse;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * The outcome of an agent invocation, reported to {@link AgentListener#afterAgentInvocation(AgentResponse)}.
@@ -18,6 +19,7 @@ import java.util.Map;
  *                     the same one; {@code null} in the same cases as {@code chatRequest}
  * @param decisionResponse the response of the decision model of a decision agent in this invocation, with its
  *                         answers and their probabilities, or {@code null} for the other kinds of agents
+ * @param invocationId the {@link AgentRequest#invocationId() id} of this invocation
  */
 public record AgentResponse(
         AgenticScope agenticScope,
@@ -26,14 +28,26 @@ public record AgentResponse(
         Object output,
         ChatRequest chatRequest,
         ChatResponse chatResponse,
-        DecisionResponse decisionResponse) {
+        DecisionResponse decisionResponse,
+        UUID invocationId) {
 
     AgentResponse(AgenticScope agenticScope, AgentInstance agent, Map<String, Object> inputs) {
-        this(agenticScope, agent, inputs, null, null, null, null);
+        this(agenticScope, agent, inputs, null, null, null, null, null);
     }
 
     AgentResponse(AgenticScope agenticScope, AgentInstance agent, Map<String, Object> inputs, Object output) {
-        this(agenticScope, agent, inputs, output, null, null, null);
+        this(agenticScope, agent, inputs, output, null, null, null, null);
+    }
+
+    public AgentResponse(
+            AgenticScope agenticScope,
+            AgentInstance agent,
+            Map<String, Object> inputs,
+            Object output,
+            ChatRequest chatRequest,
+            ChatResponse chatResponse,
+            DecisionResponse decisionResponse) {
+        this(agenticScope, agent, inputs, output, chatRequest, chatResponse, decisionResponse, null);
     }
 
     public AgentResponse(
@@ -43,7 +57,7 @@ public record AgentResponse(
             Object output,
             ChatRequest chatRequest,
             ChatResponse chatResponse) {
-        this(agenticScope, agent, inputs, output, chatRequest, chatResponse, null);
+        this(agenticScope, agent, inputs, output, chatRequest, chatResponse, null, null);
     }
 
     AgentResponse(
@@ -52,7 +66,7 @@ public record AgentResponse(
             Map<String, Object> inputs,
             Object output,
             DecisionResponse decisionResponse) {
-        this(agenticScope, agent, inputs, output, null, null, decisionResponse);
+        this(agenticScope, agent, inputs, output, null, null, decisionResponse, null);
     }
 
     public String agentName() {

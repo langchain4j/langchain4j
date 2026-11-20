@@ -8,6 +8,14 @@ import java.util.List;
 
 /**
  * Listener interface for monitoring agent invocations.
+ * <p>
+ * Each invocation of an agent started by {@link #beforeAgentInvocation(AgentRequest)} is ended by exactly one of
+ * {@link #afterAgentInvocation(AgentResponse)}, {@link #onAgentInvocationError(AgentInvocationError)} or
+ * {@link #onAgentInvocationSuspended(AgentInvocationSuspended)}, and all of them, together with the
+ * {@link AgentAiServiceEvent}s and {@link PlannerModelResponse}s of that invocation, carry the same invocation id.
+ * The invocation of an agent returning a {@code TokenStream} ends when it returns the stream: when the workflow
+ * invoking it then reads the stream and this fails, the failure is also reported to
+ * {@link #onAgentInvocationError(AgentInvocationError)}, with the same id.
  */
 public interface AgentListener {
 
@@ -16,6 +24,14 @@ public interface AgentListener {
     default void afterAgentInvocation(AgentResponse agentResponse) {}
 
     default void onAgentInvocationError(AgentInvocationError agentInvocationError) {}
+
+    /**
+     * Called when an invocation of an agent ends because it suspended the agentic system, waiting for a pending
+     * response like the one of a human in the loop: the agent threw the suspension itself, or it is a workflow
+     * containing the suspended step. The root agent of the agentic system ends its invocation this way right before
+     * {@link #onAgenticSystemSuspended(AgenticScope)} is called for the same suspension.
+     */
+    default void onAgentInvocationSuspended(AgentInvocationSuspended agentInvocationSuspended) {}
 
     /**
      * Called when an agent is skipped instead of being invoked, because its activation condition is false or because

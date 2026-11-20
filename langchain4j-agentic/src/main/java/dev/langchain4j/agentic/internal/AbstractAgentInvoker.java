@@ -1,19 +1,20 @@
 package dev.langchain4j.agentic.internal;
 
-import dev.langchain4j.agentic.planner.AgentCondition;
-import java.lang.reflect.Method;
-import java.lang.reflect.Type;
-import java.util.List;
-import java.util.Objects;
 import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.MissingArgumentException;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.planner.AgentArgument;
+import dev.langchain4j.agentic.planner.AgentCondition;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import java.lang.reflect.Method;
+import java.lang.reflect.Type;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
 
 public abstract class AbstractAgentInvoker implements AgentInvoker, InternalAgent {
     protected final Method method;
@@ -94,9 +95,15 @@ public abstract class AbstractAgentInvoker implements AgentInvoker, InternalAgen
             final DefaultAgenticScope agenticScope,
             final Object agent,
             final AgentInvocationArguments args,
-            final boolean compensated)
+            final boolean compensated,
+            final UUID invocationId)
             throws AgentInvocationException {
-        return AgentInvoker.super.invoke(agenticScope, agent, args, compensated);
+        return AgentInvoker.super.invoke(agenticScope, agent, args, compensated, invocationId);
+    }
+
+    @Override
+    public AgentInstance mappedAgent() {
+        return agent.mappedAgent();
     }
 
     @Override
@@ -129,8 +136,7 @@ public abstract class AbstractAgentInvoker implements AgentInvoker, InternalAgen
         if (obj == this) return true;
         if (obj == null || obj.getClass() != this.getClass()) return false;
         var that = (AbstractAgentInvoker) obj;
-        return Objects.equals(this.method, that.method) &&
-                Objects.equals(this.agent, that.agent);
+        return Objects.equals(this.method, that.method) && Objects.equals(this.agent, that.agent);
     }
 
     @Override
@@ -140,9 +146,7 @@ public abstract class AbstractAgentInvoker implements AgentInvoker, InternalAgen
 
     @Override
     public String toString() {
-        return "MethodAgentInvoker[" +
-                "method=" + method + ", " +
-                "agentInstance=" + agent + ']';
+        return "MethodAgentInvoker[" + "method=" + method + ", " + "agentInstance=" + agent + ']';
     }
 
     @Override

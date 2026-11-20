@@ -85,6 +85,11 @@ public class ComposedAgentListener implements AgentListener {
     }
 
     @Override
+    public void onAgentInvocationSuspended(final AgentInvocationSuspended agentInvocationSuspended) {
+        notifyEachInReverse(listener -> listener.onAgentInvocationSuspended(agentInvocationSuspended));
+    }
+
+    @Override
     public void onAgentSkipped(final AgentSkipped agentSkipped) {
         notifyEach(listener -> listener.onAgentSkipped(agentSkipped));
     }
