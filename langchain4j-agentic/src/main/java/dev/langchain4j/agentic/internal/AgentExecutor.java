@@ -25,6 +25,7 @@ import dev.langchain4j.service.TokenStream;
 import java.lang.reflect.Type;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -99,7 +100,7 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             boolean compensated) {
         boolean failed = false;
         try {
-            return agentInvoker.invoke(agenticScope, invokedAgent, args, compensated);
+            return agentInvoker.invoke(agenticScope, invokedAgent, args, compensated, agentInvoker.newInvocationId());
         } catch (AgentInvocationException e) {
             try {
                 return handleAgentFailure(e, agenticScope, invokedAgent, planner, args, true, compensated);
@@ -266,7 +267,8 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
                     () -> invokeAsync(agenticScope, invokedAgent, planner, args, monitor, compensated));
         }
 
-        Object response = agentInvoker.invoke(agenticScope, invokedAgent, args, compensated);
+        UUID invocationId = agentInvoker.newInvocationId();
+        Object response = agentInvoker.invoke(agenticScope, invokedAgent, args, compensated, invocationId);
         if (planner != null && response instanceof TokenStream tokenStream) {
             if (planner.propagateStreaming()) {
                 return tokenStream;
@@ -283,7 +285,8 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             } catch (Exception e) {
                 AgentInvocationException failure =
                         new AgentInvocationException("Failed to consume TokenStream of agent '" + name() + "'", e);
-                agentError(agentInvoker.listener(), agenticScope, agentInvoker, args.namedArgs(), failure);
+                agentError(
+                        agentInvoker.listener(), agenticScope, agentInvoker, args.namedArgs(), failure, invocationId);
                 throw failure;
             }
         }
@@ -353,6 +356,11 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
     @Override
     public AgenticSystemTopology topology() {
         return agentInvoker.topology();
+    }
+
+    @Override
+    public AgentInstance mappedAgent() {
+        return agentInvoker.mappedAgent();
     }
 
     @Override

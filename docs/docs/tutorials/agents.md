@@ -1026,6 +1026,7 @@ public interface AgentListener {
     default void beforeAgentInvocation(AgentRequest agentRequest) { }
     default void afterAgentInvocation(AgentResponse agentResponse) { }
     default void onAgentInvocationError(AgentInvocationError agentInvocationError) { }
+    default void onAgentInvocationSuspended(AgentInvocationSuspended agentInvocationSuspended) { }
     default void onAgentSkipped(AgentSkipped agentSkipped) { }
 
     default void afterAgenticScopeCreated(AgenticScope agenticScope) { }
@@ -1074,6 +1075,8 @@ For an AI agent, the `chatRequest()` and `chatResponse()` methods of the `AgentR
 
 When an agent is skipped, because its [activation condition](#activation-conditions) is false or because it is [optional](#optional-agents) and one of its arguments is missing, none of these methods is invoked for it, and the `onAgentSkipped` method receives instead an `AgentSkipped` with the skipped agent and the reason of the skip.
 
+Every invocation notified to `beforeAgentInvocation` ends with exactly one call to `afterAgentInvocation`, `onAgentInvocationError` or `onAgentInvocationSuspended`. The last one is called when the agent suspends the agentic system to wait for a response, as a [human in the loop](#human-in-the-loop) does, and for each workflow containing it up to the root agent, whose invocation ends right before the `onAgenticSystemSuspended` of the agentic system. There is one exception: the invocation of an agent returning a `TokenStream` ends when it returns the stream, so when the workflow invoking it then reads the stream and this fails, `onAgentInvocationError` is called too. The `AgentRequest` of an invocation and the argument of the method ending it return the same `invocationId()`, a `UUID` that tells apart the invocations of the same agent running at the same time, like the ones that a [parallel mapper](#parallel-mapper-workflow) makes for its items, whose agent also returns through `mappedAgent()` the agent invoked on each item. An `AgentInvocationError` has no `invocationId()` when the agent failed before being invoked, for instance because its [activation condition](#activation-conditions) threw an exception.
+
 The `onAgentAiServiceEvent` method receives the [AI Service events](/tutorials/observability#ai-service-observability) of an LLM-based agent, like each request sent to the model, the response received from it, the tool executions and the final completion or error, wrapped in an `AgentAiServiceEvent` that also provides the agent that produced the event, from which its parent agents can be reached, and its `AgenticScope`. For instance, the following listener, registered on the root of an agentic system and inherited by all its subagents, logs the token usage of every model call of its AI agents together with the name of the agent that made it:
 
 ```java
@@ -1096,7 +1099,7 @@ UntypedAgent novelCreator = AgenticServices.sequenceBuilder()
         .build();
 ```
 
-These events are notified between the `beforeAgentInvocation` and the `afterAgentInvocation` or `onAgentInvocationError` of the agent, on the thread that produces them, which for a streaming or asynchronous agent can be different from the thread invoking the agent. The `AiServiceInvocationSummaryEvent` is not notified to `AgentListener`s, since it only aggregates other events.
+These events are notified between the `beforeAgentInvocation` and the `afterAgentInvocation` or `onAgentInvocationError` of the agent, on the thread that produces them, which for a streaming or asynchronous agent can be different from the thread invoking the agent. Their `agentInvocationId()` is the `invocationId()` of that invocation, or `null` for an AI agent called directly from the code of another agent rather than invoked by the agentic system. The `AiServiceInvocationSummaryEvent` is not notified to `AgentListener`s, since it only aggregates other events.
 
 Listeners already written for AI Services can be reused for agents through `AgentListener.forAiServiceListeners`, which creates an `AgentListener` notifying each of them of the events of its own event class, as an AI Service does. Its first argument tells whether the listener is also inherited by the subagents:
 
@@ -1119,10 +1122,10 @@ public void onPlannerModelResponse(PlannerModelResponse response) {
 }
 ```
 
-This method is invoked once for each model call, on the thread running the pattern, as soon as the model returns and before the pattern acts on its response, so it is also notified when the invocation of the pattern later fails. A [custom pattern](#custom-agentic-patterns) calling a model reports its responses in the same way.
+This method is invoked once for each model call, on the thread running the pattern, as soon as the model returns and before the pattern acts on its response, so it is also notified when the invocation of the pattern later fails, and its `invocationId()` is the one of that invocation. A [custom pattern](#custom-agentic-patterns) calling a model reports its responses in the same way.
 
 `AgentListener`s have 2 important properties, they are:
-- **composable**, meaning that you can register multiple listeners to the same agent, by invoking the `listener` method more than once. They nest like interceptors: `beforeAgentInvocation`, `beforeAgentToolExecution`, `afterAgenticScopeCreated` and `afterAgenticScopeRolledBack`, as well as the events notified between them and their counterparts, are notified to the listeners in the order they were registered, while `afterAgentInvocation`, `onAgentInvocationError`, `afterAgentToolExecution`, `beforeAgenticScopeDestroyed` and `onAgenticSystemSuspended` are notified in the reverse order. So a listener that makes some context current when an agent starts and restores the previous one when it ends gives the listeners registered after it that context in both callbacks. The listeners inherited from a parent agent count as registered before the agent's own;
+- **composable**, meaning that you can register multiple listeners to the same agent, by invoking the `listener` method more than once. They nest like interceptors: `beforeAgentInvocation`, `beforeAgentToolExecution`, `afterAgenticScopeCreated` and `afterAgenticScopeRolledBack`, as well as the events notified between them and their counterparts, are notified to the listeners in the order they were registered, while `afterAgentInvocation`, `onAgentInvocationError`, `onAgentInvocationSuspended`, `afterAgentToolExecution`, `beforeAgenticScopeDestroyed` and `onAgenticSystemSuspended` are notified in the reverse order. So a listener that makes some context current when an agent starts and restores the previous one when it ends gives the listeners registered after it that context in both callbacks. The listeners inherited from a parent agent count as registered before the agent's own;
 - **optionally hierarchical**, meaning that by default they are only local to the agent where they are directly registered, but they can also be inherited by all its subagents, simply making its `inheritedBySubagents` method to return `true`. In that case a listener registered on a top level agent will also be notified of the invocations to all its subagents at any level and composed with all listeners that these subagents could have registered on their own.
 
 ### Monitoring
@@ -1295,6 +1298,12 @@ The monitor is automatically registered and can be retrieved at any time from th
 ```java
 AgentMonitor monitor = styledWriter.agentMonitor();
 ```
+
+### Metrics
+
+To record the duration, the outcome, the model and tool calls and the tokens of each agent in a Micrometer
+`MeterRegistry`, register a `MicrometerMetricsAgentListener` from the `langchain4j-agentic-micrometer` module on the
+root agent, as described in [Agent metrics](/tutorials/observability#agent-metrics).
 
 ## Declarative API
 

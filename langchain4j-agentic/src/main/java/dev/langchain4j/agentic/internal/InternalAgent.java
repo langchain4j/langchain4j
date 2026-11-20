@@ -4,6 +4,7 @@ import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import java.util.List;
+import java.util.UUID;
 
 public interface InternalAgent extends AgentInstance {
 
@@ -17,6 +18,13 @@ public interface InternalAgent extends AgentInstance {
 
     AgentListener listener();
 
+    /**
+     * Returns the id of a new invocation of this agent, or {@code null} when it has no listener to notify of it.
+     */
+    default UUID newInvocationId() {
+        return listener() == null ? null : UUID.randomUUID();
+    }
+
     default boolean allowStreamingOutput() {
         throw new UnsupportedOperationException();
     }
@@ -29,8 +37,7 @@ public interface InternalAgent extends AgentInstance {
         return false;
     }
 
-    default void enableCrossAgentCompensation() {
-    }
+    default void enableCrossAgentCompensation() {}
 
     /**
      * @return this agent when it is asked for as an {@code InternalAgent}. The object that an integration creates for

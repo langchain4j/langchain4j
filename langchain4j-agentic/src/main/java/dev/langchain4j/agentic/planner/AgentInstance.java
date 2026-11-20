@@ -47,6 +47,7 @@ public interface AgentInstance {
     List<AgentArgument> arguments();
 
     AgentInstance parent();
+
     List<AgentInstance> subagents();
 
     default boolean leaf() {
@@ -54,6 +55,15 @@ public interface AgentInstance {
     }
 
     AgenticSystemTopology topology();
+
+    /**
+     * The agent that this agent runs for one item of a parallel mapper, or {@code null} when it is not an item of a
+     * parallel mapper. An item has its own name and agent id, made of the ones of the mapped agent and of the index of
+     * the item, while the events of the model calls it makes name the mapped agent.
+     */
+    default AgentInstance mappedAgent() {
+        return null;
+    }
 
     default <T extends AgentInstance> T as(Class<T> agentInstanceClass) {
         throw new ClassCastException("Cannot cast to " + agentInstanceClass.getName() + ": incompatible type");

@@ -20,6 +20,7 @@ import dev.langchain4j.agentic.internal.CurrentAgentInvocation;
 import dev.langchain4j.agentic.internal.InternalAgent;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
+import dev.langchain4j.agentic.observability.AgentResponse;
 import dev.langchain4j.agentic.observability.ComposedAgentListener;
 import dev.langchain4j.agentic.observability.MonitoredAgent;
 import dev.langchain4j.agentic.planner.AgentArgument;
@@ -31,8 +32,8 @@ import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.RecordedChatMemory;
-import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.invocation.LangChain4jManaged;
+import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
@@ -52,6 +53,7 @@ import java.lang.reflect.Type;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import org.slf4j.Logger;
@@ -204,36 +206,38 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
                 "Improper invocation of a standalone agent outside of an agentic system, consider using AiServices instead.");
 
         AgenticScope standaloneAgenticScope = ephemeralAgenticScope();
-        AgentModelResponse modelResponse = new AgentModelResponse();
+        UUID invocationId = newInvocationId();
+        AgentModelResponse modelResponse = new AgentModelResponse(invocationId);
         modelResponse.claim(this);
         Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> callerParameters = LangChain4jManaged.current();
         LangChain4jManaged.setCurrent(
                 Map.of(AgenticScope.class, standaloneAgenticScope, AgentModelResponse.class, modelResponse));
 
         Map<String, Object> namedArgs = argToMap(method, args);
-        beforeAgentInvocation(agentListener, standaloneAgenticScope, this, namedArgs);
+        beforeAgentInvocation(agentListener, standaloneAgenticScope, this, namedArgs, invocationId);
 
-        Object result = null;
+        Object result;
         try {
             result = method.invoke(agent, args);
         } catch (Exception e) {
             AgentInvocationException invocationException =
                     new AgentInvocationException("Failed to invoke agent method: " + method, e);
-            agentError(agentListener, standaloneAgenticScope, this, namedArgs, invocationException);
+            agentError(agentListener, standaloneAgenticScope, this, namedArgs, invocationException, invocationId);
             throw invocationException;
         } finally {
             LangChain4jManaged.restore(callerParameters);
-            if (result != null) {
-                afterAgentInvocation(
-                        agentListener,
+        }
+        afterAgentInvocation(
+                agentListener,
+                new AgentResponse(
                         standaloneAgenticScope,
                         this,
                         namedArgs,
                         result,
                         modelResponse.chatRequest(),
-                        modelResponse.chatResponse());
-            }
-        }
+                        modelResponse.chatResponse(),
+                        null,
+                        invocationId));
         return result;
     }
 
@@ -464,11 +468,25 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
                         recordChatMemory(completed);
                     } catch (RuntimeException e) {
                         // as when the scope cannot be saved afterwards: the invocation itself succeeded
-                        LOGGER.error("Failed to record the chat memory of the agent '{}' in its AgenticScope", name(), e);
+                        LOGGER.error(
+                                "Failed to record the chat memory of the agent '{}' in its AgenticScope", name(), e);
                     }
                 }
-                onAgentAiServiceEvent(agentListener, AgentInvocationHandler.this, event);
+                onAgentAiServiceEvent(agentListener, AgentInvocationHandler.this, event, agentInvocationId(event));
             }
+        }
+
+        /**
+         * Returns the id of the invocation of this agent that the AI Service runs for, or {@code null} when it runs for
+         * the invocation of another agent, for instance when this agent is called directly from the code of that one.
+         */
+        private UUID agentInvocationId(AiServiceEvent event) {
+            Map<?, ?> managedParameters = event.invocationContext().managedParameters();
+            return managedParameters != null
+                            && managedParameters.get(AgentModelResponse.class)
+                                    instanceof AgentModelResponse modelResponse
+                    ? modelResponse.invocationIdOf(AgentInvocationHandler.this)
+                    : null;
         }
 
         @Override

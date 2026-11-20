@@ -10,6 +10,7 @@ import dev.langchain4j.model.decision.response.DecisionResponse;
 import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.observability.api.event.AiServiceResponseReceivedEvent;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * The response of the model called by one invocation of an AI or decision agent, as reported to the agent's
@@ -25,6 +26,8 @@ import java.util.Objects;
 @Internal
 public final class AgentModelResponse implements LangChain4jManaged {
 
+    private final UUID invocationId;
+    private Object runner;
     private Object owner;
     private AiServiceResponseReceivedEvent event;
     private TokenUsage tokenUsage;
@@ -32,11 +35,38 @@ public final class AgentModelResponse implements LangChain4jManaged {
     private DecisionResponse decisionResponse;
 
     /**
+     * @param invocationId the id of the invocation, or {@code null} when it runs code that is not an agent with its own
+     *                     handler, like a non-AI agent, so that no agent called by that code takes the id for its own
+     */
+    public AgentModelResponse(UUID invocationId) {
+        this.invocationId = invocationId;
+    }
+
+    /**
+     * Tells that the given handler runs an agent during this invocation. The first one runs the invoked agent, as
+     * nothing else runs before it, and any other runs an agent called from the code of that one.
+     */
+    public synchronized void runBy(Object handler) {
+        if (runner == null) {
+            runner = handler;
+        }
+    }
+
+    /**
+     * Returns the id of this invocation when the given handler runs the invoked agent, or {@code null} when it runs an
+     * agent called from the code of that one.
+     */
+    public synchronized UUID invocationIdOf(Object handler) {
+        return runner == handler ? invocationId : null;
+    }
+
+    /**
      * Claims this response for the handler running the agent method of the invocation. An agent invoked directly
      * from inside another agent on the same thread, for instance by one of its tools, finds the response of the
      * enclosing invocation already owned, so its model calls are ignored instead of being summed into it.
      */
     public synchronized void claim(Object handler) {
+        runBy(handler);
         if (owner == null) {
             owner = handler;
         }
@@ -85,7 +115,9 @@ public final class AgentModelResponse implements LangChain4jManaged {
     }
 
     public synchronized UserMessage lastUserMessage() {
-        return event == null ? null : UserMessage.findLast(event.request().messages()).orElse(null);
+        return event == null
+                ? null
+                : UserMessage.findLast(event.request().messages()).orElse(null);
     }
 
     public synchronized DecisionResponse decisionResponse() {
