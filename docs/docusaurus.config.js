@@ -200,7 +200,22 @@ const config = {
         mermaid: true,
     },
     themes: ['@docusaurus/theme-mermaid'],
-    plugins: [require.resolve("docusaurus-lunr-search")]
+    plugins: [
+        require.resolve("docusaurus-lunr-search"),
+        [
+            'docusaurus-plugin-llms',
+            {
+                title: 'LangChain4j',
+                description: 'LangChain4j is an open-source Java library for building LLM-powered applications and agents on the JVM. '
+                    + 'It offers a unified API over LLM providers and embedding (vector) stores, AI Services, tools (function calling), '
+                    + 'MCP, RAG, agents, guardrails and structured outputs, and works with plain Java, Quarkus, Spring Boot, Helidon and Micronaut.',
+                generateMarkdownFiles: true,
+                excludeImports: true,
+                removeDuplicateHeadings: true,
+                includeOrder: ['intro.md', 'get-started.md', 'tutorials/**', 'integrations/**'],
+            },
+        ],
+    ]
 };
 
 export default config;
