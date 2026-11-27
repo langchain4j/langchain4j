@@ -95,6 +95,7 @@ class ToolApprovalUnansweredCallsTest {
         End failed = service.chat("What is my balance?");
 
         assertThat(failed.failure()).hasMessageContaining("The policy failed");
+        assertThat(failed.failure().getSuppressed()).isEmpty();
         assertThat(bank.calls).isEmpty();
         assertThat(service.memory()).noneMatch(message -> message instanceof AiMessage);
         assertThat(service.memory()).singleElement().isInstanceOf(UserMessage.class);
@@ -125,10 +126,40 @@ class ToolApprovalUnansweredCallsTest {
                 .filteredOn(ToolExecutionResultMessage.class::isInstance)
                 .map(ToolExecutionResultMessage.class::cast)
                 .extracting(ToolExecutionResultMessage::id, ToolExecutionResultMessage::text)
-                .contains(tuple("call-1", NOT_COMPLETED));
+                // the failed round stores the results of its calls itself, before the failure reaches the caller
+                .contains(tuple("call-1", "Tool 'transfer' failed, so the request was stopped"));
 
         // the conversation goes on
         assertThat(service.chat("Did it work?").answer()).isEqualTo("The transfer was not completed.");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_denied_call_keeps_its_result_when_a_tool_before_it_fails_the_invocation(Mode mode) {
+        Model model = model(
+                mode,
+                AiMessage.from(call("call-1", "transfer", "{\"to\":\"Bob\"}"), call("call-2", "balance", "{}")),
+                AiMessage.from("Hello again."));
+        Service service = service(mode, model, services -> services.tools(bank)
+                .toolCallPolicy(ToolCallPolicy.forEachToolCall((toolCall, request) ->
+                        toolCall.toolName().equals("balance")
+                                ? ToolCallPolicyDecision.deny("Not allowed.")
+                                : ToolCallPolicyDecision.allow()))
+                .toolExecutionErrorHandler((error, context) -> {
+                    throw new IllegalStateException("The tool failed", error);
+                }));
+
+        End failed = service.chat("Pay Bob");
+
+        assertThat(failed.failure()).hasMessageContaining("The tool failed");
+        assertThat(bank.calls).containsExactly("transfer Bob");
+        assertThat(service.memory())
+                .filteredOn(ToolExecutionResultMessage.class::isInstance)
+                .map(ToolExecutionResultMessage.class::cast)
+                .extracting(ToolExecutionResultMessage::id, ToolExecutionResultMessage::text)
+                .containsExactly(
+                        tuple("call-1", "Tool 'transfer' failed, so the request was stopped"),
+                        tuple("call-2", "Not allowed."));
     }
 
     @ParameterizedTest

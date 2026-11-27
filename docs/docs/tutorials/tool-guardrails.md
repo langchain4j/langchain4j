@@ -496,13 +496,15 @@ of several calls of one tool it was: for a `ToolInputGuardrailException`, with t
 guardrail validated (after the rewrites of the guardrails before it); for a `ToolOutputGuardrailException`, with the
 arguments the tool was executed with.
 
-:::warning
-A fatal failure ends the invocation and leaves the tool calls of that response of the LLM without results in the
-[chat memory](/tutorials/chat-memory). Many LLM providers (OpenAI, Anthropic and Amazon Bedrock among them) reject a
-request whose conversation has a tool call without a result, so the next invocation with that chat memory can fail
-too, until you remove that message from the memory or clear it. For content that the LLM should simply skip, prefer
-`failure(..)` with a message such as "The result was blocked. Do not retry.", and keep `fatal(..)` for the cases
-where the whole invocation must stop.
+Before the exception reaches your code, every tool call of that LLM response gets a result in the
+[chat memory](/tutorials/chat-memory), so that the next call in the same conversation still sends a valid history.
+The call that the guardrail stopped gets a message like _"Tool 'transferMoney' failed, so the request was stopped"_;
+the message of the guardrail is not included (see
+[When a Tool Error Ends the Call](/tutorials/tools#when-a-tool-error-ends-the-call)).
+
+:::tip
+For content that the LLM should simply skip, prefer `failure(..)` with a message such as
+"The result was blocked. Do not retry.", and keep `fatal(..)` for the cases where the whole invocation must stop.
 :::
 
 ### No retry and no reprompt

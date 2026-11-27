@@ -556,7 +556,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             RuntimeException failure =
                     cause instanceof RuntimeException runtimeException ? runtimeException : new RuntimeException(cause);
             // the undecided LLM response is not stored: its calls would have no results
-            failRoundBeforeRethrow(failure);
+            failRoundBeforeRethrow(List.of(), failure);
             throw failure;
         }
         Optional<ToolApprovalRequest> suspension = ToolService.toolApprovalRequest(decidedCalls, toolServiceContext);
@@ -642,7 +642,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             // The round records the failure of every call (ToolExecutionRound#executeToolAsync), and reports each
             // one with its own ToolExecutedEvent (ToolExecutionRound#failBeforeRethrow). Only the first failure, in
             // the order of the calls, is rethrown; the others are not attached to it.
-            Throwable firstError = startCallsNotAnnounced(calls).orElse(null);
+            Optional<IllegalStateException> positionError = startCallsNotAnnounced(calls);
+            Throwable firstError = positionError.orElse(null);
             for (StartedTool startedTool : startedTools) {
                 Throwable failure;
                 try {
@@ -669,7 +670,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             if (firstError != null) {
                 RuntimeException errorToRethrow =
                         (firstError instanceof RuntimeException re) ? re : new RuntimeException(firstError);
-                failRoundBeforeRethrow(errorToRethrow);
+                // the calls of the round cannot be matched to the calls of the response when a position is unknown
+                failRoundBeforeRethrow(positionError.isPresent() ? List.of() : calls, errorToRethrow);
                 throw errorToRethrow;
             }
         } else {
@@ -679,7 +681,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 } catch (VirtualMachineError e) {
                     throw e;
                 } catch (RuntimeException | Error e) {
-                    failRoundBeforeRethrow(e);
+                    failRoundBeforeRethrow(calls, e);
                     throw e;
                 }
             }
@@ -1014,8 +1016,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                                         .formatted(position, calls, announcedPositions.size())));
     }
 
-    private void failRoundBeforeRethrow(Throwable errorToRethrow) {
-        toolRound.failBeforeRethrow(errorToRethrow, compensableExecutions, getMemory(), null);
+    private void failRoundBeforeRethrow(List<ToolExecutionRequest> callsInHistory, Throwable errorToRethrow) {
+        toolRound.failBeforeRethrow(callsInHistory, errorToRethrow, compensableExecutions, getMemory(), null);
     }
 
     private GuardedToolExecution execute(int index, ToolExecutionRequest toolRequest) {

@@ -8,6 +8,7 @@ import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.guardrail.ToolInputGuardrail;
 import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolInputGuardrailResult;
@@ -330,6 +331,7 @@ class StreamingPublisherToolResultCorrelationTest {
     @Test
     void should_fail_when_a_tool_call_is_announced_at_a_position_the_response_does_not_have() {
         var tools = new Tools();
+        var memory = MessageWindowChatMemory.withMaxMessages(10);
         var mock = MockStreamingChatModel.thatResponds(
                 AiMessage.from(
                         request("first", "{\"city\": \"Paris\", \"days\": 1}"),
@@ -338,6 +340,7 @@ class StreamingPublisherToolResultCorrelationTest {
         var assistant = AiServices.builder(Assistant.class)
                 .streamingChatModel(StreamingTestModels.announcingToolCallsAt(mock, Map.of(0, 5)))
                 .tools(tools)
+                .chatMemory(memory)
                 .build();
 
         assertThat(completionOf(assistant.chat("Look up Paris and Rome")))
@@ -348,6 +351,8 @@ class StreamingPublisherToolResultCorrelationTest {
                 .withMessageContaining("announced a tool call at position 5, but its response has 2 tool calls");
         assertThat(tools.calls).containsExactly("Paris");
         assertThat(mock.requests()).hasSize(1);
+        // the calls of the round cannot be matched to the calls of the response: no result is saved for them
+        assertThat(memory.messages()).noneMatch(ToolExecutionResultMessage.class::isInstance);
     }
 
     private static ToolExecutionRequest request(String id, String arguments) {

@@ -63,7 +63,7 @@ import java.util.stream.Stream;
  *     start a call that is still waiting for one of its threads when the round is canceled;</li>
  *     <li><b>out:</b> once every call has run, {@link #complete()} or {@link #completeAsync()} (also for a
  *     canceled round) reports the round: the calls as they were executed and their results
- *     ({@link #failBeforeRethrow(Throwable, List, ChatMemory, List)} for a blocking round that fails with an
+ *     ({@link #failBeforeRethrow(List, Throwable, List, ChatMemory, List)} for a blocking round that fails with an
  *     exception).</li>
  * </ul>
  * <p>
@@ -217,7 +217,7 @@ public final class ToolExecutionRound {
      * Executes a call of the round, blocking: its tool, through the tool guardrails of the tool if it has any, with
      * the callbacks of the {@link ToolService} and the given ones. Every exception that ends the call is thrown (a
      * fatal guardrail failure, an error of the tool that its error handler rethrows, a failing callback), and the round
-     * records it, for {@link #failBeforeRethrow(Throwable, List, ChatMemory, List)}; a {@link VirtualMachineError}
+     * records it, for {@link #failBeforeRethrow(List, Throwable, List, ChatMemory, List)}; a {@link VirtualMachineError}
      * is rethrown without being recorded.
      *
      * @param index               the position of the call in the {@link AiMessage} of the LLM
@@ -372,6 +372,17 @@ public final class ToolExecutionRound {
      * is added as suppressed to {@code errorToRethrow}, and so is the failure of a compensating action, which does not
      * stop the others.
      *
+     * <p>
+     * When the LLM response of the round is in the history, the chat memory also gets a result for each of its calls,
+     * so that none of them is left without one, also the calls that did not run because a call before them failed.
+     * </p>
+     *
+     * @param callsInHistory        the calls of the LLM response of the round, in its order, when the response is in the
+     *                              history and its calls are the calls of the round; empty when the response is not in
+     *                              the history (for example when a tool call policy failed before it was stored), or
+     *                              when its calls cannot be matched to the calls of the round (a streaming model that
+     *                              announced a call at a position its response does not have), so that no result is
+     *                              saved for them
      * @param errorToRethrow        the exception the caller rethrows once this method returns
      * @param compensableExecutions the compensable tools collected across rounds, or {@code null} when compensation is
      *                              disabled
@@ -380,13 +391,33 @@ public final class ToolExecutionRound {
      *                              {@code null}
      */
     public void failBeforeRethrow(
+            List<ToolExecutionRequest> callsInHistory,
             Throwable errorToRethrow,
             List<ToolService.CompensableToolExecution> compensableExecutions,
             ChatMemory chatMemory,
             List<ChatMessage> messages) {
+        if (callsByIndex.size() < callsInHistory.size()) {
+            // the calls run one after the other, from position 0: the calls after the one that failed did not start
+            for (int i = 0; i < callsInHistory.size(); i++) {
+                callsByIndex.putIfAbsent(i, new Call(i, callsInHistory.get(i)));
+            }
+        }
+        if (!callsInHistory.isEmpty()) {
+            // a call denied or rejected before the round ran keeps the result it was decided with, also when the
+            // round failed before it reached the call
+            calls().stream()
+                    .filter(call -> isNotRun(call) && (call.execution == null))
+                    .forEach(this::recordNotRun);
+        }
         ToolService.fireEventsOfFailedRound(invocationContext, this, listenerRegistrar);
         toolService.failRoundBeforeRethrow(
-                this, settled(calls()), errorToRethrow, compensableExecutions, chatMemory, messages);
+                this,
+                settled(calls()),
+                !callsInHistory.isEmpty(),
+                errorToRethrow,
+                compensableExecutions,
+                chatMemory,
+                messages);
     }
 
     AiServiceListenerRegistrar listenerRegistrar() {
@@ -411,7 +442,7 @@ public final class ToolExecutionRound {
         return Optional.ofNullable(call.error);
     }
 
-    private Map<String, ToolExecutor> toolExecutors() {
+    Map<String, ToolExecutor> toolExecutors() {
         return (this.toolServiceContext != null) ? this.toolServiceContext.toolExecutors() : Map.of();
     }
 
@@ -1107,7 +1138,8 @@ public final class ToolExecutionRound {
                 call.toolResult,
                 guardrailFailure(call).orElse(null),
                 call.execution,
-                call.notRun);
+                call.notRun,
+                call.error != null);
     }
 
     /**

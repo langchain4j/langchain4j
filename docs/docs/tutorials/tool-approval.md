@@ -326,10 +326,11 @@ fails or the application stops during it. Two resumes of the same suspension at 
 With several instances of your application sharing a chat memory store, make sure the resumes of one conversation go
 to one instance at a time, for example with sticky sessions or a lock in your application.
 
-If a resume fails or is cancelled before the results of the suspended calls are stored (for example because a tool
-failed and your `ToolExecutionErrorHandler` rethrows, or the client went away), each call without a result gets "The
-call was not completed: the invocation failed or was cancelled" as its result in the chat memory, so that the
-conversation can go on with a new message. If the application stops during the resume, the calls stay without results:
+If a resume fails or is cancelled before the results of the suspended calls are stored (for example because the client
+went away), each call without a result gets "The call was not completed: the invocation failed or was cancelled" as
+its result in the chat memory, so that the conversation can go on with a new message. A tool error that ends the
+resume is handled as in any other call: see
+[When a Tool Error Ends the Call](/tutorials/tools#when-a-tool-error-ends-the-call). If the application stops during the resume, the calls stay without results:
 remove the LLM response with the calls from the chat memory, as shown below.
 
 What was decided is what runs, also when your application changed in the meantime, for example after a deploy. A resume

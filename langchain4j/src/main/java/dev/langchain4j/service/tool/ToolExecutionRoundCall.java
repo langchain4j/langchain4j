@@ -34,6 +34,9 @@ import org.jspecify.annotations.Nullable;
  * @param notRun           whether the call was denied by a tool call policy or rejected by its approver: its tool did
  *                         not run, so it has no {@code ToolExecution}, no {@code ToolExecutedEvent}, and is never
  *                         compensable
+ * @param failed           whether the call failed with an exception that ends the invocation (for example a fatal
+ *                         tool guardrail failure, or a tool error that its handler rethrows); its {@code result} then
+ *                         carries the text of the exception, which the chat memory never gets
  */
 record ToolExecutionRoundCall(
         ToolExecutionRequest request,
@@ -41,10 +44,11 @@ record ToolExecutionRoundCall(
         @Nullable ToolExecutionResult toolResult,
         @Nullable CompensationReason guardrailFailure,
         @Nullable GuardedToolExecution execution,
-        boolean notRun) {
+        boolean notRun,
+        boolean failed) {
 
     static ToolExecutionRoundCall unguarded(ToolExecutionRequest request, ToolExecutionResult result) {
-        return new ToolExecutionRoundCall(request, result, null, null, null, false);
+        return new ToolExecutionRoundCall(request, result, null, null, null, false, false);
     }
 
     static List<ToolExecutionRoundCall> unguarded(
@@ -55,7 +59,7 @@ record ToolExecutionRoundCall(
     }
 
     ToolExecutionRoundCall withRequest(ToolExecutionRequest request) {
-        return new ToolExecutionRoundCall(request, result, toolResult, guardrailFailure, execution, notRun);
+        return new ToolExecutionRoundCall(request, result, toolResult, guardrailFailure, execution, notRun, failed);
     }
 
     /**
