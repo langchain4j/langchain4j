@@ -55,4 +55,4 @@ For example, to use Community Edition (CE), add the Coherence BOM to the depende
 
 ## Examples
 
-- [CoherenceEmbeddingStoreExample](https://github.com/langchain4j/langchain4j-examples/blob/main/oracle-coherence-example/src/main/java/CoherenceEmbeddingStoreExample.java)
+- [CoherenceEmbeddingStoreIT](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-coherence/src/test/java/dev/langchain4j/store/embedding/coherence/CoherenceEmbeddingStoreIT.java)

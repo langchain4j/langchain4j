@@ -203,7 +203,7 @@ ChatModel model = OpenAiChatModel.builder()
 
 **Examples:**
 *   For OpenAI-compatible endpoint usage, adapt general OpenAI examples.
-*   Using the dedicated Ollama module: [langchain4j-examples/.../OllamaChatModelExamples.java](https://github.com/langchain4j/langchain4j-examples/blob/main/src/main/java/dev/langchain4j/model/ollama/OllamaChatModelExamples.java)
+*   Using the dedicated Ollama module: [langchain4j-examples/.../OllamaChatModelTest.java](https://github.com/langchain4j/langchain4j-examples/blob/main/ollama-examples/src/main/java/OllamaChatModelTest.java)
 
 
 ## LM Studio
