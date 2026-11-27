@@ -42,14 +42,14 @@ jobs:
 
       - name: Replace versions in docs recursively
         run: |
-          echo "Replacing all occurrences of stable and beta versions recursively under docs/docs/..."
+          echo "Replacing all occurrences of stable and beta versions recursively under docs/docs/ and in README.md..."
 
           # Replace beta versions
-          grep -rl "${{ steps.extract-current-versions.outputs.betaCurrent }}" docs/docs | \
+          grep -rl "${{ steps.extract-current-versions.outputs.betaCurrent }}" docs/docs README.md | \
             xargs sed -i "s/${{ steps.extract-current-versions.outputs.betaCurrent }}/$BETA_VERSION/g" || true
 
           # Replace stable versions
-          grep -rl "${{ steps.extract-current-versions.outputs.stableCurrent }}" docs/docs | \
+          grep -rl "${{ steps.extract-current-versions.outputs.stableCurrent }}" docs/docs README.md | \
             xargs sed -i "s/${{ steps.extract-current-versions.outputs.stableCurrent }}/$STABLE_VERSION/g" || true
 
       - name: Update metadata in get-started.md
@@ -71,7 +71,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add docs/docs
+          git add docs/docs README.md
           git commit -m "docu: update versions to $STABLE_VERSION and $BETA_VERSION"
           git push origin main
 
