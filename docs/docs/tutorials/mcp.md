@@ -1,3 +1,7 @@
+---
+description: "Connect to Model Context Protocol (MCP) servers over Streamable HTTP or stdio and use their tools, resources and prompts in LangChain4j."
+---
+
 # Model Context Protocol (MCP)
 
 :::note

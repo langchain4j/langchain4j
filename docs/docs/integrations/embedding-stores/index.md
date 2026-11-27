@@ -2,6 +2,7 @@
 title: Comparison table of all supported Embedding Stores
 hide_title: false
 sidebar_position: 0
+description: "Compare the embedding (vector) stores LangChain4j supports: storing metadata, filtering by metadata and removing embeddings, per store."
 ---
 
 | Embedding Store                                                                       | Storing Metadata | Filtering by Metadata | Removing Embeddings |

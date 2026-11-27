@@ -2,6 +2,7 @@
 title: Comparison Table of all supported Language Models
 hide_title: false
 sidebar_position: 0
+description: "Compare the chat models LangChain4j supports: streaming, tool calling, JSON schema, thinking, input modalities and more, per provider."
 ---
 
 | Provider                                                                         | [Streaming](/tutorials/response-streaming) | [Tools](/tutorials/tools) (sync/[streaming/partial/complete](/tutorials/tools#using-streamingchatmodel)) | [JSON Schema](/tutorials/structured-outputs#json-schema) | [JSON Mode](/tutorials/ai-services#json-mode) | Thinking (Reasoning) | Supported [Modalities](/tutorials/chat-and-language-models/#multimodality) (Input) | [Observability](/tutorials/observability) | [Customizable HTTP Client](/tutorials/customizable-http-client) | Local Deployment                                                                                                        | Supports Native Image | Comments                                                                   |

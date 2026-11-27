@@ -1,5 +1,6 @@
 ---
 sidebar_position: 7
+description: "Build agentic AI applications in Java with the langchain4j-agentic module: workflows, supervisor agents, custom patterns, A2A and MCP."
 ---
 
 # Agents and Agentic AI

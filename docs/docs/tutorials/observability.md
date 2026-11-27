@@ -1,5 +1,6 @@
 ---
 sidebar_position: 32
+description: "Observe LLM applications built with LangChain4j: AI Service events, model and RAG listeners, Micrometer metrics and the Observation API."
 ---
 
 # Observability
