@@ -12,7 +12,8 @@ const config = {
     tagline: 'Supercharge your Java application with the power of LLMs',
     favicon: 'img/favicon.ico',
 
-    onBrokenLinks: 'warn', // ideally this should have a stricter value set - 'throw'
+    onBrokenLinks: 'throw',
+    onBrokenAnchors: 'throw',
     onBrokenMarkdownLinks: 'warn', // ideally this should have a stricter value set - 'throw'
     onDuplicateRoutes: 'warn', // ideally this should have a stricter value set - 'throw'
 
