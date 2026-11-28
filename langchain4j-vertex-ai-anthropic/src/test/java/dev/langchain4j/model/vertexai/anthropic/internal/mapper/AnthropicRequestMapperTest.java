@@ -1,11 +1,17 @@
 package dev.langchain4j.model.vertexai.anthropic.internal.mapper;
 
+import static dev.langchain4j.model.vertexai.anthropic.internal.mapper.AnthropicResponseMapper.REDACTED_THINKING_KEY;
+import static dev.langchain4j.model.vertexai.anthropic.internal.mapper.AnthropicResponseMapper.THINKING_SIGNATURE_KEY;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
+import dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicContent;
+import dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicMessage;
 import dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicOutputConfig;
 import dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicRequest;
 import dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicThinking;
@@ -172,6 +178,77 @@ class AnthropicRequestMapperTest {
                 null,
                 false,
                 thinking,
-                outputConfig);
+                outputConfig,
+                true);
+    }
+
+    @Test
+    void should_send_thinking_back_before_tool_use() {
+        AiMessage aiMessage = AiMessage.builder()
+                .thinking("Let me check the weather.")
+                .toolExecutionRequests(List.of(ToolExecutionRequest.builder()
+                        .id("toolu_1")
+                        .name("getWeather")
+                        .arguments("{\"city\":\"Paris\"}")
+                        .build()))
+                .attributes(Map.of(
+                        THINKING_SIGNATURE_KEY, "sig_1", REDACTED_THINKING_KEY, List.of("encrypted_1", "encrypted_2")))
+                .build();
+
+        List<AnthropicMessage> messages =
+                AnthropicRequestMapper.toAnthropicMessages(List.of(UserMessage.from("weather?"), aiMessage), true);
+
+        List<AnthropicContent> contents = messages.get(1).content;
+        assertThat(contents)
+                .extracting(c -> c.type)
+                .containsExactly("thinking", "redacted_thinking", "redacted_thinking", "tool_use");
+        assertThat(contents.get(0).thinking).isEqualTo("Let me check the weather.");
+        assertThat(contents.get(0).signature).isEqualTo("sig_1");
+        assertThat(contents.get(1).data).isEqualTo("encrypted_1");
+        assertThat(contents.get(2).data).isEqualTo("encrypted_2");
+        assertThat(VertexAiAnthropicJsonUtils.toJson(contents.get(0)))
+                .isEqualTo(
+                        "{\"type\":\"thinking\",\"thinking\":\"Let me check the weather.\",\"signature\":\"sig_1\"}");
+    }
+
+    @Test
+    void should_send_empty_thinking_text_when_only_signature_is_known() {
+        AiMessage aiMessage = AiMessage.builder()
+                .text("Hi")
+                .attributes(Map.of(THINKING_SIGNATURE_KEY, "sig_1"))
+                .build();
+
+        List<AnthropicContent> contents = AnthropicRequestMapper.toAnthropicMessages(List.of(aiMessage), true)
+                .get(0)
+                .content;
+
+        assertThat(contents).extracting(c -> c.type).containsExactly("thinking", "text");
+        assertThat(contents.get(0).thinking).isEmpty();
+        assertThat(contents.get(0).signature).isEqualTo("sig_1");
+    }
+
+    @Test
+    void should_not_send_thinking_back_when_send_thinking_is_disabled() {
+        AiMessage aiMessage = AiMessage.builder()
+                .text("Hi")
+                .thinking("reasoning")
+                .attributes(Map.of(THINKING_SIGNATURE_KEY, "sig_1", REDACTED_THINKING_KEY, List.of("encrypted")))
+                .build();
+
+        List<AnthropicContent> contents = AnthropicRequestMapper.toAnthropicMessages(List.of(aiMessage), false)
+                .get(0)
+                .content;
+
+        assertThat(contents).extracting(c -> c.type).containsExactly("text");
+    }
+
+    @Test
+    void should_not_send_thinking_when_message_has_none() {
+        List<AnthropicContent> contents = AnthropicRequestMapper.toAnthropicMessages(
+                        List.of(AiMessage.from("Hi")), true)
+                .get(0)
+                .content;
+
+        assertThat(contents).extracting(c -> c.type).containsExactly("text");
     }
 }

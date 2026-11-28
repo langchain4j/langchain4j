@@ -254,8 +254,33 @@ The values are sent as is, without validation, because the accepted values diffe
 [Claude documentation](https://platform.claude.com/docs/en/build-with-claude/extended-thinking) for the model you use.
 Current models also reject `temperature`, `topP` and `topK`, so leave them unset when you use them.
 
-Thinking content is not returned: thinking blocks are left out of the `AiMessage`
-and are not passed to `onPartialResponse`.
+#### Returning and sending thinking
+
+These options work the same way as in the `langchain4j-anthropic` module:
+
+- `returnThinking(Boolean)` (default `false`) returns the thinking text in `AiMessage.thinking()`
+  and stores the thinking signature and any redacted thinking in `AiMessage.attributes()`.
+  The streaming model also passes the thinking text to `onPartialThinking`. It never goes to `onPartialResponse`.
+- `sendThinking(Boolean)` (default `true`) sends the stored thinking and signatures back to the model
+  in follow-up requests.
+
+When you use thinking together with tools, set `returnThinking(true)`. The API requires the signed thinking
+blocks of the last assistant turn to be sent back with the tool results, and they can only be sent back
+if they were returned.
+
+```java
+ChatModel model = VertexAiAnthropicChatModel.builder()
+    .project(PROJECT_ID)
+    .location(LOCATION)
+    .modelName(MODEL_NAME)
+    .thinkingType("adaptive")
+    .thinkingDisplay("summarized") // needed to get readable thinking text on recent models
+    .returnThinking(true)
+    .build();
+```
+
+Recent models return an empty thinking text unless `thinkingDisplay("summarized")` is set. The signature is still
+returned and sent back, so tool use works either way.
 
 ## More examples
 

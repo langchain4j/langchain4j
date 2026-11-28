@@ -178,8 +178,7 @@ public class VertexAiAnthropicClient {
         }
 
         try {
-            Map<String, Object> requestMap = buildRequestMap(request);
-            String requestJson = VertexAiAnthropicJsonUtils.toJson(requestMap);
+            String requestJson = toRequestJson(request);
 
             RawPredictRequest rawPredictRequest = buildRawPredictRequest(requestJson, modelName);
             HttpBody response = predictionServiceClient.rawPredict(rawPredictRequest);
@@ -194,7 +193,11 @@ public class VertexAiAnthropicClient {
         }
     }
 
-    private Map<String, Object> buildRequestMap(AnthropicRequest request) {
+    static String toRequestJson(AnthropicRequest request) {
+        return VertexAiAnthropicJsonUtils.toJson(buildRequestMap(request));
+    }
+
+    private static Map<String, Object> buildRequestMap(AnthropicRequest request) {
         Map<String, Object> requestMap = new HashMap<>();
         requestMap.put("anthropic_version", Constants.ANTHROPIC_VERSION);
         requestMap.put("messages", request.messages);
@@ -207,11 +210,13 @@ public class VertexAiAnthropicClient {
         addOptionalParameter(requestMap, "stop_sequences", request.stopSequences);
         addOptionalParameter(requestMap, "tools", request.tools);
         addOptionalParameter(requestMap, "tool_choice", request.toolChoice);
+        addOptionalParameter(requestMap, "thinking", request.thinking);
+        addOptionalParameter(requestMap, "output_config", request.outputConfig);
 
         return requestMap;
     }
 
-    private void addOptionalParameter(Map<String, Object> requestMap, String key, Object value) {
+    private static void addOptionalParameter(Map<String, Object> requestMap, String key, Object value) {
         if (value != null) {
             requestMap.put(key, value);
         }
