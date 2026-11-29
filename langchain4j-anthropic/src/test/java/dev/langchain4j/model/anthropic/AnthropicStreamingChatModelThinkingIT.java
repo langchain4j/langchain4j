@@ -2,7 +2,7 @@ package dev.langchain4j.model.anthropic;
 
 import static dev.langchain4j.JsonTestUtils.jsonify;
 import static dev.langchain4j.MockitoUtils.ignoreInteractions;
-import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_SONNET_4_5_20250929;
+import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_SONNET_4_6;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.EnumSource.Mode.EXCLUDE;
 import static org.mockito.ArgumentMatchers.any;
@@ -42,15 +42,14 @@ class AnthropicStreamingChatModelThinkingIT {
     @EnumSource(
             value = AnthropicChatModelName.class,
             mode = EXCLUDE,
-            names = {"CLAUDE_OPUS_4_7"})
+            names = {"CLAUDE_OPUS_4_8", "CLAUDE_OPUS_4_7", "CLAUDE_OPUS_4_5_20251101", "CLAUDE_SONNET_4_5_20250929"})
     void should_return_and_send_thinking(AnthropicChatModelName modelName) {
 
         // given
         boolean returnThinking = true;
         // sendThinking = true by default
 
-        SpyingHttpClient spyingHttpClient =
-                new SpyingHttpClient(JdkHttpClient.builder());
+        SpyingHttpClient spyingHttpClient = new SpyingHttpClient(JdkHttpClient.builder());
 
         StreamingChatModel model = AnthropicStreamingChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
@@ -123,15 +122,14 @@ class AnthropicStreamingChatModelThinkingIT {
     @EnumSource(
             value = AnthropicChatModelName.class,
             mode = EXCLUDE,
-            names = {"CLAUDE_OPUS_4_7"})
+            names = {"CLAUDE_OPUS_4_8", "CLAUDE_OPUS_4_7", "CLAUDE_OPUS_4_5_20251101", "CLAUDE_SONNET_4_5_20250929"})
     void should_return_and_NOT_send_thinking(AnthropicChatModelName modelName) {
 
         // given
         boolean returnThinking = true;
         boolean sendThinking = false;
 
-        SpyingHttpClient spyingHttpClient =
-                new SpyingHttpClient(JdkHttpClient.builder());
+        SpyingHttpClient spyingHttpClient = new SpyingHttpClient(JdkHttpClient.builder());
 
         StreamingChatModel model = AnthropicStreamingChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
@@ -204,7 +202,7 @@ class AnthropicStreamingChatModelThinkingIT {
     @EnumSource(
             value = AnthropicChatModelName.class,
             mode = EXCLUDE,
-            names = {"CLAUDE_OPUS_4_7"})
+            names = {"CLAUDE_OPUS_4_8", "CLAUDE_OPUS_4_7", "CLAUDE_OPUS_4_5_20251101", "CLAUDE_SONNET_4_5_20250929"})
     void should_return_and_send_thinking_with_tools(AnthropicChatModelName modelName) {
 
         // given
@@ -219,8 +217,7 @@ class AnthropicStreamingChatModelThinkingIT {
                         .build())
                 .build();
 
-        SpyingHttpClient spyingHttpClient =
-                new SpyingHttpClient(JdkHttpClient.builder());
+        SpyingHttpClient spyingHttpClient = new SpyingHttpClient(JdkHttpClient.builder());
 
         StreamingChatModel model = AnthropicStreamingChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
@@ -372,7 +369,7 @@ class AnthropicStreamingChatModelThinkingIT {
         StreamingChatModel model = AnthropicStreamingChatModel.builder()
                 .baseUrl(System.getenv("ANTHROPIC_CACHING_BASE_URL"))
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_SONNET_4_5_20250929)
+                .modelName(CLAUDE_SONNET_4_6)
                 .thinkingType("enabled")
                 .thinkingBudgetTokens(THINKING_BUDGET_TOKENS)
                 .maxTokens(THINKING_BUDGET_TOKENS + 100)
