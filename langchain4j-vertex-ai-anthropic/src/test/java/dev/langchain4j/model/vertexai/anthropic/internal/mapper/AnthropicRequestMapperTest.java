@@ -212,6 +212,18 @@ class AnthropicRequestMapperTest {
     }
 
     @Test
+    void should_skip_unsigned_thinking_in_assistant_history() {
+        AiMessage message = AiMessage.builder().text("Hi").thinking("reasoning").build();
+
+        List<AnthropicContent> contents = AnthropicRequestMapper.toAnthropicMessages(List.of(message), true)
+                .get(0)
+                .content;
+
+        assertThat(contents).extracting(c -> c.type).containsExactly("text");
+        assertThat(contents.get(0).text).isEqualTo("Hi");
+    }
+
+    @Test
     void should_send_empty_thinking_text_when_only_signature_is_known() {
         AiMessage aiMessage = AiMessage.builder()
                 .text("Hi")

@@ -210,7 +210,7 @@ public class AnthropicRequestMapper {
 
         if (sendThinking) {
             String signature = message.attribute(THINKING_SIGNATURE_KEY, String.class);
-            if (isNotNullOrBlank(message.thinking()) || isNotNullOrBlank(signature)) {
+            if (isNotNullOrBlank(signature)) {
                 // "thinking" is required by the API, so an empty string is sent when the model returned no text
                 contents.add(AnthropicContent.thinking(getOrDefault(message.thinking(), ""), signature));
             }

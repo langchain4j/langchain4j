@@ -261,12 +261,10 @@ These options work the same way as in the `langchain4j-anthropic` module:
 - `returnThinking(Boolean)` (default `false`) returns the thinking text in `AiMessage.thinking()`
   and stores the thinking signature and any redacted thinking in `AiMessage.attributes()`.
   The streaming model also passes the thinking text to `onPartialThinking`. It never goes to `onPartialResponse`.
-- `sendThinking(Boolean)` (default `true`) sends the stored thinking and signatures back to the model
-  in follow-up requests.
+- `sendThinking(Boolean)` (default `true`) sends signed thinking and stored redacted thinking blocks
+  back to the model in follow-up requests. Thinking text without a signature is skipped.
 
-When you use thinking together with tools, set `returnThinking(true)`. The API requires the signed thinking
-blocks of the last assistant turn to be sent back with the tool results, and they can only be sent back
-if they were returned.
+To retain thinking for replay when sending tool results, set `returnThinking(true)`.
 
 ```java
 ChatModel model = VertexAiAnthropicChatModel.builder()

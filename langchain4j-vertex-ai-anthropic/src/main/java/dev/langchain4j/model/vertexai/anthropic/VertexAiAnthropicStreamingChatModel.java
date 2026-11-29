@@ -589,8 +589,7 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
          * Please note that {@code AiMessage#thinking()} stays empty when the API returns no thinking text,
          * which is the default for recent Claude models. See {@link #thinkingDisplay(String)}.
          * <p>
-         * When thinking is used together with tools, enable this, so that the thinking blocks can be sent back
-         * in the follow-up requests (see {@link #sendThinking(Boolean)}), as the API requires.
+         * Enable this to retain thinking for replay when sending tool results (see {@link #sendThinking(Boolean)}).
          *
          * @see #thinkingType(String)
          * @see #thinkingBudgetTokens(Integer)
@@ -606,8 +605,8 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
          * Controls whether to send thinking/reasoning text to the LLM in follow-up requests.
          * <p>
          * Enabled by default.
-         * If enabled, the contents of {@link dev.langchain4j.data.message.AiMessage#thinking()} will be sent in the API request.
-         * If enabled, thinking signatures (inside the {@link dev.langchain4j.data.message.AiMessage#attributes()}) will also be sent.
+         * Thinking text is sent only when the message contains a thinking signature.
+         * Stored redacted thinking blocks are also sent.
          *
          * @see #thinkingType(String)
          * @see #thinkingBudgetTokens(Integer)
