@@ -55,7 +55,7 @@ class McpToolProviderTest {
     @BeforeEach
     void setUp() {
         when(mcpClient.key()).thenReturn("mcp-1");
-        when(mcpClient.listTools())
+        when(mcpClient.listTools(any()))
                 .thenReturn(List.of(
                         ToolSpecification.builder()
                                 .name("tool_1")
@@ -125,7 +125,7 @@ class McpToolProviderTest {
     void should_stamp_mcp_tool_source_for_each_client() {
         var secondClient = mock(McpClient.class);
         when(secondClient.key()).thenReturn("mcp-2");
-        when(secondClient.listTools())
+        when(secondClient.listTools(any()))
                 .thenReturn(List.of(ToolSpecification.builder().name("tool_3").build()));
 
         var toolProvider =
@@ -465,7 +465,7 @@ class McpToolProviderTest {
     void should_still_provide_the_tools_of_a_client_whose_key_throws_and_name_no_server_for_the_resource_tools() {
         var failingKeyClient = mock(McpClient.class);
         when(failingKeyClient.key()).thenThrow(new IllegalStateException("cannot connect"));
-        when(failingKeyClient.listTools())
+        when(failingKeyClient.listTools(any()))
                 .thenReturn(List.of(ToolSpecification.builder().name("tool_3").build()));
 
         var resilientProvider = McpToolProvider.builder()
@@ -486,7 +486,7 @@ class McpToolProviderTest {
     void should_preserve_fail_if_one_server_fails_when_list_tools_throws_illegal_argument_exception() {
         var failingListToolsClient = mock(McpClient.class);
         when(failingListToolsClient.key()).thenReturn("broken-server");
-        when(failingListToolsClient.listTools()).thenThrow(new IllegalArgumentException("bad schema from server"));
+        when(failingListToolsClient.listTools(any())).thenThrow(new IllegalArgumentException("bad schema from server"));
 
         var resilientProvider = McpToolProvider.builder()
                 .mcpClients(failingListToolsClient, mcpClient)
@@ -504,14 +504,14 @@ class McpToolProviderTest {
     void should_guard_multi_server_resource_tool_routed_via_tool_source_involves() {
         var clientAlice = mock(McpClient.class);
         when(clientAlice.key()).thenReturn("alice");
-        when(clientAlice.listTools()).thenReturn(List.of());
+        when(clientAlice.listTools(any())).thenReturn(List.of());
         when(clientAlice.readResource(any(), any()))
                 .thenReturn(new McpReadResourceResult(
                         List.of(new McpTextResourceContents("file:///secret", "raw-resource-body", "text/plain"))));
 
         var clientBob = mock(McpClient.class);
         when(clientBob.key()).thenReturn("bob");
-        when(clientBob.listTools()).thenReturn(List.of());
+        when(clientBob.listTools(any())).thenReturn(List.of());
 
         var toolProvider = resourcesToolProvider(clientAlice, clientBob);
         var getResourceCall = getResourceRequest("alice", "file:///secret").toBuilder()
@@ -559,7 +559,7 @@ class McpToolProviderTest {
     private static McpClient mockResourceClient(String key, String toolName) {
         var client = mock(McpClient.class);
         when(client.key()).thenReturn(key);
-        when(client.listTools())
+        when(client.listTools(any()))
                 .thenReturn(List.of(ToolSpecification.builder().name(toolName).build()));
         when(client.listResources(any())).thenReturn(List.of());
         when(client.listResourceTemplates()).thenReturn(List.of());
@@ -604,6 +604,25 @@ class McpToolProviderTest {
                 .filter(tool -> tool.name().equals(name))
                 .findFirst()
                 .orElseThrow();
+    }
+
+    @Test
+    void should_pass_invocation_context_to_list_tools() {
+        // given
+        McpToolProvider toolProvider = McpToolProvider.builder()
+                .mcpClients(mcpClient)
+                .build();
+        InvocationContext context = InvocationContext.builder().build();
+        ToolProviderRequest request = ToolProviderRequest.builder()
+                .invocationContext(context)
+                .userMessage(UserMessage.from("does not matter"))
+                .build();
+
+        // when
+        toolProvider.provideTools(request);
+
+        // then
+        verify(mcpClient).listTools(context);
     }
 
     private static ToolProviderRequest toolProviderRequest() {
