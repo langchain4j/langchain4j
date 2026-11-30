@@ -15,13 +15,13 @@ RAG, and more.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-pgvector</artifactId>
-    <version>1.24.0-beta34</version>
+    <version>1.24.1-beta34</version>
 </dependency>
 ```
 
 ## Gradle Dependency
 
-```implementation 'dev.langchain4j:langchain4j-pgvector:1.24.0-beta34'```
+```implementation 'dev.langchain4j:langchain4j-pgvector:1.24.1-beta34'```
 
 ## APIs
 
@@ -412,15 +412,6 @@ Adjust the `rrfK` parameter to control ranking sensitivity:
 - **Higher k (80-100)**: More balanced ranking distribution
 - **Default (60)**: Good balance for most use cases
 
-### Spring Boot Integration
+## Examples
 
-For a complete production-ready example integrating pgvector with Spring Boot microservices,
-see the [pgvector RAG Spring Boot example](https://github.com/langchain4j/langchain4j-examples/tree/main/pgvector-rag-springboot).
-
-This example demonstrates:
-- Spring Boot autoconfiguration for PgVectorEmbeddingStore
-- REST API endpoints for document ingestion and querying
-- Proper connection pooling and error handling
-- Docker Compose setup for local development
-
-- [More Examples](https://github.com/langchain4j/langchain4j-examples/tree/main/pgvector-example/src/main/java)
+- [PgVectorEmbeddingStore examples](https://github.com/langchain4j/langchain4j-examples/tree/main/pgvector-example/src/main/java)

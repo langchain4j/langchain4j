@@ -417,7 +417,7 @@ public final class AnthropicBatchChatModel implements BatchChatModel {
          * See {@link AnthropicChatModelName} for available model constants. It can be overridden per request
          * via {@link ChatRequestParameters#modelName()}.
          *
-         * @param modelName the model ID, e.g. {@code "claude-opus-4-5"}
+         * @param modelName the model ID, e.g. {@code "claude-opus-4-8"}
          * @return {@code this}
          */
         public Builder modelName(String modelName) {

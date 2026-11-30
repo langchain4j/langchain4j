@@ -78,7 +78,7 @@
         <testng-engine.version>1.0.5</testng-engine.version>
         <tinylog.version>2.7.0</tinylog.version>
         <wiremock.version>3.13.2</wiremock.version>
-        <hibernate.version>7.4.15.Final</hibernate.version>
+        <hibernate.version>7.4.17.Final</hibernate.version>
         <jsoup.version>1.23.2</jsoup.version>
         <onnxruntime.version>1.23.2</onnxruntime.version>
     </properties>
@@ -856,6 +856,10 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-javadoc-plugin</artifactId>
                 <version>3.12.0</version>
+                <configuration>
+                    <!-- still reports broken links, HTML and syntax; only missing comments are not reported -->
+                    <doclint>all,-missing</doclint>
+                </configuration>
                 <executions>
                     <execution>
                         <id>attach-javadocs</id>
@@ -958,6 +962,19 @@
     </build>
 
     <profiles>
+
+        <profile>
+            <!-- Since failsafe 3.6, -DskipTests no longer skips integration tests. This makes it skip them again. -->
+            <id>skip-its-with-skip-tests</id>
+            <activation>
+                <property>
+                    <name>skipTests</name>
+                </property>
+            </activation>
+            <properties>
+                <skipITs>${skipTests}</skipITs>
+            </properties>
+        </profile>
 
         <profile>
             <id>sign</id>

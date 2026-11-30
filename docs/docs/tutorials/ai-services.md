@@ -1,30 +1,23 @@
 ---
 sidebar_position: 6
+description: "AI Services let you declare a plain Java interface and have LangChain4j implement it, with chat memory, tools, RAG and structured outputs."
 ---
 
 # AI Services
 
-So far, we have been covering low-level components like `ChatModel`, `ChatMessage`, `ChatMemory`, etc.
+LangChain4j offers low-level components such as `ChatModel`, `ChatMessage` and `ChatMemory`.
 Working at this level is very flexible and gives you total freedom, but it also forces you to write a lot of boilerplate code.
 Since LLM-powered applications usually require not just a single component but multiple components working together
 (e.g., prompt templates, chat memory, LLMs, output parsers, RAG components: embedding models and stores)
 and often involve multiple interactions, orchestrating them all becomes even more cumbersome.
 
 We want you to focus on business logic, not on low-level implementation details.
-Thus, there are currently two high-level concepts in LangChain4j that can help with that: AI Services and Chains.
-
-## Chains (legacy)
-
-The concept of Chains originates from Python's LangChain (before the introduction of LCEL).
-The idea is to have a `Chain` for each common use case, like a chatbot, RAG, etc.
-Chains combine multiple low-level components and orchestrate interactions between them.
-The main problem with them is that they are too rigid if you need to customize something.
-LangChain4j has only two Chains implemented (`ConversationalChain` and `ConversationalRetrievalChain`),
-and we do not plan to add more at this moment.
+AI Services, the high-level API of LangChain4j, help with that.
+The older [Chains](#chains-legacy) are described at the end of this page.
 
 ## AI Services
 
-We propose another solution called AI Services, tailored for Java.
+AI Services are tailored for Java.
 The idea is to hide the complexities of interacting with LLMs and other components behind a simple API.
 
 This approach is very similar to Spring Data JPA or Retrofit: you declaratively define an interface with the desired API,
@@ -765,7 +758,7 @@ For this, please import `langchain4j-reactor` module:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-reactor</artifactId>
-    <version>1.24.0-beta34</version>
+    <version>1.24.1-beta34</version>
 </dependency>
 ```
 ```java
@@ -1111,7 +1104,16 @@ or, in the long run, even fine-tune a small specialized model for each specific 
 
 ## Testing
 
-- [An example of integration testing for a Customer Support Agent](https://github.com/langchain4j/langchain4j-examples/blob/main/customer-support-agent-example/src/test/java/dev/langchain4j/example/CustomerSupportAgentIT.java)
+- [Testing](/tutorials/testing): how to test AI Services, with model mocks, checks of what they did and model judges
+
+
+## Chains (legacy)
+
+The idea of Chains is to have a `Chain` for each common use case, like a chatbot, RAG, etc.
+Chains combine multiple low-level components and orchestrate interactions between them.
+The main problem with them is that they are too rigid if you need to customize something.
+LangChain4j has only two Chains implemented (`ConversationalChain` and `ConversationalRetrievalChain`),
+and we do not plan to add more at this moment.
 
 
 ## Related Tutorials

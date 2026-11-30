@@ -1,5 +1,6 @@
 ---
 sidebar_position: 32
+description: "Observe LLM applications built with LangChain4j: AI Service events, model and RAG listeners, Micrometer metrics and the Observation API."
 ---
 
 # Observability
@@ -1030,10 +1031,23 @@ This is implemnted in the  `langchain4j-observation` module.
 
 #### Traces 
 
-This will provide spans per chat interaction.
+This creates one span for each chat model call, named `chat <model name>`, inside the current span of your
+application, if there is one.
 
 Example:
-![observation trace](../../static/img/observation-trace.png)
+![Example trace: a span named chat gpt-4o-mini inside a span of the application, with its attributes](/img/observation-trace.svg)
+
+The chat span has these attributes:
+
+| Attribute | Example value | Meaning |
+|---|---|---|
+| `gen_ai.operation.name` | `chat` | The kind of operation |
+| `gen_ai.provider.name` | `OPEN_AI` | The provider of the model |
+| `gen_ai.request.model` | `gpt-4o-mini` | The model name in the request |
+| `gen_ai.response.model` | `gpt-4o-mini-2024-07-18` | The model that answered, as reported by the provider |
+| `outcome` | `SUCCESS` | `SUCCESS` or `ERROR` |
+| `input_tokens` | `273` | The number of tokens in the request |
+| `output_tokens` | `26` | The number of tokens in the response |
 
 #### Metrics
 Histograms for:
@@ -1085,7 +1099,7 @@ See more details [here](/tutorials/spring-boot-integration#observability).
 
 See more details on how to collect Micrometer Metrics in Spring Boot application [here](/tutorials/spring-boot-integration#micrometer-metrics). 
 
-Details on how to integrate the Micrometer Observation API library with SpringBoot can be found [here](spring-boot-integration.md#micrometer-observation).
+Details on how to integrate the Micrometer Observation API library with SpringBoot can be found [here](spring-boot-integration.md#micrometer-observation-api).
 
 ## Third-party Integrations
 
