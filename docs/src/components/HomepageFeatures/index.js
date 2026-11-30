@@ -39,7 +39,7 @@ const BuildingBlocks = [
 const Highlights = [
     {
         title: 'One API, many providers',
-        Svg: require('@site/static/img/llm-logos.svg').default,
+        Svg: require('@site/static/img/icon-providers.svg').default,
         to: '/integrations/language-models/',
         description: (
             <>
@@ -50,7 +50,7 @@ const Highlights = [
     },
     {
         title: 'Made for Java',
-        Svg: require('@site/static/img/framework-logos.svg').default,
+        Svg: require('@site/static/img/icon-java.svg').default,
         to: '/intro',
         description: (
             <>
@@ -61,7 +61,7 @@ const Highlights = [
     },
     {
         title: 'From a first call to production',
-        Svg: require('@site/static/img/functionality-logos.svg').default,
+        Svg: require('@site/static/img/icon-production.svg').default,
         to: '/get-started',
         description: (
             <>
