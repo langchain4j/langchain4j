@@ -102,7 +102,7 @@ public class OpenAiChatModelResource {
     @Path("chat")
     @Produces(MediaType.TEXT_PLAIN)
     public String chat(@QueryParam("message") @DefaultValue("Hello") String message) {
-        return chatModel.generate(message);
+        return chatModel.chat(message);
     }
 }
 ```
