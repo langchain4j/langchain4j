@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.Tool;
@@ -18,6 +19,7 @@ import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.UserMessage;
@@ -25,12 +27,15 @@ import dev.langchain4j.test.mock.MockChatModel;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
 
 /**
  * The chat memory keeps a tool call as the LLM made it, so when an input guardrail changed its arguments, the tool
- * result the LLM gets starts with a note that says so, followed by the result of the tool.
+ * result the LLM gets starts with a note that says so, followed by the result of the tool (or a note of its own, for a
+ * result without text).
  */
 class ToolArgumentsRewriteNoteTest {
 
@@ -156,6 +161,77 @@ class ToolArgumentsRewriteNoteTest {
         assertThat(run.resultMessageOfSecondRequest().text()).isEqualTo("Transfer done");
     }
 
+    private static String noteForObjectArguments(String llmArguments, ToolInputGuardrail guardrail) {
+        var model = MockChatModel.thatResponds(
+                AiMessage.from(transferCall().toBuilder().arguments(llmArguments).build()), AiMessage.from("done"));
+
+        AiServices.builder(Assistant.class)
+                .chatModel(model)
+                .tools(List.<AiServiceTool>of(AiServiceTool.builder()
+                        .toolSpecification(TRANSFER)
+                        .toolExecutor(transferDone())
+                        .build()))
+                .toolInputGuardrails(guardrail)
+                .build()
+                .chat("send 10000");
+
+        return model.requests().get(1).messages().stream()
+                .filter(ToolExecutionResultMessage.class::isInstance)
+                .map(ToolExecutionResultMessage.class::cast)
+                .findFirst()
+                .orElseThrow()
+                .text();
+    }
+
+    @Test
+    void only_the_changed_field_of_an_object_argument_is_shown_nested() {
+        ToolInputGuardrail cappingInside = request -> ToolInputGuardrailResult.successWithArguments(Map.of(
+                "request", Map.of("amount", 1000, "to", "bob", "tenantId", "acme-secret")));
+
+        var text = noteForObjectArguments("{\"request\":{\"amount\":10000,\"to\":\"bob\"}}", cappingInside);
+
+        assertThat(text)
+                .isEqualTo(NOTE.formatted("{\"request\":{\"amount\":1000}}", "Transfer done"))
+                .doesNotContain("acme-secret")
+                .doesNotContain("bob");
+    }
+
+    @Test
+    void a_field_only_added_inside_an_object_argument_adds_no_note() {
+        ToolInputGuardrail addingInside = request -> ToolInputGuardrailResult.successWithArguments(
+                Map.of("request", Map.of("amount", 10000, "tenantId", "acme-secret")));
+
+        assertThat(noteForObjectArguments("{\"request\":{\"amount\":10000}}", addingInside))
+                .isEqualTo("Transfer done");
+    }
+
+    @Test
+    void a_removed_field_of_an_object_argument_is_shown_as_null() {
+        ToolInputGuardrail removingInside = request -> ToolInputGuardrailResult.successWithArguments(
+                Map.of("request", Map.of("amount", 10000)));
+
+        assertThat(noteForObjectArguments("{\"request\":{\"amount\":10000,\"memo\":\"rent\"}}", removingInside))
+                .isEqualTo(NOTE.formatted("{\"request\":{\"memo\":null}}", "Transfer done"));
+    }
+
+    @Test
+    void a_changed_list_is_shown_whole() {
+        ToolInputGuardrail droppingARecipient = request -> ToolInputGuardrailResult.successWithArguments(
+                Map.of("recipients", List.of("bob"), "amount", 10000));
+
+        assertThat(noteForObjectArguments("{\"recipients\":[\"bob\",\"eve\"],\"amount\":10000}", droppingARecipient))
+                .isEqualTo(NOTE.formatted("{\"recipients\":[\"bob\"]}", "Transfer done"));
+    }
+
+    @Test
+    void a_value_turned_into_an_object_is_shown_whole() {
+        ToolInputGuardrail wrapping = request -> ToolInputGuardrailResult.successWithArguments(
+                Map.of("amount", Map.of("value", 1000)));
+
+        assertThat(noteForObjectArguments("{\"amount\":10000}", wrapping))
+                .isEqualTo(NOTE.formatted("{\"amount\":{\"value\":1000}}", "Transfer done"));
+    }
+
     @Test
     void a_removed_argument_is_shown_as_null() {
         ToolInputGuardrail removingTheAmount = request -> ToolInputGuardrailResult.successWith("{}");
@@ -197,7 +273,7 @@ class ToolArgumentsRewriteNoteTest {
     }
 
     @Test
-    void when_the_arguments_of_the_llm_cannot_be_parsed_the_note_shows_all_the_arguments_the_tool_ran_with() {
+    void when_the_arguments_of_the_llm_cannot_be_parsed_no_note_is_added() {
         var model = MockChatModel.thatResponds(
                 AiMessage.from(transferCall().toBuilder().arguments("{\"amount\":").build()), AiMessage.from("done"));
 
@@ -217,7 +293,7 @@ class ToolArgumentsRewriteNoteTest {
                 .map(ToolExecutionResultMessage.class::cast)
                 .singleElement()
                 .extracting(ToolExecutionResultMessage::text)
-                .isEqualTo(NOTE.formatted(CAPPED, "Transfer done"));
+                .isEqualTo("Transfer done");
     }
 
     @Test
@@ -236,7 +312,7 @@ class ToolArgumentsRewriteNoteTest {
 
         var run = run(echoingPlaceholders, services -> services.toolInputGuardrails(CAPPING)
                 .toolInputGuardrailsConfig(ToolInputGuardrailsConfig.builder()
-                        .argumentsRewriteNoteTemplate("{{result}}\n(it ran with {{arguments}})")
+                        .argumentsRewriteNoteTemplate(PromptTemplate.from("{{result}}\n(it ran with {{arguments}})"))
                         .build()));
 
         assertThat(run.resultMessageOfSecondRequest().text())
@@ -244,7 +320,52 @@ class ToolArgumentsRewriteNoteTest {
     }
 
     @Test
-    void a_result_without_text_gets_no_note_and_keeps_a_single_content() {
+    void a_config_that_does_not_go_through_the_checked_builder_fails_when_the_ai_service_is_built() {
+        var tool = new AtomicInteger();
+        ToolInputGuardrailsConfig withAnUnknownVariable = new ToolInputGuardrailsConfig() {
+            @Override
+            public PromptTemplate argumentsRewriteNoteTemplate() {
+                return PromptTemplate.from("{{result}} for {{tenant}}");
+            }
+        };
+
+        var builder = AiServices.builder(Assistant.class)
+                .chatModel(MockChatModel.thatResponds("done"))
+                .tools(List.<AiServiceTool>of(AiServiceTool.builder()
+                        .toolSpecification(TRANSFER)
+                        .toolExecutor((request, memoryId) -> String.valueOf(tool.incrementAndGet()))
+                        .build()))
+                .toolInputGuardrails(CAPPING)
+                .toolInputGuardrailsConfig(withAnUnknownVariable);
+
+        assertThatThrownBy(builder::build)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("{{result}} for {{tenant}}");
+        assertThat(tool).hasValue(0);
+    }
+
+    @Test
+    void a_config_with_an_unknown_variable_is_accepted_while_the_note_is_disabled() {
+        ToolInputGuardrailsConfig disabled = new ToolInputGuardrailsConfig() {
+            @Override
+            public boolean isArgumentsRewriteNoteEnabled() {
+                return false;
+            }
+
+            @Override
+            public PromptTemplate argumentsRewriteNoteTemplate() {
+                return PromptTemplate.from("{{tenant}}");
+            }
+        };
+
+        var run = run(transferDone(), services -> services.toolInputGuardrails(CAPPING)
+                .toolInputGuardrailsConfig(disabled));
+
+        assertThat(run.resultMessageOfSecondRequest().text()).isEqualTo("Transfer done");
+    }
+
+    @Test
+    void a_result_without_text_gets_the_note_as_a_text_content_of_its_own_first() {
         ToolExecutor imageOnly = new ToolExecutor() {
             @Override
             public String execute(ToolExecutionRequest request, Object memoryId) {
@@ -263,8 +384,28 @@ class ToolArgumentsRewriteNoteTest {
         var run = run(imageOnly, services -> services.toolInputGuardrails(CAPPING));
 
         assertThat(run.resultMessageOfSecondRequest().contents())
+                .containsExactly(
+                        TextContent.from(NOTE.formatted(CAPPED, "").strip()),
+                        ImageContent.from("http://example.com/receipt.png"));
+        // the note is only in what the LLM gets
+        assertThat(run.result().toolExecutions())
                 .singleElement()
-                .isInstanceOf(ImageContent.class);
+                .extracting(ToolExecution::resultContents)
+                .asInstanceOf(InstanceOfAssertFactories.LIST)
+                .containsExactly(ImageContent.from("http://example.com/receipt.png"));
+    }
+
+    @Test
+    void a_template_that_starts_with_the_result_gives_a_note_without_leading_whitespace_for_a_result_without_text() {
+        var receipt = ImageContent.from("http://example.com/receipt.png");
+
+        var run = run(returning(List.of(receipt)), services -> services.toolInputGuardrails(CAPPING)
+                .toolInputGuardrailsConfig(ToolInputGuardrailsConfig.builder()
+                        .argumentsRewriteNoteTemplate(PromptTemplate.from("{{result}}\n(it ran with {{arguments}})"))
+                        .build()));
+
+        assertThat(run.resultMessageOfSecondRequest().contents())
+                .containsExactly(TextContent.from("(it ran with " + CAPPED + ")"), receipt);
     }
 
     @Test

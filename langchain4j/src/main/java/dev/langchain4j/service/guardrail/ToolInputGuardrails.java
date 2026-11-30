@@ -21,21 +21,24 @@ import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
  *     or on the class declaring tool methods. On a class, it applies to every tool method of that class.
  * </p>
  * <p>
- *     Within the class level and within the method level, the nearest declaration wins. A class annotation is looked
- *     up on the class of the tool, then on its superclasses, then on its interfaces: an annotation on a subclass
- *     replaces the one of its parents (and an annotation without guardrails removes them). A method annotation is
- *     looked up on the tool method of that class, then on the methods it overrides in its superclasses, then in its
- *     interfaces ({@link Tool @Tool} can be on any of them, and an overload is not part of the chain), so an
- *     annotation on an implementation applies when {@code @Tool} is on the interface, and the reverse. The class annotation is found through the
- *     {@link ClassMetadataProviderFactory}, and the method annotation is read from the methods.
+ *     Within the class level and within the method level, the nearest declaration wins. A class annotation is looked up
+ *     on the class of the object the tool runs on, then on its superclasses, then on its interfaces: an annotation on a
+ *     subclass replaces the one of its parents (and an annotation without guardrails removes them), also for the tool
+ *     methods the subclass only inherits. This differs from the class-level annotations of Spring and Jakarta EE (such
+ *     as {@code @Transactional} or {@code @RolesAllowed}), which do not apply to inherited methods. A method annotation
+ *     is looked up on the tool method of that class, then on the methods it overrides in its superclasses, then in its
+ *     interfaces ({@link Tool @Tool} can be on any of them, and an overload is not part of the chain), so an annotation
+ *     on an implementation applies when {@code @Tool} is on the interface, and the reverse. The class annotation is
+ *     found through the {@link ClassMetadataProviderFactory}, and the method annotation is read from the methods.
  * </p>
  * <p>
  *     A framework that runs its own tool loop, and has no {@code Method} for a tool, does not have these annotations
  *     read: it passes the guardrails it found for the tool as the guardrails of the {@link AiServiceTool}, and binds
- *     the tool with {@link ToolGuardrailService#bind(Class, AiServiceTool) bind(null, tool)}.
+ *     the tool with {@link ToolGuardrailService#bind(AiServiceTool) bind(tool)}.
  * </p>
  * <p>
- *     The levels add up, as one chain, in this order:
+ *     The levels add up, as one chain, in this order (the output guardrails run the levels in the reverse order, see
+ *     {@link ToolOutputGuardrails}):
  * </p>
  * <ol>
  *     <li>the guardrails set on the {@link AiServices} builder (they apply to every tool)</li>
@@ -59,17 +62,18 @@ import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
  *     that fail once would fail again, and the failure message already is the feedback the LLM needs.
  * </p>
  * <p>
- *     Duplicates are removed, keeping the first occurrence: the same guardrail <strong>class</strong> declared by
- *     annotations or by the {@code toolInputGuardrailClasses(..)} methods of the builder, at any level, runs once for
- *     a tool. Guardrail <strong>instances</strong> set on the builder or on an
- *     {@link AiServiceTool} are only duplicates of themselves (the same
- *     object twice), since two instances of one class can differ in their state, and an instance and a class naming
- *     the same class both run.
+ *     Duplicates are removed, keeping the first occurrence (so a class given to the builder runs first): the same
+ *     guardrail <strong>class</strong> declared by annotations or by the {@code toolInputGuardrailClasses(..)} methods
+ *     of the builder, at any level, runs once for a tool. Guardrail <strong>instances</strong> set on the builder or on
+ *     an {@link AiServiceTool} are only duplicates of themselves (the same object twice), since two instances of one
+ *     class can differ in their state, and an instance and a class naming the same class both run.
  * </p>
  * <p>
  *     This annotation is unrelated to {@link InputGuardrails}: {@link InputGuardrails} applies to an AI service
  *     (the user message), this one applies to tools (the tool arguments). On a class that is both an AI service
- *     and is used as a tool, each annotation keeps its own meaning.
+ *     and is used as a tool, each annotation keeps its own meaning. On an AI service interface, it does not guard the
+ *     tools the AI service calls: it only guards a method of the interface that is itself a tool. Building an AI
+ *     service whose annotation guards no tool logs a WARN.
  * </p>
  *
  * @since 1.25.0

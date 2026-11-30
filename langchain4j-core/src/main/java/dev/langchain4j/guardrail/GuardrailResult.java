@@ -9,6 +9,10 @@ import java.util.stream.Collectors;
 
 /**
  * The result of the validation of an interaction between a user and the LLM.
+ * <p>
+ *     This interface is sealed: it permits the results of the kinds of guardrails that LangChain4j has.
+ *     Later versions may permit more, and an exhaustive {@code switch} over it then needs the new cases.
+ * </p>
  *
  * @param <GR>
  *            The type of guardrail result to expect
@@ -44,6 +48,10 @@ public sealed interface GuardrailResult<GR extends GuardrailResult<GR>>
 
     /**
      * The message and the cause of the failure of a single validation.
+     * <p>
+     *     This interface is sealed: it permits the failures of the kinds of guardrails that LangChain4j has.
+     *     Later versions may permit more, and an exhaustive {@code switch} over it then needs the new cases.
+     * </p>
      */
     sealed interface Failure
             permits InputGuardrailResult.Failure,

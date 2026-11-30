@@ -136,9 +136,9 @@ public class TestToolGuardrailServiceBuilderFactory implements ToolGuardrailServ
         }
 
         @Override
-        public ToolKey bind(Class<?> toolClass, AiServiceTool tool) {
+        public ToolKey bind(AiServiceTool tool) {
             this.boundToolNames.add(tool.name());
-            return this.delegate.bind(toolClass, tool);
+            return this.delegate.bind(tool);
         }
 
         @Override

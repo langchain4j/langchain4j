@@ -211,7 +211,10 @@ class ToolInputGuardrailTests extends BaseGuardrailTests {
                         ToolInputGuardrailException.class,
                         exception -> assertThat(exception)
                                 .hasMessageContaining("attack detected")
-                                .satisfies(e -> assertThat(e.arguments()).contains(ORIGINAL_ARGUMENTS)));
+                                .hasMessageContaining("'search'")
+                                .satisfies(e -> assertThat(e.toolExecutionRequest())
+                                        .map(ToolExecutionRequest::arguments)
+                                        .contains(ORIGINAL_ARGUMENTS)));
         assertThat(tool.receivedArguments).isEmpty();
         assertThat(run.errorHandlerCalls).hasValue(0);
         // the blocking mode throws from the call, the others fail the future or go to onError, and never throw
@@ -233,8 +236,38 @@ class ToolInputGuardrailTests extends BaseGuardrailTests {
         assertThat(run.failure())
                 .isInstanceOfSatisfying(
                         ToolInputGuardrailException.class,
-                        exception -> assertThat(exception.arguments()).contains(REWRITTEN_ARGUMENTS));
+                        exception -> assertThat(exception.toolExecutionRequest())
+                                .map(ToolExecutionRequest::arguments)
+                                .contains(REWRITTEN_ARGUMENTS));
         assertThat(tool.receivedArguments).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_fatal_failure_tells_which_of_two_calls_of_one_tool_it_stopped(Mode mode) {
+        var tool = SearchTool.echoing();
+        ToolInputGuardrail stopsTheSecondCall = input(request -> "2".equals(request.toolExecutionRequest().id())
+                ? inputFatal("attack detected")
+                : ToolInputGuardrailResult.success());
+
+        var run = run(mode, List.of(
+                        AiMessage.from(
+                                ToolGuardrailTestSupport.toolCall("1", "search", ORIGINAL_ARGUMENTS),
+                                ToolGuardrailTestSupport.toolCall("2", "search", ORIGINAL_ARGUMENTS)),
+                        AiMessage.from("done")), services -> {
+            ToolKind.LIST.register(services, tool);
+            services.toolInputGuardrails(stopsTheSecondCall);
+        });
+
+        assertThat(run.failure())
+                .isInstanceOfSatisfying(
+                        ToolInputGuardrailException.class,
+                        exception -> assertThat(exception)
+                                .hasMessageContaining("'search'")
+                                .hasMessageNotContaining(ORIGINAL_ARGUMENTS)
+                                .satisfies(e -> assertThat(e.toolExecutionRequest())
+                                        .map(ToolExecutionRequest::id)
+                                        .contains("2")));
     }
 
     @ParameterizedTest

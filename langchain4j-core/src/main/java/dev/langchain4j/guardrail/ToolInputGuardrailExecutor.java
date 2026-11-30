@@ -64,8 +64,7 @@ public non-sealed class ToolInputGuardrailExecutor
     }
 
     /**
-     * Records on the exception of a guardrail that threw the arguments it validated. A
-     * {@link ToolArgumentsException} thrown by a guardrail, for example by
+     * A {@link ToolArgumentsException} thrown by a guardrail, for example by
      * {@link ToolInputGuardrailRequest#argumentsAsMap()} for arguments that cannot be parsed, is not a guardrail
      * failure: it is thrown as is, so that the caller handles it like an arguments error of the tool.
      * <p>
@@ -79,9 +78,7 @@ public non-sealed class ToolInputGuardrailExecutor
             var result = super.validate(request, guardrail);
             return ensureValidRewrite(request, guardrail, result);
         } catch (ToolInputGuardrailException e) {
-            throw argumentsError(e)
-                    .map(RuntimeException.class::cast)
-                    .orElseGet(() -> e.withArguments(request.arguments()));
+            throw argumentsError(e).map(RuntimeException.class::cast).orElse(e);
         }
     }
 
@@ -100,14 +97,11 @@ public non-sealed class ToolInputGuardrailExecutor
                 }
             }
             var cause = unwrapCompletionException(error);
-            var argumentsError = argumentsError(cause);
-            if (argumentsError.isPresent()) {
-                throw new CompletionException(argumentsError.get());
-            }
-            if (cause instanceof ToolInputGuardrailException e) {
-                throw new CompletionException(e.withArguments(request.arguments()));
-            }
-            throw (error instanceof CompletionException completion) ? completion : new CompletionException(cause);
+            throw argumentsError(cause)
+                    .map(CompletionException::new)
+                    .orElseGet(() -> (error instanceof CompletionException completion)
+                            ? completion
+                            : new CompletionException(cause));
         });
     }
 
@@ -118,11 +112,10 @@ public non-sealed class ToolInputGuardrailExecutor
     private ToolInputGuardrailResult ensureValidRewrite(
             ToolInputGuardrailRequest request, ToolInputGuardrail guardrail, ToolInputGuardrailResult result) {
         if (result.hasRewrittenResult() && !isJsonObject(result.successfulText())) {
-            var message = "The tool input guardrail %s rewrote the arguments of tool '%s' to something that is not a "
-                    + "JSON object";
-            throw createGuardrailException(
-                            message.formatted(guardrail.getClass().getName(), request.toolName()), null)
-                    .withArguments(request.arguments());
+            var message = "The tool input guardrail %s rewrote the arguments to something that is not a JSON object";
+            throw withToolCall(
+                    createGuardrailException(message.formatted(guardrail.getClass().getName()), null),
+                    request.toolExecutionRequest());
         }
         return result;
     }
@@ -177,18 +170,6 @@ public non-sealed class ToolInputGuardrailExecutor
                 .map(Throwable::getCause)
                 .filter(ToolArgumentsException.class::isInstance)
                 .map(ToolArgumentsException.class::cast);
-    }
-
-    /**
-     * Records on the exception of a fatal result the arguments the failing guardrail validated: the ones rewritten by
-     * the guardrails before it, otherwise the ones of the request.
-     */
-    @Override
-    protected void throwIfFatal(ToolInputGuardrailRequest request, ToolInputGuardrailResult result) {
-        if (result.isFatal()) {
-            throw createGuardrailException(result.toString(), result.getFirstFailureException())
-                    .withArguments(result.rewrittenArguments().orElseGet(request::arguments));
-        }
     }
 
     /**

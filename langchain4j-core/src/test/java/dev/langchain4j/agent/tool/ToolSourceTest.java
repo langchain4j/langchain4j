@@ -183,6 +183,28 @@ class ToolSourceTest {
                 .isSameAs(ToolSource.programmatic());
     }
 
+    record A2aToolSource(String agentUrl) implements ToolSource {}
+
+    @Test
+    void an_application_can_define_a_kind_of_its_own() {
+        ToolSource source = new A2aToolSource("https://agents.example.com/weather");
+
+        assertThat(source)
+                .isNotInstanceOfAny(ToolSource.Local.class, ToolSource.Mcp.class, ToolSource.Programmatic.class)
+                .isEqualTo(new A2aToolSource("https://agents.example.com/weather"))
+                .isNotEqualTo(ToolSource.programmatic());
+    }
+
+    @Test
+    void the_local_parameter_type_names_are_copied() {
+        var types = new ArrayList<>(List.of("int"));
+        ToolSource.Local local = (ToolSource.Local) ToolSource.local("C", "m", types);
+
+        types.add("long");
+
+        assertThat(local.parameterTypeNames()).containsExactly("int");
+    }
+
     @Test
     void to_string() throws Exception {
         assertThat(ToolSource.programmatic()).hasToString("ToolSource.Programmatic");

@@ -2,6 +2,9 @@ package dev.langchain4j.classinstance.generic;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.example.classloading.AnnotatedInterface;
+import com.example.classloading.AnnotatedParent;
+import com.example.classloading.Child;
 import com.example.classloading.Class1;
 import com.example.classloading.GenericClassMetadataProviderFactory;
 import dev.langchain4j.Experimental;
@@ -54,5 +57,26 @@ class ClassMetadataProviderTests {
         assertThat(factory.getAnnotation(helloMethod, Experimental.class)).isEmpty();
 
         assertThat(factory.getAnnotation(helloMethod, Target.class)).isEmpty();
+    }
+
+    @Test
+    void the_declared_lookup_only_finds_the_annotation_declared_on_the_class_itself() {
+        var factory = ClassMetadataProvider.<Method>getClassMetadataProviderFactory();
+
+        // Class.getAnnotation follows @Inherited, to the superclass
+        assertThat(factory.getAnnotation(Child.class, Experimental.class))
+                .get()
+                .extracting(Experimental::value)
+                .isEqualTo("parent");
+
+        assertThat(factory.getDeclaredAnnotation(Child.class, Experimental.class)).isEmpty();
+        assertThat(factory.getDeclaredAnnotation(AnnotatedParent.class, Experimental.class))
+                .get()
+                .extracting(Experimental::value)
+                .isEqualTo("parent");
+        assertThat(factory.getDeclaredAnnotation(AnnotatedInterface.class, Experimental.class))
+                .get()
+                .extracting(Experimental::value)
+                .isEqualTo("interface");
     }
 }

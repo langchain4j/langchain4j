@@ -8,6 +8,8 @@ import static dev.langchain4j.service.guardrail.ToolGuardrailTestSupport.run;
 import static dev.langchain4j.service.guardrail.ToolGuardrailTestSupport.texts;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.TextContent;
@@ -274,6 +276,33 @@ class ToolOutputGuardrailTests extends BaseGuardrailTests {
         assertThat(run.thrownByTheCall).isEqualTo(mode == Mode.SYNC);
         // the LLM was not asked again with the rejected result
         assertThat(run.modelRequests()).hasSize(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_fatal_failure_tells_which_of_two_calls_of_one_tool_it_stopped(Mode mode) {
+        var tool = SearchTool.echoing();
+        var stopsTheSecondCall = output(request -> "2".equals(request.toolExecutionRequest().id())
+                ? outputFatal("poisoned result")
+                : ToolOutputGuardrailResult.success());
+
+        var run = run(mode, List.of(
+                        AiMessage.from(
+                                ToolGuardrailTestSupport.toolCall("1", "search", ORIGINAL_ARGUMENTS),
+                                ToolGuardrailTestSupport.toolCall("2", "search", ORIGINAL_ARGUMENTS)),
+                        AiMessage.from("done")), services -> {
+            ToolKind.LIST.register(services, tool);
+            services.toolOutputGuardrails(stopsTheSecondCall);
+        });
+
+        assertThat(run.failure())
+                .isInstanceOfSatisfying(
+                        ToolOutputGuardrailException.class,
+                        exception -> assertThat(exception)
+                                .hasMessageContaining("'search'")
+                                .satisfies(e -> assertThat(e.toolExecutionRequest())
+                                        .map(ToolExecutionRequest::id)
+                                        .contains("2")));
     }
 
     @ParameterizedTest

@@ -10,11 +10,16 @@ import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.agent.tool.ToolSpecifications;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolInputGuardrailResult;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.test.mock.MockChatModel;
 import java.lang.reflect.Method;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
@@ -155,7 +160,7 @@ class AiServiceToolSourceTest {
 
         AiServices.builder(Assistant.class)
                 .chatModel(model)
-                .tools(Map.<ToolSpecification, ToolExecutor>of(
+                .tools(Map.of(
                         specification,
                         new DefaultToolExecutor(new WeatherProxy(), originalMethod, forecast(WeatherProxy.class))))
                 .toolInputGuardrails(recording)
@@ -186,11 +191,125 @@ class AiServiceToolSourceTest {
 
         AiServices.builder(Assistant.class)
                 .chatModel(model)
-                .tools(Map.<ToolSpecification, ToolExecutor>of(specification, (request, memoryId) -> "sunny"))
+                .tools(Map.of(specification, (request, memoryId) -> "sunny"))
                 .toolInputGuardrails(recording)
                 .build()
                 .chat("weather?");
 
         assertThat(sources).containsExactly(ToolSource.programmatic());
+    }
+
+    /** A kind of source of the application, which LangChain4j does not have. */
+    record A2aToolSource(String agentUrl) implements ToolSource {}
+
+    @Test
+    void a_source_of_the_application_reaches_the_guardrails_as_it_was_set() {
+        var specification = ToolSpecification.builder().name("forecast").build();
+        var sources = new CopyOnWriteArrayList<ToolSource>();
+        ToolInputGuardrail recording = request -> {
+            sources.add(request.toolSource());
+            return ToolInputGuardrailResult.success();
+        };
+        var model = MockChatModel.thatResponds(
+                AiMessage.from(ToolExecutionRequest.builder()
+                        .id("1")
+                        .name("forecast")
+                        .arguments("{}")
+                        .build()),
+                AiMessage.from("done"));
+
+        AiServices.builder(Assistant.class)
+                .chatModel(model)
+                .tools(List.<AiServiceTool>of(AiServiceTool.builder()
+                        .toolSpecification(specification)
+                        .toolExecutor((request, memoryId) -> "sunny")
+                        .toolSource(new A2aToolSource("https://agents.example.com/weather"))
+                        .build()))
+                .toolInputGuardrails(recording)
+                .build()
+                .chat("weather?");
+
+        assertThat(sources).containsExactly(new A2aToolSource("https://agents.example.com/weather"));
+    }
+
+    // ---------- equality and toString ----------
+
+    /** A guardrail whose own toString would print what it holds. */
+    static final class SecretHoldingGuardrail implements ToolInputGuardrail {
+
+        @Override
+        public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
+            return success();
+        }
+
+        @Override
+        public String toString() {
+            return "secret";
+        }
+    }
+
+    static final class OutputCheck implements ToolOutputGuardrail {
+
+        @Override
+        public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+            return success();
+        }
+    }
+
+    private static AiServiceTool.Builder lambdaTool(ToolExecutor executor) {
+        return AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("forecast").build())
+                .toolExecutor(executor);
+    }
+
+    @Test
+    void tools_with_the_same_guardrail_instances_are_equal() {
+        ToolExecutor executor = (request, memoryId) -> "sunny";
+        var input = new SecretHoldingGuardrail();
+        var output = new OutputCheck();
+
+        var tool = lambdaTool(executor).toolInputGuardrails(input).toolOutputGuardrails(output).build();
+
+        assertThat(tool)
+                .isEqualTo(lambdaTool(executor).toolInputGuardrails(input).toolOutputGuardrails(output).build())
+                .hasSameHashCodeAs(lambdaTool(executor).toolInputGuardrails(input).toolOutputGuardrails(output).build())
+                .isEqualTo(tool.toBuilder().build());
+    }
+
+    @Test
+    void tools_with_other_guardrails_are_not_equal() {
+        ToolExecutor executor = (request, memoryId) -> "sunny";
+        var input = new SecretHoldingGuardrail();
+        var output = new OutputCheck();
+
+        var tool = lambdaTool(executor).toolInputGuardrails(input).toolOutputGuardrails(output).build();
+
+        assertThat(tool)
+                .isNotEqualTo(lambdaTool(executor).toolOutputGuardrails(output).build())
+                .isNotEqualTo(lambdaTool(executor).toolInputGuardrails(input).build())
+                .isNotEqualTo(lambdaTool(executor)
+                        .toolInputGuardrails(new SecretHoldingGuardrail())
+                        .toolOutputGuardrails(output)
+                        .build())
+                .isNotEqualTo(lambdaTool(executor)
+                        .toolInputGuardrails(input)
+                        .toolOutputGuardrails(output)
+                        .toolSource(ToolSource.mcp("weather-server"))
+                        .build());
+    }
+
+    @Test
+    void to_string_shows_the_class_names_of_the_guardrails_not_their_own_to_string() {
+        var tool = lambdaTool((request, memoryId) -> "sunny")
+                .toolInputGuardrails(new SecretHoldingGuardrail())
+                .toolOutputGuardrails(new OutputCheck())
+                .toolSource(ToolSource.mcp("weather-server"))
+                .build();
+
+        assertThat(tool.toString())
+                .contains("toolInputGuardrails=[" + SecretHoldingGuardrail.class.getName() + "]")
+                .contains("toolOutputGuardrails=[" + OutputCheck.class.getName() + "]")
+                .contains("toolSource=ToolSource.Mcp{serverKeys=[weather-server]}")
+                .doesNotContain("secret");
     }
 }

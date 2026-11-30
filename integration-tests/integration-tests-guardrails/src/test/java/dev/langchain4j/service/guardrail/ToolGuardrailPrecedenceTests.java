@@ -35,9 +35,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * Which tool guardrails run, and in which order: every guardrail that applies runs, as one chain per tool, in the
- * order builder (global), class annotation, method annotation / {@code AiServiceTool}. No level replaces another. The
- * order is observable through chained rewrites (each guardrail appends its letter) and through the events.
+ * Which tool guardrails run, and in which order: every guardrail that applies runs, as one chain per tool. The input
+ * guardrails run in the order builder (global), class annotation, method annotation / {@code AiServiceTool}; the
+ * output guardrails in the reverse order of the levels, so that the builder ones check what the LLM gets. No level
+ * replaces another. The order is observable through chained rewrites (each guardrail appends its letter) and through
+ * the events.
  */
 class ToolGuardrailPrecedenceTests extends BaseGuardrailTests {
 
@@ -116,7 +118,7 @@ class ToolGuardrailPrecedenceTests extends BaseGuardrailTests {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void builder_class_and_method_guardrails_all_run_in_that_order_global_classes(Mode mode) {
+    void builder_class_and_method_guardrails_all_run_in_that_order_for_input_and_the_reverse_for_output(Mode mode) {
         var tool = SearchTool.echoing();
 
         var run = run(
@@ -126,13 +128,13 @@ class ToolGuardrailPrecedenceTests extends BaseGuardrailTests {
                         .toolOutputGuardrailClasses(List.of(GlobalOutput.class)));
 
         assertThat(run.answerText()).isEqualTo("done");
-        // each level appended its letter, so the order is builder, class, method
+        // each level appended its letter, so the order is builder, class, method for input, and the reverse for output
         assertThat(tool.receivedArguments).containsExactly("{\"q\":\"aGCM\"}");
-        assertThat(run.toolResultTextOfSecondRequest("search")).isEqualTo("found {\"q\":\"aGCM\"}|G|C|M");
+        assertThat(run.toolResultTextOfSecondRequest("search")).isEqualTo("found {\"q\":\"aGCM\"}|M|C|G");
         assertThat(inputGuardrailClasses(run.inputGuardrailEvents))
                 .containsExactly(GlobalInput.class, ClassInput.class, MethodInput.class);
         assertThat(outputGuardrailClasses(run.outputGuardrailEvents))
-                .containsExactly(GlobalOutput.class, ClassOutput.class, MethodOutput.class);
+                .containsExactly(MethodOutput.class, ClassOutput.class, GlobalOutput.class);
     }
 
     @ParameterizedTest
@@ -147,12 +149,13 @@ class ToolGuardrailPrecedenceTests extends BaseGuardrailTests {
                         .toolOutputGuardrails(output(request -> appendToText(request, "|G"))));
 
         assertThat(tool.receivedArguments).containsExactly("{\"q\":\"aGCM\"}");
-        assertThat(run.toolResultTextOfSecondRequest("search")).isEqualTo("found {\"q\":\"aGCM\"}|G|C|M");
+        assertThat(run.toolResultTextOfSecondRequest("search")).isEqualTo("found {\"q\":\"aGCM\"}|M|C|G");
     }
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void the_guardrails_of_an_ai_service_tool_run_after_the_global_ones(Mode mode) {
+    void the_guardrails_of_an_ai_service_tool_run_after_the_global_ones_for_input_and_before_them_for_output(
+            Mode mode) {
         var tool = SearchTool.echoing();
 
         var run = run(mode, services -> {
@@ -166,7 +169,7 @@ class ToolGuardrailPrecedenceTests extends BaseGuardrailTests {
         });
 
         assertThat(tool.receivedArguments).containsExactly("{\"q\":\"aGT\"}");
-        assertThat(run.toolResultTextOfSecondRequest("search")).isEqualTo("found {\"q\":\"aGT\"}|G|T");
+        assertThat(run.toolResultTextOfSecondRequest("search")).isEqualTo("found {\"q\":\"aGT\"}|T|G");
     }
 
     @Test
@@ -180,7 +183,7 @@ class ToolGuardrailPrecedenceTests extends BaseGuardrailTests {
                         services.tools(new GuardedTools(tool)).toolInputGuardrailClasses(List.of(GlobalInput.class)));
 
         assertThat(tool.receivedArguments).containsExactly("{\"q\":\"aGCM\"}");
-        assertThat(run.toolResultTextOfSecondRequest("search")).isEqualTo("found {\"q\":\"aGCM\"}|C|M");
+        assertThat(run.toolResultTextOfSecondRequest("search")).isEqualTo("found {\"q\":\"aGCM\"}|M|C");
     }
 
     // ---------- an empty global list means no global guardrails ----------
@@ -197,7 +200,7 @@ class ToolGuardrailPrecedenceTests extends BaseGuardrailTests {
                         .toolOutputGuardrails(List.of()));
 
         assertThat(tool.receivedArguments).containsExactly("{\"q\":\"aCM\"}");
-        assertThat(run.toolResultTextOfSecondRequest("search")).isEqualTo("found {\"q\":\"aCM\"}|C|M");
+        assertThat(run.toolResultTextOfSecondRequest("search")).isEqualTo("found {\"q\":\"aCM\"}|M|C");
     }
 
     // ---------- the same class at several levels runs once ----------
@@ -212,10 +215,10 @@ class ToolGuardrailPrecedenceTests extends BaseGuardrailTests {
                         .toolInputGuardrailClasses(List.of(ClassInput.class))
                         .toolOutputGuardrailClasses(List.of(ClassOutput.class)));
 
-        // ClassInput and ClassOutput are named by the builder and by the class annotation, and keep their first
-        // position
+        // ClassInput and ClassOutput are named by the builder and by the class annotation, and run once, at the
+        // position of the builder: first for input, last for output
         assertThat(tool.receivedArguments).containsExactly("{\"q\":\"aCM\"}");
-        assertThat(run.toolResultTextOfSecondRequest("search")).isEqualTo("found {\"q\":\"aCM\"}|C|M");
+        assertThat(run.toolResultTextOfSecondRequest("search")).isEqualTo("found {\"q\":\"aCM\"}|M|C");
     }
 
     // ---------- a guardrail of the tool combined with a global or class guardrail ----------
@@ -282,9 +285,9 @@ class ToolGuardrailPrecedenceTests extends BaseGuardrailTests {
         assertThat(run.toolResultTextOfSecondRequest("search"))
                 .isEqualTo("The page was blocked. Do not fetch it again.");
         assertThat(run.everythingTheLlmReceived()).doesNotContain("evil.example");
-        // ...and that guardrail ran too: neither replaced the other
+        // ...and that guardrail ran too, before it: neither replaced the other
         assertThat(outputGuardrailClasses(run.outputGuardrailEvents))
-                .containsExactly(InjectionCheck.class, TrimPage.class);
+                .containsExactly(TrimPage.class, InjectionCheck.class);
     }
 
     @ToolOutputGuardrails(InjectionCheck.class)
@@ -317,7 +320,7 @@ class ToolGuardrailPrecedenceTests extends BaseGuardrailTests {
                 .returns(false, ToolExecutionResultMessage::isError)
                 .returns("a short page", ToolExecutionResultMessage::text);
         assertThat(outputGuardrailClasses(run.outputGuardrailEvents))
-                .containsExactly(InjectionCheck.class, SizeLimit.class);
+                .containsExactly(SizeLimit.class, InjectionCheck.class);
     }
 
     @Test
@@ -342,7 +345,7 @@ class ToolGuardrailPrecedenceTests extends BaseGuardrailTests {
                 .isEqualTo("The page was blocked. Do not fetch it again.");
         assertThat(run.everythingTheLlmReceived()).doesNotContain(injected);
         assertThat(outputGuardrailClasses(run.outputGuardrailEvents))
-                .containsExactly(InjectionCheck.class, SizeLimit.class);
+                .containsExactly(SizeLimit.class, InjectionCheck.class);
     }
 
     // ---------- the counterparts of the AI service precedence tests ----------

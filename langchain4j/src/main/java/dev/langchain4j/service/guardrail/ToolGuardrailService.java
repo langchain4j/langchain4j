@@ -52,32 +52,40 @@ import org.jspecify.annotations.Nullable;
  * rewrite its result before the LLM sees it. It is the tool counterpart of {@link GuardrailService}, and its
  * {@link #aiServiceClass()} is the AI service class.
  * <p>
- *     <strong>Keys.</strong> The key of a tool is the {@link ToolKey} that {@link #bind(Class, AiServiceTool)}
+ *     <strong>Keys.</strong> The key of a tool is the {@link ToolKey} that {@link #bind(AiServiceTool)}
  *     returns for it: it is only meaningful to the service that created it. A tool provided anew for every
  *     invocation (by a {@link ToolProvider}, for example an MCP server) is bound for every
  *     invocation. The key carries the specification and the source of the tool, so the guardrail requests are built
  *     from it.
  * </p>
  * <p>
- *     <strong>Which guardrails run.</strong> The levels add up, as one chain, in this order, separately for input and
- *     output (within the class level and within the method level, the nearest declaration wins):
+ *     <strong>Which guardrails run.</strong> The levels add up, as one chain, separately for input and output
+ *     (within the class level and within the method level, the nearest declaration wins). The levels nest around the
+ *     tool, with the guardrails given to the builder on the side of the LLM: they are the first to see the call of
+ *     the LLM and the last to see the result it gets. The input guardrails run in this order:
  * </p>
  * <ol>
  *     <li>the guardrails given to the builder (set on the {@code AiServices} builder; they apply to every tool)</li>
- *     <li>the guardrails of the {@link ToolInputGuardrails} / {@link ToolOutputGuardrails} annotation of the class of
- *     the tool</li>
+ *     <li>the guardrails of the {@link ToolInputGuardrails} annotation of the class of the tool</li>
  *     <li>the guardrails of the annotation of the tool method, then the guardrails of the {@link AiServiceTool}</li>
  * </ol>
+ * <p>
+ *     The output guardrails run the levels in the reverse order: the guardrails of the {@link AiServiceTool}, those of
+ *     the {@link ToolOutputGuardrails} annotation of the tool method, then of its class, and the guardrails given to
+ *     the builder last, so that they check exactly what the LLM gets. Within a level, the guardrails keep the order
+ *     they are given in, in both directions.
+ * </p>
  * <p>
  *     No level replaces another. This deliberately differs from the AI service guardrails of {@link GuardrailService},
  *     where the builder replaces the annotations. A guardrail that applies to every tool can skip some tools by looking
  *     at {@link ToolInputGuardrailRequest#toolName()} or {@link ToolInputGuardrailRequest#toolSource()}.
  * </p>
  * <p>
- *     A guardrail class that is given at several levels (by annotations or {@code *GuardrailClasses(..)}) runs once,
- *     at its first position. Guardrail instances only count as duplicates of themselves (the same object twice), since
- *     two instances of one class can be configured differently, and an instance and a class naming the same class
- *     both run.
+ *     A guardrail class that is given at several levels (by annotations or {@code *GuardrailClasses(..)}) runs once, at
+ *     its first position for input; for output, a guardrail class given to the builder runs once, at the position of
+ *     the builder (last), and any other one at its first position. Guardrail instances only count as duplicates of
+ *     themselves (the same object twice), since two instances of one class can be configured differently, and an
+ *     instance and a class naming the same class both run.
  * </p>
  * <p>
  *     <strong>Results.</strong> A non-fatal failure is returned as a failed result, never thrown, so that the caller
@@ -120,22 +128,20 @@ public interface ToolGuardrailService {
      * Binds a tool to this service: resolves the tool guardrails that apply to the tool, and returns the key to run
      * them with.
      * <p>
+     *     The {@link ToolInputGuardrails} / {@link ToolOutputGuardrails} annotations of a tool are read when its
+     *     executor is a {@code DefaultToolExecutor}: those of its method, and those of the class hierarchy that
+     *     declares the method (for a JDK dynamic proxy, which only implements interfaces, the declaring interface of
+     *     the method). Any other tool gets no annotation.
+     * </p>
+     * <p>
      *     A framework that runs its own tool loop, and has no {@code Method} for a tool, passes the guardrails of the
-     *     class and of the method of the tool as the guardrails of the {@link AiServiceTool}, and calls
-     *     {@code bind(null, tool)} with a tool whose executor is not a {@code DefaultToolExecutor}: no annotation is
-     *     read then, and the chain of the tool is the guardrails given to the builder, followed by the
-     *     {@link AiServiceTool} guardrails.
+     *     class and of the method of the tool as the guardrails of the {@link AiServiceTool}, and binds a tool whose
+     *     executor is not a {@code DefaultToolExecutor}: no annotation is read then, and the chain of the tool is the
+     *     {@link AiServiceTool} guardrails and the guardrails given to the builder (see {@link ToolGuardrailService}
+     *     for the order).
      * </p>
      *
-     * @param toolClass The class whose {@link ToolInputGuardrails} / {@link ToolOutputGuardrails} annotations apply to
-     *                  the tool: the class of the object the {@code @Tool} method of the tool was found on (the object
-     *                  given to {@code AiServices.tools(..)}). {@code null} for a tool that was not found on an object
-     *                  (an {@link AiServiceTool} given directly, or provided by a
-     *                  {@link ToolProvider} such as an MCP server); when the executor of the tool is a
-     *                  {@code DefaultToolExecutor}, the runtime class of the object it invokes the method on is then
-     *                  used (for a JDK dynamic proxy, which only implements interfaces, the declaring class of the
-     *                  method), otherwise no class annotation applies.
-     * @param tool      The tool. Must not be null.
+     * @param tool The tool. Must not be null.
      * @return The {@link ToolKey} that identifies this tool to this service: pass it to
      *         {@link #executeInputGuardrails(ToolKey, ToolInputGuardrailRequest)},
      *         {@link #executeOutputGuardrails(ToolKey, ToolOutputGuardrailRequest)}, their asynchronous variants,
@@ -146,11 +152,11 @@ public interface ToolGuardrailService {
      *         success. The default implementation rejects, with an {@link IllegalArgumentException}, a {@code null}
      *         key and any key it did not return itself, including a key of another service built the same way.
      */
-    ToolKey bind(@Nullable Class<?> toolClass, AiServiceTool tool);
+    ToolKey bind(AiServiceTool tool);
 
     /**
      * The configuration of the input guardrails of the tools, which also sets the arguments rewrite note of
-     * {@link GuardedToolExecution#resultTextForLlm(String)}.
+     * {@link GuardedToolExecution#resultContentsForLlm(List)}.
      *
      * @return The configuration, the default one if none was given, never {@code null}.
      */
@@ -159,7 +165,7 @@ public interface ToolGuardrailService {
     /**
      * Executes the input guardrails of the tool.
      *
-     * @param key     The key {@link #bind(Class, AiServiceTool)} returned for the tool. Must not be null.
+     * @param key     The key {@link #bind(AiServiceTool)} returned for the tool. Must not be null.
      * @param request The request to validate. Must not be null, and must carry the tool name, the specification and
      *                the source of the key.
      * @return The result, a success if the tool has no input guardrails. A non-fatal failure is returned, not thrown.
@@ -173,7 +179,7 @@ public interface ToolGuardrailService {
      * Non-blocking counterpart of {@link #executeInputGuardrails(ToolKey, ToolInputGuardrailRequest)}: nothing is
      * thrown, a fatal failure, an invalid key or a request that does not match the key fails the returned future.
      *
-     * @param key     The key {@link #bind(Class, AiServiceTool)} returned for the tool. Must not be null.
+     * @param key     The key {@link #bind(AiServiceTool)} returned for the tool. Must not be null.
      * @param request The request to validate. Must not be null, and must carry the tool name, the specification and
      *                the source of the key.
      * @return A future of the result.
@@ -184,7 +190,7 @@ public interface ToolGuardrailService {
     /**
      * Executes the output guardrails of the tool.
      *
-     * @param key     The key {@link #bind(Class, AiServiceTool)} returned for the tool. Must not be null.
+     * @param key     The key {@link #bind(AiServiceTool)} returned for the tool. Must not be null.
      * @param request The request to validate. Must not be null, and must carry the tool name, the specification and
      *                the source of the key.
      * @return The result, a success if the tool has no output guardrails. A non-fatal failure is returned, not thrown.
@@ -198,7 +204,7 @@ public interface ToolGuardrailService {
      * Non-blocking counterpart of {@link #executeOutputGuardrails(ToolKey, ToolOutputGuardrailRequest)}: nothing is
      * thrown, a fatal failure, an invalid key or a request that does not match the key fails the returned future.
      *
-     * @param key     The key {@link #bind(Class, AiServiceTool)} returned for the tool. Must not be null.
+     * @param key     The key {@link #bind(AiServiceTool)} returned for the tool. Must not be null.
      * @param request The request to validate. Must not be null, and must carry the tool name, the specification and
      *                the source of the key.
      * @return A future of the result.
@@ -209,7 +215,7 @@ public interface ToolGuardrailService {
     /**
      * Whether the tool has input guardrails.
      *
-     * @param key The key {@link #bind(Class, AiServiceTool)} returned for the tool. Must not be null.
+     * @param key The key {@link #bind(AiServiceTool)} returned for the tool. Must not be null.
      * @return {@code true} if at least one input guardrail applies to the tool.
      */
     boolean hasInputGuardrails(ToolKey key);
@@ -217,7 +223,7 @@ public interface ToolGuardrailService {
     /**
      * Whether the tool has output guardrails.
      *
-     * @param key The key {@link #bind(Class, AiServiceTool)} returned for the tool. Must not be null.
+     * @param key The key {@link #bind(AiServiceTool)} returned for the tool. Must not be null.
      * @return {@code true} if at least one output guardrail applies to the tool.
      */
     boolean hasOutputGuardrails(ToolKey key);
@@ -227,9 +233,9 @@ public interface ToolGuardrailService {
      * output guardrails. It is the tool counterpart of {@link GuardrailService#executeGuardrails(Object,
      * InputGuardrailRequest)}: it builds the guardrail requests and turns the guardrail
      * results into the request the tool runs with and the result to send to the LLM. One thing is left to the caller:
-     * the text of the result it sends to the LLM, and the text that replaces the result when the call is rolled back,
-     * go through {@link GuardedToolExecution#resultTextForLlm(String)}, which adds the note that tells the LLM that
-     * an input guardrail changed the arguments of its call.
+     * the contents of the result it sends to the LLM, and the text that replaces the result when the call is rolled
+     * back, go through {@link GuardedToolExecution#resultContentsForLlm(List)}, which adds the note that tells the LLM
+     * that an input guardrail changed the arguments of its call.
      * <ul>
      *     <li>Without guardrails for the tool, {@code tool} runs with {@code request}, and its result is returned as
      *     is.</li>
@@ -244,16 +250,17 @@ public interface ToolGuardrailService {
      *     result whose text is the failure message, verbatim.</li>
      *     <li>A fatal failure throws a {@link ToolInputGuardrailException} or a
      *     {@link ToolOutputGuardrailException}. It is thrown outside {@code tool}, so the
-     *     error handling of the tool does not see it. An exception thrown by {@code tool} propagates as is. When a
-     *     fatal input failure ends the call, {@link ToolInputGuardrailException#arguments()} gives the arguments as
-     *     the guardrails before it left them.</li>
+     *     error handling of the tool does not see it. An exception thrown by {@code tool} propagates as is. The
+     *     {@code toolExecutionRequest()} of the exception gives the call it stopped: for the input stage with the
+     *     arguments as the guardrails before the failure left them, for the output stage as the tool ran with
+     *     it.</li>
      *     <li>A {@link ToolArgumentsException} thrown by an input guardrail, for example by
      *     {@link ToolInputGuardrailRequest#argumentsAsMap()} for arguments that cannot be parsed, is not a guardrail
      *     failure: {@code tool} does not run, and the exception is thrown as is, so that the caller handles it like an
      *     arguments error of the tool.</li>
      * </ul>
      *
-     * @param key           The key {@link #bind(Class, AiServiceTool)} returned for the tool. It also gives the
+     * @param key           The key {@link #bind(AiServiceTool)} returned for the tool. It also gives the
      *                      specification and the source of the tool to the guardrail requests. Must not be null.
      * @param request       The tool call of the LLM. Must not be null.
      * @param requestParams The parameters of the guardrail requests: those of the AI service invocation, so the tool
@@ -263,7 +270,7 @@ public interface ToolGuardrailService {
      *                      guardrails rewrote it) and returns its result. Must not be null.
      * @return The request as the input guardrails left it, and the result to send to the LLM.
      * @throws IllegalArgumentException if a parameter is {@code null}, the key is one this service rejects (see
-     *                                  {@link #bind(Class, AiServiceTool)}), or the key is not the key of the tool
+     *                                  {@link #bind(AiServiceTool)}), or the key is not the key of the tool
      *                                  that {@code request} calls
      */
     default GuardedToolExecution executeGuardrails(
@@ -338,7 +345,7 @@ public interface ToolGuardrailService {
      *     of another tool than the one {@code request} calls all fail the returned future. Canceling the returned future cancels the guardrails or the tool in flight.
      * </p>
      *
-     * @param key           The key {@link #bind(Class, AiServiceTool)} returned for the tool. It also gives the
+     * @param key           The key {@link #bind(AiServiceTool)} returned for the tool. It also gives the
      *                      specification and the source of the tool to the guardrail requests. Must not be null.
      * @param request       The tool call of the LLM. Must not be null.
      * @param requestParams The parameters of the guardrail requests: those of the AI service invocation. Must not be
@@ -570,7 +577,7 @@ public interface ToolGuardrailService {
 
     /**
      * The execution of a call whose tool ran, with the arguments rewrite note when an input guardrail changed the
-     * value of an argument of the LLM and the note is enabled: the chat memory keeps the call as the LLM made it, so
+     * value the LLM sent and the note is enabled: the chat memory keeps the call as the LLM made it, so
      * the note tells the LLM what ran.
      *
      * @param call the call of the LLM
@@ -580,21 +587,20 @@ public interface ToolGuardrailService {
         return Optional.of(config)
                 .filter(ToolInputGuardrailsConfig::isArgumentsRewriteNoteEnabled)
                 .flatMap(enabled -> changedArguments(call, execution.request()))
-                .map(changedArguments -> GuardedToolExecution.builder()
-                        .request(execution.request())
-                        .result(execution.result())
-                        .failedStage(execution.failedStage().orElse(null))
+                .map(changedArguments -> execution
+                        .toBuilder()
                         .argumentsRewriteNote(config.argumentsRewriteNoteTemplate(), changedArguments)
                         .build())
                 .orElse(execution);
     }
 
     /**
-     * The top-level arguments of the LLM whose values the tool ran with changed, with their new values (a removed one
-     * as {@code null}), as a JSON object, or empty when no value changed. The values are compared parsed, so a rewrite
-     * that only changes the spacing or the order of the keys changes nothing. An argument that a guardrail added is
-     * left out: it may be a value the LLM must not see (a tenant or a user id, a token). When the arguments of the LLM
-     * cannot be parsed, all the arguments the tool ran with are the changed ones.
+     * The values the LLM sent that the tool ran with changed, with their new values (a removed one as {@code null}),
+     * as a JSON object, or empty when no value changed. The values are compared parsed, so a rewrite that only changes
+     * the spacing or the order of the keys changes nothing. An object argument is compared field by field, at any
+     * depth, and only its changed fields are shown, nested where they are nested; a list is compared, and shown, as a
+     * whole. A value that a guardrail added is left out: it may be a value the LLM must not see (a tenant or a user id,
+     * a token). When the arguments of the LLM cannot be parsed, none changed, so the call gets no note.
      * <p>
      *     A call that no input guardrail rewrote is not parsed at all: its arguments may be malformed JSON, which the
      *     tool and its error handling deal with.
@@ -606,24 +612,43 @@ public interface ToolGuardrailService {
     private static Optional<String> changedArguments(ToolExecutionRequest call, ToolExecutionRequest executed) {
         return Optional.of(executed)
                 .filter(request -> !Objects.equals(request.arguments(), call.arguments()))
-                // a rewrite is a JSON object (an input guardrail that rewrites to anything else fails), so it parses
-                .map(request -> ToolArgumentsParser.argumentsAsMap(request.arguments()))
-                .map(executedArguments -> modelArguments(call)
-                        .map(modelArguments -> changedArguments(modelArguments, executedArguments))
-                        .orElse(executedArguments))
+                .flatMap(request -> modelArguments(call)
+                        // a rewrite is a JSON object (an input guardrail that rewrites to anything else fails), so it
+                        // parses
+                        .map(modelArguments -> changedValues(
+                                modelArguments, ToolArgumentsParser.argumentsAsMap(request.arguments()))))
                 .filter(not(Map::isEmpty))
                 .map(Json::toJson);
     }
 
-    private static Map<String, Object> changedArguments(
-            Map<String, Object> modelArguments, Map<String, Object> executedArguments) {
-        return modelArguments.entrySet().stream()
-                .filter(argument -> !executedArguments.containsKey(argument.getKey())
-                        || !Objects.equals(argument.getValue(), executedArguments.get(argument.getKey())))
+    /**
+     * The entries of {@code modelValues} whose values changed in {@code executedValues}, with their new values: for an
+     * object that is still an object, only its changed fields.
+     */
+    private static Map<String, Object> changedValues(Map<?, ?> modelValues, Map<?, ?> executedValues) {
+        return modelValues.entrySet().stream()
+                .filter(entry -> !executedValues.containsKey(entry.getKey())
+                        || isChanged(entry.getValue(), executedValues.get(entry.getKey())))
                 .collect(
                         LinkedHashMap::new,
-                        (map, argument) -> map.put(argument.getKey(), executedArguments.get(argument.getKey())),
+                        (map, entry) -> map.put(
+                                String.valueOf(entry.getKey()),
+                                changedValue(entry.getValue(), executedValues.get(entry.getKey()))),
                         Map::putAll);
+    }
+
+    private static boolean isChanged(@Nullable Object modelValue, @Nullable Object executedValue) {
+        return ((modelValue instanceof Map<?, ?> modelObject) && (executedValue instanceof Map<?, ?> executedObject))
+                ? modelObject.entrySet().stream()
+                        .anyMatch(field -> !executedObject.containsKey(field.getKey())
+                                || isChanged(field.getValue(), executedObject.get(field.getKey())))
+                : !Objects.equals(modelValue, executedValue);
+    }
+
+    private static @Nullable Object changedValue(@Nullable Object modelValue, @Nullable Object executedValue) {
+        return ((modelValue instanceof Map<?, ?> modelObject) && (executedValue instanceof Map<?, ?> executedObject))
+                ? changedValues(modelObject, executedObject)
+                : executedValue;
     }
 
     /**
@@ -687,7 +712,7 @@ public interface ToolGuardrailService {
     }
 
     /**
-     * Identifies a tool to the {@link ToolGuardrailService} that bound it (see {@link #bind(Class, AiServiceTool)}),
+     * Identifies a tool to the {@link ToolGuardrailService} that bound it (see {@link #bind(AiServiceTool)}),
      * as the key of the {@code execute*} and {@code has*} methods. It carries the specification and the source of the
      * tool, which the guardrail requests are built from. It is only meaningful to the service that bound it: what else
      * it holds is up to the implementation of the service.
@@ -721,8 +746,9 @@ public interface ToolGuardrailService {
     }
 
     /**
-     * Builds a {@link ToolGuardrailService}. The guardrails and the guardrail classes it is given apply to every tool
-     * and run first (see {@link ToolGuardrailService}); the configurations apply to the executors of every tool.
+     * Builds a {@link ToolGuardrailService}. The guardrails and the guardrail classes it is given apply to every tool;
+     * the input ones run first and the output ones last (see {@link ToolGuardrailService}). The configurations apply
+     * to the executors of every tool.
      * Setting guardrails, or guardrail classes, replaces what was set before, and {@code null} clears them.
      *
      * @since 1.25.0

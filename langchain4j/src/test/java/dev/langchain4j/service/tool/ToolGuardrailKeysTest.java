@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * A {@link ToolServiceContext} that a framework builds: a tool runs with the guardrails of the key that
- * {@link ToolGuardrailService#bind(Class, AiServiceTool)} returned for it, and a tool without a key is bound on demand,
+ * {@link ToolGuardrailService#bind(AiServiceTool)} returned for it, and a tool without a key is bound on demand,
  * so it gets at least the guardrails that apply to every tool (fail closed).
  */
 class ToolGuardrailKeysTest {
@@ -71,7 +71,7 @@ class ToolGuardrailKeysTest {
                 .effectiveTools(List.of(SEARCH))
                 .toolExecutors(Map.of("search", TOOL))
                 .toolGuardrailService(service)
-                .toolGuardrailKeys(Map.of("search", service.bind(null, search(rejecting("own guardrail")))))
+                .toolGuardrailKeys(Map.of("search", service.bind(search(rejecting("own guardrail")))))
                 .build();
 
         assertThat(execute(context))
@@ -124,7 +124,7 @@ class ToolGuardrailKeysTest {
                 .effectiveTools(List.of(SEARCH))
                 .toolExecutors(Map.of("search", TOOL))
                 .toolGuardrailService(service)
-                .toolGuardrailKeys(Map.of("search", otherService.bind(null, search())))
+                .toolGuardrailKeys(Map.of("search", otherService.bind(search())))
                 .build();
 
         assertThatThrownBy(() -> execute(context))

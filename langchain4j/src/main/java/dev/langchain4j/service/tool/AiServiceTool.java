@@ -109,9 +109,9 @@ public class AiServiceTool {
     }
 
     /**
-     * Returns the {@link ToolOutputGuardrail}s of this tool. They run after the guardrails set on the
-     * {@link AiServices} builder, after the guardrails of the class annotation and
-     * after the ones of the method annotation, if any.
+     * Returns the {@link ToolOutputGuardrail}s of this tool. They run first, before the guardrails of the method
+     * annotation, the ones of the class annotation, if any, and the guardrails set on the {@link AiServices} builder,
+     * which run last.
      *
      * @return the tool output guardrails of this tool, empty if it has none
      * @since 1.25.0
@@ -147,15 +147,27 @@ public class AiServiceTool {
                 toolSpecification, toolExecutor, returnBehavior, toolSource, toolInputGuardrails, toolOutputGuardrails);
     }
 
+    /**
+     * The guardrails are shown by their class names, not by their own {@code toString}, which may print what they
+     * hold (a token, an API key).
+     */
     @Override
     public String toString() {
-        return "AiServiceTool{" + "toolSpecification="
-                + toolSpecification + ", toolExecutor="
-                + toolExecutor + ", returnBehavior="
-                + returnBehavior + ", toolSource="
-                + toolSource + ", toolInputGuardrails="
-                + toolInputGuardrails + ", toolOutputGuardrails="
-                + toolOutputGuardrails + '}';
+        return ("AiServiceTool{toolSpecification=%s, toolExecutor=%s, returnBehavior=%s, toolSource=%s, "
+                        + "toolInputGuardrails=%s, toolOutputGuardrails=%s}")
+                .formatted(
+                        toolSpecification,
+                        toolExecutor,
+                        returnBehavior,
+                        toolSource,
+                        classNames(toolInputGuardrails),
+                        classNames(toolOutputGuardrails));
+    }
+
+    private static List<String> classNames(List<?> guardrails) {
+        return guardrails.stream()
+                .map(guardrail -> guardrail.getClass().getName())
+                .toList();
     }
 
     public Builder toBuilder() {

@@ -112,9 +112,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
             List<ToolOutputGuardrail> outputs,
             Function<ToolExecutionRequest, ToolExecutionResult> tool) {
         var service = ToolGuardrailService.builder(Assistant.class).build();
-        var key = service.bind(
-                null,
-                AiServiceTool.builder()
+        var key = service.bind(AiServiceTool.builder()
                         .toolSpecification(SPECIFICATION)
                         .toolSource(SOURCE)
                         .toolExecutor((request, memoryId) -> "unused")
@@ -256,7 +254,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
 
         assertThatThrownBy(() -> execute(List.of(rewrite, fatal), List.of(), tool))
                 .asInstanceOf(InstanceOfAssertFactories.type(ToolInputGuardrailException.class))
-                .extracting(exception -> exception.arguments().orElseThrow())
+                .extracting(exception -> exception.toolExecutionRequest().orElseThrow().arguments())
                 .isEqualTo(REWRITTEN);
         assertThat(tool.requests).isEmpty();
     }
@@ -283,9 +281,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
     @Test
     void the_key_the_request_the_parameters_and_the_tool_are_required() {
         var service = ToolGuardrailService.builder(Assistant.class).build();
-        var key = service.bind(
-                null,
-                AiServiceTool.builder()
+        var key = service.bind(AiServiceTool.builder()
                         .toolSpecification(SPECIFICATION)
                         .toolSource(SOURCE)
                         .toolExecutor((request, memoryId) -> "unused")
@@ -358,9 +354,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
             List<ToolOutputGuardrail> outputs,
             Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tool) {
         var service = ToolGuardrailService.builder(Assistant.class).build();
-        var key = service.bind(
-                null,
-                AiServiceTool.builder()
+        var key = service.bind(AiServiceTool.builder()
                         .toolSpecification(SPECIFICATION)
                         .toolSource(SOURCE)
                         .toolExecutor((request, memoryId) -> "unused")
@@ -454,7 +448,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
                 .withThrowableOfType(ExecutionException.class)
                 .havingCause()
                 .asInstanceOf(InstanceOfAssertFactories.type(ToolInputGuardrailException.class))
-                .extracting(exception -> exception.arguments().orElseThrow())
+                .extracting(exception -> exception.toolExecutionRequest().orElseThrow().arguments())
                 .isEqualTo(REWRITTEN);
         assertThat(tool.requests).isEmpty();
     }
@@ -540,7 +534,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
     void the_key_carries_the_specification_and_the_source_of_the_tool() {
         var service = ToolGuardrailService.builder(Assistant.class).build();
 
-        var key = service.bind(null, toolWithInputGuardrail(request -> INPUT.success()));
+        var key = service.bind(toolWithInputGuardrail(request -> INPUT.success()));
 
         assertThat(key)
                 .returns(SPECIFICATION, ToolGuardrailService.ToolKey::toolSpecification)
@@ -552,9 +546,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
     void a_tool_without_a_source_gets_a_key_with_the_programmatic_source() {
         var service = ToolGuardrailService.builder(Assistant.class).build();
 
-        var key = service.bind(
-                null,
-                AiServiceTool.builder()
+        var key = service.bind(AiServiceTool.builder()
                         .toolSpecification(SPECIFICATION)
                         .toolExecutor((request, memoryId) -> "unused")
                         .build());
@@ -600,7 +592,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
         var otherService = ToolGuardrailService.builder(Assistant.class)
                 .inputGuardrails(rejecting)
                 .build();
-        var keyOfTheOtherService = otherService.bind(null, toolWithInputGuardrail(INPUT_PASS));
+        var keyOfTheOtherService = otherService.bind(toolWithInputGuardrail(INPUT_PASS));
 
         assertThat(otherService.hasInputGuardrails(keyOfTheOtherService)).isTrue();
         assertEveryLookupFails(service, keyOfTheOtherService);
@@ -609,7 +601,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
     @Test
     void the_key_of_another_tool_than_the_called_one_is_rejected() {
         var service = ToolGuardrailService.builder(Assistant.class).build();
-        var key = service.bind(null, toolWithInputGuardrail(INPUT_PASS));
+        var key = service.bind(toolWithInputGuardrail(INPUT_PASS));
         var callOfAnotherTool = CALL.toBuilder().name("other").build();
 
         assertThatThrownBy(() -> service.executeGuardrails(
@@ -676,9 +668,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
     @Test
     void async_the_key_the_request_the_parameters_and_the_tool_are_required() {
         var service = ToolGuardrailService.builder(Assistant.class).build();
-        var key = service.bind(
-                null,
-                AiServiceTool.builder()
+        var key = service.bind(AiServiceTool.builder()
                         .toolSpecification(SPECIFICATION)
                         .toolSource(SOURCE)
                         .toolExecutor((request, memoryId) -> "unused")
@@ -708,9 +698,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
     @Test
     void async_a_cancellation_after_the_input_guardrails_ended_does_not_start_the_tool() {
         var service = new ControlledInputService();
-        var key = service.bind(
-                null,
-                AiServiceTool.builder()
+        var key = service.bind(AiServiceTool.builder()
                         .toolSpecification(SPECIFICATION)
                         .toolSource(SOURCE)
                         .toolExecutor((request, memoryId) -> "unused")
@@ -793,8 +781,8 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
                 ToolGuardrailService.builder(Assistant.class).build();
 
         @Override
-        public ToolKey bind(Class<?> toolClass, AiServiceTool tool) {
-            return delegate.bind(toolClass, tool);
+        public ToolKey bind(AiServiceTool tool) {
+            return delegate.bind(tool);
         }
 
         @Override
@@ -896,7 +884,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
 
         assertThat(failure)
                 .asInstanceOf(InstanceOfAssertFactories.type(ToolInputGuardrailException.class))
-                .extracting(ToolInputGuardrailException::arguments)
+                .extracting(exception -> exception.toolExecutionRequest().map(ToolExecutionRequest::arguments))
                 .isEqualTo(Optional.of(REWRITTEN));
     }
 
@@ -982,9 +970,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
     // ---------- the request must be about the tool of the key ----------
 
     private static ToolGuardrailService.ToolKey keyWithPassingGuardrails(ToolGuardrailService service) {
-        return service.bind(
-                null,
-                AiServiceTool.builder()
+        return service.bind(AiServiceTool.builder()
                         .toolSpecification(SPECIFICATION)
                         .toolSource(SOURCE)
                         .toolExecutor((request, memoryId) -> "unused")

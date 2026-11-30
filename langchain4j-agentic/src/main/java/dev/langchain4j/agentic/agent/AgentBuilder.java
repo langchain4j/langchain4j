@@ -782,9 +782,9 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
 
     /**
      * Sets the {@link ToolOutputGuardrail} classes to be instantiated and applied to every tool of the agent.
-     * These guardrails apply to every tool of the agent and run first, followed by the guardrails of the class
-     * annotation, the method annotation and the {@link AiServiceTool}
-     * of each tool. Unlike the guardrails set with {@code inputGuardrails(..)} and {@code outputGuardrails(..)}, which
+     * These guardrails apply to every tool of the agent and run last, after the guardrails of the
+     * {@link AiServiceTool}, the method annotation and the class annotation of each tool, so that they check what the
+     * LLM gets. Unlike the guardrails set with {@code inputGuardrails(..)} and {@code outputGuardrails(..)}, which
      * replace the {@link InputGuardrails} and {@link OutputGuardrails} annotations, they do not replace the ones
      * declared with the {@link ToolInputGuardrails} and {@link ToolOutputGuardrails} annotations. A guardrail that must not
      * apply to some tools can skip them by checking {@code toolName()} or {@code toolSource()} of its request.
@@ -803,9 +803,9 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
 
     /**
      * Sets the {@link ToolOutputGuardrail} instances applied to every tool of the agent.
-     * These guardrails apply to every tool of the agent and run first, followed by the guardrails of the class
-     * annotation, the method annotation and the {@link AiServiceTool}
-     * of each tool. Unlike the guardrails set with {@code inputGuardrails(..)} and {@code outputGuardrails(..)}, which
+     * These guardrails apply to every tool of the agent and run last, after the guardrails of the
+     * {@link AiServiceTool}, the method annotation and the class annotation of each tool, so that they check what the
+     * LLM gets. Unlike the guardrails set with {@code inputGuardrails(..)} and {@code outputGuardrails(..)}, which
      * replace the {@link InputGuardrails} and {@link OutputGuardrails} annotations, they do not replace the ones
      * declared with the {@link ToolInputGuardrails} and {@link ToolOutputGuardrails} annotations. A guardrail that must not
      * apply to some tools can skip them by checking {@code toolName()} or {@code toolSource()} of its request.

@@ -664,7 +664,7 @@ class ToolGuardrailResolutionTest {
         setup.guardrails().outputGuardrails(new OutGlobal());
 
         assertThat(setup.outputChain("plain")).containsExactly(OutGlobal.class);
-        assertThat(setup.outputChain("methodOnly")).containsExactly(OutGlobal.class, OutMethod.class);
+        assertThat(setup.outputChain("methodOnly")).containsExactly(OutMethod.class, OutGlobal.class);
     }
 
     @Test
@@ -709,19 +709,19 @@ class ToolGuardrailResolutionTest {
     }
 
     @Test
-    void class_then_method_and_other_methods_only_get_the_class_one() {
+    void output_runs_method_then_class_and_other_methods_only_get_the_class_one() {
         var setup = setupWith(new WebTools());
 
-        assertThat(setup.outputChain("fetch")).containsExactly(OutClass.class, OutMethod.class);
+        assertThat(setup.outputChain("fetch")).containsExactly(OutMethod.class, OutClass.class);
         assertThat(setup.outputChain("other")).containsExactly(OutClass.class);
     }
 
     @Test
-    void builder_then_class_then_method() {
+    void output_runs_method_then_class_then_builder() {
         var setup = setupWith(new WebTools());
         setup.guardrails().outputGuardrails(new OutGlobal());
 
-        assertThat(setup.outputChain("fetch")).containsExactly(OutGlobal.class, OutClass.class, OutMethod.class);
+        assertThat(setup.outputChain("fetch")).containsExactly(OutMethod.class, OutClass.class, OutGlobal.class);
     }
 
     @Test
@@ -733,7 +733,7 @@ class ToolGuardrailResolutionTest {
     }
 
     @Test
-    void builder_then_ai_service_tool_guardrails() {
+    void builder_first_for_input_and_last_for_output_around_the_ai_service_tool_guardrails() {
         var setup = new Setup();
         setup.toolService()
                 .tools(List.<AiServiceTool>of(AiServiceTool.builder()
@@ -745,12 +745,12 @@ class ToolGuardrailResolutionTest {
                         .build()));
         setup.guardrails().outputGuardrails(new OutGlobal()).inputGuardrails(new InGlobal());
 
-        assertThat(setup.outputChain("custom")).containsExactly(OutGlobal.class, OutMethod.class);
+        assertThat(setup.outputChain("custom")).containsExactly(OutMethod.class, OutGlobal.class);
         assertThat(setup.inputChain("custom")).containsExactly(InGlobal.class, InMethod.class);
     }
 
     @Test
-    void builder_then_class_then_method_annotation_then_ai_service_tool_guardrails() throws Exception {
+    void the_levels_run_from_the_builder_to_the_ai_service_tool_for_input_and_back_for_output() throws Exception {
         var setup = new Setup();
         setup.toolService()
                 .tools(List.<AiServiceTool>of(
@@ -773,7 +773,7 @@ class ToolGuardrailResolutionTest {
         setup.guardrails().outputGuardrails(new OutGlobal()).inputGuardrails(new InGlobal());
 
         assertThat(setup.outputChain("fetch"))
-                .containsExactly(OutGlobal.class, OutClass.class, OutMethod.class, OutOfTool.class);
+                .containsExactly(OutOfTool.class, OutMethod.class, OutClass.class, OutGlobal.class);
         assertThat(setup.inputChain("methodOnly")).containsExactly(InGlobal.class, InMethod.class, InClass.class);
     }
 
@@ -787,22 +787,31 @@ class ToolGuardrailResolutionTest {
     }
 
     @Test
-    void global_guardrail_and_method_annotation_both_run_global_first() {
-        // a format check on the fetching tool, plus a global injection check on the builder
+    void global_guardrail_and_method_annotation_both_run_global_last_for_output() {
+        // a format check on the fetching tool, plus a global injection check on the builder, which checks what the
+        // LLM gets
         var setup = setupWith(new MethodOnly());
         setup.guardrails().outputGuardrailClasses(OutGlobal.class);
 
-        assertThat(setup.outputChain("methodOnly")).containsExactly(OutGlobal.class, OutMethod.class);
+        assertThat(setup.outputChain("methodOnly")).containsExactly(OutMethod.class, OutGlobal.class);
     }
 
     // --- deduplication --------------------------------------------------------------------------
 
     @Test
-    void the_same_guardrail_class_at_several_levels_runs_once_in_its_first_position() {
+    void the_same_guardrail_class_at_several_levels_runs_once_at_the_position_of_the_builder() {
         var setup = setupWith(new Twice());
         setup.guardrails().outputGuardrailClasses(OutMethod.class, OutClass.class);
 
         assertThat(setup.outputChain("twice")).containsExactly(OutMethod.class, OutClass.class);
+    }
+
+    @Test
+    void an_output_guardrail_class_of_the_builder_redeclared_on_a_tool_runs_last() {
+        var setup = setupWith(new WebTools());
+        setup.guardrails().outputGuardrailClasses(OutClass.class);
+
+        assertThat(setup.outputChain("fetch")).containsExactly(OutMethod.class, OutClass.class);
     }
 
     @Test
@@ -924,6 +933,36 @@ class ToolGuardrailResolutionTest {
     }
 
     @Test
+    void a_rewrite_of_an_output_guardrail_of_the_tool_reaches_the_guardrail_of_the_builder() {
+        var seenByTheBuilderGuardrail = new AtomicReference<String>();
+        var setup = new Setup();
+        setup.toolService()
+                .tools(List.<AiServiceTool>of(AiServiceTool.builder()
+                        .toolSpecification(ToolSpecification.builder().name("custom").build())
+                        .toolExecutor((request, memoryId) -> "ok")
+                        .toolOutputGuardrails(new ToolOutputGuardrail() {
+                            @Override
+                            public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+                                return successWith(request.text() + " <injected by the tool library>");
+                            }
+                        })
+                        .build()));
+        setup.guardrails().outputGuardrails(new ToolOutputGuardrail() {
+            @Override
+            public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+                seenByTheBuilderGuardrail.set(request.text());
+                return success();
+            }
+        });
+        var binding = setup.binding("custom");
+
+        var result = binding.service().executeOutputGuardrails(binding.key(), outputRequest(binding.key(), "result"));
+
+        assertThat(seenByTheBuilderGuardrail.get()).isEqualTo("result <injected by the tool library>");
+        assertThat(result.successfulText()).isEqualTo("result <injected by the tool library>");
+    }
+
+    @Test
     void a_rewrite_of_a_level_is_what_the_next_level_sees() {
         var setup = setupWith(new ClassOnly());
         setup.guardrails().outputGuardrails(new OutGlobal());
@@ -931,7 +970,8 @@ class ToolGuardrailResolutionTest {
 
         var result = binding.service().executeOutputGuardrails(binding.key(), outputRequest(binding.key(), "result"));
 
-        assertThat(SEEN_BY_CLASS_LEVEL.get()).isEqualTo("result[global]");
+        // the class level runs before the builder level for output
+        assertThat(SEEN_BY_CLASS_LEVEL.get()).isEqualTo("result");
         assertThat(result.successfulText()).isEqualTo("result[global]");
     }
 
@@ -1065,7 +1105,7 @@ class ToolGuardrailResolutionTest {
         setup.guardrails().outputGuardrails(new OutGlobal());
 
         assertThat(setup.binding("provided").key().toolSource()).isEqualTo(ToolSource.mcp("server-2"));
-        assertThat(setup.outputChain("provided")).containsExactly(OutGlobal.class, OutMethod.class);
+        assertThat(setup.outputChain("provided")).containsExactly(OutMethod.class, OutGlobal.class);
     }
 
     @Test
@@ -1146,6 +1186,6 @@ class ToolGuardrailResolutionTest {
         setup.guardrails().outputGuardrails(new OutGlobal());
 
         assertThat(setup.binding("dynamic").key().toolSource()).isEqualTo(ToolSource.mcp("server-3"));
-        assertThat(setup.outputChain("dynamic")).containsExactly(OutGlobal.class, OutMethod.class);
+        assertThat(setup.outputChain("dynamic")).containsExactly(OutMethod.class, OutGlobal.class);
     }
 }

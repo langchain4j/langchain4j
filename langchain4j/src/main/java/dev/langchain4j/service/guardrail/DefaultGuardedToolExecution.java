@@ -1,18 +1,23 @@
 package dev.langchain4j.service.guardrail;
 
-import static dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig.ARGUMENTS_PLACEHOLDER;
-import static dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig.RESULT_PLACEHOLDER;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.message.Content;
+import dev.langchain4j.data.message.TextContent;
+import dev.langchain4j.internal.ArgumentsRewriteNoteTemplates;
+import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.service.tool.ToolExecutionResult;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
- * @param argumentsRewriteNote the note that the arguments were changed, present when an input guardrail changed the
- *                             value of an argument of the LLM and the tool ran with it
+ * @param argumentsRewriteNote the note that the arguments were changed, present when an input guardrail changed a
+ *                             value the LLM sent and the tool ran with it
  */
 record DefaultGuardedToolExecution(
         ToolExecutionRequest request,
@@ -20,9 +25,6 @@ record DefaultGuardedToolExecution(
         Optional<ToolGuardrailStage> failedStage,
         Optional<ArgumentsRewriteNote> argumentsRewriteNote)
         implements GuardedToolExecution {
-
-    private static final Pattern PLACEHOLDERS = Pattern.compile(Pattern.quote(ARGUMENTS_PLACEHOLDER) + "|"
-            + Pattern.quote(RESULT_PLACEHOLDER));
 
     DefaultGuardedToolExecution {
         ensureNotNull(request, "request");
@@ -40,34 +42,67 @@ record DefaultGuardedToolExecution(
                         .map(template -> new ArgumentsRewriteNote(template, builder.changedArguments)));
     }
 
+    /**
+     * The note goes into the first text content, so that a result with a text keeps its number of contents: some
+     * providers (the OpenAI Chat Completions API) reject a tool result with more than one content. Those providers
+     * reject a result without text anyway, so the note of such a result is a text content of its own.
+     */
     @Override
-    public String resultTextForLlm(String resultText) {
-        ensureNotNull(resultText, "resultText");
+    public List<Content> resultContentsForLlm(List<Content> contents) {
+        ensureNotNull(contents, "contents");
         return argumentsRewriteNote
-                .map(note -> fill(note.template(), note.changedArguments(), resultText))
-                .orElse(resultText);
+                .map(note -> withNote(contents, note))
+                .orElse(contents);
     }
 
-    /**
-     * Replaces the placeholders of the template in one pass, so a placeholder in the arguments or in the result is
-     * kept as it is.
-     */
-    private static String fill(String template, String arguments, String resultText) {
-        return PLACEHOLDERS
-                .matcher(template)
-                .replaceAll(match -> Matcher.quoteReplacement(
-                        match.group().equals(ARGUMENTS_PLACEHOLDER) ? arguments : resultText));
+    private static List<Content> withNote(List<Content> contents, ArgumentsRewriteNote note) {
+        return IntStream.range(0, contents.size())
+                .filter(i -> contents.get(i) instanceof TextContent)
+                .boxed()
+                .findFirst()
+                .map(index -> {
+                    var updated = new ArrayList<>(contents);
+                    updated.set(index, TextContent.from(note.render(((TextContent) contents.get(index)).text())));
+                    return List.copyOf(updated);
+                })
+                .orElseGet(() -> Stream.concat(
+                                Stream.of(TextContent.from(note.render("").strip())), contents.stream())
+                        .toList());
     }
 
     /**
      * @param template         the template of the note
-     * @param changedArguments the arguments of the LLM whose values changed, with their new values, as a JSON object
+     * @param changedArguments the values of the LLM that changed, with their new values, as a JSON object
      */
-    record ArgumentsRewriteNote(String template, String changedArguments) {
+    record ArgumentsRewriteNote(PromptTemplate template, String changedArguments) {
 
         ArgumentsRewriteNote {
             ensureNotNull(template, "template");
             ensureNotNull(changedArguments, "changedArguments");
+        }
+
+        String render(String resultText) {
+            return ArgumentsRewriteNoteTemplates.render(template, changedArguments, resultText);
+        }
+
+        // PromptTemplate has no equals: two notes are equal when their template texts are
+        @Override
+        public boolean equals(Object o) {
+            return (this == o)
+                    || ((o instanceof ArgumentsRewriteNote that)
+                            && template.template().equals(that.template.template())
+                            && changedArguments.equals(that.changedArguments));
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(template.template(), changedArguments);
+        }
+
+        @Override
+        public String toString() {
+            return "ArgumentsRewriteNote[template=%s, changedArguments=%s]"
+                    .formatted(template.template(), changedArguments);
         }
     }
 }

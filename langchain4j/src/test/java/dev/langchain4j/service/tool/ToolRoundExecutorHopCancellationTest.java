@@ -77,7 +77,7 @@ class ToolRoundExecutorHopCancellationTest {
                 .build();
         var context = ToolServiceContext.builder()
                 .toolGuardrailService(service)
-                .toolGuardrailKeys(Map.of("search", service.bind(null, tool)))
+                .toolGuardrailKeys(Map.of("search", service.bind(tool)))
                 .build();
         return new ToolService().startRound(context, InvocationContext.builder().build(), null, cancellation);
     }

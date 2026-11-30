@@ -1131,7 +1131,7 @@ Attributes can be read from the `ToolExecution` (see [Accessing Executed Tools](
 They are also propagated into `ToolExecutionResultMessage.attributes()`,
 so they are stored in the [`ChatMemory`](/tutorials/chat-memory) together with the message.
 
-A [tool output guardrail](/tutorials/tool-guardrails#tool-output-guardrails) that rewrites the result of a tool keeps the attributes, and drops the raw `ToolExecution.resultObject()`, which belongs to the original result.
+A [tool output guardrail](/tutorials/tool-guardrails#tool-output-guardrails) that rewrites the result of a tool keeps the attributes, and drops the raw `ToolExecution.resultObject()`, which belongs to the original result. `ToolExecution.isResultRewritten()` then returns `true`, which tells a dropped object from a tool that returned `null`.
 
 :::note
 If you use a `ChatMemoryStore` that persists messages, they are serialized to JSON.
@@ -1240,9 +1240,11 @@ When no source is set, the [`ToolSource`](/tutorials/tool-guardrails#telling-the
 programmatic tool depends on its executor. A tool whose executor is a `DefaultToolExecutor` gets
 `ToolSource.local(...)`, with the tool method of your class (the `originalMethod()` of the executor). Any other
 programmatic tool gets `ToolSource.programmatic()`, the same for all of them, so a global guardrail tells such tools
-apart by `toolName()`. A `ToolSource` can only be `ToolSource.local(...)`, `ToolSource.mcp(...)` or
-`ToolSource.programmatic()`: when a programmatic tool runs a local method or calls an MCP server, you can set the
-matching source with `toolSource(...)` on the `AiServiceTool` builder.
+apart by `toolName()`. When a programmatic tool runs a local method or calls an MCP server, you can set the matching
+source (`ToolSource.local(...)` or `ToolSource.mcp(...)`) with `toolSource(...)` on the `AiServiceTool` builder. Your
+application can also define a kind of source of its own, for example `record A2aToolSource(String agentUrl) implements
+ToolSource {}`, and set it the same way (see
+[Telling the tools apart](/tutorials/tool-guardrails#telling-the-tools-apart-toolsource)).
 
 #### Configuring Immediate Return for Programmatic Tools
 

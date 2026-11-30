@@ -86,7 +86,7 @@ class AgentToolGuardrailsTest {
     }
 
     private static AgentBuilder<Assistant, ?> capturing(AtomicReference<AiServiceContext> context) {
-        return new AgentBuilder<Assistant, AgentBuilder<Assistant, ?>>(Assistant.class) {
+        return new AgentBuilder<>(Assistant.class) {
             @Override
             protected void build(
                     DefaultAgenticScope agenticScope,
@@ -164,7 +164,7 @@ class AgentToolGuardrailsTest {
     }
 
     @Test
-    void tool_guardrail_instances_set_on_the_agent_builder_reach_the_tools_and_run_first() {
+    void tool_guardrail_instances_set_on_the_agent_builder_reach_the_tools_first_for_input_and_last_for_output() {
         var context = new AtomicReference<AiServiceContext>();
         var builder =
                 capturing(context).toolInputGuardrails(new GlobalInput()).toolOutputGuardrails(new GlobalOutput());
@@ -172,7 +172,7 @@ class AgentToolGuardrailsTest {
         var aiServiceContext = buildKeepingContext(builder, context);
 
         assertThat(inputChainOf(aiServiceContext)).containsExactly(GlobalInput.class);
-        assertThat(outputChainOf(aiServiceContext)).containsExactly(GlobalOutput.class, AnnotatedOutput.class);
+        assertThat(outputChainOf(aiServiceContext)).containsExactly(AnnotatedOutput.class, GlobalOutput.class);
     }
 
     @Test
@@ -186,7 +186,7 @@ class AgentToolGuardrailsTest {
         var aiServiceContext = buildKeepingContext(builder, context);
 
         assertThat(inputChainOf(aiServiceContext)).containsExactly(GlobalInput.class);
-        assertThat(outputChainOf(aiServiceContext)).containsExactly(GlobalOutput.class, AnnotatedOutput.class);
+        assertThat(outputChainOf(aiServiceContext)).containsExactly(AnnotatedOutput.class, GlobalOutput.class);
     }
 
     static class TransferTools {
@@ -240,7 +240,7 @@ class AgentToolGuardrailsTest {
 
         var aiServiceContext = buildKeepingContext(builder, context);
 
-        assertThat(outputChainOf(aiServiceContext)).containsExactly(GlobalOutput.class, AnnotatedOutput.class);
+        assertThat(outputChainOf(aiServiceContext)).containsExactly(AnnotatedOutput.class, GlobalOutput.class);
         assertThat(RecordingToolOutputGuardrailExecutorBuilderFactory.CONFIGS)
                 .as("the configs the output guardrail executors were built with")
                 .anyMatch(builtWith -> builtWith == config);

@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.message.Content;
 import dev.langchain4j.observability.api.event.CompensationReason;
 import dev.langchain4j.service.guardrail.GuardedToolExecution;
 import java.util.List;
@@ -70,13 +71,13 @@ record ToolRoundCall(
     }
 
     /**
-     * The text that the LLM gets for a text of the result of the call (see
-     * {@link GuardedToolExecution#resultTextForLlm(String)}).
+     * The contents that the LLM gets for contents of a result of the call (see
+     * {@link GuardedToolExecution#resultContentsForLlm(List)}).
      */
-    String resultTextForLlm(String resultText) {
+    List<Content> resultContentsForLlm(List<Content> contents) {
         return Optional.ofNullable(execution)
-                .map(guarded -> guarded.resultTextForLlm(resultText))
-                .orElse(resultText);
+                .map(guarded -> guarded.resultContentsForLlm(contents))
+                .orElse(contents);
     }
 
     /**

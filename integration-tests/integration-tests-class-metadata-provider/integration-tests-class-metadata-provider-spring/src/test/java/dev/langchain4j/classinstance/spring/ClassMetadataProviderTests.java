@@ -3,6 +3,9 @@ package dev.langchain4j.classinstance.spring;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.example.Application;
+import com.example.classes.AnnotatedInterface;
+import com.example.classes.AnnotatedParent;
+import com.example.classes.Child;
 import com.example.classes.Class1;
 import com.example.classes.SpringClassMetadataProviderFactory;
 import dev.langchain4j.Experimental;
@@ -57,5 +60,26 @@ class ClassMetadataProviderTests {
         assertThat(factory.getAnnotation(helloMethod, Experimental.class)).isEmpty();
 
         assertThat(factory.getAnnotation(helloMethod, Target.class)).isEmpty();
+    }
+
+    @Test
+    void the_declared_lookup_only_finds_the_annotation_declared_on_the_class_itself() {
+        var factory = ClassMetadataProvider.<Method>getClassMetadataProviderFactory();
+
+        // AnnotationUtils.findAnnotation also searches the interfaces, before the superclass
+        assertThat(factory.getAnnotation(Child.class, Experimental.class))
+                .get()
+                .extracting(Experimental::value)
+                .isEqualTo("interface");
+
+        assertThat(factory.getDeclaredAnnotation(Child.class, Experimental.class)).isEmpty();
+        assertThat(factory.getDeclaredAnnotation(AnnotatedParent.class, Experimental.class))
+                .get()
+                .extracting(Experimental::value)
+                .isEqualTo("parent");
+        assertThat(factory.getDeclaredAnnotation(AnnotatedInterface.class, Experimental.class))
+                .get()
+                .extracting(Experimental::value)
+                .isEqualTo("interface");
     }
 }

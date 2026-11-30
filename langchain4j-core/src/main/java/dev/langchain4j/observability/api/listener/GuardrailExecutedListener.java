@@ -9,6 +9,10 @@ import dev.langchain4j.observability.api.event.GuardrailExecutedEvent;
  * Represents a listener for events of type {@link GuardrailExecutedEvent}, which are triggered when a guardrail
  * validation is executed. This listener provides the ability to handle events that encapsulate the parameters,
  * results, and the guardrail class involved in the validation process.
+ * <p>
+ *     This interface is sealed: it permits the listeners of the kinds of guardrails that LangChain4j has.
+ *     Later versions may permit more, and an exhaustive {@code switch} over it then needs the new cases.
+ * </p>
  *
  * The interface is parameterized with the following types:
  *

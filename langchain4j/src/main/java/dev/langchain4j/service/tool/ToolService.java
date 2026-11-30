@@ -1,10 +1,10 @@
 package dev.langchain4j.service.tool;
 
-import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE;
 import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE_IF_LAST;
 import static dev.langchain4j.agent.tool.ToolSpecifications.toolSpecificationFrom;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Exceptions.runtime;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.allConcreteMethods;
@@ -13,6 +13,34 @@ import static dev.langchain4j.internal.Utils.getAnnotatedMethod;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.service.IllegalConfigurationException.illegalConfiguration;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Parameter;
+import java.lang.reflect.Type;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.P;
@@ -58,36 +86,6 @@ import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
 import dev.langchain4j.service.tool.search.ToolSearchService;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.lang.reflect.Parameter;
-import java.lang.reflect.Type;
-import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collection;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.Optional;
-import java.util.Set;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
-import java.util.function.BiFunction;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.BiConsumer;
-import java.util.function.Consumer;
-import java.util.function.Function;
-import java.util.function.UnaryOperator;
-import java.util.stream.IntStream;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -131,7 +129,8 @@ public class ToolService {
     private final List<ToolSpecification> toolSpecifications = new ArrayList<>();
     private final Map<String, ToolExecutor> toolExecutors = new HashMap<>();
     private final Map<String, ReturnBehavior> returnBehaviors = new HashMap<>();
-    private final Map<String, GuardedTool> guardedTools = new HashMap<>();
+    // the tools registered with this service, kept so that they can be bound again when the guardrail service changes
+    private final Map<String, AiServiceTool> guardedTools = new HashMap<>();
     private final Map<String, ToolKey> toolGuardrailKeys = new HashMap<>();
     private ToolGuardrailService toolGuardrailService;
     private final Map<String, BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>>>
@@ -146,8 +145,6 @@ public class ToolService {
     private Function<ToolExecutionRequest, ToolExecutionResultMessage> toolHallucinationStrategy =
             HallucinatedToolNameStrategy.THROW_EXCEPTION;
     private ToolSearchService toolSearchService;
-    // the tools whose result without text could not carry the note of a rewrite, warned about once per tool
-    private final Set<String> toolsWithoutTextForTheNote = ConcurrentHashMap.newKeySet();
 
     private Consumer<BeforeToolExecution> beforeToolExecution = null;
     private Consumer<ToolExecution> afterToolExecution = null;
@@ -178,12 +175,10 @@ public class ToolService {
         tools.forEach((toolSpecification, toolExecutor) -> {
             toolSpecifications.add(toolSpecification);
             toolExecutors.put(toolSpecification.name(), toolExecutor);
-            registerGuardedTool(
-                    null,
-                    AiServiceTool.builder()
-                            .toolSpecification(toolSpecification)
-                            .toolExecutor(toolExecutor)
-                            .build());
+            registerGuardedTool(AiServiceTool.builder()
+                    .toolSpecification(toolSpecification)
+                    .toolExecutor(toolExecutor)
+                    .build());
         });
     }
 
@@ -196,7 +191,7 @@ public class ToolService {
         for (Object objectWithTools : objectsWithTools) {
             List<AiServiceTool> tools = findTools(objectWithTools);
             addTools(tools, this.toolExecutors, this.toolSpecifications, this.returnBehaviors);
-            tools.forEach(tool -> registerGuardedTool(objectWithTools.getClass(), tool));
+            tools.forEach(this::registerGuardedTool);
             this.compensatingExecutors.putAll(findCompensatingActions(objectWithTools));
         }
     }
@@ -206,7 +201,7 @@ public class ToolService {
      */
     public void tools(List<AiServiceTool> tools) {
         addTools(tools, this.toolExecutors, this.toolSpecifications, this.returnBehaviors);
-        tools.forEach(tool -> registerGuardedTool(null, tool));
+        tools.forEach(this::registerGuardedTool);
     }
 
     /**
@@ -236,23 +231,19 @@ public class ToolService {
         return Optional.ofNullable(this.toolGuardrailService);
     }
 
-    private void registerGuardedTool(Class<?> toolClass, AiServiceTool tool) {
-        var guardedTool = new GuardedTool(toolClass, tool);
-        this.guardedTools.put(tool.name(), guardedTool);
-        bindGuardedTool(guardedTool);
+    private void registerGuardedTool(AiServiceTool tool) {
+        this.guardedTools.put(tool.name(), tool);
+        bindGuardedTool(tool);
     }
 
-    private void bindGuardedTool(GuardedTool guardedTool) {
-        bindTool(this.toolGuardrailService, guardedTool.toolClass(), guardedTool.tool(), this.toolGuardrailKeys);
+    private void bindGuardedTool(AiServiceTool tool) {
+        bindTool(this.toolGuardrailService, tool, this.toolGuardrailKeys);
     }
 
     private static void bindTool(
-            ToolGuardrailService toolGuardrailService,
-            Class<?> toolClass,
-            AiServiceTool tool,
-            Map<String, ToolKey> keys) {
+            ToolGuardrailService toolGuardrailService, AiServiceTool tool, Map<String, ToolKey> keys) {
         Optional.ofNullable(toolGuardrailService)
-                .map(service -> ensureKey(service.bind(toolClass, tool), service, tool.name()))
+                .map(service -> ensureKey(service.bind(tool), service, tool.name()))
                 .ifPresent(key -> keys.put(tool.name(), key));
     }
 
@@ -262,17 +253,11 @@ public class ToolService {
      */
     static ToolKey ensureKey(@Nullable ToolKey key, ToolGuardrailService service, String toolName) {
         if (key == null) {
-            throw new IllegalStateException("%s.bind(Class, AiServiceTool) returned no key for the tool '%s'"
+            throw new IllegalStateException("%s.bind(AiServiceTool) returned no key for the tool '%s'"
                     .formatted(service.getClass().getName(), toolName));
         }
         return key;
     }
-
-    /**
-     * A tool registered with this service, and the class of the object it was found on ({@code null} if none), kept so
-     * that it can be bound again when the {@link ToolGuardrailService} changes.
-     */
-    private record GuardedTool(Class<?> toolClass, AiServiceTool tool) {}
 
     private static void validateToolParameters(Method toolMethod) {
         for (Parameter parameter : toolMethod.getParameters()) {
@@ -717,7 +702,7 @@ public class ToolService {
                 addTools(toolProviderResult.aiServiceTools(), toolExecutors, toolSpecifications, returnBehaviors);
                 toolProviderResult
                         .aiServiceTools()
-                        .forEach(tool -> bindTool(this.toolGuardrailService, null, tool, toolGuardrailKeys));
+                        .forEach(tool -> bindTool(this.toolGuardrailService, tool, toolGuardrailKeys));
             }
         });
 
@@ -1128,14 +1113,14 @@ public class ToolService {
 
                         if (isCancelled(cancellation)) {
                             unsavedRoundRequests = round.requests();
-                            return CompletableFuture.<ToolServiceResult>failedFuture(new CancellationException());
+                            return CompletableFuture.failedFuture(new CancellationException());
                         }
 
                         return persistToolResultsAndResolveMessages(
                                         context, chatMemory, accumulator, outcome.resultMessages(), invocationContext)
                                 .thenCompose(nextMessages -> {
                                     if (isCancelled(cancellation)) {
-                                        return CompletableFuture.<ToolServiceResult>failedFuture(
+                                        return CompletableFuture.failedFuture(
                                                 new CancellationException());
                                     }
                                     if (shouldReturnImmediately(outcome.anyToolErrored(), outcome.returnBehaviors())) {
@@ -1187,7 +1172,7 @@ public class ToolService {
                                 }
                                 return null;
                             })
-                            .thenCompose(ignored -> CompletableFuture.<ToolServiceResult>failedFuture(cause));
+                            .thenCompose(ignored -> CompletableFuture.failedFuture(cause));
                 }
                 return CompletableFuture.failedFuture(error);
             });
@@ -2166,7 +2151,7 @@ public class ToolService {
                         .invocationContext(invocationContext)
                         .build();
                 compensableExecutions.add(new CompensableToolExecution(
-                        toolExecution, guardedExecution, resultMessages.get(i), call::resultTextForLlm));
+                        toolExecution, guardedExecution, resultMessages.get(i), call::resultContentsForLlm));
             }
             // the step fails if the LLM sees an error result
             if (result.isError() && (failedStep == null)) {
@@ -2373,8 +2358,7 @@ public class ToolService {
                 : "Tool '" + toolName + "' was executed successfully. It had to be rolled back because " + cause
                         + ", but the rollback failed, so its effects may still be in place";
         return original.toBuilder()
-                .contents(List.of(
-                        TextContent.from(rolledBack.compensable().resultTextForLlm().apply(text))))
+                .contents(rolledBack.compensable().resultContentsForLlm().apply(List.of(TextContent.from(text))))
                 .isError(true)
                 .build();
     }
@@ -2398,15 +2382,16 @@ public class ToolService {
      * @param toolExecution    the execution for the compensating action
      * @param guardedExecution the execution for the compensation events
      * @param resultMessage    the result message of the call in the history, which the rollback replaces
-     * @param resultTextForLlm the text the LLM gets for a text of the result of the call, applied to the text that
-     *                         replaces the result (see {@link GuardedToolExecution#resultTextForLlm(String)})
+     * @param resultContentsForLlm the contents the LLM gets for contents of a result of the call, applied to the text
+     *                             that replaces the result (see
+     *                             {@link GuardedToolExecution#resultContentsForLlm(List)})
      */
     @Internal
     public record CompensableToolExecution(
             ToolExecution toolExecution,
             ToolExecution guardedExecution,
             ToolExecutionResultMessage resultMessage,
-            UnaryOperator<String> resultTextForLlm) {}
+            UnaryOperator<List<Content>> resultContentsForLlm) {}
 
     /**
      * Runs the compensating actions in reverse order, composed into a single future. Each action runs after the
@@ -2511,11 +2496,7 @@ public class ToolService {
                         newAvailableTools.add(tool.toolSpecification());
                         newToolExecutors.put(tool.name(), tool.toolExecutor());
                         newReturnBehaviors.put(tool.name(), tool.returnBehavior());
-                        bindTool(
-                                toolServiceContext.toolGuardrailService().orElse(null),
-                                null,
-                                tool,
-                                newToolGuardrailKeys);
+                        bindTool(toolServiceContext.toolGuardrailService().orElse(null), tool, newToolGuardrailKeys);
                         changed = true;
                     }
                 }
@@ -3275,49 +3256,14 @@ public class ToolService {
     }
 
     /**
-     * The tool result message the LLM gets for a call of a round: its result, with the text the tool guardrails give
-     * the LLM for it (see {@link GuardedToolExecution#resultTextForLlm(String)}).
+     * The tool result message the LLM gets for a call of a round: its result, with the contents the tool guardrails
+     * give the LLM for it (see {@link GuardedToolExecution#resultContentsForLlm(List)}).
      */
     ToolExecutionResultMessage toResultMessage(ToolRoundCall call) {
         var message = toResultMessage(call.request(), call.result());
         return message.toBuilder()
-                .contents(withTextForLlm(message.contents(), call.request().name(), call::resultTextForLlm))
+                .contents(call.resultContentsForLlm(message.contents()))
                 .build();
-    }
-
-    /**
-     * The contents, with {@code textForLlm} applied to the first text content. A note goes into the text, not into a
-     * content of its own: some providers (the OpenAI Chat Completions API) reject a tool result with more than one
-     * content. Contents without text are kept as they are: when the tool guardrails had a text for the LLM (the note
-     * that an input guardrail changed the arguments), the LLM is not told, which is logged at WARN once per tool.
-     */
-    private List<Content> withTextForLlm(List<Content> contents, String toolName, UnaryOperator<String> textForLlm) {
-        var firstText = IntStream.range(0, contents.size())
-                .filter(i -> contents.get(i) instanceof TextContent)
-                .findFirst();
-        // the tool guardrails have a text for the LLM when they change even an empty text
-        if (firstText.isEmpty()
-                && !textForLlm.apply("").isEmpty()
-                && toolsWithoutTextForTheNote.add(toolName)) {
-            log.warn(
-                    "The result of tool '{}' has no text, so the LLM is not told that an input guardrail changed the "
-                            + "arguments the tool ran with (the chat memory keeps the arguments of the LLM)",
-                    toolName);
-        }
-        return firstText
-                .stream()
-                .mapToObj(index -> {
-                    var text = ((TextContent) contents.get(index)).text();
-                    var textWithNote = textForLlm.apply(text);
-                    if (textWithNote.equals(text)) {
-                        return contents;
-                    }
-                    var updated = new ArrayList<>(contents);
-                    updated.set(index, TextContent.from(textWithNote));
-                    return List.copyOf(updated);
-                })
-                .findFirst()
-                .orElse(contents);
     }
 
     private static Throwable getCause(Exception e) {

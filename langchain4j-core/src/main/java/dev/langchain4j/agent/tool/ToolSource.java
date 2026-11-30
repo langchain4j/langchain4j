@@ -10,7 +10,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
@@ -23,17 +22,27 @@ import org.jspecify.annotations.Nullable;
  * {@code openWorldHint} or {@link ToolSpecification#metadata()}. Guardrails can therefore rely on it
  * to make security decisions.
  * <p>
- * The possible origins are:
+ * The kinds of sources that LangChain4j sets are:
  * <ul>
  *     <li>{@link Local}: a local method annotated with {@code @Tool}</li>
  *     <li>{@link Mcp}: an MCP server, or several MCP servers (identified by their keys)</li>
  *     <li>{@link Programmatic}: a tool registered programmatically, without an explicit source</li>
  * </ul>
+ * <p>
+ * Later versions may add kinds (for example for A2A agents, or OpenAPI tools). A guardrail, and a guardrail library
+ * in particular, should handle a kind it does not know, and a security check should treat such a kind as
+ * <b>untrusted</b>. An instance of {@link Local}, {@link Mcp} or {@link Programmatic} can only be created with the
+ * factory methods of this interface.
+ * <p>
+ * An application or a framework can define a kind of its own, and set it on the tools it registers (for example with
+ * {@code AiServiceTool.builder().toolSource(..)}). Its implementation should be immutable, with value-based
+ * {@code equals} and {@code hashCode} and a {@code toString}: a record, for example
+ * {@code record A2aToolSource(String agentUrl) implements ToolSource {}}.
  *
  * @since 1.25.0
  */
 @Experimental
-public sealed interface ToolSource permits ToolSource.Local, ToolSource.Mcp, ToolSource.Programmatic {
+public interface ToolSource {
 
     /**
      * Creates a source for a local {@code @Tool} method. Only the declaring class name, the method name and the
@@ -175,44 +184,14 @@ public sealed interface ToolSource permits ToolSource.Local, ToolSource.Mcp, Too
     sealed interface Programmatic extends ToolSource permits ProgrammaticToolSource {}
 }
 
-final class LocalToolSource implements ToolSource.Local {
+/**
+ * @param parameterTypeNames copied into an unmodifiable list
+ */
+record LocalToolSource(String declaringClassName, String methodName, List<String> parameterTypeNames)
+        implements ToolSource.Local {
 
-    private final String declaringClassName;
-    private final String methodName;
-    private final List<String> parameterTypeNames;
-
-    LocalToolSource(String declaringClassName, String methodName, List<String> parameterTypeNames) {
-        this.declaringClassName = declaringClassName;
-        this.methodName = methodName;
-        this.parameterTypeNames = List.copyOf(parameterTypeNames);
-    }
-
-    @Override
-    public String declaringClassName() {
-        return declaringClassName;
-    }
-
-    @Override
-    public String methodName() {
-        return methodName;
-    }
-
-    @Override
-    public List<String> parameterTypeNames() {
-        return parameterTypeNames;
-    }
-
-    @Override
-    public boolean equals(Object o) {
-        return (o instanceof LocalToolSource other)
-                && declaringClassName.equals(other.declaringClassName)
-                && methodName.equals(other.methodName)
-                && parameterTypeNames.equals(other.parameterTypeNames);
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hash(declaringClassName, methodName, parameterTypeNames);
+    LocalToolSource {
+        parameterTypeNames = List.copyOf(parameterTypeNames);
     }
 
     @Override
@@ -222,32 +201,15 @@ final class LocalToolSource implements ToolSource.Local {
     }
 }
 
-final class McpToolSource implements ToolSource.Mcp {
-
-    private final Set<String> serverKeys;
-
-    McpToolSource(Set<String> serverKeys) {
-        this.serverKeys = serverKeys;
-    }
-
-    @Override
-    public Set<String> serverKeys() {
-        return serverKeys;
-    }
+/**
+ * @param serverKeys an unmodifiable set, in the order of the keys given to the factory (so not {@code Set.copyOf},
+ *                   which loses it)
+ */
+record McpToolSource(Set<String> serverKeys) implements ToolSource.Mcp {
 
     @Override
     public boolean involves(@Nullable String serverKey) {
         return (serverKey != null) && serverKeys.contains(serverKey);
-    }
-
-    @Override
-    public boolean equals(Object o) {
-        return (o instanceof McpToolSource other) && serverKeys.equals(other.serverKeys);
-    }
-
-    @Override
-    public int hashCode() {
-        return serverKeys.hashCode();
     }
 
     @Override
@@ -256,11 +218,12 @@ final class McpToolSource implements ToolSource.Mcp {
     }
 }
 
-final class ProgrammaticToolSource implements ToolSource.Programmatic {
+/**
+ * Has no state, so all instances are equal; {@link #INSTANCE} is the one the factory returns.
+ */
+record ProgrammaticToolSource() implements ToolSource.Programmatic {
 
     static final ProgrammaticToolSource INSTANCE = new ProgrammaticToolSource();
-
-    private ProgrammaticToolSource() {}
 
     @Override
     public String toString() {

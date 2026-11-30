@@ -1163,6 +1163,105 @@ class ToolGuardrailExecutionTest {
                 .returns(true, ToolExecution::isResultRewritten);
     }
 
+    // ---------- isResultRewritten ----------
+
+    @Test
+    void a_result_no_guardrail_replaced_is_not_rewritten() {
+        ToolOutputGuardrail accepting = request -> OUTPUT.success();
+
+        var withoutGuardrails = run(AiServiceTool.builder(), false, services -> {});
+        var withAnAcceptingGuardrail = run(AiServiceTool.builder().toolOutputGuardrails(accepting), false, services -> {});
+
+        assertThat(List.of(withoutGuardrails, withAnAcceptingGuardrail))
+                .flatExtracting(run -> run.result.toolExecutions())
+                .allSatisfy(execution -> assertThat(execution)
+                        .returns(RAW_RESULT, ToolExecution::resultObject)
+                        .returns(false, ToolExecution::isResultRewritten));
+    }
+
+    @Test
+    void a_tool_that_returned_null_is_not_rewritten() {
+        var model = modelCallingSearch();
+        var result = AiServices.builder(Assistant.class)
+                .chatModel(model)
+                .tools(List.<AiServiceTool>of(AiServiceTool.builder()
+                        .toolSpecification(SEARCH)
+                        .toolExecutor((request, memoryId) -> null)
+                        .toolOutputGuardrails(request -> OUTPUT.success())
+                        .build()))
+                .build()
+                .chat("hello");
+
+        assertThat(result.toolExecutions())
+                .singleElement()
+                .returns(null, ToolExecution::resultObject)
+                .returns(false, ToolExecution::isResultRewritten);
+    }
+
+    @Test
+    void a_non_fatal_output_failure_replaces_the_result() {
+        ToolOutputGuardrail rejecting = request -> OUTPUT.failure("The result contains an account number");
+
+        var run = run(AiServiceTool.builder().toolOutputGuardrails(rejecting), false, services -> {});
+
+        assertThat(run.result.toolExecutions())
+                .singleElement()
+                .returns(true, ToolExecution::hasFailed)
+                .returns(null, ToolExecution::resultObject)
+                .returns(true, ToolExecution::isResultRewritten);
+    }
+
+    @Test
+    void a_call_an_input_guardrail_rejected_is_not_rewritten() {
+        ToolInputGuardrail rejecting = request -> failInput("Not allowed");
+
+        var run = run(AiServiceTool.builder().toolInputGuardrails(rejecting), false, services -> {});
+
+        assertThat(run.result.toolExecutions())
+                .singleElement()
+                .returns(true, ToolExecution::hasFailed)
+                .returns(false, ToolExecution::isResultRewritten);
+        assertThat(run.tool.receivedArguments).isEmpty();
+    }
+
+    @Test
+    void the_flag_can_be_set_on_the_builder_and_takes_part_in_equals_and_to_string() {
+        var request = searchCall("1");
+        var result = ToolExecutionResult.builder().resultText("<redacted>").build();
+        var context = InvocationContext.builder().build();
+
+        var rewritten = ToolExecution.builder()
+                .request(request)
+                .result(result)
+                .invocationContext(context)
+                .resultRewritten(true)
+                .build();
+        var notRewritten = ToolExecution.builder()
+                .request(request)
+                .result(result)
+                .invocationContext(context)
+                .build();
+
+        assertThat(rewritten)
+                .returns(true, ToolExecution::isResultRewritten)
+                .isNotEqualTo(notRewritten)
+                .isEqualTo(ToolExecution.builder()
+                        .request(request)
+                        .result(result)
+                        .invocationContext(context)
+                        .resultRewritten(true)
+                        .build())
+                .hasSameHashCodeAs(ToolExecution.builder()
+                        .request(request)
+                        .result(result)
+                        .invocationContext(context)
+                        .resultRewritten(true)
+                        .build())
+                .asString()
+                .contains("isResultRewritten=true");
+        assertThat(notRewritten.isResultRewritten()).isFalse();
+    }
+
     // ---------- tool search ----------
 
     @Test

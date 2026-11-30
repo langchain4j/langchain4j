@@ -129,7 +129,7 @@ class ToolGuardrailClassMetadataTest {
         var service = serviceWith(new IndexedFactory(Map.of(NotAnnotatedTools.class, annotation)));
         var tool = ToolService.findTools(new NotAnnotatedTools()).get(0);
 
-        var key = service.bind(NotAnnotatedTools.class, tool);
+        var key = service.bind(tool);
 
         assertThat(inputChain(key)).containsExactly(ClassGuardrail.class);
     }
@@ -139,7 +139,7 @@ class ToolGuardrailClassMetadataTest {
         var service = serviceWith(new IndexedFactory(Map.of()));
         var tool = ToolService.findTools(new AnnotatedTools()).get(0);
 
-        var key = service.bind(AnnotatedTools.class, tool);
+        var key = service.bind(tool);
 
         assertThat(inputChain(key)).isEmpty();
         assertThat(service.hasInputGuardrails(key)).isFalse();
@@ -150,7 +150,7 @@ class ToolGuardrailClassMetadataTest {
         var service = serviceWith(new IndexedFactory(Map.of()));
         var tool = ToolService.findTools(new MethodAnnotatedTools()).get(0);
 
-        var key = service.bind(MethodAnnotatedTools.class, tool);
+        var key = service.bind(tool);
 
         assertThat(inputChain(key)).containsExactly(MethodGuardrail.class);
     }
@@ -160,11 +160,96 @@ class ToolGuardrailClassMetadataTest {
         var service = ToolGuardrailService.builder(Assistant.class).build();
         var tool = ToolService.findTools(new AnnotatedTools()).get(0);
 
-        var first = (DefaultToolKey) service.bind(null, tool);
-        var second = (DefaultToolKey) service.bind(null, tool);
+        var first = (DefaultToolKey) service.bind(tool);
+        var second = (DefaultToolKey) service.bind(tool);
 
         assertThat(second.inputExecutor().orElseThrow().guardrails())
                 .singleElement()
                 .isSameAs(first.inputExecutor().orElseThrow().guardrails().get(0));
+    }
+
+    // ---------- a factory whose getAnnotation(Class, ..) searches the supertypes ----------
+
+    public static class InterfaceGuardrail implements ToolInputGuardrail {
+
+        @Override
+        public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
+            return success();
+        }
+    }
+
+    @ToolInputGuardrails(ClassGuardrail.class)
+    static class AnnotatedParent {}
+
+    @ToolInputGuardrails(InterfaceGuardrail.class)
+    interface AnnotatedInterface {}
+
+    static class ChildTools extends AnnotatedParent implements AnnotatedInterface {
+
+        @Tool
+        String search(String query) {
+            return "found";
+        }
+    }
+
+    /**
+     * Like Spring's {@code AnnotationUtils.findAnnotation}: {@code getAnnotation(Class, ..)} also searches the
+     * interfaces of a class, before its superclass.
+     */
+    private static class SearchingFactory implements ClassMetadataProviderFactory<Method> {
+
+        @Override
+        public <T extends Annotation> Optional<T> getAnnotation(Method method, Class<T> annotationClass) {
+            return Optional.ofNullable(method.getAnnotation(annotationClass));
+        }
+
+        @Override
+        public <T extends Annotation> Optional<T> getAnnotation(Class<?> clazz, Class<T> annotationClass) {
+            return Stream.concat(
+                            Stream.of(clazz),
+                            Stream.concat(
+                                    Stream.of(clazz.getInterfaces()),
+                                    Stream.ofNullable(clazz.getSuperclass())))
+                    .flatMap(type -> Optional.ofNullable(type.getDeclaredAnnotation(annotationClass)).stream())
+                    .findFirst();
+        }
+
+        @Override
+        public Iterable<Method> getNonStaticMethodsOnClass(Class<?> clazz) {
+            return List.of(clazz.getMethods());
+        }
+    }
+
+    /** {@link SearchingFactory}, with the declared-only lookup that the hierarchy walk of the tool guardrails needs. */
+    private static final class SearchingFactoryWithDeclaredLookup extends SearchingFactory {
+
+        @Override
+        public <T extends Annotation> Optional<T> getDeclaredAnnotation(Class<?> clazz, Class<T> annotationClass) {
+            return Optional.ofNullable(clazz.getDeclaredAnnotation(annotationClass));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ToolGuardrailService serviceWith(ClassMetadataProviderFactory<?> factory) {
+        var resolver = new ToolGuardrailChainResolver(
+                List.of(), List.of(), null, null, (ClassMetadataProviderFactory<Object>) factory);
+        return new DefaultToolGuardrailService(Assistant.class, resolver);
+    }
+
+    @Test
+    void a_factory_with_the_declared_lookup_keeps_the_superclass_before_the_interfaces() {
+        var service = serviceWith(new SearchingFactoryWithDeclaredLookup());
+        var tool = ToolService.findTools(new ChildTools()).get(0);
+
+        assertThat(inputChain(service.bind(tool))).containsExactly(ClassGuardrail.class);
+    }
+
+    @Test
+    void the_default_declared_lookup_delegates_to_the_class_lookup_of_the_factory() {
+        // so a factory whose class lookup searches the supertypes changes the order until it overrides the method
+        var service = serviceWith(new SearchingFactory());
+        var tool = ToolService.findTools(new ChildTools()).get(0);
+
+        assertThat(inputChain(service.bind(tool))).containsExactly(InterfaceGuardrail.class);
     }
 }

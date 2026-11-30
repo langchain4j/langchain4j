@@ -73,6 +73,9 @@ Reconciliation (UNCOMMITTED, on top of his commits and a merge of `upstream/main
 
 ## Questions (to discuss, nothing done)
 
+These five and the 13 of Dmytro's design questions comment are tracked, with their decisions, in
+[task 24](task-24-design-questions-round-3.md).
+
 - `ToolSource`: plain top-level interface instead of sealed (`Local`, `Mcp`, `Programmatic` stay sealed), docs say to
   expect other kinds.
 - Unseal the sealed guardrail types (`GuardrailRequest`, `GuardrailResult` and `Failure`, `GuardrailException`,

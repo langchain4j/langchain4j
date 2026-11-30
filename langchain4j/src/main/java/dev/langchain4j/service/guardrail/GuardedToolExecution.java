@@ -2,19 +2,22 @@ package dev.langchain4j.service.guardrail;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
-import dev.langchain4j.service.tool.ToolExecutionResult;
-import java.util.Optional;
+import dev.langchain4j.data.message.Content;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.guardrail.ToolInputGuardrailException;
 import dev.langchain4j.guardrail.ToolOutputGuardrailException;
 import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
+import dev.langchain4j.model.input.PromptTemplate;
+import dev.langchain4j.service.tool.ToolExecutionResult;
+import java.util.List;
+import java.util.Optional;
 import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The outcome of a tool call executed through its tool guardrails by
+ * A tool call run through its tool guardrails by
  * {@link ToolGuardrailService#executeGuardrails(ToolGuardrailService.ToolKey, ToolExecutionRequest,
- * GuardrailRequestParams, Function)}.
+ * GuardrailRequestParams, Function)}: the call as the input guardrails left it, and the result the LLM gets.
  * <p>
  *     An input guardrail can rewrite the arguments of the call. The rewritten request replaces the one of the LLM for
  *     everything that follows, the way a rewritten user message does for the AI service guardrails: report the call
@@ -33,6 +36,19 @@ public sealed interface GuardedToolExecution permits DefaultGuardedToolExecution
      */
     static Builder builder() {
         return new Builder();
+    }
+
+    /**
+     * Creates a builder that starts from this execution, for a service that decorates the execution of
+     * {@link ToolGuardrailService#executeGuardrails(ToolGuardrailService.ToolKey, ToolExecutionRequest,
+     * GuardrailRequestParams, Function)}. The copy keeps the arguments rewrite note of this execution (see
+     * {@link #resultContentsForLlm(List)}), also when it is given another request: the note describes what the input
+     * guardrails changed in the call of the LLM.
+     *
+     * @return A new builder, with the request, the result, the failed stage and the note of this execution.
+     */
+    default Builder toBuilder() {
+        return new Builder(this);
     }
 
     /**
@@ -69,17 +85,23 @@ public sealed interface GuardedToolExecution permits DefaultGuardedToolExecution
     Optional<ToolGuardrailStage> failedStage();
 
     /**
-     * The text that the LLM gets for a text of the result of this call: the text as is, or, when an input guardrail
-     * changed the value of an argument of the LLM and the tool ran with it, the text with the arguments rewrite note of
-     * the
-     * {@link ToolInputGuardrailsConfig} of the service (the chat memory keeps the
-     * call as the LLM made it, so the note tells the LLM what ran). Apply it to the text of every result message of
-     * the call that the LLM gets, also to the text that replaces the result when the call is rolled back.
+     * The contents that the LLM gets for contents of a result of this call. They are the contents as they are, unless
+     * an input guardrail changed a value the LLM sent and the tool ran with it: the chat memory keeps the call as the
+     * LLM made it, so the arguments rewrite note of the {@link ToolInputGuardrailsConfig} of the service tells the LLM
+     * what ran. The note then goes into the first text content, or, when there is none, into a text content of its
+     * own, in front of the other contents.
+     * <p>
+     *     Apply it to the contents of every result message of the call that the LLM gets: the contents of
+     *     {@link #result()}, and the text that replaces the result when the call is rolled back
+     *     ({@code List.of(TextContent.from(text))}). The events and the {@code ToolExecution}s of the call keep the
+     *     result without the note.
+     * </p>
      *
-     * @param resultText The text of a result of this call. Must not be null.
-     * @return The text the LLM gets.
+     * @param contents The contents of a result of this call. Must not be null.
+     * @return The contents the LLM gets: {@code contents} itself when there is no note, otherwise an unmodifiable
+     *         copy with the note.
      */
-    String resultTextForLlm(String resultText);
+    List<Content> resultContentsForLlm(List<Content> contents);
 
     /**
      * Builds a {@link GuardedToolExecution}.
@@ -91,10 +113,22 @@ public sealed interface GuardedToolExecution permits DefaultGuardedToolExecution
         ToolExecutionRequest request;
         ToolExecutionResult result;
         ToolGuardrailStage failedStage;
-        String argumentsRewriteNoteTemplate;
+        PromptTemplate argumentsRewriteNoteTemplate;
         String changedArguments;
 
         private Builder() {}
+
+        private Builder(GuardedToolExecution execution) {
+            this.request = execution.request();
+            this.result = execution.result();
+            this.failedStage = execution.failedStage().orElse(null);
+            if (execution instanceof DefaultGuardedToolExecution defaultExecution) {
+                defaultExecution.argumentsRewriteNote().ifPresent(note -> {
+                    this.argumentsRewriteNoteTemplate = note.template();
+                    this.changedArguments = note.changedArguments();
+                });
+            }
+        }
 
         /**
          * @param request The tool call as the input guardrails left it. Must not be null.
@@ -130,11 +164,10 @@ public sealed interface GuardedToolExecution permits DefaultGuardedToolExecution
          * set by default.
          *
          * @param template         The template of the note.
-         * @param changedArguments The arguments of the LLM whose values changed, with their new values, as a JSON
-         *                         object.
+         * @param changedArguments The values of the LLM that changed, with their new values, as a JSON object.
          * @return This builder.
          */
-        Builder argumentsRewriteNote(String template, String changedArguments) {
+        Builder argumentsRewriteNote(PromptTemplate template, String changedArguments) {
             this.argumentsRewriteNoteTemplate = template;
             this.changedArguments = changedArguments;
             return this;

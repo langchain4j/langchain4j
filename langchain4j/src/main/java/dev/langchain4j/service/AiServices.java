@@ -1475,9 +1475,9 @@ public abstract class AiServices<T> {
      * Sets the {@link ToolOutputGuardrail} instances that apply to every tool. Replaces the ones set previously; {@code null} clears them.
      * <p>
      *     These guardrails apply to <strong>every</strong> tool of the AI service, including tools without a method
-     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>first</strong>,
-     *     followed by the guardrails of the class annotation, the method annotation and the
-     *     {@link AiServiceTool} of each tool
+     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>last</strong>,
+     *     after the guardrails of the {@link AiServiceTool}, the method annotation and the class annotation of each
+     *     tool, so that they check what the LLM gets
      *     (see {@link ToolInputGuardrails} and {@link ToolOutputGuardrails}). This <strong>differs</strong> from
      *     {@link #inputGuardrails(List)} and {@link #outputGuardrails(List)}, where the guardrails set on the
      *     builder replace the ones of the annotations. A guardrail that must not apply to some tools can skip them by
@@ -1500,9 +1500,9 @@ public abstract class AiServices<T> {
      * Sets the {@link ToolOutputGuardrail} instances that apply to every tool. Replaces the ones set previously.
      * <p>
      *     These guardrails apply to <strong>every</strong> tool of the AI service, including tools without a method
-     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>first</strong>,
-     *     followed by the guardrails of the class annotation, the method annotation and the
-     *     {@link AiServiceTool} of each tool
+     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>last</strong>,
+     *     after the guardrails of the {@link AiServiceTool}, the method annotation and the class annotation of each
+     *     tool, so that they check what the LLM gets
      *     (see {@link ToolInputGuardrails} and {@link ToolOutputGuardrails}). This <strong>differs</strong> from
      *     {@link #inputGuardrails(List)} and {@link #outputGuardrails(List)}, where the guardrails set on the
      *     builder replace the ones of the annotations. A guardrail that must not apply to some tools can skip them by
@@ -1526,9 +1526,9 @@ public abstract class AiServices<T> {
      * Sets the classes of the {@link ToolOutputGuardrail}s that apply to every tool. They are instantiated like the classes of {@link #outputGuardrailClasses(List)}, after the instances set with {@link #toolOutputGuardrails(List)}.
      * <p>
      *     These guardrails apply to <strong>every</strong> tool of the AI service, including tools without a method
-     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>first</strong>,
-     *     followed by the guardrails of the class annotation, the method annotation and the
-     *     {@link AiServiceTool} of each tool
+     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>last</strong>,
+     *     after the guardrails of the {@link AiServiceTool}, the method annotation and the class annotation of each
+     *     tool, so that they check what the LLM gets
      *     (see {@link ToolInputGuardrails} and {@link ToolOutputGuardrails}). This <strong>differs</strong> from
      *     {@link #inputGuardrails(List)} and {@link #outputGuardrails(List)}, where the guardrails set on the
      *     builder replace the ones of the annotations. A guardrail that must not apply to some tools can skip them by
@@ -1552,9 +1552,9 @@ public abstract class AiServices<T> {
      * Sets the classes of the {@link ToolOutputGuardrail}s that apply to every tool.
      * <p>
      *     These guardrails apply to <strong>every</strong> tool of the AI service, including tools without a method
-     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>first</strong>,
-     *     followed by the guardrails of the class annotation, the method annotation and the
-     *     {@link AiServiceTool} of each tool
+     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>last</strong>,
+     *     after the guardrails of the {@link AiServiceTool}, the method annotation and the class annotation of each
+     *     tool, so that they check what the LLM gets
      *     (see {@link ToolInputGuardrails} and {@link ToolOutputGuardrails}). This <strong>differs</strong> from
      *     {@link #inputGuardrails(List)} and {@link #outputGuardrails(List)}, where the guardrails set on the
      *     builder replace the ones of the annotations. A guardrail that must not apply to some tools can skip them by

@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import dev.langchain4j.Experimental;
-import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.TextContent;
@@ -74,7 +73,8 @@ public class ToolExecution {
      * This object is the actual value returned by the tool.
      *
      * @return the result of the tool execution, or {@code null} when the tool returned none, and when a tool output
-     *         guardrail rewrote or rejected the result (the object no longer matches what the LLM sees)
+     *         guardrail rewrote or rejected the result (the object no longer matches what the LLM sees):
+     *         {@link #isResultRewritten()} tells the two apart
      * @see #result()
      */
     public @Nullable Object resultObject() {
@@ -133,11 +133,19 @@ public class ToolExecution {
     }
 
     /**
-     * Whether a tool output guardrail rewrote the result of the tool, so {@link #resultObject()} no longer holds the
-     * object the tool returned (it is dropped, since it does not match what the LLM sees), even when the tool returned
-     * one.
+     * Whether a tool output guardrail replaced the result of a tool that ran: with a rewrite, or with the message of a
+     * non-fatal failure. {@link #resultObject()} then no longer holds the object the tool returned (it is dropped,
+     * since it does not match what the LLM sees), even when the tool returned one.
+     * <p>
+     *     {@code false} when no guardrail replaced the result, when the tool failed on its own, and when an input
+     *     guardrail rejected the call (the tool did not run, and {@link #hasFailed()} is {@code true}). A fatal
+     *     guardrail failure gives no execution.
+     * </p>
+     *
+     * @return whether a tool output guardrail replaced the result of the tool
+     * @since 1.25.0
      */
-    @Internal
+    @Experimental
     public boolean isResultRewritten() {
         return isResultRewritten;
     }
@@ -150,12 +158,13 @@ public class ToolExecution {
         return Objects.equals(request, that.request)
                 && Objects.equals(result, that.result)
                 && Objects.equals(startTime, that.startTime)
-                && Objects.equals(finishTime, that.finishTime);
+                && Objects.equals(finishTime, that.finishTime)
+                && (isResultRewritten == that.isResultRewritten);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(request, result, startTime, finishTime);
+        return Objects.hash(request, result, startTime, finishTime, isResultRewritten);
     }
 
     @Override
@@ -165,6 +174,7 @@ public class ToolExecution {
                 ", result=" + result +
                 ", startTime=" + startTime +
                 ", finishTime=" + finishTime +
+                ", isResultRewritten=" + isResultRewritten +
                 '}';
     }
 
@@ -209,7 +219,18 @@ public class ToolExecution {
             return this;
         }
 
-        Builder resultRewritten(boolean isResultRewritten) {
+        /**
+         * Sets whether a tool output guardrail replaced the result of the tool. {@code false} by default. A framework
+         * that runs its own tool loop sets it when the result it gives is not the one the tool returned (see
+         * {@code GuardedToolExecution}).
+         *
+         * @param isResultRewritten whether a tool output guardrail replaced the result of the tool
+         * @return this builder
+         * @see ToolExecution#isResultRewritten()
+         * @since 1.25.0
+         */
+        @Experimental
+        public Builder resultRewritten(boolean isResultRewritten) {
             this.isResultRewritten = isResultRewritten;
             return this;
         }

@@ -2,6 +2,7 @@ package dev.langchain4j.guardrail;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -308,30 +309,33 @@ class ToolGuardrailExecutorTest {
     }
 
     @Test
-    void input_fatal_exception_carries_the_arguments_rewritten_before_it() {
+    void input_fatal_exception_carries_the_call_with_the_arguments_rewritten_before_it_and_names_the_tool() {
         ToolInputGuardrail rewrite = r -> ToolInputGuardrailResult.successWith("{\"q\":\"b\"}");
         ToolInputGuardrail fatal =
                 r -> new ToolInputGuardrailResult(new ToolInputGuardrailResult.Failure("stop"), true);
 
         assertThatThrownBy(() -> input(rewrite, fatal).execute(inputRequest()))
+                .hasMessageStartingWith("Tool 'search': ")
+                .hasMessageContaining("stop")
+                .hasMessageNotContaining("\"q\"")
                 .asInstanceOf(InstanceOfAssertFactories.type(ToolInputGuardrailException.class))
-                .extracting(ToolInputGuardrailException::arguments)
-                .isEqualTo(Optional.of("{\"q\":\"b\"}"));
+                .extracting(ToolInputGuardrailException::toolExecutionRequest)
+                .isEqualTo(Optional.of(EXEC.toBuilder().arguments("{\"q\":\"b\"}").build()));
     }
 
     @Test
-    void input_fatal_exception_carries_the_received_arguments_without_a_rewrite() {
+    void input_fatal_exception_carries_the_received_call_without_a_rewrite() {
         ToolInputGuardrail fatal =
                 r -> new ToolInputGuardrailResult(new ToolInputGuardrailResult.Failure("stop"), true);
 
         assertThatThrownBy(() -> input(fatal).execute(inputRequest()))
                 .asInstanceOf(InstanceOfAssertFactories.type(ToolInputGuardrailException.class))
-                .extracting(ToolInputGuardrailException::arguments)
-                .isEqualTo(Optional.of(EXEC.arguments()));
+                .extracting(ToolInputGuardrailException::toolExecutionRequest)
+                .isEqualTo(Optional.of(EXEC));
     }
 
     @Test
-    void input_throwing_guardrail_exception_carries_the_arguments_rewritten_before_it() {
+    void input_throwing_guardrail_exception_carries_the_call_with_the_arguments_rewritten_before_it() {
         ToolInputGuardrail rewrite = r -> ToolInputGuardrailResult.successWith("{\"q\":\"b\"}");
         ToolInputGuardrail boom = r -> {
             throw new IllegalArgumentException("boom");
@@ -339,13 +343,13 @@ class ToolGuardrailExecutorTest {
 
         assertThatThrownBy(() -> input(rewrite, boom).execute(inputRequest()))
                 .asInstanceOf(InstanceOfAssertFactories.type(ToolInputGuardrailException.class))
-                .returns("boom", ToolInputGuardrailException::getMessage)
-                .extracting(ToolInputGuardrailException::arguments)
-                .isEqualTo(Optional.of("{\"q\":\"b\"}"));
+                .returns("Tool 'search': boom", ToolInputGuardrailException::getMessage)
+                .extracting(ToolInputGuardrailException::toolExecutionRequest)
+                .isEqualTo(Optional.of(EXEC.toBuilder().arguments("{\"q\":\"b\"}").build()));
     }
 
     @Test
-    void input_async_fatal_and_throwing_exceptions_carry_the_arguments_rewritten_before_them() {
+    void input_async_fatal_and_throwing_exceptions_carry_the_call_with_the_arguments_rewritten_before_them() {
         ToolInputGuardrail rewrite = r -> ToolInputGuardrailResult.successWith("{\"q\":\"b\"}");
         ToolInputGuardrail fatal =
                 r -> new ToolInputGuardrailResult(new ToolInputGuardrailResult.Failure("stop"), true);
@@ -358,33 +362,90 @@ class ToolGuardrailExecutorTest {
 
         assertThat(List.of(fatalError, thrownError))
                 .allSatisfy(error -> assertThat(error)
+                        .hasMessageStartingWith("Tool 'search': ")
                         .asInstanceOf(InstanceOfAssertFactories.type(ToolInputGuardrailException.class))
-                        .extracting(ToolInputGuardrailException::arguments)
-                        .isEqualTo(Optional.of("{\"q\":\"b\"}")));
+                        .extracting(ToolInputGuardrailException::toolExecutionRequest)
+                        .isEqualTo(Optional.of(EXEC.toBuilder().arguments("{\"q\":\"b\"}").build())));
     }
 
     @Test
-    void input_exception_created_outside_the_executor_has_no_arguments() {
-        assertThat(new ToolInputGuardrailException("stop").arguments()).isEmpty();
+    void output_fatal_and_throwing_exceptions_carry_the_call_and_name_the_tool() {
+        ToolOutputGuardrail fatal =
+                r -> new ToolOutputGuardrailResult(new ToolOutputGuardrailResult.Failure("stop"), true);
+        ToolOutputGuardrail boom = r -> {
+            throw new IllegalArgumentException("boom");
+        };
+
+        assertThat(List.of(
+                        catchThrowable(() -> output(fatal).execute(outputRequest(false, TextContent.from("x")))),
+                        catchThrowable(() -> output(boom).execute(outputRequest(false, TextContent.from("x"))))))
+                .allSatisfy(error -> assertThat(error)
+                        .hasMessageStartingWith("Tool 'search': ")
+                        .asInstanceOf(InstanceOfAssertFactories.type(ToolOutputGuardrailException.class))
+                        .extracting(ToolOutputGuardrailException::toolExecutionRequest)
+                        .isEqualTo(Optional.of(EXEC)));
     }
 
     @Test
-    void input_exception_with_arguments_is_a_copy_with_the_same_message_cause_stack_trace_and_suppressed() {
+    void output_async_fatal_and_throwing_exceptions_carry_the_call_and_name_the_tool() {
+        ToolOutputGuardrail fatal =
+                r -> new ToolOutputGuardrailResult(new ToolOutputGuardrailResult.Failure("stop"), true);
+        ToolOutputGuardrail boom = r -> {
+            throw new IllegalArgumentException("boom");
+        };
+
+        var fatalError = rootOf(output(async(fatal)).executeAsync(outputRequest(false, TextContent.from("x"))));
+        var thrownError = rootOf(output(async(boom)).executeAsync(outputRequest(false, TextContent.from("x"))));
+
+        assertThat(List.of(fatalError, thrownError))
+                .allSatisfy(error -> assertThat(error)
+                        .hasMessageStartingWith("Tool 'search': ")
+                        .asInstanceOf(InstanceOfAssertFactories.type(ToolOutputGuardrailException.class))
+                        .extracting(ToolOutputGuardrailException::toolExecutionRequest)
+                        .isEqualTo(Optional.of(EXEC)));
+    }
+
+    @Test
+    void exceptions_created_outside_the_executors_have_no_call() {
+        assertThat(new ToolInputGuardrailException("stop").toolExecutionRequest()).isEmpty();
+        assertThat(new ToolOutputGuardrailException("stop", null).toolExecutionRequest()).isEmpty();
+    }
+
+    @Test
+    void exception_with_a_call_is_a_copy_with_the_same_cause_stack_trace_and_suppressed() {
         var cause = new IllegalStateException("cause");
         var suppressed = new IllegalArgumentException("suppressed");
         var original = new ToolInputGuardrailException("stop", cause);
         original.addSuppressed(suppressed);
 
-        var withArguments = original.withArguments("{\"q\":\"a\"}");
+        var withCall = original.withToolExecutionRequest("Tool 'search': stop", EXEC);
 
-        assertThat(withArguments)
+        assertThat(withCall)
                 .isNotSameAs(original)
-                .hasMessage("stop")
+                .hasMessage("Tool 'search': stop")
                 .hasCause(cause)
-                .returns(Optional.of("{\"q\":\"a\"}"), ToolInputGuardrailException::arguments)
+                .returns(Optional.of(EXEC), ToolInputGuardrailException::toolExecutionRequest)
                 .returns(original.getStackTrace(), Throwable::getStackTrace)
                 .satisfies(exception -> assertThat(exception.getSuppressed()).containsExactly(suppressed));
-        assertThat(original.arguments()).isEmpty();
+        assertThat(original.toolExecutionRequest()).isEmpty();
+    }
+
+    @Test
+    void output_exception_with_a_call_is_a_copy_with_the_same_cause_stack_trace_and_suppressed() {
+        var cause = new IllegalStateException("cause");
+        var suppressed = new IllegalArgumentException("suppressed");
+        var original = new ToolOutputGuardrailException("stop", cause);
+        original.addSuppressed(suppressed);
+
+        var withCall = original.withToolExecutionRequest("Tool 'search': stop", EXEC);
+
+        assertThat(withCall)
+                .isNotSameAs(original)
+                .hasMessage("Tool 'search': stop")
+                .hasCause(cause)
+                .returns(Optional.of(EXEC), ToolOutputGuardrailException::toolExecutionRequest)
+                .returns(original.getStackTrace(), Throwable::getStackTrace)
+                .satisfies(exception -> assertThat(exception.getSuppressed()).containsExactly(suppressed));
     }
 
     @Test
@@ -395,7 +456,7 @@ class ToolGuardrailExecutorTest {
 
         assertThatThrownBy(() -> input(boom).execute(inputRequest()))
                 .isExactlyInstanceOf(ToolInputGuardrailException.class)
-                .hasMessage("boom");
+                .hasMessage("Tool 'search': boom");
     }
 
     @Test
@@ -457,9 +518,9 @@ class ToolGuardrailExecutorTest {
         assertThatThrownBy(() -> input(rewrite, never).execute(inputRequest()))
                 .isExactlyInstanceOf(ToolInputGuardrailException.class)
                 .hasMessageContaining("not a JSON object")
-                .hasMessageContaining("'search'")
+                .hasMessageStartingWith("Tool 'search': ")
                 .asInstanceOf(InstanceOfAssertFactories.type(ToolInputGuardrailException.class))
-                .returns(Optional.of(EXEC.arguments()), ToolInputGuardrailException::arguments);
+                .returns(Optional.of(EXEC), ToolInputGuardrailException::toolExecutionRequest);
         assertThat(calls).hasValue(0);
     }
 

@@ -17,7 +17,6 @@ import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolProvider;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import org.jspecify.annotations.Nullable;
 
 /**
  * The default {@link ToolGuardrailService}. Obtain instances via {@link ToolGuardrailService#builder(Class)}.
@@ -31,7 +30,7 @@ import org.jspecify.annotations.Nullable;
  *     there).
  * </p>
  * <p>
- *     {@link #bind(Class, AiServiceTool)} returns a {@link DefaultToolKey} that holds the executors of the chains of
+ *     {@link #bind(AiServiceTool)} returns a {@link DefaultToolKey} that holds the executors of the chains of
  *     the tool, and the lookups read them out of the key. A key without an executor has nothing to run: its result is a
  *     success. Nothing is kept here per tool, so a map of keys cannot grow
  *     with every invocation: the keys of the tools provided for an invocation are not retained after it.
@@ -63,8 +62,8 @@ final class DefaultToolGuardrailService implements ToolGuardrailService {
     }
 
     @Override
-    public ToolKey bind(@Nullable Class<?> toolClass, AiServiceTool tool) {
-        return this.chainResolver.resolve(this, toolClass, tool);
+    public ToolKey bind(AiServiceTool tool) {
+        return this.chainResolver.resolve(this, tool);
     }
 
     @Override

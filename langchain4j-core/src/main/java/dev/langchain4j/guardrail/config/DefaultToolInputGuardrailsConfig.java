@@ -3,7 +3,9 @@ package dev.langchain4j.guardrail.config;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
+import dev.langchain4j.internal.ArgumentsRewriteNoteTemplates;
 import dev.langchain4j.internal.JacocoIgnoreCoverageGenerated;
+import dev.langchain4j.model.input.PromptTemplate;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
@@ -13,7 +15,7 @@ import org.jspecify.annotations.Nullable;
 final class DefaultToolInputGuardrailsConfig implements ToolInputGuardrailsConfig {
 
     private final boolean isArgumentsRewriteNoteEnabled;
-    private final String argumentsRewriteNoteTemplate;
+    private final PromptTemplate argumentsRewriteNoteTemplate;
 
     DefaultToolInputGuardrailsConfig(Builder builder) {
         ensureNotNull(builder, "builder");
@@ -28,7 +30,7 @@ final class DefaultToolInputGuardrailsConfig implements ToolInputGuardrailsConfi
     }
 
     @Override
-    public String argumentsRewriteNoteTemplate() {
+    public PromptTemplate argumentsRewriteNoteTemplate() {
         return argumentsRewriteNoteTemplate;
     }
 
@@ -37,19 +39,21 @@ final class DefaultToolInputGuardrailsConfig implements ToolInputGuardrailsConfi
         return (this == o)
                 || ((o instanceof DefaultToolInputGuardrailsConfig that)
                         && (isArgumentsRewriteNoteEnabled == that.isArgumentsRewriteNoteEnabled)
-                        && argumentsRewriteNoteTemplate.equals(that.argumentsRewriteNoteTemplate));
+                        && argumentsRewriteNoteTemplate
+                                .template()
+                                .equals(that.argumentsRewriteNoteTemplate.template()));
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(isArgumentsRewriteNoteEnabled, argumentsRewriteNoteTemplate);
+        return Objects.hash(isArgumentsRewriteNoteEnabled, argumentsRewriteNoteTemplate.template());
     }
 
     @Override
     @JacocoIgnoreCoverageGenerated
     public String toString() {
         return "DefaultToolInputGuardrailsConfig{isArgumentsRewriteNoteEnabled=%s, argumentsRewriteNoteTemplate='%s'}"
-                .formatted(isArgumentsRewriteNoteEnabled, argumentsRewriteNoteTemplate);
+                .formatted(isArgumentsRewriteNoteEnabled, argumentsRewriteNoteTemplate.template());
     }
 
     /**
@@ -66,7 +70,7 @@ final class DefaultToolInputGuardrailsConfig implements ToolInputGuardrailsConfi
     static class Builder implements ToolInputGuardrailsConfigBuilder {
 
         private @Nullable Boolean isArgumentsRewriteNoteEnabled;
-        private @Nullable String argumentsRewriteNoteTemplate;
+        private @Nullable PromptTemplate argumentsRewriteNoteTemplate;
 
         @Override
         public Builder argumentsRewriteNoteEnabled(boolean isEnabled) {
@@ -75,14 +79,8 @@ final class DefaultToolInputGuardrailsConfig implements ToolInputGuardrailsConfi
         }
 
         @Override
-        public Builder argumentsRewriteNoteTemplate(String template) {
-            ensureNotNull(template, "template");
-            if (!template.contains(RESULT_PLACEHOLDER)) {
-                throw new IllegalArgumentException(
-                        "The template of the arguments rewrite note must contain %s, or the LLM would not get the result of the tool"
-                                .formatted(RESULT_PLACEHOLDER));
-            }
-            this.argumentsRewriteNoteTemplate = template;
+        public Builder argumentsRewriteNoteTemplate(PromptTemplate template) {
+            this.argumentsRewriteNoteTemplate = ArgumentsRewriteNoteTemplates.ensureValid(template);
             return this;
         }
 

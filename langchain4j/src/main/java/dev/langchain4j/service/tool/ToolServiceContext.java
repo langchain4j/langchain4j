@@ -133,7 +133,7 @@ public class ToolServiceContext {
     }
 
     /**
-     * Returns the key that {@link ToolGuardrailService#bind(Class, AiServiceTool)} of the
+     * Returns the key that {@link ToolGuardrailService#bind(AiServiceTool)} of the
      * {@linkplain #toolGuardrailService() tool guardrail service} returned for each tool, by tool name. The key carries
      * the specification and the source of the tool, and the guardrails that apply to it.
      * <p>
@@ -311,7 +311,7 @@ public class ToolServiceContext {
         }
 
         /**
-         * Sets the key that {@link ToolGuardrailService#bind(Class, AiServiceTool)} of the
+         * Sets the key that {@link ToolGuardrailService#bind(AiServiceTool)} of the
          * {@linkplain #toolGuardrailService(ToolGuardrailService) tool guardrail service} returned for each tool, by
          * tool name. A tool without a key is bound on demand when it is called.
          *

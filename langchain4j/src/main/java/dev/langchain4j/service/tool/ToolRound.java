@@ -30,6 +30,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -322,7 +324,12 @@ public final class ToolRound {
      *                       it), handling its errors
      * @param argumentsError handles the arguments error of an input guardrail, before the tool started
      * @param executor       the executor of the tools: the tool is started on it when the input guardrails complete
-     *                       on another thread, so it never runs on a thread of a guardrail
+     *                       on another thread, so it never runs on a thread of a guardrail; and the returned future
+     *                       completes on it when the guardrails complete on another thread than the tool (than the
+     *                       starting thread, for a call whose tool did not run), so that what follows the call (its
+     *                       callbacks, the listeners, the rollback, the next model call) does not run on a thread of a
+     *                       guardrail either. A tool that completes on a thread of its own (an asynchronous
+     *                       {@link ToolExecutor}) keeps that thread.
      * @return the future of the result to send to the LLM
      */
     CompletableFuture<ToolExecutionResult> executeAsync(
@@ -333,6 +340,8 @@ public final class ToolRound {
 
         Thread startingThread = Thread.currentThread();
         AtomicBoolean starting = new AtomicBoolean(true);
+        // the thread the result of the tool completed on, once it did
+        var toolThread = new AtomicReference<Thread>();
         // completes when the tool of the call has ended, or will not run because the round was canceled
         var toolEnded = new CompletableFuture<Void>();
         Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> recordingTool = request -> {
@@ -348,8 +357,9 @@ public final class ToolRound {
                 boolean onStartingThread = starting.get() && Thread.currentThread() == startingThread;
                 var toolResult = (onStartingThread || executor == null)
                         ? failOnThrow(tool, "apply(ToolExecutionRequest)", () -> tool.apply(request))
-                        : startOn(executor, tool, request);
+                        : startOn(executor, tool, request, toolThread);
                 recorded = toolResult.thenApply(result -> {
+                    toolThread.set(Thread.currentThread());
                     toolResults.put(call, result);
                     return result;
                 });
@@ -380,23 +390,64 @@ public final class ToolRound {
                     .orElseGet(() -> CompletableFuture.failedFuture(error)));
             propagateCancellation(execution, guarded);
             cancelUnlessToolRuns(call, execution, toolEnded);
+            execution = completeOnToolThread(
+                    execution,
+                    executor,
+                    () -> (starting.get() && (Thread.currentThread() == startingThread))
+                            || (Thread.currentThread() == toolThread.get()));
         }
         starting.set(false);
         return track(call, execution);
     }
 
     /**
+     * The execution, completing on {@code executor} when it completes on a thread where {@code isOnToolThread} is
+     * {@code false}: a guardrail never decides which thread the code that follows the call runs on. When the executor
+     * rejects the task (a full queue, a shutdown), the execution completes on the current thread: the tool has
+     * already run, so only what follows it moves. Canceling the returned future cancels the execution.
+     */
+    private static CompletableFuture<GuardedToolExecution> completeOnToolThread(
+            CompletableFuture<GuardedToolExecution> execution, Executor executor, BooleanSupplier isOnToolThread) {
+        var result = new CompletableFuture<GuardedToolExecution>();
+        execution.whenComplete((value, error) -> {
+            Runnable complete = () -> {
+                if (error != null) {
+                    result.completeExceptionally(unwrapCompletionException(error));
+                } else {
+                    result.complete(value);
+                }
+            };
+            if ((executor == null) || isOnToolThread.getAsBoolean()) {
+                complete.run();
+            } else {
+                try {
+                    executor.execute(complete);
+                } catch (Throwable rejected) {
+                    restoreInterruptIfInterrupted(rejected);
+                    complete.run();
+                }
+            }
+        });
+        propagateCancellation(result, execution);
+        return result;
+    }
+
+    /**
      * Starts the tool on the executor. Canceling the returned future cancels the future of the tool. The cancellation
      * is checked again when the task starts on the executor: a tool that waited in its queue while the returned
      * future or the round was canceled does not start.
+     *
+     * @param toolThread set to the thread of the executor the task runs on
      */
     private CompletableFuture<ToolExecutionResult> startOn(
             Executor executor,
             Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tool,
-            ToolExecutionRequest request) {
+            ToolExecutionRequest request,
+            AtomicReference<Thread> toolThread) {
         var result = new CompletableFuture<ToolExecutionResult>();
         try {
             executor.execute(() -> {
+                toolThread.set(Thread.currentThread());
                 // the task may have waited in the queue of the executor: a cancellation that came meanwhile, of the
                 // returned future or of the round, keeps the tool from starting
                 if (isCancelled()) {
@@ -673,8 +724,8 @@ public final class ToolRound {
     /**
      * The request to report for a call, also when it failed: the request the call was executed with, as far as it is
      * known. That is the one of its execution if it returned, the one its tool was started with if it failed after
-     * that, the one a fatal input failure of a guarded call carries (see {@link ToolInputGuardrailException#arguments()}),
-     * otherwise the call of the LLM.
+     * that, the one a fatal input failure of a guarded call carries (see
+     * {@link ToolInputGuardrailException#toolExecutionRequest()}), otherwise the call of the LLM.
      */
     ToolExecutionRequest reportedRequest(ToolExecutionRequest call) {
         return reportedRequest(call, null);
@@ -690,13 +741,13 @@ public final class ToolRound {
                 .or(() -> Optional.ofNullable(startedRequests.get(call)))
                 .or(() -> Optional.ofNullable(failure != null ? failure : errors.get(call))
                         .filter(error -> isBound(call.name()))
-                        .flatMap(error -> rejectedRequest(call, error)))
+                        .flatMap(ToolRound::rejectedRequest))
                 .orElse(call);
     }
 
-    private static Optional<ToolExecutionRequest> rejectedRequest(ToolExecutionRequest call, Throwable error) {
+    private static Optional<ToolExecutionRequest> rejectedRequest(Throwable error) {
         return (unwrapCompletionException(error) instanceof ToolInputGuardrailException inputFailure)
-                ? inputFailure.arguments().map(arguments -> call.toBuilder().arguments(arguments).build())
+                ? inputFailure.toolExecutionRequest()
                 : Optional.empty();
     }
 
@@ -735,12 +786,10 @@ public final class ToolRound {
     private static ToolKey bindOnDemand(ToolServiceContext context, ToolGuardrailService service, String toolName) {
         return Optional.ofNullable(context.toolExecutors().get(toolName))
                 .map(executor -> ToolService.ensureKey(
-                        service.bind(
-                                null,
-                                AiServiceTool.builder()
-                                        .toolSpecification(specificationOf(context, toolName))
-                                        .toolExecutor(executor)
-                                        .build()),
+                        service.bind(AiServiceTool.builder()
+                                .toolSpecification(specificationOf(context, toolName))
+                                .toolExecutor(executor)
+                                .build()),
                         service,
                         toolName))
                 .orElse(null);

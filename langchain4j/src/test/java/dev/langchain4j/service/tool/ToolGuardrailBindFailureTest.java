@@ -61,8 +61,8 @@ class ToolGuardrailBindFailureTest {
         }
 
         @Override
-        public ToolKey bind(Class<?> toolClass, AiServiceTool tool) {
-            return tool.name().equals(toolName) ? keyOfTheTool.get() : delegate.bind(toolClass, tool);
+        public ToolKey bind(AiServiceTool tool) {
+            return tool.name().equals(toolName) ? keyOfTheTool.get() : delegate.bind(tool);
         }
 
         @Override
@@ -228,7 +228,7 @@ class ToolGuardrailBindFailureTest {
             context.chatModel = MockChatModel.thatResponds("done");
             context.toolService.compensateOnToolErrors(true);
             context.toolService.afterToolExecution(afterToolExecutions::add);
-            context.toolService.tools(List.<Object>of(bookings));
+            context.toolService.tools(List.of(bookings));
             context.toolService.toolGuardrailService(new FailingBindService("unbound", () -> {
                 throw new IllegalStateException("cannot bind, attempt " + bindAttempts.incrementAndGet());
             }));
