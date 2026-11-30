@@ -1,5 +1,6 @@
 package dev.langchain4j.service;
 
+import static dev.langchain4j.internal.ValidationUtils.ensureNoNullElements;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.IllegalConfigurationException.illegalConfiguration;
 import static dev.langchain4j.spi.ServiceHelper.loadFactory;
@@ -1387,7 +1388,7 @@ public abstract class AiServices<T> {
      */
     @Experimental
     public <I extends ToolInputGuardrail> AiServices<T> toolInputGuardrails(@Nullable List<I> guardrails) {
-        ensureNoNullEntries(guardrails, "toolInputGuardrails");
+        ensureNoNullElements(guardrails, "toolInputGuardrails");
         context.toolGuardrailServiceBuilder.inputGuardrails(guardrails);
         return this;
     }
@@ -1413,7 +1414,7 @@ public abstract class AiServices<T> {
     @Experimental
     @SuppressWarnings("unchecked")
     public <I extends ToolInputGuardrail> AiServices<T> toolInputGuardrails(I... guardrails) {
-        ensureNoNullEntries(guardrails, "toolInputGuardrails");
+        ensureNoNullElements(guardrails, "toolInputGuardrails");
         context.toolGuardrailServiceBuilder.inputGuardrails(guardrails);
         return this;
     }
@@ -1439,7 +1440,7 @@ public abstract class AiServices<T> {
     @Experimental
     public <I extends ToolInputGuardrail> AiServices<T> toolInputGuardrailClasses(
             @Nullable List<Class<? extends I>> guardrailClasses) {
-        ensureNoNullEntries(guardrailClasses, "toolInputGuardrailClasses");
+        ensureNoNullElements(guardrailClasses, "toolInputGuardrailClasses");
         context.toolGuardrailServiceBuilder.inputGuardrailClasses(guardrailClasses);
         return this;
     }
@@ -1466,7 +1467,7 @@ public abstract class AiServices<T> {
     @SuppressWarnings("unchecked")
     public <I extends ToolInputGuardrail> AiServices<T> toolInputGuardrailClasses(
             Class<? extends I>... guardrailClasses) {
-        ensureNoNullEntries(guardrailClasses, "toolInputGuardrailClasses");
+        ensureNoNullElements(guardrailClasses, "toolInputGuardrailClasses");
         context.toolGuardrailServiceBuilder.inputGuardrailClasses(guardrailClasses);
         return this;
     }
@@ -1491,7 +1492,7 @@ public abstract class AiServices<T> {
      */
     @Experimental
     public <O extends ToolOutputGuardrail> AiServices<T> toolOutputGuardrails(@Nullable List<O> guardrails) {
-        ensureNoNullEntries(guardrails, "toolOutputGuardrails");
+        ensureNoNullElements(guardrails, "toolOutputGuardrails");
         context.toolGuardrailServiceBuilder.outputGuardrails(guardrails);
         return this;
     }
@@ -1517,7 +1518,7 @@ public abstract class AiServices<T> {
     @Experimental
     @SuppressWarnings("unchecked")
     public <O extends ToolOutputGuardrail> AiServices<T> toolOutputGuardrails(O... guardrails) {
-        ensureNoNullEntries(guardrails, "toolOutputGuardrails");
+        ensureNoNullElements(guardrails, "toolOutputGuardrails");
         context.toolGuardrailServiceBuilder.outputGuardrails(guardrails);
         return this;
     }
@@ -1543,7 +1544,7 @@ public abstract class AiServices<T> {
     @Experimental
     public <O extends ToolOutputGuardrail> AiServices<T> toolOutputGuardrailClasses(
             @Nullable List<Class<? extends O>> guardrailClasses) {
-        ensureNoNullEntries(guardrailClasses, "toolOutputGuardrailClasses");
+        ensureNoNullElements(guardrailClasses, "toolOutputGuardrailClasses");
         context.toolGuardrailServiceBuilder.outputGuardrailClasses(guardrailClasses);
         return this;
     }
@@ -1570,21 +1571,9 @@ public abstract class AiServices<T> {
     @SuppressWarnings("unchecked")
     public <O extends ToolOutputGuardrail> AiServices<T> toolOutputGuardrailClasses(
             Class<? extends O>... guardrailClasses) {
-        ensureNoNullEntries(guardrailClasses, "toolOutputGuardrailClasses");
+        ensureNoNullElements(guardrailClasses, "toolOutputGuardrailClasses");
         context.toolGuardrailServiceBuilder.outputGuardrailClasses(guardrailClasses);
         return this;
-    }
-
-    private static void ensureNoNullEntries(@Nullable Object[] entries, String setting) {
-        ensureNoNullEntries((entries != null) ? asList(entries) : null, setting);
-    }
-
-    private static void ensureNoNullEntries(@Nullable List<?> entries, String setting) {
-        if (entries != null) {
-            for (int i = 0; i < entries.size(); i++) {
-                ensureNotNull(entries.get(i), "%s[%s] cannot be null", setting, i);
-            }
-        }
     }
 
     /**

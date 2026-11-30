@@ -2,6 +2,7 @@ package dev.langchain4j.service.tool;
 
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.ValidationUtils.ensureNoNullElements;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
@@ -298,13 +299,7 @@ public class AiServiceTool {
         }
 
         private static <T> @Nullable List<T> withoutNullEntries(@Nullable List<? extends T> entries, String setting) {
-            if (entries == null) {
-                return null;
-            }
-            for (int i = 0; i < entries.size(); i++) {
-                ensureNotNull(entries.get(i), "%s[%s] cannot be null", setting, i);
-            }
-            return List.copyOf(entries);
+            return (entries == null) ? null : List.copyOf(ensureNoNullElements(entries, setting));
         }
     }
 }
