@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 760" width="1300" height="760" role="img" aria-labelledby="title">
+<title id="title">Supervisor agent: the supervisor chooses the next sub-agent in a loop; when it says done, the response strategy (LAST by default, SUMMARY or SCORED) decides what is returned; after maxAgentsInvocations the last response is returned</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#202124"/></marker></defs>
+<rect x="4" y="4" width="1292" height="752" rx="30" fill="#FFFFFF" stroke="#4285F4" stroke-width="4"/>
+<rect x="40.0" y="50.0" width="240.0" height="64.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="160.0" y="82.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">User request</text>
+<rect x="40.0" y="140.0" width="240.0" height="100.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="160.0" y="166.2" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">Context: chat memory</text>
+<text x="160.0" y="190.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">(default), summary</text>
+<text x="160.0" y="213.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">of sub-agents, or both</text>
+<rect x="380.0" y="60.0" width="300.0" height="110.0" rx="14" fill="#4285F4"/>
+<text x="530.0" y="98.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Supervisor</text>
+<text x="530.0" y="131.2" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">(planner LLM)</text>
+<path d="M280.0,82.0 L380.0,82.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M280.0,190.0 L330.0,190.0 L330.0,148.0 L380.0,148.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<polygon points="530,230.0 655.0,290 530,350.0 405.0,290" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="530.0" y="276.2" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="600" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">next</text>
+<text x="530.0" y="303.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="600" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">action?</text>
+<path d="M530.0,170.0 L530.0,230.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="860.0" y="250.0" width="320.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="1020.0" y="281.2" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Sub-agent</text>
+<text x="1020.0" y="308.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">(with its arguments)</text>
+<path d="M655.0,290.0 L860.0,290.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="672.3" y="253.8" width="170.4" height="28.5" rx="6" fill="#FFFFFF"/>
+<text x="757.5" y="268.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">call a sub-agent</text>
+<path d="M1020.0,250.0 L1020.0,115.0 L680.0,115.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="745.6" y="59.5" width="229.8" height="51.0" rx="6" fill="#FFFFFF"/>
+<text x="860.5" y="73.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">response (also written</text>
+<text x="860.5" y="96.2" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">to the AgenticScope)</text>
+<rect x="230.0" y="420.0" width="1000.0" height="190.0" rx="22" fill="#E8F0FE" stroke="#4285F4" stroke-width="2"/>
+<text x="250.0" y="446.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="600" fill="#1A56C4" text-anchor="start" dominant-baseline="central">Response strategy</text>
+<path d="M530.0,350.0 L530.0,385.0 L730.0,385.0 L730.0,420.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="617.7" y="354.8" width="51.6" height="28.5" rx="6" fill="#FFFFFF"/>
+<text x="643.5" y="369.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">done</text>
+<rect x="260.0" y="470.0" width="300.0" height="110.0" rx="14" fill="#4285F4"/>
+<text x="410.0" y="498.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">LAST (default)</text>
+<text x="410.0" y="525.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">the last sub-agent's</text>
+<text x="410.0" y="551.2" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">response</text>
+<rect x="590.0" y="470.0" width="300.0" height="110.0" rx="14" fill="#4285F4"/>
+<text x="740.0" y="498.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">SUMMARY</text>
+<text x="740.0" y="525.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">the supervisor's</text>
+<text x="740.0" y="551.2" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">summary</text>
+<rect x="920.0" y="470.0" width="290.0" height="110.0" rx="14" fill="#4285F4"/>
+<text x="1065.0" y="498.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">SCORED</text>
+<text x="1065.0" y="525.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">a scorer agent picks</text>
+<text x="1065.0" y="551.2" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">the better of the two</text>
+<rect x="600.0" y="670.0" width="200.0" height="60.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="700.0" y="700.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">Response</text>
+<path d="M730.0,610.0 L730.0,640.0 L700.0,640.0 L700.0,670.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M405.0,290.0 L150.0,290.0 L150.0,700.0 L600.0,700.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="45.8" y="278.9" width="208.4" height="69.8" rx="6" fill="#FFFFFF"/>
+<text x="150.0" y="292.5" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">maxAgentsInvocations</text>
+<text x="150.0" y="313.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">reached (default 10):</text>
+<text x="150.0" y="335.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">the last response</text>
+</svg>
