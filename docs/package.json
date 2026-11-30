@@ -43,7 +43,14 @@
     ]
   },
   "overrides": {
-    "serialize-javascript": ">=7.0.5"
+    "serialize-javascript": ">=7.0.5",
+    "docusaurus-plugin-llms": {
+      "yaml": "^2.8.3",
+      "minimatch": "9.0.7"
+    },
+    "serve-handler": {
+      "minimatch": "^3.1.2"
+    }
   },
   "engines": {
     "node": ">=20.0"
