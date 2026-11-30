@@ -1,17 +1,8 @@
 package dev.langchain4j.rag.query.router;
 
-import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.input.Prompt;
-import dev.langchain4j.model.input.PromptTemplate;
-import dev.langchain4j.rag.content.retriever.ContentRetriever;
-import dev.langchain4j.rag.query.Query;
-
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.HashMap;
-import java.util.Map;
-
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
+import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
@@ -20,6 +11,23 @@ import static dev.langchain4j.rag.query.router.LanguageModelQueryRouter.Fallback
 import static java.util.Arrays.stream;
 import static java.util.Collections.emptyList;
 import static java.util.stream.Collectors.toList;
+
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.input.Prompt;
+import dev.langchain4j.model.input.PromptTemplate;
+import dev.langchain4j.rag.content.retriever.ContentRetriever;
+import dev.langchain4j.rag.query.Query;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /**
  * A {@link QueryRouter} that utilizes a {@link ChatModel} to make a routing decision.
@@ -36,20 +44,24 @@ import static java.util.stream.Collectors.toList;
  * <br>
  * - {@link #fallbackStrategy}: The strategy applied if the call to the LLM fails of if LLM does not return a valid response.
  * Please check {@link FallbackStrategy} for more details. Default value: {@link FallbackStrategy#DO_NOT_ROUTE}
+ * <br>
+ * <br>
+ * On the asynchronous path ({@link #routeAsync(Query)}), a chat model without native asynchronous support makes
+ * routing fail with an {@link AsyncNotSupportedException} instead of applying the fallback strategy. To use such a
+ * chat model there, set {@code offloadBlocking(true)} on the {@code DefaultRetrievalAugmentor}: it then routes with
+ * {@link #route(Query)} on another thread.
  *
  * @see DefaultQueryRouter
  */
 public class LanguageModelQueryRouter implements QueryRouter {
 
-    public static final PromptTemplate DEFAULT_PROMPT_TEMPLATE = PromptTemplate.from(
-            """
+    public static final PromptTemplate DEFAULT_PROMPT_TEMPLATE = PromptTemplate.from("""
                     Based on the user query, determine the most suitable data source(s) \
                     to retrieve relevant information from the following options:
                     {{options}}
                     It is very important that your answer consists of either a single number \
                     or multiple numbers separated by commas and nothing else!
-                    User query: {{query}}"""
-    );
+                    User query: {{query}}""");
 
     protected final ChatModel chatModel;
     protected final PromptTemplate promptTemplate;
@@ -57,15 +69,15 @@ public class LanguageModelQueryRouter implements QueryRouter {
     protected final Map<Integer, ContentRetriever> idToRetriever;
     protected final FallbackStrategy fallbackStrategy;
 
-    public LanguageModelQueryRouter(ChatModel chatModel,
-                                    Map<ContentRetriever, String> retrieverToDescription) {
+    public LanguageModelQueryRouter(ChatModel chatModel, Map<ContentRetriever, String> retrieverToDescription) {
         this(chatModel, retrieverToDescription, DEFAULT_PROMPT_TEMPLATE, DO_NOT_ROUTE);
     }
 
-    public LanguageModelQueryRouter(ChatModel chatModel,
-                                    Map<ContentRetriever, String> retrieverToDescription,
-                                    PromptTemplate promptTemplate,
-                                    FallbackStrategy fallbackStrategy) {
+    public LanguageModelQueryRouter(
+            ChatModel chatModel,
+            Map<ContentRetriever, String> retrieverToDescription,
+            PromptTemplate promptTemplate,
+            FallbackStrategy fallbackStrategy) {
         this.chatModel = ensureNotNull(chatModel, "chatModel");
         ensureNotEmpty(retrieverToDescription, "retrieverToDescription");
         this.promptTemplate = getOrDefault(promptTemplate, DEFAULT_PROMPT_TEMPLATE);
@@ -105,6 +117,35 @@ public class LanguageModelQueryRouter implements QueryRouter {
         }
     }
 
+    @Override
+    public CompletableFuture<Collection<ContentRetriever>> routeAsync(Query query) {
+        return failOnThrow(() -> {
+            Prompt prompt = createPrompt(query);
+            CompletableFuture<ChatResponse> chatFuture = failOnThrow(
+                    chatModel,
+                    "chatAsync(ChatRequest)",
+                    () -> chatModel.chatAsync(ChatRequest.builder().messages(prompt.toUserMessage()).build()));
+            CompletableFuture<Collection<ContentRetriever>> result = chatFuture
+                    .thenApply(response -> parse(response.aiMessage().text()))
+                    // Mirror route()'s `catch (Exception)`: a failed LLM call or an unparseable response applies the
+                    // fallback strategy (which may re-throw for FAIL). But a cancellation is not a routing failure -
+                    // propagate it - and an Error (like sync's `catch (Exception)`) is not caught either.
+                    .exceptionally(error -> {
+                        Throwable cause = unwrapCompletionException(error);
+                        // AsyncNotSupportedException is propagated, so that the caller can call route() instead
+                        if (cause instanceof Exception e
+                                && !(cause instanceof CancellationException)
+                                && !(cause instanceof AsyncNotSupportedException)) {
+                            return fallback(query, e);
+                        }
+                        throw cause instanceof RuntimeException re ? re : new CompletionException(cause);
+                    });
+            // Link the caller-facing derived stage back to the raw chat call so cancellation reaches the in-flight I/O.
+            propagateCancellation(result, chatFuture);
+            return result;
+        });
+    }
+
     protected Collection<ContentRetriever> fallback(Query query, Exception e) {
         return switch (fallbackStrategy) {
             case DO_NOT_ROUTE -> {
@@ -128,13 +169,28 @@ public class LanguageModelQueryRouter implements QueryRouter {
         return stream(choices.split(","))
                 .map(String::trim)
                 .map(Integer::parseInt)
-                .map(idToRetriever::get)
+                .map(this::retrieverById)
                 .collect(toList());
+    }
+
+    private ContentRetriever retrieverById(int id) {
+        ContentRetriever retriever = idToRetriever.get(id);
+        if (retriever == null) {
+            // The LLM returned an id that does not correspond to any known retriever (e.g. a
+            // hallucinated number outside the available range). Throwing here lets route() apply
+            // the configured fallbackStrategy instead of propagating a null retriever downstream.
+            throw new IllegalArgumentException("LLM returned an unknown content retriever id: " + id
+                    + ". Available ids: " + idToRetriever.keySet());
+        }
+        return retriever;
     }
 
     /**
      * Strategy applied if the call to the LLM fails of if LLM does not return a valid response.
      * It could be because it was formatted improperly, or it is unclear where to route.
+     * <p>
+     * It is not applied when {@link #routeAsync(Query)} fails because the chat model has no native asynchronous
+     * support: see {@link LanguageModelQueryRouter}.
      */
     public enum FallbackStrategy {
 
@@ -161,15 +217,15 @@ public class LanguageModelQueryRouter implements QueryRouter {
         private PromptTemplate promptTemplate;
         private FallbackStrategy fallbackStrategy;
 
-        LanguageModelQueryRouterBuilder() {
-        }
+        LanguageModelQueryRouterBuilder() {}
 
         public LanguageModelQueryRouterBuilder chatModel(ChatModel chatModel) {
             this.chatModel = chatModel;
             return this;
         }
 
-        public LanguageModelQueryRouterBuilder retrieverToDescription(Map<ContentRetriever, String> retrieverToDescription) {
+        public LanguageModelQueryRouterBuilder retrieverToDescription(
+                Map<ContentRetriever, String> retrieverToDescription) {
             this.retrieverToDescription = retrieverToDescription;
             return this;
         }
@@ -185,7 +241,8 @@ public class LanguageModelQueryRouter implements QueryRouter {
         }
 
         public LanguageModelQueryRouter build() {
-            return new LanguageModelQueryRouter(this.chatModel, this.retrieverToDescription, this.promptTemplate, this.fallbackStrategy);
+            return new LanguageModelQueryRouter(
+                    this.chatModel, this.retrieverToDescription, this.promptTemplate, this.fallbackStrategy);
         }
     }
 }

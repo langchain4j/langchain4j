@@ -32,8 +32,9 @@ thus capturing deeper semantic meanings.
 - Hybrid. Combining multiple search methods (e.g., full-text + vector) usually improves the effectiveness of the search.
 
 Currently, this page focuses mostly on vector search.
-Full-text and hybrid search are currently supported only by Azure AI Search integration and Elasticsearch,
-see `AzureAiSearchContentRetriever` and `ElasticsearchContentRetriever` for more details.
+Full-text search is currently supported by the Azure AI Search, Elasticsearch and Infinispan integrations,
+and hybrid search by Azure AI Search and Elasticsearch,
+see `AzureAiSearchContentRetriever`, `ElasticsearchContentRetriever` and `InfinispanContentRetriever` for more details.
 We plan to expand the RAG toolbox to include full-text and hybrid search in the near future.
 
 
@@ -105,9 +106,11 @@ adjusting and customizing more and more aspects.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-easy-rag</artifactId>
-    <version>1.17.1-beta27</version>
+    <version>1.24.1-beta34</version>
 </dependency>
 ```
+On Windows, Easy RAG needs a recent JDK, because it runs an in-process embedding model.
+See the Windows note on the [In-process (ONNX)](/integrations/embedding-models/in-process) page.
 
 2. Let's load your documents:
 ```java
@@ -123,6 +126,16 @@ is used to detect document types and parse them.
 Since we did not explicitly specify which `DocumentParser` to use,
 the `FileSystemDocumentLoader` will load an `ApacheTikaDocumentParser`,
 provided by `langchain4j-easy-rag` dependency through SPI.
+
+By default, this parser extracts at most 10,000,000 characters of text from a document.
+When a directory is loaded, documents with more text are skipped, with a warning in the log.
+To change the limit, pass the parser yourself, for example without a limit:
+```java
+List<Document> documents = FileSystemDocumentLoader.loadDocuments(
+        "/home/langchain4j/documentation",
+        ApacheTikaDocumentParser.builder().maxCharacters(-1).build());
+```
+See [Apache Tika](/integrations/document-parsers/apache-tika) for more details.
 </details>
 
 <details>
@@ -539,6 +552,42 @@ Currently supported embedding models can be found [here](/category/embedding-mod
 - `EmbeddingModel.dimension()` returns the dimension of the `Embedding` produced by this model
 </details>
 
+#### Request/response API and per-call parameters
+
+Besides the convenience methods above, `EmbeddingModel` accepts an `EmbeddingRequest` and returns an
+`EmbeddingResponse`, which lets you pass **per-call parameters**:
+
+```java
+EmbeddingResponse response = embeddingModel.embed(EmbeddingRequest.builder()
+    .input("What is the capital of France?")
+    .inputType(EmbeddingInputType.QUERY) // query vs document, see the section below
+    .dimensions(256)                     // reduce output dimensionality (on models that support it)
+    .build());
+
+List<Embedding> embeddings = response.embeddings();
+```
+
+Per-call parameters are strictly opt-in: each provider declares what it supports via `supportedParameters()`.
+If a request uses a parameter the model does not support, it fails fast with `UnsupportedFeatureException`
+rather than silently ignoring it. See also
+[Query vs Document Embeddings](#query-vs-document-embeddings-opt-in).
+
+#### Multimodal embeddings
+
+Some models embed images (and interleaved text + image) into the same vector space. Build inputs from `Content`
+parts; on models that support it (Cohere Embed v4, Voyage multimodal, Google Gemini Embedding 2, Amazon Titan
+Multimodal, Jina CLIP, ...) the parts are fused into a single embedding:
+
+```java
+EmbeddingResponse response = embeddingModel.embed(EmbeddingRequest.builder()
+    .input(TextContent.from("a photo of a cat"), ImageContent.from("https://example.com/cat.png"))
+    .build());
+```
+
+A model declares its supported modalities via `supportedContentTypes()`; passing an image to a text-only model
+fails fast with `UnsupportedFeatureException`. `EmbeddingModel` observability (listeners) is described in the
+[Observability](/tutorials/observability) tutorial.
+
 
 ### Embedding Store
 The `EmbeddingStore` interface represents a store for `Embedding`s, also known as vector database.
@@ -592,6 +641,28 @@ Currently, the following `Filter` types/operations are supported:
 -  `Not`
 -  `Or`
 
+A comparison value must be a `String`, `UUID`, `Boolean`, `Integer`, `Long`, `Float`, `Double`,
+`Byte`, `Short`, `BigInteger`, `BigDecimal`, an enum, or a date/time value:
+`LocalDate`, `LocalDateTime`, `LocalTime`, `OffsetDateTime`, `OffsetTime`, `ZonedDateTime`, `Instant`,
+`Year`, `YearMonth`, `MonthDay`, `java.util.Date`, `java.sql.Date`, `java.sql.Time` or `java.sql.Timestamp`.
+A `Float` or `Double` must be a finite number, not `NaN` or infinite.
+For `IsIn` and `IsNotIn`, this applies to every value in the collection.
+Any other value, for example a nested `List`, a `Map`, a `Character` or `Double.NaN`,
+is rejected with an `IllegalArgumentException` when the `Filter` is created.
+
+`Metadata` itself stores only `String`, `UUID`, `Integer`, `Long`, `Float` and `Double` values (see [Metadata](#metadata)),
+so compare with a value of the same type as the stored one, for example an enum by its name:
+
+```java
+import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
+
+Filter filter = metadataKey("category").isEqualTo(category.name());
+```
+
+The other types are for stores that also hold data written outside LangChain4j,
+and are passed to the store as they are.
+Individual embedding stores may support only some of these value types.
+
 :::note
 Not all embedding stores support filtering by `Metadata`,
 please see the "Filtering by Metadata" column [here](https://docs.langchain4j.dev/integrations/embedding-stores/).
@@ -601,6 +672,97 @@ For example, `ContainsString` is currently supported only by Milvus, PgVector an
 :::
 
 More details about `Filter` can be found [here](https://github.com/langchain4j/langchain4j/pull/610).
+
+#### Parsing a Filter from SQL
+`SqlFilterParser` turns an SQL `WHERE` clause into a `Filter`.
+It is in the `langchain4j-embedding-store-filter-parser-sql` module:
+
+```xml
+<dependency>
+    <groupId>dev.langchain4j</groupId>
+    <artifactId>langchain4j-embedding-store-filter-parser-sql</artifactId>
+    <version>1.24.1-beta34</version>
+</dependency>
+```
+
+```java
+Filter filter = new SqlFilterParser().parse("category = 'docs' AND year >= 2024");
+```
+
+`SqlFilterParser` has limits for very large or deeply nested filters.
+By default, it throws an `IllegalArgumentException` when a filter has more than 100 conditions
+(each comparison, `IN` and `BETWEEN` counts as one),
+has parentheses nested more than 50 levels deep (parentheses of function calls and `IN` lists count too),
+or takes longer than 5 seconds to parse.
+Very large filters, for example with thousands of conditions or `IN` values,
+can take several seconds to parse on a slow or busy machine,
+so increase the parse timeout too if you use such filters.
+You can change these limits:
+
+```java
+SqlFilterParser sqlFilterParser = SqlFilterParser.builder()
+        .maxConditions(5000)
+        .maxNestingDepth(100)
+        .parseTimeout(Duration.ofSeconds(10))
+        .build();
+```
+
+`SqlFilterParser` also throws an `IllegalArgumentException` when a filter contains
+a `CASE` or `CAST` expression, a nested `SELECT` or an array (for example, `ARRAY[1, 2]`), as these are not supported.
+
+`LanguageModelSqlFilterBuilder` from the same module creates a `Filter` for a `Query` with the help of an LLM.
+First, describe the `Metadata` of your `TextSegment`s as if it were an SQL table, using `TableDefinition`:
+
+```java
+TableDefinition tableDefinition = TableDefinition.builder()
+        .name("documentation")
+        .addColumn("product", "VARCHAR", "one of [iPhone, iPad, MacBook]")
+        .build();
+```
+
+Then create a `LanguageModelSqlFilterBuilder` and use it as the dynamic filter of an `EmbeddingStoreContentRetriever`
+(see [Embedding Store Content Retriever](#embedding-store-content-retriever)):
+
+```java
+LanguageModelSqlFilterBuilder sqlFilterBuilder = LanguageModelSqlFilterBuilder.builder()
+        .chatModel(chatModel)
+        .tableDefinition(tableDefinition)
+        .sqlFilterParser(sqlFilterParser) // optional, new SqlFilterParser() by default
+        .build();
+
+ContentRetriever contentRetriever = EmbeddingStoreContentRetriever.builder()
+        .embeddingStore(embeddingStore)
+        .embeddingModel(embeddingModel)
+        .dynamicFilter(sqlFilterBuilder::build)
+        .build();
+```
+
+With its default prompt, `LanguageModelSqlFilterBuilder` asks the LLM for an SQL query that answers the `Query`,
+for example `SELECT * FROM documentation WHERE product = 'iPhone'`,
+and `SqlFilterParser` turns the `WHERE` clause of this query into a `Filter`.
+
+Do not use `LanguageModelSqlFilterBuilder` for access control.
+The filter is written by an LLM from the user's query, so the user can influence it.
+Also, when the parser rejects the SQL (for example, because it is over one of the limits above),
+`LanguageModelSqlFilterBuilder` tries once more with the SQL statement it extracts from the LLM's answer,
+and when that fails too, it returns `null` and no filter is applied to the search.
+Keep your own filter outside the LLM's output and combine it with the generated one:
+
+```java
+ContentRetriever contentRetriever = EmbeddingStoreContentRetriever.builder()
+        .embeddingStore(embeddingStore)
+        .embeddingModel(embeddingModel)
+        .dynamicFilter(query -> {
+            String userId = query.metadata().invocationParameters().get("userId");
+            Filter userFilter = metadataKey("userId").isEqualTo(userId);
+            Filter generatedFilter = sqlFilterBuilder.build(query);
+            return generatedFilter == null ? userFilter : userFilter.and(generatedFilter);
+        })
+        .build();
+```
+
+Note that `filter(...)` and `dynamicFilter(...)` of `EmbeddingStoreContentRetriever` replace each other:
+only the one set last is used, so set your own filter inside `dynamicFilter(...)`, as shown above.
 
 
 #### EmbeddingSearchResult
@@ -667,6 +829,25 @@ EmbeddingStoreIngestor ingestor = EmbeddingStoreIngestor.builder()
     .embeddingStore(embeddingStore)
     .build();
 ```
+
+#### Query vs Document Embeddings (opt-in)
+
+Some embedding models (e.g. Cohere Embed v4, Voyage, Google) produce better retrieval quality when documents
+and queries are embedded differently. You can opt in by declaring the input type: `DOCUMENT` on the
+`EmbeddingStoreIngestor` (for the indexed segments) and `QUERY` on the `EmbeddingStoreContentRetriever` (for the
+query, see [Embedding Store Content Retriever](#embedding-store-content-retriever)).
+
+```java
+EmbeddingStoreIngestor ingestor = EmbeddingStoreIngestor.builder()
+    .embeddingModel(embeddingModel)
+    .embeddingStore(embeddingStore)
+    .embeddingInputType(EmbeddingInputType.DOCUMENT)
+    .build();
+```
+
+When `embeddingInputType` is not set, no input type is sent. When it is set, the selected `EmbeddingModel` must
+support the input type parameter (see its `supportedParameters()`), otherwise embedding fails fast with
+`UnsupportedFeatureException`.
 
 
 ## Naive RAG
@@ -870,6 +1051,19 @@ InvocationParameters parameters = InvocationParameters.from(Map.of("userId", "12
 String response = assistant.chat("Hello", parameters);
 ```
 
+To embed the query with `input_type=query` (pairing with the ingestor's `DOCUMENT`, see
+[Query vs Document Embeddings](#query-vs-document-embeddings-opt-in)), set the input type on the retriever:
+
+```java
+ContentRetriever contentRetriever = EmbeddingStoreContentRetriever.builder()
+    .embeddingStore(embeddingStore)
+    .embeddingModel(embeddingModel)
+    .embeddingInputType(EmbeddingInputType.QUERY)
+    .build();
+```
+
+The default is unchanged (no input type is sent). The `EmbeddingModel` must support the `input_type` parameter.
+
 #### Web Search Content Retriever
 `WebSearchContentRetriever` retrieves relevant `Content` from the web using a `WebSearchEngine`.
 
@@ -920,6 +1114,12 @@ It supports full-text, vector, and hybrid search.
 It can be found in the `langchain4j-elasticsearch` module.
 Please refer to the `ElasticsearchContentRetriever` Javadoc for more information.
 
+#### Infinispan Content Retriever
+`InfinispanContentRetriever` is an integration with [Infinispan](https://infinispan.org/).
+It supports full-text search over the text stored by `InfinispanEmbeddingStore`.
+It can be found in the `langchain4j-infinispan` module.
+See the [Infinispan integration page](/integrations/embedding-stores/infinispan) for more details.
+
 ### Query Router
 `QueryRouter` is responsible for routing `Query` to the appropriate `ContentRetriever`(s).
 
@@ -929,6 +1129,15 @@ It routes each `Query` to all configured `ContentRetriever`s.
 
 #### Language Model Query Router
 `LanguageModelQueryRouter` uses the LLM to decide where to route the given `Query`.
+In an asynchronous or reactive AI Service, its chat model needs
+[native asynchronous support](/tutorials/non-blocking#provider-support);
+with any other chat model, set `offloadBlocking(true)` on the `DefaultRetrievalAugmentor`,
+otherwise the AI Service call fails with an `UnsupportedFeatureException` that tells you to do so.
+(Calling `routeAsync(...)` on the router directly returns a future failed with an `AsyncNotSupportedException`.)
+
+#### Decision Model Query Router
+`DecisionModelQueryRouter` uses a [decision model](/tutorials/decision-models) to decide which `ContentRetriever`s
+can help answer the given `Query`. When none can, no retrieval is performed.
 
 ### Content Aggregator
 The `ContentAggregator` is responsible for aggregating multiple ranked lists of `Content` from:
@@ -943,6 +1152,8 @@ Please see [`DefaultContentAggregator` Javadoc](https://javadoc.io/doc/dev.langc
 
 #### Re-Ranking Content Aggregator
 The `ReRankingContentAggregator` uses a `ScoringModel`, like Cohere, to perform re-ranking.
+A [decision model](/tutorials/decision-models#re-ranking-retrieved-content) can also be used, with `DecisionScoringModel`.
+The calls of a scoring model can be observed with [listeners](/tutorials/observability#scoringmodel-listener).
 The complete list of supported scoring (re-ranking) models can be found
 [here](https://docs.langchain4j.dev/category/scoring-reranking-models).
 Please see [`ReRankingContentAggregator` Javadoc](https://javadoc.io/doc/dev.langchain4j/langchain4j-core/latest/dev/langchain4j/rag/content/aggregator/ReRankingContentAggregator.html) for more details.
@@ -1092,6 +1303,14 @@ Assistant assistant = AiServices.builder(Assistant.class)
     .build();
 ```
 
+
+:::note
+The whole retrieval graph has asynchronous counterparts (`augmentAsync`, `retrieveAsync`, `routeAsync`,
+`aggregateAsync`), so RAG does not have to block a thread. A component that has not implemented its counterpart
+fails loudly by default rather than silently blocking; opt in to offloading it instead with
+`offloadBlocking(true)` on `DefaultRetrievalAugmentor` or `EmbeddingStoreContentRetriever`.
+See [Non-blocking and Reactive](/tutorials/non-blocking).
+:::
 
 ## Examples
 

@@ -1,16 +1,18 @@
 package dev.langchain4j.mcp.client.transport.websocket;
 
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import static dev.langchain4j.spi.ServiceHelper.loadFactories;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.langchain4j.Internal;
 import dev.langchain4j.mcp.client.McpCallContext;
 import dev.langchain4j.mcp.client.McpHeadersSupplier;
 import dev.langchain4j.mcp.client.logging.McpLoggers;
+import dev.langchain4j.mcp.client.transport.McpJson;
 import dev.langchain4j.mcp.client.transport.McpOperationHandler;
 import dev.langchain4j.mcp.client.transport.McpTransport;
-import dev.langchain4j.mcp.protocol.McpClientMessage;
+import dev.langchain4j.mcp.client.transport.McpTransportCustomizer;
 import dev.langchain4j.mcp.protocol.McpInitializationNotification;
 import dev.langchain4j.mcp.protocol.McpInitializeRequest;
 import java.io.IOException;
@@ -20,6 +22,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -28,20 +31,22 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import javax.net.ssl.SSLContext;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class WebSocketMcpTransport implements McpTransport {
     private static final Logger LOG = LoggerFactory.getLogger(WebSocketMcpTransport.class);
+    static final int DEFAULT_MAX_MESSAGE_SIZE = 20 * 1024 * 1024;
     private final String url;
     private final McpHeadersSupplier headersSupplier;
     private final boolean logResponses;
     private final boolean logRequests;
     private final Logger trafficLog;
-    static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private volatile McpOperationHandler operationHandler;
     private volatile McpInitializeRequest initializeRequest;
     private final Duration connectTimeout;
+    private final int maxMessageSize;
     private volatile SSLContext sslContext;
     private volatile HttpClient httpClient;
     private final Executor executor;
@@ -49,16 +54,36 @@ public class WebSocketMcpTransport implements McpTransport {
     private volatile boolean closed = false;
     private volatile Runnable actionOnFailure;
 
-    public WebSocketMcpTransport(Builder builder) {
+    /**
+     * Creates the transport, after every {@link McpTransportCustomizer} had the chance to adjust a copy of the
+     * builder. {@link Builder#build()} calls this constructor.
+     */
+    public WebSocketMcpTransport(Builder configured) {
+        Builder builder = customized(configured);
         this.url = ensureNotNull(builder.url, "Missing server endpoint URL");
         this.logResponses = builder.logResponses;
         this.logRequests = builder.logRequests;
         this.trafficLog = getOrDefault(builder.logger, McpLoggers.traffic());
         this.connectTimeout = getOrDefault(builder.timeout, Duration.ofSeconds(60));
+        this.maxMessageSize =
+                ensureGreaterThanZero(getOrDefault(builder.maxMessageSize, DEFAULT_MAX_MESSAGE_SIZE), "maxMessageSize");
         this.headersSupplier = getOrDefault(builder.headersSupplier, (i) -> Map.of());
         this.executor = builder.executor;
         this.sslContext = builder.sslContext;
         this.httpClient = createHttpClient();
+    }
+
+    private static Builder customized(Builder configured) {
+        Collection<McpTransportCustomizer> customizers = loadFactories(McpTransportCustomizer.class);
+        if (customizers.isEmpty()) {
+            return configured;
+        }
+        Builder builder = configured.copy();
+        for (McpTransportCustomizer customizer : customizers) {
+            LOG.debug("Calling {} for a new WebSocket MCP transport", customizer.getClass().getName());
+            customizer.customize(builder);
+        }
+        return builder;
     }
 
     private HttpClient createHttpClient() {
@@ -128,7 +153,8 @@ public class WebSocketMcpTransport implements McpTransport {
                             // so all running operations were lost anyway.
                             webSocketRef.set(null);
                         },
-                        actionOnFailure));
+                        actionOnFailure,
+                        maxMessageSize));
         // if the initialize method was already called and we know the necessary data for initialization, schedule
         // a new initialization right away
         if (this.initializeRequest != null) {
@@ -147,9 +173,9 @@ public class WebSocketMcpTransport implements McpTransport {
     }
 
     @Override
-    public CompletableFuture<JsonNode> initialize(McpInitializeRequest operation) {
+    public CompletableFuture<String> sendInitializeRequest(McpInitializeRequest operation) {
         this.initializeRequest = operation;
-        CompletableFuture<JsonNode> completableFuture =
+        CompletableFuture<String> completableFuture =
                 execute(new McpCallContext(null, operation), Optional.empty(), operation.getId());
         return completableFuture
                 .thenCompose(originalResponse -> {
@@ -161,22 +187,12 @@ public class WebSocketMcpTransport implements McpTransport {
     }
 
     @Override
-    public CompletableFuture<JsonNode> executeOperationWithResponse(McpClientMessage request) {
-        return executeOperationWithResponse(new McpCallContext(null, request));
-    }
-
-    @Override
-    public CompletableFuture<JsonNode> executeOperationWithResponse(McpCallContext context) {
+    public CompletableFuture<String> sendRequest(McpCallContext context) {
         return execute(context, Optional.empty(), context.message().getId());
     }
 
     @Override
-    public void executeOperationWithoutResponse(McpClientMessage request) {
-        executeOperationWithoutResponse(new McpCallContext(null, request));
-    }
-
-    @Override
-    public void executeOperationWithoutResponse(McpCallContext context) {
+    public void sendMessage(McpCallContext context) {
         execute(context, Optional.empty(), null);
     }
 
@@ -186,33 +202,34 @@ public class WebSocketMcpTransport implements McpTransport {
     }
 
     @Override
+    public boolean requiresCancellationNotification() {
+        return true;
+    }
+
+    @Override
     public void onFailure(Runnable actionOnFailure) {
         this.actionOnFailure = actionOnFailure;
+    }
+
+    /**
+     * Aborts the connection, if any, and forgets the initialize request a reconnection would replay, without closing
+     * the HTTP client: the next {@link #start} opens a new connection.
+     */
+    @Override
+    public void stop() {
+        initializeRequest = null;
+        CompletableFuture<WebSocket> current = webSocketRef.getAndSet(null);
+        if (current != null) {
+            // Not sendClose(): a server that does not answer would keep the connection open, and a late answer
+            // would reach the close callback, which would then forget the connection of the next start().
+            current.thenAccept(WebSocket::abort);
+        }
     }
 
     @Override
     public void close() throws IOException {
         this.closed = true;
-        CompletableFuture<WebSocket> future = webSocketRef.get();
-        if (future != null) {
-            if (future.isDone()) {
-                try {
-                    WebSocket webSocket = future.get();
-                    webSocket
-                            .sendClose(WebSocket.NORMAL_CLOSURE, "Client closing")
-                            .thenRun(() -> LOG.info("WebSocket connection closed"));
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new RuntimeException(e);
-                } catch (ExecutionException e) {
-                    if (e.getCause() != null && e.getCause() instanceof ConnectException) {
-                        // this means the connection was previously attempted but failed, so nothing to close
-                    } else {
-                        LOG.warn("Failed to close WebSocket connection", e);
-                    }
-                }
-            }
-        }
+        closeWebSocket(webSocketRef.get());
         // The httpClient.close() method only exists on JDK 21+, so invoke it only if we can.
         // Replace this with a normal method call when switching the base to JDK 21+.
         try {
@@ -221,24 +238,52 @@ public class WebSocketMcpTransport implements McpTransport {
         }
     }
 
-    private CompletableFuture<JsonNode> execute(McpCallContext context, Optional<WebSocket> webSocket, Long id) {
-        CompletableFuture<JsonNode> future = new CompletableFuture<>();
+    private void closeWebSocket(CompletableFuture<WebSocket> future) {
+        if (future == null) {
+            return;
+        }
+        if (!future.isDone()) {
+            // still connecting: close the connection once it is open, instead of leaving it behind
+            future.thenAccept(webSocket -> webSocket.sendClose(WebSocket.NORMAL_CLOSURE, "Client closing"));
+            return;
+        }
+        try {
+            WebSocket webSocket = future.get();
+            webSocket
+                    .sendClose(WebSocket.NORMAL_CLOSURE, "Client closing")
+                    .thenRun(() -> LOG.info("WebSocket connection closed"));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(e);
+        } catch (ExecutionException e) {
+            if (e.getCause() != null && e.getCause() instanceof ConnectException) {
+                // this means the connection was previously attempted but failed, so nothing to close
+            } else {
+                LOG.warn("Failed to close WebSocket connection", e);
+            }
+        }
+    }
+
+    private CompletableFuture<String> execute(McpCallContext context, Optional<WebSocket> webSocket, Long id) {
+        CompletableFuture<String> future = new CompletableFuture<>();
         if (closed) {
             future.completeExceptionally(new IllegalStateException("Transport is closed"));
             return future;
         }
         if (id != null) {
-            operationHandler.startOperation(id, future);
+            operationHandler.expectResponse(id, future);
         }
         try {
-            String messageJson = OBJECT_MAPPER.writeValueAsString(context.message());
+            String messageJson = McpJson.serialize(context.message());
             WebSocket wsToUse = webSocket.orElseGet(() -> getWebSocket());
             if (logRequests) {
                 trafficLog.info("> " + messageJson);
             }
             synchronized (wsToUse) {
-                wsToUse.sendText(messageJson, true).thenAccept(ws -> {
-                    if (id == null) {
+                wsToUse.sendText(messageJson, true).whenComplete((ws, error) -> {
+                    if (error != null) {
+                        future.completeExceptionally(error);
+                    } else if (id == null) {
                         // for operations without an ID, consider them done immediately after the message was sent
                         future.complete(null);
                     }
@@ -272,11 +317,13 @@ public class WebSocketMcpTransport implements McpTransport {
         private boolean logResponses;
         private boolean logRequests;
         private String url;
+        private @Nullable String name;
         private Logger logger;
         private Executor executor;
         private Duration timeout;
         private SSLContext sslContext;
         private McpHeadersSupplier headersSupplier;
+        private Integer maxMessageSize;
 
         public Builder logResponses(boolean logResponses) {
             this.logResponses = logResponses;
@@ -291,6 +338,42 @@ public class WebSocketMcpTransport implements McpTransport {
         public Builder url(String url) {
             this.url = url;
             return this;
+        }
+
+        /**
+         * The URL of the MCP server that was set with {@link #url(String)}, or {@code null} if none was set yet.
+         * A {@link McpTransportCustomizer} uses this to find out where the transport is going to connect.
+         *
+         * @since 1.25.0
+         */
+        @Internal
+        public @Nullable String getUrl() {
+            return url;
+        }
+
+        /**
+         * An optional name that tells this transport apart from the others of the application, for example
+         * the {@code key} of the MCP client that uses it. The transport itself does not use the name and never
+         * sends it to the server: it is there for a {@link McpTransportCustomizer}, which reads it
+         * with {@link #getName()} to know which transport is being built.
+         *
+         * @param name the name of the transport, may be {@code null}
+         * @return this builder
+         * @since 1.25.0
+         */
+        public Builder name(@Nullable String name) {
+            this.name = name;
+            return this;
+        }
+
+        /**
+         * The name that was set with {@link #name(String)}, or {@code null} if none was set.
+         *
+         * @since 1.25.0
+         */
+        @Internal
+        public @Nullable String getName() {
+            return name;
         }
 
         /**
@@ -337,8 +420,47 @@ public class WebSocketMcpTransport implements McpTransport {
             return this;
         }
 
+        /**
+         * The maximum size, in bytes, of a single message received from the server.
+         * When a server sends a larger message, the transport closes the connection with status 1009
+         * (message too big) and all pending requests fail. This protects the client against servers that send
+         * an endless or huge message, which would otherwise be buffered in memory until it runs out.
+         * The size is that of the JSON text, so binary content such as images, which is base64-encoded,
+         * takes about a third more than its raw size.
+         * Defaults to 20 MiB.
+         *
+         * @param maxMessageSize the maximum message size in bytes, must be greater than zero;
+         *                       {@code null} means the default
+         * @return this builder
+         * @since 1.24.0
+         */
+        public Builder maxMessageSize(Integer maxMessageSize) {
+            this.maxMessageSize = maxMessageSize;
+            return this;
+        }
+
+        /**
+         * Creates the transport, after every {@link McpTransportCustomizer} had the chance to adjust a copy
+         * of this builder. This builder itself is never changed by a customizer.
+         */
         public WebSocketMcpTransport build() {
             return new WebSocketMcpTransport(this);
         }
+
+        private Builder copy() {
+            Builder copy = new Builder();
+            copy.logResponses = logResponses;
+            copy.logRequests = logRequests;
+            copy.url = url;
+            copy.name = name;
+            copy.logger = logger;
+            copy.executor = executor;
+            copy.timeout = timeout;
+            copy.sslContext = sslContext;
+            copy.headersSupplier = headersSupplier;
+            copy.maxMessageSize = maxMessageSize;
+            return copy;
+        }
     }
+
 }

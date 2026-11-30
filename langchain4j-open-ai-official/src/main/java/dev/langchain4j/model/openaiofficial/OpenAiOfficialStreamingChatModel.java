@@ -6,6 +6,7 @@ import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onPartialToolCall;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onUnmappedRawEvent;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.withLoggingExceptions;
+import static dev.langchain4j.internal.Utils.isNotNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNotNullOrEmpty;
 import static dev.langchain4j.model.openaiofficial.InternalOpenAiOfficialHelper.finishReasonFrom;
 import static dev.langchain4j.model.openaiofficial.InternalOpenAiOfficialHelper.toOpenAiChatCompletionCreateParams;
@@ -20,6 +21,7 @@ import com.openai.models.chat.completions.ChatCompletionChunk;
 import com.openai.models.chat.completions.ChatCompletionCreateParams;
 import com.openai.models.chat.completions.ChatCompletionStreamOptions;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.exception.ContentFilteredException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.internal.MappingTrackingStreamingChatResponseHandler;
 import dev.langchain4j.internal.ToolCallBuilder;
@@ -40,7 +42,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
 
 public class OpenAiOfficialStreamingChatModel extends OpenAiOfficialBaseChatModel implements StreamingChatModel {
 
@@ -110,17 +111,17 @@ public class OpenAiOfficialStreamingChatModel extends OpenAiOfficialBaseChatMode
                     OpenAiOfficialChatResponseMetadata.builder();
 
             StringBuffer textBuilder = new StringBuffer();
+            StringBuffer refusalBuilder = new StringBuffer();
             ToolCallBuilder toolCallBuilder = new ToolCallBuilder();
-            AtomicReference<StreamingHandle> streamingHandle = new AtomicReference<>();
 
             MappingTrackingStreamingChatResponseHandler trackingHandler =
                     new MappingTrackingStreamingChatResponseHandler(handler);
 
-            AsyncStreamResponse<ChatCompletionChunk> asyncStreamResponse = asyncClient
-                    .chat()
-                    .completions()
-                    .createStreaming(chatCompletionCreateParams)
-                    .subscribe(new AsyncStreamResponse.Handler<>() {
+            AsyncStreamResponse<ChatCompletionChunk> asyncStreamResponse =
+                    asyncClient.chat().completions().createStreaming(chatCompletionCreateParams);
+            StreamingHandle streamingHandle = new OpenAiOfficialStreamingHandle(asyncStreamResponse);
+
+            asyncStreamResponse.subscribe(new AsyncStreamResponse.Handler<>() {
 
                         @Override
                         public void onNext(ChatCompletionChunk completion) {
@@ -128,9 +129,10 @@ public class OpenAiOfficialStreamingChatModel extends OpenAiOfficialBaseChatMode
                             manageChatCompletionChunks(
                                     completion,
                                     trackingHandler,
-                                    streamingHandle.get(),
+                                    streamingHandle,
                                     responseMetadataBuilder,
                                     textBuilder,
+                                    refusalBuilder,
                                     toolCallBuilder);
 
                             if (!trackingHandler.wasMapped()) {
@@ -140,13 +142,20 @@ public class OpenAiOfficialStreamingChatModel extends OpenAiOfficialBaseChatMode
 
                         @Override
                         public void onComplete(Optional<Throwable> error) {
-                            if (streamingHandle.get().isCancelled()) {
+                            if (streamingHandle.isCancelled()) {
                                 return;
                             }
 
                             if (error.isPresent()) {
                                 withLoggingExceptions(() -> trackingHandler.onError(error.get()));
                             } else {
+                                String refusal = refusalBuilder.toString();
+                                if (isNotNullOrBlank(refusal)) {
+                                    withLoggingExceptions(
+                                            () -> trackingHandler.onError(new ContentFilteredException(refusal)));
+                                    return;
+                                }
+
                                 if (toolCallBuilder.hasRequests()) {
                                     onCompleteToolCall(trackingHandler, toolCallBuilder.buildAndReset());
                                 }
@@ -167,8 +176,6 @@ public class OpenAiOfficialStreamingChatModel extends OpenAiOfficialBaseChatMode
                             }
                         }
                     });
-
-            streamingHandle.set(new OpenAiOfficialStreamingHandle(asyncStreamResponse));
         } catch (Exception e) {
             withLoggingExceptions(() -> handler.onError(e));
         }
@@ -180,6 +187,7 @@ public class OpenAiOfficialStreamingChatModel extends OpenAiOfficialBaseChatMode
             StreamingHandle streamingHandle,
             OpenAiOfficialChatResponseMetadata.Builder responseMetadataBuilder,
             StringBuffer text,
+            StringBuffer refusal,
             ToolCallBuilder toolCallBuilder) {
 
         responseMetadataBuilder.id(chatCompletionChunk.id());
@@ -203,6 +211,9 @@ public class OpenAiOfficialStreamingChatModel extends OpenAiOfficialBaseChatMode
                 String partialResponse = choice.delta().content().get();
                 text.append(partialResponse);
                 onPartialResponse(handler, partialResponse, streamingHandle);
+            }
+            if (choice.delta().refusal().isPresent()) {
+                refusal.append(choice.delta().refusal().get());
             }
             if (choice.delta().toolCalls().isPresent()) {
                 for (ChatCompletionChunk.Choice.Delta.ToolCall toolCall :

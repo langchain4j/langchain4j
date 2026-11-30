@@ -1,6 +1,7 @@
 package dev.langchain4j.model.google.genai;
 
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static java.time.Duration.ofMinutes;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -26,7 +27,8 @@ class GoogleGenAiChatModelIT extends AbstractChatModelIT {
 
     static final GoogleGenAiChatModel GOOGLE_GEN_AI_CHAT_MODEL = GoogleGenAiChatModel.builder()
             .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-            .modelName("gemini-2.5-flash")
+            .modelName("gemini-3.8-flash")
+            .thinkingBudget(0)
             .build();
 
     @Override
@@ -39,13 +41,14 @@ class GoogleGenAiChatModelIT extends AbstractChatModelIT {
         return GoogleGenAiChatModel.builder()
                 .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
                 .defaultRequestParameters(parameters)
-                .modelName(getOrDefault(parameters.modelName(), "gemini-2.5-flash"))
+                .modelName(getOrDefault(parameters.modelName(), "gemini-3.8-flash"))
+                .thinkingBudget(0)
                 .build();
     }
 
     @Override
     protected String customModelName() {
-        return "gemini-2.5-pro";
+        return "gemini-3.1-flash-lite";
     }
 
     @Override
@@ -59,8 +62,8 @@ class GoogleGenAiChatModelIT extends AbstractChatModelIT {
     }
 
     @Override
-    protected boolean supportsJsonResponseFormatWithRawSchema() {
-        return false; // TCK uses raw schema string which Gemini SDK doesn't natively map in this builder logic
+    protected boolean supportsChatAsync() {
+        return true;
     }
 
     @Override
@@ -99,8 +102,9 @@ class GoogleGenAiChatModelIT extends AbstractChatModelIT {
     void should_persist_thought_signature_in_multi_turn_tool_execution() {
         GoogleGenAiChatModel model = GoogleGenAiChatModel.builder()
                 .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-                .modelName("gemini-3.1-pro-preview")
+                .modelName("gemini-4-argon")
                 .temperature(0.0)
+                .timeout(ofMinutes(2))
                 .build();
 
         ToolSpecification tool = ToolSpecification.builder()
@@ -139,5 +143,104 @@ class GoogleGenAiChatModelIT extends AbstractChatModelIT {
         // This confirms the second request succeeded without an INVALID_ARGUMENT error
         assertThat(response2.aiMessage().text()).isNotBlank();
         assertThat(response2.aiMessage().hasToolExecutionRequests()).isFalse();
+    }
+
+    @Test
+    void should_apply_generate_content_config_customizer() {
+        GoogleGenAiChatModel model = GoogleGenAiChatModel.builder()
+                .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
+                .modelName("gemini-3.8-flash")
+                .generateContentConfigCustomizer(
+                        config -> config.temperature(0.7f).seed(42))
+                .build();
+
+        String response = model.chat("Respond with exactly one word: Hello.");
+
+        assertThat(response).isNotBlank();
+    }
+
+    @Test
+    void should_run_code_with_code_execution_tool() {
+        GoogleGenAiChatModel model = GoogleGenAiChatModel.builder()
+                .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
+                .modelName("gemini-3.8-flash")
+                .enableCodeExecution(true)
+                .includeCodeExecutionOutput(true)
+                .build();
+
+        String answer = model.chat("What is 2 to the power of 100? Generate and run code to compute it.");
+
+        assertThat(answer)
+                .contains("Code executed:\n```python\n")
+                .containsPattern("Output:\\n```\\n[^`]*1267650600228229401496703205376");
+    }
+
+    @Test
+    void should_combine_google_search_with_function_calling() {
+        GoogleGenAiChatModel model = GoogleGenAiChatModel.builder()
+                .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
+                .modelName("gemini-3.1-flash-lite")
+                .enableGoogleSearch(true)
+                .build();
+
+        callToolThenAnswer(
+                model,
+                "Use Google Search to find the year the Eiffel Tower was completed, "
+                        + "then call record_fact with that year.");
+    }
+
+    @Test
+    void should_combine_code_execution_with_function_calling() {
+        GoogleGenAiChatModel model = GoogleGenAiChatModel.builder()
+                .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
+                .modelName("gemini-3.1-flash-lite")
+                .enableCodeExecution(true)
+                .build();
+
+        callToolThenAnswer(
+                model,
+                "Use Python code execution to compute the 20th Fibonacci number, "
+                        + "then call record_fact with the result.");
+    }
+
+    private static void callToolThenAnswer(ChatModel model, String prompt) {
+        ToolSpecification recordFact = ToolSpecification.builder()
+                .name("record_fact")
+                .description("Records a fact the user asked for")
+                .parameters(JsonObjectSchema.builder()
+                        .addStringProperty("value")
+                        .required("value")
+                        .build())
+                .build();
+        UserMessage userMessage = UserMessage.from(prompt);
+
+        ChatResponse response1 = model.chat(ChatRequest.builder()
+                .messages(List.of(userMessage))
+                .toolSpecifications(List.of(recordFact))
+                .build());
+
+        AiMessage aiMessage = response1.aiMessage();
+        assertThat(aiMessage.toolExecutionRequests())
+                .extracting(ToolExecutionRequest::name)
+                .containsExactly("record_fact");
+        assertThat(aiMessage.attributes()).containsKey("server_side_tool_parts");
+
+        ChatResponse response2 = model.chat(ChatRequest.builder()
+                .messages(List.of(
+                        userMessage,
+                        aiMessage,
+                        ToolExecutionResultMessage.from(
+                                aiMessage.toolExecutionRequests().get(0), "recorded")))
+                .toolSpecifications(List.of(recordFact))
+                .build());
+
+        assertThat(response2.aiMessage().hasToolExecutionRequests()).isFalse();
+        assertThat(response2.aiMessage().attributes()).doesNotContainKey("server_side_tool_parts");
+        assertThat(response2.aiMessage().text()).isNotBlank();
+    }
+
+    @Override
+    protected Class<? extends TokenUsage> tokenUsageType(ChatModel model) {
+        return GoogleGenAiTokenUsage.class;
     }
 }

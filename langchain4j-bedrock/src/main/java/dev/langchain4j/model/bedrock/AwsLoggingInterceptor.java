@@ -1,16 +1,20 @@
 package dev.langchain4j.model.bedrock;
 
+import static dev.langchain4j.internal.SecretMasking.isSecretName;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static java.util.Objects.isNull;
 import static java.util.Objects.nonNull;
 
+import dev.langchain4j.Internal;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
-
-import dev.langchain4j.Internal;
+import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.core.interceptor.Context;
@@ -51,7 +55,8 @@ class AwsLoggingInterceptor implements ExecutionInterceptor {
         if (logRequests) {
             if (request.method() == SdkHttpMethod.POST && request instanceof SdkHttpFullRequest sdkHttpFullRequest) {
                 try {
-                    ContentStreamProvider csp = sdkHttpFullRequest.contentStreamProvider().orElse(null);
+                    ContentStreamProvider csp =
+                            sdkHttpFullRequest.contentStreamProvider().orElse(null);
                     if (nonNull(csp)) body = IoUtils.toUtf8String(csp.newStream());
                 } catch (IOException e) {
                     logger.warn("Unable to obtain request body", e);
@@ -61,10 +66,9 @@ class AwsLoggingInterceptor implements ExecutionInterceptor {
                     "Request:\n- method: {}\n- url: {}\n- headers: {}\n- query parameters: {}\n- body: {}",
                     request.method(),
                     request.getUri(),
-                    request.headers(),
+                    maskHeaders(request.headers()),
                     request.rawQueryParameters(),
-                    body
-            );
+                    body);
         }
     }
 
@@ -80,7 +84,7 @@ class AwsLoggingInterceptor implements ExecutionInterceptor {
             logger.debug(
                     "Response Status: {} \nHeaders: {} \nResponse Body Type: {}",
                     response.statusCode(),
-                    response.headers(),
+                    maskHeaders(response.headers()),
                     context.response().getClass().getSimpleName());
         }
     }
@@ -99,5 +103,26 @@ class AwsLoggingInterceptor implements ExecutionInterceptor {
             }
         }
         return isNull(content) ? Optional.empty() : Optional.of(new ByteArrayInputStream(content));
+    }
+
+    /**
+     * Renders HTTP headers for logging, replacing the values of headers that carry credentials
+     * (e.g. {@code Authorization}, {@code X-Amz-Security-Token}, {@code x-api-key}) with a placeholder so that
+     * credentials such as SigV4 signatures, temporary session tokens and API keys are not written to logs.
+     * This also covers custom headers added by {@link BedrockCustomHeadersInterceptor}, which are already on the
+     * request when it is logged. All other headers are rendered unchanged.
+     */
+    static String maskHeaders(@Nullable Map<String, List<String>> headers) {
+        if (headers == null || headers.isEmpty()) {
+            return "{}";
+        }
+        return headers.entrySet().stream()
+                .map(entry -> {
+                    if (isSecretName(entry.getKey())) {
+                        return entry.getKey() + "=[REDACTED]";
+                    }
+                    return entry.getKey() + "=" + entry.getValue();
+                })
+                .collect(Collectors.joining(", ", "{", "}"));
     }
 }

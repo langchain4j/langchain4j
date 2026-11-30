@@ -2,9 +2,9 @@ package dev.langchain4j.store.embedding.infinispan;
 
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.Utils.randomUUID;
+import static dev.langchain4j.internal.ValidationUtils.ensureConsistentSizes;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
-import static dev.langchain4j.internal.ValidationUtils.ensureTrue;
 import static dev.langchain4j.store.embedding.infinispan.InfinispanStoreConfiguration.DEFAULT_CACHE_CONFIG;
 import static java.util.Collections.singletonList;
 import static java.util.stream.Collectors.toList;
@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 import org.infinispan.client.hotrod.RemoteCache;
 import org.infinispan.client.hotrod.RemoteCacheManager;
@@ -34,15 +35,11 @@ import org.infinispan.commons.marshall.ProtoStreamMarshaller;
 import org.infinispan.protostream.FileDescriptorSource;
 import org.infinispan.protostream.SerializationContext;
 import org.infinispan.protostream.schema.Schema;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Infinispan Embedding Store
  */
 public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment> {
-
-    private static final Logger log = LoggerFactory.getLogger(InfinispanEmbeddingStore.class);
 
     private final RemoteCache<String, LangChainInfinispanItem> remoteCache;
     private final InfinispanStoreConfiguration storeConfiguration;
@@ -94,7 +91,7 @@ public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment> {
         // Registers the schema on the client
         ProtoStreamMarshaller marshaller = new ProtoStreamMarshaller();
         SerializationContext serializationContext = marshaller.getSerializationContext();
-        String schemaContent = schema.toString();
+        String schemaContent = schema.getContent();
         FileDescriptorSource fileDescriptorSource =
                 FileDescriptorSource.fromString(storeConfiguration.fileName(), schemaContent);
         serializationContext.registerProtoFiles(fileDescriptorSource);
@@ -181,8 +178,8 @@ public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     @Override
     public void removeAll(Collection<String> ids) {
-        if (ids == null || ids.isEmpty()) {
-            throw new IllegalArgumentException("ids cannot be null or empty");
+        if (isNullOrEmpty(ids)) {
+            return;
         }
 
         for (String id : ids) {
@@ -192,6 +189,24 @@ public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     @Override
     public EmbeddingSearchResult<TextSegment> search(EmbeddingSearchRequest request) {
+        Query<Object[]> query = buildVectorQuery(request);
+        List<Object[]> hits = query.list();
+        return toSearchResult(hits, request.minScore());
+    }
+
+    @Override
+    public CompletableFuture<EmbeddingSearchResult<TextSegment>> searchAsync(EmbeddingSearchRequest request) {
+        try {
+            Query<Object[]> query = buildVectorQuery(request);
+            return query.executeAsync()
+                    .thenApply(queryResult -> toSearchResult(queryResult.list(), request.minScore()))
+                    .toCompletableFuture();
+        } catch (Throwable t) {
+            return CompletableFuture.failedFuture(t);
+        }
+    }
+
+    private Query<Object[]> buildVectorQuery(EmbeddingSearchRequest request) {
         InfinispanMetadataFilterMapper.FilterResult filteringQuery =
                 new InfinispanMetadataFilterMapper().map(request.filter());
         String joinPart = "";
@@ -210,14 +225,15 @@ public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment> {
                 + storeConfiguration.distance()
                 + filteringPart;
 
-        Query<Object[]> query = remoteCache.query(vectorQuery);
-        List<Object[]> hits = query.maxResults(request.maxResults()).list();
+        return remoteCache.<Object[]>query(vectorQuery).maxResults(request.maxResults());
+    }
 
+    private EmbeddingSearchResult<TextSegment> toSearchResult(List<Object[]> hits, double minScore) {
         List<EmbeddingMatch<TextSegment>> matches = hits.stream()
                 .map(obj -> {
                     LangChainInfinispanItem item = (LangChainInfinispanItem) obj[0];
                     Float score = (Float) obj[1];
-                    if (score.doubleValue() < request.minScore()) {
+                    if (score.doubleValue() < minScore) {
                         return null;
                     }
 
@@ -244,14 +260,10 @@ public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     @Override
     public void addAll(List<String> ids, List<Embedding> embeddings, List<TextSegment> embedded) {
-        if (isNullOrEmpty(ids) || isNullOrEmpty(embeddings)) {
-            log.info("do not add empty embeddings to infinispan");
+        ensureConsistentSizes(ids, embeddings, embedded);
+        if (isNullOrEmpty(embeddings)) {
             return;
         }
-        ensureTrue(ids.size() == embeddings.size(), "ids size is not equal to embeddings size");
-        ensureTrue(
-                embedded == null || embeddings.size() == embedded.size(),
-                "embeddings size is not equal to embedded size");
 
         int size = ids.size();
         Map<String, LangChainInfinispanItem> elements = new HashMap<>(size);
@@ -287,6 +299,10 @@ public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment> {
         return remoteCache;
     }
 
+    public InfinispanStoreConfiguration storeConfiguration() {
+        return storeConfiguration;
+    }
+
     public void clearCache() {
         remoteCache.clear();
     }
@@ -304,6 +320,7 @@ public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment> {
         private String metadataItemName;
         private boolean registerSchema = true;
         private boolean createCache = true;
+        private String textFieldAnnotation;
 
         /**
          * Infinispan cache name to be used, will be created on first access
@@ -394,6 +411,16 @@ public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment> {
         }
 
         /**
+         * Protobuf annotation for the text field. Defaults to {@code @Basic(projectable=true)}.
+         * Set to {@link InfinispanStoreConfiguration#TEXT_FIELD_ANNOTATION_FULLTEXT} to enable
+         * full-text search on the same cache used by an {@code InfinispanContentRetriever}.
+         */
+        public Builder textFieldAnnotation(String textFieldAnnotation) {
+            this.textFieldAnnotation = textFieldAnnotation;
+            return this;
+        }
+
+        /**
          * Infinispan Configuration Builder
          */
         public Builder infinispanConfigBuilder(ConfigurationBuilder builder) {
@@ -420,7 +447,8 @@ public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment> {
                             langchainItemName,
                             metadataItemName,
                             createCache,
-                            registerSchema));
+                            registerSchema,
+                            textFieldAnnotation));
         }
     }
 }
