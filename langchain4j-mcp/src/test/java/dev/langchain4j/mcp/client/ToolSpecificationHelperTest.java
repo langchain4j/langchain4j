@@ -3,6 +3,7 @@ package dev.langchain4j.mcp.client;
 import static dev.langchain4j.mcp.client.McpToolMetadataKeys.DESTRUCTIVE_HINT;
 import static dev.langchain4j.mcp.client.McpToolMetadataKeys.ICONS;
 import static dev.langchain4j.mcp.client.McpToolMetadataKeys.IDEMPOTENT_HINT;
+import static dev.langchain4j.mcp.client.McpToolMetadataKeys.INPUT_SCHEMA;
 import static dev.langchain4j.mcp.client.McpToolMetadataKeys.MCP_PARAM_HEADERS;
 import static dev.langchain4j.mcp.client.McpToolMetadataKeys.OPEN_WORLD_HINT;
 import static dev.langchain4j.mcp.client.McpToolMetadataKeys.OUTPUT_SCHEMA;
@@ -705,6 +706,63 @@ class ToolSpecificationHelperTest {
                 .metadata();
 
         assertThat(metadata).doesNotContainKey(OUTPUT_SCHEMA);
+    }
+
+    @Test
+    void toolKeepsRawInputSchema() throws JsonProcessingException {
+        String text =
+                // language=json
+                """
+                [{
+                    "name": "lookup",
+                    "description": "Look up an entity by id",
+                    "inputSchema": {
+                      "$defs": {
+                        "identifier": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_-]*$"
+                        }
+                      },
+                      "type": "object",
+                      "properties": {
+                        "id": { "$ref": "#/$defs/identifier" }
+                      },
+                      "required": ["id"],
+                      "unevaluatedProperties": false
+                    }
+                }]
+                """;
+        List<Map<String, Object>> json = toolList(text);
+        Map<String, Object> metadata = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(json)
+                .get(0)
+                .metadata();
+
+        assertThat(metadata.get(INPUT_SCHEMA)).isInstanceOf(Map.class);
+        Map<String, Object> inputSchema = (Map<String, Object>) metadata.get(INPUT_SCHEMA);
+        assertThat(inputSchema)
+                .containsEntry("required", List.of("id"))
+                .containsEntry("unevaluatedProperties", false)
+                .containsKey("$defs");
+        assertThat(inputSchema.get("properties")).isInstanceOf(Map.class);
+        Map<String, Object> properties = (Map<String, Object>) inputSchema.get("properties");
+        assertThat(properties).containsOnlyKeys("id");
+    }
+
+    @Test
+    void toolWithoutInputSchemaHasNoInputSchemaMetadata() throws JsonProcessingException {
+        String text =
+                // language=json
+                """
+                [{
+                    "name": "noop"
+                }]
+                """;
+        List<Map<String, Object>> json = toolList(text);
+        Map<String, Object> metadata = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(json)
+                .get(0)
+                .metadata();
+
+        assertThat(metadata).doesNotContainKey(INPUT_SCHEMA);
     }
 
     @Test
