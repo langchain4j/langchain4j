@@ -1031,10 +1031,11 @@ This is implemnted in the  `langchain4j-observation` module.
 
 #### Traces 
 
-This will provide spans per chat interaction.
+This creates one span for each chat model call, named `chat <model name>`, inside the current span of your
+application, if there is one.
 
 Example:
-![observation trace](../../static/img/observation-trace.png)
+![Example trace: a span named chat gpt-4o-mini inside a span of the application, with its attributes](/img/observation-trace.svg)
 
 #### Metrics
 Histograms for:

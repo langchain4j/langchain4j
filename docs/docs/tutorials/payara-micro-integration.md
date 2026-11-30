@@ -149,15 +149,15 @@ The project is configured to run with the Payara Micro Maven plugin.
 
 After the server starts, you can test the endpoints in two ways:
 
-1. If you are using **IntelliJ IDEA** (Ultimate Edition) or **another IDE** with a similar feature, you can execute requests directly from a `.http` file:
+1. Call an endpoint directly, for example with `curl`:
 
-    a. Open the file `test.http` located in `src/test/resources/`.
-    
-    b. The IDE will display a small green "play" icon next to each request definition: 
-    ![](/img/payara-micro-test-http.png)
+    ```shell
+    curl "http://localhost:8080/api/openai/chat?message=Hello"
+    ```
 
-    c. Click the icon next to the request you want to run. The response from the API will be displayed directly in the IDE's tool window:
-    ![](/img/payara-micro-test-results.png)
+    The Gemini and DeepSeek endpoints work the same way, at `/api/gemini/chat` and `/api/deepseek/chat`.
+    If your IDE can run `.http` files (for example **IntelliJ IDEA** Ultimate Edition), you can also open
+    `src/test/resources/test.http` and run each request with the green "play" icon next to it.
 
 2. Using the AI Chat Interface
 
