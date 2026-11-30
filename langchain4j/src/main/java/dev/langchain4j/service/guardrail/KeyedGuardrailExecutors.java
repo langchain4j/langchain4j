@@ -67,9 +67,7 @@ final class KeyedGuardrailExecutors<
      * Runs the executor of the key.
      */
     R execute(Object key, P request) {
-        return executor(key)
-                .map(executor -> executor.execute(request))
-                .orElseGet(this.noGuardrailsResult);
+        return executor(key).map(executor -> executor.execute(request)).orElseGet(this.noGuardrailsResult);
     }
 
     /**
@@ -86,9 +84,7 @@ final class KeyedGuardrailExecutors<
      * Whether the key has an executor with at least one guardrail.
      */
     boolean hasGuardrails(Object key) {
-        return executor(key)
-                .map(executor -> !executor.guardrails().isEmpty())
-                .orElse(false);
+        return executor(key).map(executor -> !executor.guardrails().isEmpty()).orElse(false);
     }
 
     /**
