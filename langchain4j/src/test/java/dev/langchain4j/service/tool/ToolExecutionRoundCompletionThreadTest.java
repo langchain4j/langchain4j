@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -187,6 +188,43 @@ class ToolExecutionRoundCompletionThreadTest {
         assertThat(executor.tasks).isEmpty();
         assertThat(call).isDone();
         assertThat(completionThread.join().getName()).isEqualTo("tool-thread");
+    }
+
+    @Test
+    void a_tool_that_fails_on_a_thread_of_its_own_keeps_that_thread() throws Exception {
+        var executor = new PausedExecutor();
+        var toolFuture = new CompletableFuture<ToolExecutionResult>();
+        var call = round(searchTool().build())
+                .executeAsync(CALL, request -> toolFuture, CompletableFuture::failedFuture, executor);
+        var completionThread = completionThreadOf(call);
+
+        // an asynchronous tool executor fails on a thread of its own, without any tool guardrail
+        var toolThread = new Thread(
+                () -> toolFuture.completeExceptionally(new IllegalStateException("tool failed")), "tool-thread");
+        toolThread.start();
+        toolThread.join();
+
+        assertThat(executor.tasks).isEmpty();
+        assertThat(call).isDone();
+        assertThat(completionThread.join().getName()).isEqualTo("tool-thread");
+    }
+
+    @Test
+    void a_virtual_machine_error_of_the_executor_fails_the_call_instead_of_being_swallowed() throws Exception {
+        var guardrail = new PendingOutputGuardrail();
+        var error = new OutOfMemoryError("no memory for the task");
+        Executor failing = task -> {
+            throw error;
+        };
+        var call = round(searchTool().toolOutputGuardrails(guardrail).build())
+                .executeAsync(CALL, found(), CompletableFuture::failedFuture, failing);
+
+        completeOnAnotherThread(guardrail.pending, ToolOutputGuardrailResult.success());
+
+        assertThat(call)
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .withCause(error);
     }
 
     @Test

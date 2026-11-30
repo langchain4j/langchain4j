@@ -24,7 +24,8 @@ public final class ArgumentsRewriteNoteTemplates {
 
     /**
      * Renders the note. The variables are filled in one pass, so {@code {{arguments}}} or {@code {{result}}} in the
-     * arguments or in the result stay as they are.
+     * arguments or in the result stay as they are. The text may be empty: a template with no text of its own around
+     * {@code {{result}}} gives the text of the result as is, also when it is empty.
      *
      * @param template         the template of the note
      * @param changedArguments the changed arguments, as a JSON object
@@ -32,7 +33,10 @@ public final class ArgumentsRewriteNoteTemplates {
      * @return the text the LLM gets
      */
     public static String render(PromptTemplate template, String changedArguments, String resultText) {
-        return template.apply(Map.of(ARGUMENTS, changedArguments, RESULT, resultText)).text();
+        // the result goes in after rendering, since a rendered prompt cannot be blank and the result may be empty
+        return template.apply(Map.of(ARGUMENTS, changedArguments, RESULT, PROBE))
+                .text()
+                .replace(PROBE, resultText);
     }
 
     /**

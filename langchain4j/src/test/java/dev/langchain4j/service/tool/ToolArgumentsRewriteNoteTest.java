@@ -409,6 +409,28 @@ class ToolArgumentsRewriteNoteTest {
     }
 
     @Test
+    void a_template_without_text_of_its_own_leaves_a_result_without_text_as_it_is() {
+        var receipt = ImageContent.from("http://example.com/receipt.png");
+
+        var run = run(returning(List.of(receipt)), services -> services.toolInputGuardrails(CAPPING)
+                .toolInputGuardrailsConfig(ToolInputGuardrailsConfig.builder()
+                        .argumentsRewriteNoteTemplate(PromptTemplate.from("{{result}}"))
+                        .build()));
+
+        assertThat(run.resultMessageOfSecondRequest().contents()).containsExactly(receipt);
+    }
+
+    @Test
+    void a_template_without_text_of_its_own_leaves_an_empty_result_as_it_is() {
+        var run = run((request, memoryId) -> "", services -> services.toolInputGuardrails(CAPPING)
+                .toolInputGuardrailsConfig(ToolInputGuardrailsConfig.builder()
+                        .argumentsRewriteNoteTemplate(PromptTemplate.from("{{result}}"))
+                        .build()));
+
+        assertThat(run.resultMessageOfSecondRequest().contents()).containsExactly(TextContent.from(""));
+    }
+
+    @Test
     void the_note_also_precedes_the_message_of_an_output_guardrail_that_rejects_the_result() {
         ToolOutputGuardrail rejecting = request -> OUTPUT.failure("The transfer is on hold, tell the user.");
 

@@ -16,6 +16,13 @@ class ArgumentsRewriteNoteTemplatesTest {
     }
 
     @Test
+    void a_template_without_text_of_its_own_renders_an_empty_result_as_it_is() {
+        var template = PromptTemplate.from("{{result}}");
+
+        assertThat(ArgumentsRewriteNoteTemplates.render(template, "{\"a\":1}", "")).isEmpty();
+    }
+
+    @Test
     void a_valid_template_is_returned_as_is() {
         var template = PromptTemplate.from("{{result}}");
 

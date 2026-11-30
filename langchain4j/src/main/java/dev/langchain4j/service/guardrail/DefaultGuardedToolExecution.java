@@ -1,6 +1,7 @@
 package dev.langchain4j.service.guardrail;
 
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import static java.util.function.Predicate.not;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.Content;
@@ -45,7 +46,8 @@ record DefaultGuardedToolExecution(
     /**
      * The note goes into the first text content, so that a result with a text keeps its number of contents: some
      * providers (the OpenAI Chat Completions API) reject a tool result with more than one content. Those providers
-     * reject a result without text anyway, so the note of such a result is a text content of its own.
+     * reject a result without text anyway, so the note of such a result is a text content of its own (none when the
+     * template has no text of its own: an empty text content is rejected by some providers).
      */
     @Override
     public List<Content> resultContentsForLlm(List<Content> contents) {
@@ -65,9 +67,11 @@ record DefaultGuardedToolExecution(
                     updated.set(index, TextContent.from(note.render(((TextContent) contents.get(index)).text())));
                     return List.copyOf(updated);
                 })
-                .orElseGet(() -> Stream.concat(
-                                Stream.of(TextContent.from(note.render("").strip())), contents.stream())
-                        .toList());
+                .orElseGet(() -> Optional.of(note.render("").strip())
+                        .filter(not(String::isEmpty))
+                        .map(text -> Stream.concat(Stream.of(TextContent.from(text)), contents.stream())
+                                .toList())
+                        .orElse(contents));
     }
 
     /**

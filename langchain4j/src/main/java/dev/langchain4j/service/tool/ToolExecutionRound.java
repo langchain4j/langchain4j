@@ -359,11 +359,13 @@ public final class ToolExecutionRound {
                 var toolResult = (onStartingThread || executor == null)
                         ? failOnThrow(tool, "apply(ToolExecutionRequest)", () -> tool.apply(request))
                         : startOn(executor, tool, request, toolThread);
-                recorded = toolResult.thenApply(result -> {
-                    toolThread.set(Thread.currentThread());
-                    toolResults.put(call, result);
-                    return result;
-                });
+                recorded = toolResult
+                        // also when the tool fails, so that its failure stays on the thread of the tool
+                        .whenComplete((result, error) -> toolThread.set(Thread.currentThread()))
+                        .thenApply(result -> {
+                            toolResults.put(call, result);
+                            return result;
+                        });
                 propagateCancellation(recorded, toolResult);
                 // after the result of the tool is recorded, which is all that its rollback needs
                 recorded.whenComplete((ignored, error) -> toolEnded.complete(null));
@@ -405,7 +407,8 @@ public final class ToolExecutionRound {
      * The execution, completing on {@code executor} when it completes on a thread where {@code isOnToolThread} is
      * {@code false}: a guardrail never decides which thread the code that follows the call runs on. When the executor
      * rejects the task (a full queue, a shutdown), the execution completes on the current thread: the tool has
-     * already run, so only what follows it moves. Canceling the returned future cancels the execution.
+     * already run, so only what follows it moves. A {@link VirtualMachineError} of the executor fails the execution
+     * instead, since it cannot be thrown from here. Canceling the returned future cancels the execution.
      */
     private static CompletableFuture<GuardedToolExecution> completeOnToolThread(
             CompletableFuture<GuardedToolExecution> execution, Executor executor, BooleanSupplier isOnToolThread) {
@@ -423,6 +426,8 @@ public final class ToolExecutionRound {
             } else {
                 try {
                     executor.execute(complete);
+                } catch (VirtualMachineError fatal) {
+                    result.completeExceptionally(fatal);
                 } catch (Throwable rejected) {
                     restoreInterruptIfInterrupted(rejected);
                     complete.run();
