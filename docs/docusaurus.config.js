@@ -6,6 +6,14 @@
 
 import { themes as prismThemes } from 'prism-react-renderer';
 
+const LLMS_GUIDANCE = [
+    '- Start with Get Started, AI Services, Tools and Chat Memory. Each integration page covers one provider or store.',
+    '- Java 17 or newer. Group ID `dev.langchain4j`; `langchain4j-bom` keeps module versions in line. The latest release is on the Get Started page.',
+    '- The documentation is built from the main branch and can describe features that are not released yet.',
+    '- Since 1.0: `ChatModel` / `StreamingChatModel` (formerly `ChatLanguageModel` / `StreamingChatLanguageModel`), called with `chat(...)` (formerly `generate(...)`); AI Services take them with `.chatModel(...)` / `.streamingChatModel(...)`. Code written for 0.x does not compile with 1.x.',
+    '- Javadoc: https://docs.langchain4j.dev/apidocs/index.html',
+];
+
 /** @type {import('@docusaurus/types').Config} */
 const config = {
     title: 'LangChain4j',
@@ -209,10 +217,32 @@ const config = {
                 description: 'LangChain4j is an open-source Java library for building LLM-powered applications and agents on the JVM. '
                     + 'It offers a unified API over LLM providers and embedding (vector) stores, AI Services, tools (function calling), '
                     + 'MCP, RAG, agents, guardrails and structured outputs, and works with plain Java, Quarkus, Spring Boot, Helidon and Micronaut.',
+                rootContent: [
+                    'Each link points to a Markdown copy of one page. Fetch only the pages you need; llms-full.txt has all pages in one large file.',
+                    '',
+                    ...LLMS_GUIDANCE,
+                ].join('\n'),
+                fullRootContent: [
+                    'This file contains all documentation pages in one document. llms.txt lists the pages, each with a link to its Markdown copy.',
+                    '',
+                    ...LLMS_GUIDANCE,
+                ].join('\n'),
                 generateMarkdownFiles: true,
                 excludeImports: true,
                 removeDuplicateHeadings: true,
-                includeOrder: ['intro.md', 'get-started.md', 'tutorials/**', 'integrations/**'],
+                includeOrder: [
+                    'intro.md',
+                    'get-started.md',
+                    'tutorials/chat-and-language-models.md',
+                    'tutorials/chat-memory.md',
+                    'tutorials/ai-services.md',
+                    'tutorials/tools.md',
+                    'tutorials/structured-outputs.md',
+                    'tutorials/rag.md',
+                    'tutorials/mcp.md',
+                    'tutorials/**',
+                    'integrations/**',
+                ],
             },
         ],
     ]
