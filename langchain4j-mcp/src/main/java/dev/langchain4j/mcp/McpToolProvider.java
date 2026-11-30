@@ -206,21 +206,23 @@ public class McpToolProvider implements ToolProvider {
             }
         }
         if (resourcesAsToolsPresenter != null) {
-            List<McpClient> mcpClientsUnmodifiable = Collections.unmodifiableList(mcpClients);
+            List<McpClient> consideredMcpClientsUnmodifiable = Collections.unmodifiableList(consideredMcpClients);
             ToolSpecification listResourcesToolSpec = resourcesAsToolsPresenter.createListResourcesSpecification();
             if (alwaysVisibleToolNames.contains(listResourcesToolSpec.name())) {
                 listResourcesToolSpec = addSearchBehaviorMetadata(listResourcesToolSpec);
             }
             builder.add(
                     listResourcesToolSpec,
-                    toolWrapper.apply(resourcesAsToolsPresenter.createListResourcesExecutor(mcpClientsUnmodifiable)));
+                    toolWrapper.apply(
+                            resourcesAsToolsPresenter.createListResourcesExecutor(consideredMcpClientsUnmodifiable)));
             ToolSpecification getResourceToolSpec = resourcesAsToolsPresenter.createGetResourceSpecification();
             if (alwaysVisibleToolNames.contains(getResourceToolSpec.name())) {
                 getResourceToolSpec = addSearchBehaviorMetadata(getResourceToolSpec);
             }
             builder.add(
                     getResourceToolSpec,
-                    toolWrapper.apply(resourcesAsToolsPresenter.createGetResourceExecutor(mcpClientsUnmodifiable)));
+                    toolWrapper.apply(
+                            resourcesAsToolsPresenter.createGetResourceExecutor(consideredMcpClientsUnmodifiable)));
         }
         return builder.build();
     }
