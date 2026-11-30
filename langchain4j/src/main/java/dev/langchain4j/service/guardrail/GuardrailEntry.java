@@ -19,23 +19,14 @@ record GuardrailEntry<G>(G guardrail, @Nullable Class<?> guardrailClass) {
         ensureNotNull(guardrail, "guardrail");
     }
 
-    /**
-     * An entry for a guardrail the framework created from a guardrail class.
-     */
     static <G> GuardrailEntry<G> fromClass(Class<? extends G> guardrailClass, G guardrail) {
         return new GuardrailEntry<>(guardrail, ensureNotNull(guardrailClass, "guardrailClass"));
     }
 
-    /**
-     * An entry for a guardrail instance supplied by the user.
-     */
     static <G> GuardrailEntry<G> fromInstance(G guardrail) {
         return new GuardrailEntry<>(guardrail, null);
     }
 
-    /**
-     * Whether the framework created the guardrail from a guardrail class.
-     */
     boolean fromClass() {
         return guardrailClass != null;
     }

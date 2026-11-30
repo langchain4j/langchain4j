@@ -171,14 +171,6 @@ public final class ToolOutputGuardrailResult implements GuardrailResult<ToolOutp
         return (successfulContents != null) ? successfulIsError : request.isError();
     }
 
-    /**
-     * Gets the request that results from applying this result to the given one. Used to chain guardrails.
-     *
-     * @param request
-     *            the request this result was produced for
-     * @return the request carrying the rewritten contents and error flag, or the same request if this result
-     *         carries no rewrite
-     */
     ToolOutputGuardrailRequest apply(ToolOutputGuardrailRequest request) {
         return hasRewrittenResult() ? request.withContents(rewrittenContents(request), rewrittenIsError(request)) : request;
     }

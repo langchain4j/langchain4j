@@ -12,10 +12,6 @@ import dev.langchain4j.service.guardrail.ToolGuardrailService.Builder;
 import java.util.List;
 import java.util.stream.Stream;
 
-/**
- * The default {@link ToolGuardrailService.Builder}. The guardrails it is given apply to every tool: the input ones run
- * before the guardrails of the tool itself, and the output ones after them (see {@link ToolGuardrailService}).
- */
 final class ToolGuardrailServiceBuilder implements Builder {
 
     private final Class<?> aiServiceClass;
@@ -64,11 +60,6 @@ final class ToolGuardrailServiceBuilder implements Builder {
         return this;
     }
 
-    /**
-     * Builds the service. The guardrail classes are instantiated here, once. Unlike {@link GuardrailServiceBuilder},
-     * this does not resolve the chains of the tools: it creates the {@link ToolGuardrailChainResolver} that resolves
-     * them when the tools are bound (see {@link DefaultToolGuardrailService}).
-     */
     @Override
     public ToolGuardrailService build() {
         return new DefaultToolGuardrailService(

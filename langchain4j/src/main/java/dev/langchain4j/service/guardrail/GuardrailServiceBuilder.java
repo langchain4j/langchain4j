@@ -138,19 +138,11 @@ final class GuardrailServiceBuilder implements Builder {
                 .build();
     }
 
-    /**
-     * The executor for the input guardrails the builder was given, with the configuration it was given. It runs no
-     * guardrail if the builder was given none.
-     */
     private InputGuardrailExecutor defaultInputExecutor() {
         return newInputExecutor(
                 this.input.config().orElse(null), this.input.resolveGuardrails());
     }
 
-    /**
-     * The executor for the output guardrails the builder was given, with the configuration it was given. It runs no
-     * guardrail if the builder was given none.
-     */
     private OutputGuardrailExecutor defaultOutputExecutor() {
         return newOutputExecutor(
                 this.output.config().orElse(null), this.output.resolveGuardrails());

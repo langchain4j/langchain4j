@@ -159,14 +159,6 @@ public sealed interface GuardedToolExecution permits DefaultGuardedToolExecution
             return this;
         }
 
-        /**
-         * Sets the arguments rewrite note, when an input guardrail changed arguments of the LLM and the tool ran. Not
-         * set by default.
-         *
-         * @param template         The template of the note.
-         * @param changedArguments The values of the LLM that changed, with their new values, as a JSON object.
-         * @return This builder.
-         */
         Builder argumentsRewriteNote(PromptTemplate template, String changedArguments) {
             this.argumentsRewriteNoteTemplate = template;
             this.changedArguments = changedArguments;

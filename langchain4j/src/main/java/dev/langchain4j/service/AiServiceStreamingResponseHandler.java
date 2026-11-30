@@ -272,9 +272,6 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         }
     }
 
-    /**
-     * Starts a call of the round on the tool executor. A call that the executor rejects fails with the rejection.
-     */
     private CompletableFuture<GuardedToolExecution> startTool(ToolExecutionRequest toolRequest) {
         return toolRound.executeTool(toolRequest, beforeToolExecutionHandler, toolExecutionHandler, toolExecutor);
     }
@@ -705,10 +702,6 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         }
     }
 
-    /**
-     * Fails the round before {@code errorToRethrow} is rethrown: fires the events of its calls, and rolls back the
-     * compensable tools (see {@link ToolExecutionRound#failBeforeRethrow}).
-     */
     private void failRoundBeforeRethrow(List<ToolExecutionRequest> calls, Throwable errorToRethrow) {
         toolRound.failBeforeRethrow(calls, errorToRethrow, compensableExecutions, getMemory(), null);
     }

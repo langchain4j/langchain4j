@@ -39,16 +39,10 @@ record ToolExecutionRoundCall(
         @Nullable CompensationReason guardrailFailure,
         @Nullable GuardedToolExecution execution) {
 
-    /**
-     * A call whose result is the result of its tool, because no tool guardrail applied to it.
-     */
     static ToolExecutionRoundCall unguarded(ToolExecutionRequest request, ToolExecutionResult result) {
         return new ToolExecutionRoundCall(request, result, null, null, null);
     }
 
-    /**
-     * The calls of a round reported as requests and results by request, for the methods that take them that way.
-     */
     static List<ToolExecutionRoundCall> unguarded(
             List<ToolExecutionRequest> requests, Map<ToolExecutionRequest, ToolExecutionResult> results) {
         return requests.stream()
@@ -56,9 +50,6 @@ record ToolExecutionRoundCall(
                 .toList();
     }
 
-    /**
-     * This call, reported with another request.
-     */
     ToolExecutionRoundCall withRequest(ToolExecutionRequest request) {
         return new ToolExecutionRoundCall(request, result, toolResult, guardrailFailure, execution);
     }
@@ -70,20 +61,12 @@ record ToolExecutionRoundCall(
         return Optional.ofNullable(toolResult).orElse(result);
     }
 
-    /**
-     * The contents that the LLM gets for contents of a result of the call (see
-     * {@link GuardedToolExecution#resultContentsForLlm(List)}).
-     */
     List<Content> resultContentsForLlm(List<Content> contents) {
         return Optional.ofNullable(execution)
                 .map(guarded -> guarded.resultContentsForLlm(contents))
                 .orElse(contents);
     }
 
-    /**
-     * Whether a tool output guardrail replaced the result of the tool, which then no longer carries the object the
-     * tool returned.
-     */
     boolean isResultReplaced() {
         return (toolResult != null) && (result != toolResult);
     }
@@ -95,9 +78,6 @@ record ToolExecutionRoundCall(
         return !ranResult().isError();
     }
 
-    /**
-     * Why the call rolls the other tools back when it failed.
-     */
     CompensationReason compensationReason() {
         return Optional.ofNullable(guardrailFailure).orElse(CompensationReason.TOOL_EXECUTION_FAILED);
     }

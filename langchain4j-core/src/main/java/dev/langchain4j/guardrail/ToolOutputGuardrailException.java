@@ -58,10 +58,6 @@ public final class ToolOutputGuardrailException extends GuardrailException {
         return Optional.ofNullable(toolExecutionRequest);
     }
 
-    /**
-     * A copy of this exception with another message and the tool call it stopped, with the same cause, stack trace
-     * and suppressed exceptions, for the executor to throw instead of this one.
-     */
     ToolOutputGuardrailException withToolExecutionRequest(String message, ToolExecutionRequest toolExecutionRequest) {
         var copy = new ToolOutputGuardrailException(message, getCause(), toolExecutionRequest);
         copy.setStackTrace(getStackTrace());

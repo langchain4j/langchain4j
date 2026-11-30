@@ -9,9 +9,6 @@ import dev.langchain4j.model.input.PromptTemplate;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
-/**
- * The default implementation of {@link ToolInputGuardrailsConfig} for this library if no other libraries provide their own implementations.
- */
 final class DefaultToolInputGuardrailsConfig implements ToolInputGuardrailsConfig {
 
     private final boolean isArgumentsRewriteNoteEnabled;
@@ -56,17 +53,10 @@ final class DefaultToolInputGuardrailsConfig implements ToolInputGuardrailsConfi
                 .formatted(isArgumentsRewriteNoteEnabled, argumentsRewriteNoteTemplate.template());
     }
 
-    /**
-     * Gets a builder instance for building {@link DefaultToolInputGuardrailsConfig} instances.
-     * @return The builder instance for building {@link DefaultToolInputGuardrailsConfig} instances.
-     */
     static Builder builder() {
         return new Builder();
     }
 
-    /**
-     * Builder for {@link DefaultToolInputGuardrailsConfig} instances.
-     */
     static class Builder implements ToolInputGuardrailsConfigBuilder {
 
         private @Nullable Boolean isArgumentsRewriteNoteEnabled;

@@ -184,9 +184,6 @@ public interface ToolSource {
     sealed interface Programmatic extends ToolSource permits ProgrammaticToolSource {}
 }
 
-/**
- * @param parameterTypeNames copied into an unmodifiable list
- */
 record LocalToolSource(String declaringClassName, String methodName, List<String> parameterTypeNames)
         implements ToolSource.Local {
 
@@ -218,9 +215,6 @@ record McpToolSource(Set<String> serverKeys) implements ToolSource.Mcp {
     }
 }
 
-/**
- * Has no state, so all instances are equal; {@link #INSTANCE} is the one the factory returns.
- */
 record ProgrammaticToolSource() implements ToolSource.Programmatic {
 
     static final ProgrammaticToolSource INSTANCE = new ProgrammaticToolSource();

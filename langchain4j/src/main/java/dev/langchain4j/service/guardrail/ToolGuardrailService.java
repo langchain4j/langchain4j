@@ -689,9 +689,6 @@ public interface ToolGuardrailService {
                 : Optional.empty();
     }
 
-    /**
-     * The error result of a guardrail failure: the failure message, verbatim.
-     */
     private static ToolExecutionResult errorResult(String message) {
         return ToolExecutionResult.builder().isError(true).resultText(message).build();
     }

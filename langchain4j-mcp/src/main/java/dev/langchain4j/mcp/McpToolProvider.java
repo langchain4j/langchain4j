@@ -277,16 +277,10 @@ public class McpToolProvider implements ToolProvider {
         return builder.build();
     }
 
-    /**
-     * The server keys of the {@link ToolSource} of the tools of a client: its key, or none when it has no key.
-     */
     private List<String> serverKeys(McpClient mcpClient) {
         return key(mcpClient).map(List::of).orElseGet(List::of);
     }
 
-    /**
-     * The key of a client, or empty when its {@code key()} throws or is null or blank, which is logged once per client.
-     */
     private Optional<String> key(McpClient mcpClient) {
         Optional<String> key;
 

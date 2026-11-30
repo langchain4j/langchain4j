@@ -113,9 +113,6 @@ final class ToolGuardrailChainResolver {
         return config;
     }
 
-    /**
-     * The configuration of the input guardrails, the default one when none was given.
-     */
     ToolInputGuardrailsConfig inputConfig() {
         return this.effectiveInputConfig;
     }
@@ -176,10 +173,6 @@ final class ToolGuardrailChainResolver {
                         guardrails -> newOutputExecutor(this.outputConfig, guardrails)));
     }
 
-    /**
-     * The executor of the chain of a tool: the shared executor of the global guardrails when the tool has no
-     * guardrails of its own, otherwise a new executor of the whole chain.
-     */
     private static <G, E> Optional<E> chainExecutor(
             List<GuardrailEntry<G>> own,
             Optional<E> globalExecutor,
@@ -188,9 +181,6 @@ final class ToolGuardrailChainResolver {
         return own.isEmpty() ? globalExecutor : executor(chain.get(), newExecutor);
     }
 
-    /**
-     * An executor of the guardrails, or none when there are no guardrails.
-     */
     private static <G, E> Optional<E> executor(List<G> guardrails, Function<List<G>, E> newExecutor) {
         return Optional.of(guardrails).filter(not(List::isEmpty)).map(newExecutor);
     }
@@ -372,9 +362,6 @@ final class ToolGuardrailChainResolver {
                         || methodTypes[i].isAssignableFrom(candidateTypes[i]));
     }
 
-    /**
-     * Whether {@code clazz} declares a bridge method with the name and the parameter types of {@code overridden}.
-     */
     private static boolean declaresBridge(Class<?> clazz, Method overridden) {
         return Stream.of(clazz.getDeclaredMethods())
                 .filter(Method::isBridge)
@@ -382,10 +369,6 @@ final class ToolGuardrailChainResolver {
                         && Arrays.equals(bridge.getParameterTypes(), overridden.getParameterTypes()));
     }
 
-    /**
-     * The nearest of the declarations of an annotation, found nearest first. When a nearer one hides others, this is
-     * logged at DEBUG, since the guardrails of the hidden ones do not run.
-     */
     private static <A extends Annotation> Optional<A> nearest(
             List<Declared<A>> declarations, String site, Class<A> annotationType) {
         if ((declarations.size() > 1) && log.isDebugEnabled()) {
@@ -399,9 +382,6 @@ final class ToolGuardrailChainResolver {
         return declarations.stream().findFirst().map(Declared::annotation);
     }
 
-    /**
-     * An annotation and where it is declared (a class, or a method), for the log.
-     */
     private record Declared<A extends Annotation>(String site, A annotation) {}
 
     /**
@@ -464,22 +444,12 @@ final class ToolGuardrailChainResolver {
                 .toList();
     }
 
-    /**
-     * What identifies a guardrail of a chain: its class for a guardrail created from a class, the instance itself for
-     * a user-supplied one.
-     */
     private static Object identity(GuardrailEntry<?> entry) {
         return entry.fromClass() ? entry.guardrailClass() : new SameInstance(entry.guardrail());
     }
 
-    /**
-     * Where the guardrails of a tool are declared: its class and method (each may be {@code null}), for one annotation.
-     */
     private record AnnotationSite(Class<?> toolClass, Method method, Class<? extends Annotation> annotationType) {}
 
-    /**
-     * Identifies a guardrail instance by reference, not by {@code equals}.
-     */
     private record SameInstance(Object guardrail) {
 
         @Override

@@ -131,9 +131,6 @@ public final class ToolInputGuardrailResult implements GuardrailResult<ToolInput
         return Optional.ofNullable(rewrittenArguments);
     }
 
-    /**
-     * @return a copy of this result that also carries the given rewritten arguments, which {@code null} clears
-     */
     ToolInputGuardrailResult withRewrittenArguments(String arguments) {
         return new ToolInputGuardrailResult(result, successfulText, failures, arguments);
     }

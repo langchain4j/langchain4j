@@ -74,10 +74,6 @@ record DefaultGuardedToolExecution(
                         .orElse(contents));
     }
 
-    /**
-     * @param template         the template of the note
-     * @param changedArguments the values of the LLM that changed, with their new values, as a JSON object
-     */
     record ArgumentsRewriteNote(PromptTemplate template, String changedArguments) {
 
         ArgumentsRewriteNote {

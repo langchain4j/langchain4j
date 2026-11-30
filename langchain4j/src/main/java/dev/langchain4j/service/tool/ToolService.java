@@ -247,10 +247,6 @@ public class ToolService {
                 .ifPresent(key -> keys.put(tool.name(), key));
     }
 
-    /**
-     * The key that {@code service} bound a tool with. A service that returns none fails, instead of leaving the tool
-     * without its guardrails.
-     */
     static ToolKey ensureKey(@Nullable ToolKey key, ToolGuardrailService service, String toolName) {
         if (key == null) {
             throw new IllegalStateException("%s.bind(AiServiceTool) returned no key for the tool '%s'"
@@ -2095,9 +2091,6 @@ public class ToolService {
         return collectCompensable(calls, resultMessages(calls), compensableExecutions, invocationContext);
     }
 
-    /**
-     * The tool result message of each call, in the order of the calls.
-     */
     private List<ToolExecutionResultMessage> resultMessages(List<ToolExecutionRoundCall> calls) {
         return calls.stream()
                 .map(this::toResultMessage)
@@ -2597,9 +2590,6 @@ public class ToolService {
         return round.complete(toolRequests);
     }
 
-    /**
-     * Throws a failure of a call that ends the invocation, which is a {@link RuntimeException} or an {@link Error}.
-     */
     private static void throwUnchecked(Throwable error) {
         if (error instanceof Error e) {
             throw e;
@@ -3126,12 +3116,6 @@ public class ToolService {
         return ToolExecutionRound.start(this, context, invocationContext, null, null);
     }
 
-    /**
-     * Executes a call of a round through the tool guardrails of the round, blocking. Callers go through
-     * {@link ToolExecutionRound#executeTool}.
-     *
-     * @return the call as it was executed, and its result
-     */
     GuardedToolExecution executeTool(
             ToolExecutionRound round,
             InvocationContext invocationContext,
@@ -3259,10 +3243,6 @@ public class ToolService {
                 .build();
     }
 
-    /**
-     * The tool result message the LLM gets for a call of a round: its result, with the contents the tool guardrails
-     * give the LLM for it (see {@link GuardedToolExecution#resultContentsForLlm(List)}).
-     */
     ToolExecutionResultMessage toResultMessage(ToolExecutionRoundCall call) {
         var message = toResultMessage(call.request(), call.result());
         return message.toBuilder()

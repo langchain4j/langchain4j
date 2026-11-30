@@ -105,10 +105,6 @@ public non-sealed class ToolInputGuardrailExecutor
         });
     }
 
-    /**
-     * Throws a {@link ToolInputGuardrailException} if the guardrail rewrote the arguments to something that is not a
-     * JSON object.
-     */
     private ToolInputGuardrailResult ensureValidRewrite(
             ToolInputGuardrailRequest request, ToolInputGuardrail guardrail, ToolInputGuardrailResult result) {
         if (result.hasRewrittenResult() && !isJsonObject(result.successfulText())) {

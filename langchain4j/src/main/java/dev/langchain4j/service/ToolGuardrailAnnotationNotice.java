@@ -41,10 +41,6 @@ class ToolGuardrailAnnotationNotice {
 
     private ToolGuardrailAnnotationNotice() {}
 
-    /**
-     * A notice never fails the build of the AI service: a {@link ClassMetadataProviderFactory} that throws (which it
-     * must not) is logged at DEBUG.
-     */
     static void logOnceIfNeeded(Class<?> aiServiceClass) {
         try {
             logOnceIfNeeded(aiServiceClass, ClassMetadataProvider.getClassMetadataProviderFactory());
@@ -53,10 +49,6 @@ class ToolGuardrailAnnotationNotice {
         }
     }
 
-    /**
-     * Checks each AI service class once: the thread that wins the {@code compareAndSet} checks it, so the places are
-     * computed once per class, and the WARN is logged at most once, whatever the threads that build the AI service.
-     */
     static void logOnceIfNeeded(Class<?> aiServiceClass, ClassMetadataProviderFactory<?> factory) {
         if (LOGGED.get(aiServiceClass).compareAndSet(false, true)) {
             var places = unreachablePlaces(aiServiceClass, factory);
@@ -73,11 +65,6 @@ class ToolGuardrailAnnotationNotice {
         }
     }
 
-    /**
-     * Where the AI service carries a tool guardrail annotation that cannot reach a tool: the interface and its
-     * superinterfaces, read through the {@link ClassMetadataProviderFactory} as the tool guardrails read them, when no
-     * method of the interface is a tool; and the methods that are not tools.
-     */
     static List<String> unreachablePlaces(Class<?> aiServiceClass, ClassMetadataProviderFactory<?> factory) {
         var methods = Stream.of(aiServiceClass.getMethods())
                 .filter(method -> method.getDeclaringClass() != Object.class)
@@ -109,9 +96,6 @@ class ToolGuardrailAnnotationNotice {
         return getAnnotatedMethod(method, Tool.class).isPresent();
     }
 
-    /**
-     * The interface, then the interfaces it extends, level by level, as the tool guardrails walk them.
-     */
     private static List<Class<?>> interfaces(Class<?> type) {
         var interfaces = new LinkedHashSet<Class<?>>();
         interfaces.add(type);

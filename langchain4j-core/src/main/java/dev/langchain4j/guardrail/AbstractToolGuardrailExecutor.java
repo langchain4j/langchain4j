@@ -143,10 +143,6 @@ public abstract sealed class AbstractToolGuardrailExecutor<
                 : ((ToolOutputGuardrailRequest) request).toolExecutionRequest();
     }
 
-    /**
-     * A copy of the exception that names the tool in its message and carries the tool call. An exception that
-     * already carries a call is returned as is.
-     */
     static GuardrailException withToolCall(GuardrailException exception, ToolExecutionRequest call) {
         var message = "Tool '%s': %s".formatted(call.name(), exception.getMessage());
         GuardrailException withCall = exception;

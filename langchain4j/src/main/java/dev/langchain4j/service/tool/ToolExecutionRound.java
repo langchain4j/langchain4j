@@ -243,16 +243,10 @@ public final class ToolExecutionRound {
         return invocationContext;
     }
 
-    /**
-     * The guarded result of a call that was executed, empty if it was not (yet).
-     */
     Optional<ToolExecutionResult> result(ToolExecutionRequest call) {
         return Optional.ofNullable(executions.get(call)).map(GuardedToolExecution::result);
     }
 
-    /**
-     * The failure of a call that ended with an exception, empty if it did not.
-     */
     Optional<Throwable> error(ToolExecutionRequest call) {
         return Optional.ofNullable(errors.get(call));
     }
@@ -302,9 +296,6 @@ public final class ToolExecutionRound {
         return execution;
     }
 
-    /**
-     * The arguments error of an input guardrail, if {@code error} is one and the tool of the call has not started.
-     */
     private Optional<ToolArgumentsException> argumentsErrorBeforeTool(ToolExecutionRequest call, Throwable error) {
         return Optional.of(unwrapCompletionException(error))
                 .filter(ToolArgumentsException.class::isInstance)
@@ -475,19 +466,12 @@ public final class ToolExecutionRound {
         return result;
     }
 
-    /**
-     * Records the result of a call that is not executed through a tool, e.g. a call of a tool that does not exist.
-     */
     GuardedToolExecution record(ToolExecutionRequest call, ToolExecutionResult result) {
         var execution = unguarded(call, result);
         executions.put(call, execution);
         return execution;
     }
 
-    /**
-     * Non-blocking counterpart of {@link #record(ToolExecutionRequest, ToolExecutionResult)}: anything thrown by
-     * {@code result} fails the returned future.
-     */
     CompletableFuture<ToolExecutionResult> recordAsync(
             ToolExecutionRequest call, Supplier<ToolExecutionResult> result) {
         return track(call, failOnThrow(() -> CompletableFuture.completedFuture(unguarded(call, result.get()))));
@@ -507,9 +491,6 @@ public final class ToolExecutionRound {
         return result;
     }
 
-    /**
-     * Whether the invocation of the round is canceled: a call that has not started then does not start.
-     */
     boolean isCancelled() {
         return (cancellation != null) && cancellation.isCancelled();
     }
@@ -604,10 +585,6 @@ public final class ToolExecutionRound {
         return new DefaultToolExecutionRoundOutcome(reportedCalls, outcome.firstError().orElse(null));
     }
 
-    /**
-     * The call of the {@link AiMessage}, with the arguments the call was executed with if an input guardrail rewrote
-     * them.
-     */
     private static ToolExecutionRequest aiMessageCall(
             ToolExecutionRequest executed, ToolExecutionRequest started, ToolExecutionRequest aiMessageCall) {
         return Objects.equals(executed.arguments(), started.arguments())
@@ -668,17 +645,10 @@ public final class ToolExecutionRound {
         Optional<Throwable> firstError();
     }
 
-    /**
-     * The calls of a completed round, in the order of the LLM, with their results and what their compensation needs.
-     */
     static List<ToolExecutionRoundCall> callsOf(Outcome outcome) {
         return ((DefaultToolExecutionRoundOutcome) outcome).calls();
     }
 
-    /**
-     * A call of the round with the result the LLM sees, and what its compensation needs besides it: the result of its
-     * tool before the output guardrails, and why it rolls the other tools back if a tool guardrail made it fail.
-     */
     private ToolExecutionRoundCall roundCall(ToolExecutionRequest call, ToolExecutionResult result) {
         return new ToolExecutionRoundCall(
                 reportedRequest(call),
@@ -734,10 +704,6 @@ public final class ToolExecutionRound {
         return reportedRequest(call, null);
     }
 
-    /**
-     * As {@link #reportedRequest(ToolExecutionRequest)}, for a call that {@code failure} ended before the round
-     * recorded it.
-     */
     ToolExecutionRequest reportedRequest(ToolExecutionRequest call, Throwable failure) {
         return Optional.ofNullable(executions.get(call))
                 .map(GuardedToolExecution::request)
@@ -805,9 +771,6 @@ public final class ToolExecutionRound {
                 .orElseGet(() -> ToolSpecification.builder().name(toolName).build());
     }
 
-    /**
-     * A tool bound to a guardrail service.
-     */
     private record Binding(ToolGuardrailService service, ToolKey key) {}
 
     /**

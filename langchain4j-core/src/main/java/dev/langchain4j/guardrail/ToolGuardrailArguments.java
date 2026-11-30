@@ -7,10 +7,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Parses the arguments of a tool call for the tool guardrail requests, so that the input and the output requests read
- * them the same way.
- */
 final class ToolGuardrailArguments {
 
     private ToolGuardrailArguments() {}
