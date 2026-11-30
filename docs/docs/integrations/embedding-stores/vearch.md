@@ -19,7 +19,7 @@ Since `1.0.0-alpha1`, `langchain4j-vearch` has migrated to `langchain4j-communit
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-vearch</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>0.36.2</version>
 </dependency>
 ```
 
@@ -165,4 +165,4 @@ VearchEmbeddingStore embeddingStore = VearchEmbeddingStore.builder()
 
 ## Examples
 
-- [VearchEmbeddingStoreIT](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-vearch/src/test/java/dev/langchain4j/store/embedding/vearch/VearchEmbeddingStoreIT.java)
+- [VearchEmbeddingStoreIT](https://github.com/langchain4j/langchain4j-community/blob/main/embedding-stores/langchain4j-community-vearch/src/test/java/dev/langchain4j/community/store/embedding/vearch/VearchEmbeddingStoreIT.java)

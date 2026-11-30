@@ -1,0 +1,41 @@
+name: "Documentation: build check"
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'docs/**'
+      - '.github/workflows/docs-pr-check.yaml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '20.x'
+
+      # Checks links and anchors (onBrokenLinks and onBrokenAnchors in docs/docusaurus.config.js decide whether they fail the build).
+      # Javadoc is not needed: the documentation links to it with absolute URLs.
+      - run: cd docs && npm ci --ignore-scripts
+      - run: cd docs && npm run build
+
+      - name: Check the documentation files for coding agents
+        run: |
+          if grep -q '"docusaurus-plugin-llms"' docs/package.json; then
+            test -s docs/build/llms.txt
+            test -s docs/build/llms-full.txt
+          fi

@@ -1,7 +1,6 @@
 .features {
   display: flex;
   align-items: center;
-  padding: 2rem 0;
   width: 100%;
 }
 
@@ -16,9 +15,21 @@
 .featureCard {
   display: flex;
   align-items: stretch;
-  margin-bottom: 15px;
+  margin-bottom: 1.5rem;
 }
 
-.featureSvg:hover {
+.cardLink {
+  width: 100%;
+  color: inherit;
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.cardLink:hover {
+  color: inherit;
+  text-decoration: none;
+  transform: translateY(-2px);
+}
+
+.cardLink:hover .featureSvg {
   transform: scale(1.1);
 }
