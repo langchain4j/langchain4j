@@ -17,7 +17,7 @@ const LLMS_GUIDANCE = [
 /** @type {import('@docusaurus/types').Config} */
 const config = {
     title: 'LangChain4j',
-    tagline: 'Supercharge your Java application with the power of LLMs',
+    tagline: 'Build LLM-powered Java applications and agents',
     favicon: 'img/favicon.ico',
 
     onBrokenLinks: 'throw',
@@ -103,7 +103,7 @@ const config = {
                     },
                     {
                         href: 'https://chat.langchain4j.dev/',
-                        label: 'Docu chatbot',
+                        label: 'Ask AI',
                         position: 'left',
                     },
                     {
@@ -117,8 +117,8 @@ const config = {
                         position: 'right',
                     },
                     {
-                        href: 'https://twitter.com/langchain4j',
-                        label: 'Twitter',
+                        href: 'https://x.com/langchain4j',
+                        label: 'X',
                         position: 'right',
                     },
                     {
@@ -159,12 +159,16 @@ const config = {
                                 href: 'https://github.com/langchain4j/langchain4j-examples',
                             },
                             {
-                                label: 'Documentation chatbot (experimental)',
+                                label: 'Ask AI (experimental)',
                                 href: 'https://chat.langchain4j.dev/',
                             },
                             {
                                 label: 'Javadoc',
                                 href: 'https://docs.langchain4j.dev/apidocs/index.html',
+                            },
+                            {
+                                label: 'llms.txt (for coding agents)',
+                                href: 'https://docs.langchain4j.dev/llms.txt',
                             },
                         ],
                     },
@@ -176,8 +180,12 @@ const config = {
                                 href: 'https://github.com/langchain4j/langchain4j',
                             },
                             {
-                                label: 'Twitter',
-                                href: 'https://twitter.com/langchain4j',
+                                label: 'X',
+                                href: 'https://x.com/langchain4j',
+                            },
+                            {
+                                label: 'Bluesky',
+                                href: 'https://bsky.app/profile/langchain4j.dev',
                             },
                             {
                                 label: 'Discord',
