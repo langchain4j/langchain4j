@@ -72,9 +72,9 @@ import java.util.stream.Stream;
  * @since 1.25.0
  */
 @Internal
-public final class ToolRound {
+public final class ToolExecutionRound {
 
-    private static final Logger log = LoggerFactory.getLogger(ToolRound.class);
+    private static final Logger log = LoggerFactory.getLogger(ToolExecutionRound.class);
 
     private final ToolService toolService;
     private final ToolServiceContext toolServiceContext;
@@ -91,7 +91,7 @@ public final class ToolRound {
     // the keys of the tools of the context without a key, bound on demand, for the rest of the round
     private final Map<String, ToolKey> onDemandKeys = new ConcurrentHashMap<>();
 
-    private ToolRound(
+    private ToolExecutionRound(
             ToolService toolService,
             ToolServiceContext toolServiceContext,
             InvocationContext invocationContext,
@@ -113,13 +113,14 @@ public final class ToolRound {
      *                          when the context carries no {@link GuardrailRequestParams}; may be {@code null}
      * @param cancellation canceled when the invocation is canceled; may be {@code null}
      */
-    static ToolRound start(
+    static ToolExecutionRound start(
             ToolService toolService,
             ToolServiceContext toolServiceContext,
             InvocationContext invocationContext,
             AiServiceListenerRegistrar listenerRegistrar,
             CompletableFuture<?> cancellation) {
-        return new ToolRound(toolService, toolServiceContext, invocationContext, listenerRegistrar, cancellation);
+        return new ToolExecutionRound(
+                toolService, toolServiceContext, invocationContext, listenerRegistrar, cancellation);
     }
 
     /**
@@ -547,7 +548,7 @@ public final class ToolRound {
                         ensureNotNull(executions.get(call), "execution of %s cannot be null", call)
                                 .result()))
                 .toList();
-        return new DefaultToolRoundOutcome(roundCalls, null);
+        return new DefaultToolExecutionRoundOutcome(roundCalls, null);
     }
 
     /**
@@ -598,7 +599,7 @@ public final class ToolRound {
                         .get(i)
                         .withRequest(aiMessageCall(roundCalls.get(i).request(), calls.get(i), aiMessageCalls.get(i))))
                 .toList();
-        return new DefaultToolRoundOutcome(reportedCalls, outcome.firstError().orElse(null));
+        return new DefaultToolExecutionRoundOutcome(reportedCalls, outcome.firstError().orElse(null));
     }
 
     /**
@@ -612,7 +613,7 @@ public final class ToolRound {
                 : aiMessageCall.toBuilder().arguments(executed.arguments()).build();
     }
 
-    private DefaultToolRoundOutcome settled(List<ToolExecutionRequest> calls) {
+    private DefaultToolExecutionRoundOutcome settled(List<ToolExecutionRequest> calls) {
         // A failure recorded for a call that was also executed comes from after the execution (an
         // afterToolExecution callback that threw): the call failed, whatever its result.
         var roundCalls = calls.stream()
@@ -631,7 +632,7 @@ public final class ToolRound {
                 .flatMap(Optional::stream)
                 .findFirst()
                 .orElse(null);
-        return new DefaultToolRoundOutcome(roundCalls, firstError);
+        return new DefaultToolExecutionRoundOutcome(roundCalls, firstError);
     }
 
     private CompletableFuture<ToolExecutionResult> future(ToolExecutionRequest call) {
@@ -646,7 +647,7 @@ public final class ToolRound {
      *
      * @since 1.25.0
      */
-    public sealed interface Outcome permits DefaultToolRoundOutcome {
+    public sealed interface Outcome permits DefaultToolExecutionRoundOutcome {
 
         /**
          * The calls as they were executed, in the order of the LLM.
@@ -668,16 +669,16 @@ public final class ToolRound {
     /**
      * The calls of a completed round, in the order of the LLM, with their results and what their compensation needs.
      */
-    static List<ToolRoundCall> callsOf(Outcome outcome) {
-        return ((DefaultToolRoundOutcome) outcome).calls();
+    static List<ToolExecutionRoundCall> callsOf(Outcome outcome) {
+        return ((DefaultToolExecutionRoundOutcome) outcome).calls();
     }
 
     /**
      * A call of the round with the result the LLM sees, and what its compensation needs besides it: the result of its
      * tool before the output guardrails, and why it rolls the other tools back if a tool guardrail made it fail.
      */
-    private ToolRoundCall roundCall(ToolExecutionRequest call, ToolExecutionResult result) {
-        return new ToolRoundCall(
+    private ToolExecutionRoundCall roundCall(ToolExecutionRequest call, ToolExecutionResult result) {
+        return new ToolExecutionRoundCall(
                 reportedRequest(call),
                 result,
                 toolResults.get(call),
@@ -697,8 +698,8 @@ public final class ToolRound {
                 .flatMap(GuardedToolExecution::failedStage)
                 .or(() -> Optional.ofNullable(errors.get(call))
                         .filter(error -> isBound(call.name()))
-                        .flatMap(ToolRound::fatalStage))
-                .map(ToolRound::compensationReason);
+                        .flatMap(ToolExecutionRound::fatalStage))
+                .map(ToolExecutionRound::compensationReason);
     }
 
     private static Optional<ToolGuardrailStage> fatalStage(Throwable error) {
@@ -741,7 +742,7 @@ public final class ToolRound {
                 .or(() -> Optional.ofNullable(startedRequests.get(call)))
                 .or(() -> Optional.ofNullable(failure != null ? failure : errors.get(call))
                         .filter(error -> isBound(call.name()))
-                        .flatMap(ToolRound::rejectedRequest))
+                        .flatMap(ToolExecutionRound::rejectedRequest))
                 .orElse(call);
     }
 

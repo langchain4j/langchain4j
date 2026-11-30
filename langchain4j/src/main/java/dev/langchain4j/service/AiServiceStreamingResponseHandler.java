@@ -38,7 +38,7 @@ import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionResult;
-import dev.langchain4j.service.tool.ToolRound;
+import dev.langchain4j.service.tool.ToolExecutionRound;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolService.CompensableToolExecution;
 import dev.langchain4j.service.tool.ToolServiceContext;
@@ -98,7 +98,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     private final Executor toolExecutor;
     private final Executor completeResponseProcessingExecutor;
     private final Queue<StartedTool> startedTools = new ConcurrentLinkedQueue<>();
-    private final ToolRound toolRound;
+    private final ToolExecutionRound toolRound;
     private final @Nullable List<CompensableToolExecution> compensableExecutions;
 
     // Only used when compensation on tool errors is enabled, and written under the monitor of compensableExecutions.
@@ -402,9 +402,9 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             List<ToolExecutionRequest> calls = aiMessage.toolExecutionRequests();
             if (toolExecutor != null) {
                 calls = new ArrayList<>();
-                // The round records the failure of every call (ToolRound#executeTool), and reports each one with its
-                // own ToolExecutedEvent (ToolRound#failBeforeRethrow). Only the first failure, in the order of the
-                // calls, is rethrown; the others are not attached to it.
+                // The round records the failure of every call (ToolExecutionRound#executeTool), and reports each one
+                // with its own ToolExecutedEvent (ToolExecutionRound#failBeforeRethrow). Only the first failure, in the
+                // order of the calls, is rethrown; the others are not attached to it.
                 Throwable firstError = null;
                 for (StartedTool startedTool : startedTools) {
                     calls.add(startedTool.request());
@@ -440,7 +440,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 }
             }
 
-            ToolRound.Outcome round = toolRound.complete(calls);
+            ToolExecutionRound.Outcome round = toolRound.complete(calls);
             Map<ToolExecutionRequest, ToolExecutionResult> toolResults = round.results();
 
             ToolService.ToolResultsOutcome outcome = context.toolService.processToolResults(
@@ -692,7 +692,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
      * @param unsavedRequests the requests of the round whose results are not in the chat memory, or {@code null}
      */
     private void compensateOnCancellation(
-            ToolRound.@Nullable Outcome currentRound, @Nullable List<ToolExecutionRequest> unsavedRequests) {
+            ToolExecutionRound.@Nullable Outcome currentRound, @Nullable List<ToolExecutionRequest> unsavedRequests) {
         try {
             context.toolService.compensateOnCancellation(
                     currentRound,
@@ -708,7 +708,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
     /**
      * Fails the round before {@code errorToRethrow} is rethrown: fires the events of its calls, and rolls back the
-     * compensable tools (see {@link ToolRound#failBeforeRethrow}).
+     * compensable tools (see {@link ToolExecutionRound#failBeforeRethrow}).
      */
     private void failRoundBeforeRethrow(List<ToolExecutionRequest> calls, Throwable errorToRethrow) {
         toolRound.failBeforeRethrow(calls, errorToRethrow, compensableExecutions, getMemory(), null);

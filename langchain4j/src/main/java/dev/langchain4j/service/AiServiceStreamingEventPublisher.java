@@ -50,7 +50,7 @@ import dev.langchain4j.service.memory.ChatMemoryService;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionResult;
-import dev.langchain4j.service.tool.ToolRound;
+import dev.langchain4j.service.tool.ToolExecutionRound;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import java.util.ArrayList;
@@ -501,7 +501,8 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
 
             tube.send(new IntermediateResponseEvent(chatResponse, invocationContext));
 
-            CompletableFuture<ToolRound.Outcome> toolResultsFuture = completeStartedRound(aiMessage, startedRound);
+            CompletableFuture<ToolExecutionRound.Outcome> toolResultsFuture =
+                    completeStartedRound(aiMessage, startedRound);
             InflightRound round = new InflightRound(toolResultsFuture);
             boolean promoted = underAccumulatorLock(() -> {
                 if (tube.cancelled()) {
@@ -576,7 +577,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
          * {@code ToolCompensatedEvent} fires here. A failure is logged, as the invocation was cancelled and there is
          * nobody to report it to.
          */
-        private void doCancellationCompensation(ToolRound.@Nullable Outcome currentRound) {
+        private void doCancellationCompensation(ToolExecutionRound.@Nullable Outcome currentRound) {
             context.toolService
                     .compensateOnCancellationAsync(
                             currentRound,
@@ -595,18 +596,18 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                     });
         }
 
-        private void compensateCanceledRound(ToolRound.Outcome outcome) {
+        private void compensateCanceledRound(ToolExecutionRound.Outcome outcome) {
             doCancellationCompensation(outcome);
         }
 
-        private record InflightRound(CompletableFuture<ToolRound.Outcome> outcome) {}
+        private record InflightRound(CompletableFuture<ToolExecutionRound.Outcome> outcome) {}
 
         /**
          * The round of a model response, and the tools started for it as their {@code CompleteToolCall} arrived, in
          * the order they were announced.
          */
         private record StartedRound(
-                ToolRound round, Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tools) {}
+                ToolExecutionRound round, Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tools) {}
 
         /**
          * Completes the round of {@code aiMessage} once the tools that were already started eagerly (on their
@@ -621,7 +622,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
          * announced in the order they appear in the response, so positions line up whenever every call was
          * announced; otherwise each request is looked up on its own and the missing ones are started here.
          */
-        private CompletableFuture<ToolRound.Outcome> completeStartedRound(
+        private CompletableFuture<ToolExecutionRound.Outcome> completeStartedRound(
                 AiMessage aiMessage, StartedRound startedRound) {
 
             List<ToolExecutionRequest> toolRequests = aiMessage.toolExecutionRequests();
@@ -656,7 +657,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 AiMessage aiMessage,
                 ToolServiceContext currentToolContext,
                 ChatRequestParameters parameters,
-                ToolRound.Outcome round,
+                ToolExecutionRound.Outcome round,
                 Optional<ToolService.FailedStep> collectedFailedStep) {
 
             Throwable firstError = round.firstError().orElse(null);

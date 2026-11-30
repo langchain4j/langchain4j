@@ -793,7 +793,7 @@ public class ToolService {
 
             intermediateResponses.add(chatResponse);
 
-            ToolRound.Outcome round = executeTools(
+            ToolExecutionRound.Outcome round = executeTools(
                     aiMessage,
                     toolServiceContext,
                     compensableExecutions,
@@ -802,7 +802,7 @@ public class ToolService {
                     invocationContext,
                     context.eventListenerRegistrar);
 
-            List<ToolRoundCall> calls = ToolRound.callsOf(round);
+            List<ToolExecutionRoundCall> calls = ToolExecutionRound.callsOf(round);
             ToolResultsOutcome outcome =
                     processToolResults(context, calls, toolExecutions, invocationContext, toolServiceContext);
 
@@ -1030,7 +1030,7 @@ public class ToolService {
                         intermediateResponses.add(chatResponse);
 
                         List<ToolExecutionRequest> calls = aiMessage.toolExecutionRequests();
-                        ToolRound round = startTools(calls, toolServiceContext);
+                        ToolExecutionRound round = startTools(calls, toolServiceContext);
                         return round.completeAsync(calls)
                                 .thenCompose(outcome -> afterToolsExecuted(
                                         parameters,
@@ -1047,8 +1047,8 @@ public class ToolService {
          * Starts every tool of a round on the {@linkplain #effectiveToolExecutor() effective executor}, so the
          * model-delivery thread is never blocked. A canceled invocation starts no tool any more.
          */
-        private ToolRound startTools(List<ToolExecutionRequest> calls, ToolServiceContext toolServiceContext) {
-            ToolRound round =
+        private ToolExecutionRound startTools(List<ToolExecutionRequest> calls, ToolServiceContext toolServiceContext) {
+            ToolExecutionRound round =
                     startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar, cancellation);
             Executor toolExecutor = CapturedContextSupport.restoringIn(effectiveToolExecutor(), invocationContext);
             for (ToolExecutionRequest call : calls) {
@@ -1068,9 +1068,9 @@ public class ToolService {
                 TokenUsage aggregateTokenUsage,
                 int roundTripsLeft,
                 List<ChatMessage> accumulator,
-                ToolRound.Outcome round) {
+                ToolExecutionRound.Outcome round) {
 
-            List<ToolRoundCall> calls = ToolRound.callsOf(round);
+            List<ToolExecutionRoundCall> calls = ToolExecutionRound.callsOf(round);
             Throwable firstError = round.firstError().orElse(null);
 
             if (isCancelled(cancellation)) {
@@ -1239,7 +1239,7 @@ public class ToolService {
             ToolServiceContext toolServiceContext) {
         return processToolResults(
                 context,
-                ToolRoundCall.unguarded(toolExecutionRequests, toolResults),
+                ToolExecutionRoundCall.unguarded(toolExecutionRequests, toolResults),
                 toolExecutions,
                 invocationContext,
                 toolServiceContext);
@@ -1247,26 +1247,26 @@ public class ToolService {
 
     /**
      * As {@link #processToolResults(AiServiceContext, List, Map, List, InvocationContext, ToolServiceContext)}, for a
-     * completed {@link ToolRound}, whose calls may have gone through tool guardrails: a compensable tool is exposed for
-     * cross-agent compensation when it ran successfully, whatever its output guardrails made of the result, and with
-     * the result it ran with.
+     * completed {@link ToolExecutionRound}, whose calls may have gone through tool guardrails: a compensable tool is
+     * exposed for cross-agent compensation when it ran successfully, whatever its output guardrails made of the result,
+     * and with the result it ran with.
      *
      * @param round the completed round: its calls as they were executed, and their results
      * @since 1.25.0
      */
     public ToolResultsOutcome processToolResults(
             AiServiceContext context,
-            ToolRound.Outcome round,
+            ToolExecutionRound.Outcome round,
             List<ToolExecution> toolExecutions,
             InvocationContext invocationContext,
             ToolServiceContext toolServiceContext) {
         return processToolResults(
-                context, ToolRound.callsOf(round), toolExecutions, invocationContext, toolServiceContext);
+                context, ToolExecutionRound.callsOf(round), toolExecutions, invocationContext, toolServiceContext);
     }
 
     private ToolResultsOutcome processToolResults(
             AiServiceContext context,
-            List<ToolRoundCall> calls,
+            List<ToolExecutionRoundCall> calls,
             List<ToolExecution> toolExecutions,
             InvocationContext invocationContext,
             ToolServiceContext toolServiceContext) {
@@ -1275,7 +1275,7 @@ public class ToolService {
         List<ReturnBehavior> returnBehaviors = new ArrayList<>(calls.size());
         List<ToolExecutionResultMessage> resultMessages = new ArrayList<>(calls.size());
 
-        for (ToolRoundCall call : calls) {
+        for (ToolExecutionRoundCall call : calls) {
             ToolExecutionRequest request = call.request();
             ToolExecutionResult result = call.result();
             resultMessages.add(toResultMessage(call));
@@ -1311,7 +1311,7 @@ public class ToolService {
      * {@link CompletableFuture}; the {@code Consumer<ToolExecution>} given to the observer waits for it, because
      * cross-agent compensation runs off the reactive path, where blocking is fine.
      */
-    private void reportCompensableToolExecution(ToolRoundCall call, InvocationContext invocationContext) {
+    private void reportCompensableToolExecution(ToolExecutionRoundCall call, InvocationContext invocationContext) {
         ToolExecutionRequest request = call.request();
         if ((onCompensableToolExecution != null)
                 && call.hasRunSuccessfully()
@@ -1551,7 +1551,7 @@ public class ToolService {
             InvocationContext invocationContext,
             AiServiceListenerRegistrar listenerRegistrar) {
         rollBackIfNeeded(
-                ToolRoundCall.unguarded(toolExecutionRequests, toolResults),
+                ToolExecutionRoundCall.unguarded(toolExecutionRequests, toolResults),
                 resultMessages,
                 compensableExecutions,
                 anyToolErrored,
@@ -1564,7 +1564,7 @@ public class ToolService {
 
     /**
      * As {@link #compensateIfNeeded(List, Map, List, List, boolean, ChatMemory, List, InvocationContext,
-     * AiServiceListenerRegistrar)}, for a completed {@link ToolRound}, whose calls may have gone through tool
+     * AiServiceListenerRegistrar)}, for a completed {@link ToolExecutionRound}, whose calls may have gone through tool
      * guardrails: whether a tool is compensable, and the result its compensating action gets, are the ones of the tool
      * as it ran, and the reason of the {@link ToolCompensatedEvent}s tells whether a tool guardrail made the step fail.
      *
@@ -1573,7 +1573,7 @@ public class ToolService {
      */
     @Internal
     public void compensateIfNeeded(
-            ToolRound.Outcome round,
+            ToolExecutionRound.Outcome round,
             List<ToolExecutionResultMessage> resultMessages,
             @Nullable List<CompensableToolExecution> compensableExecutions,
             boolean anyToolErrored,
@@ -1582,7 +1582,7 @@ public class ToolService {
             InvocationContext invocationContext,
             AiServiceListenerRegistrar listenerRegistrar) {
         rollBackIfNeeded(
-                ToolRound.callsOf(round),
+                ToolExecutionRound.callsOf(round),
                 resultMessages,
                 compensableExecutions,
                 anyToolErrored,
@@ -1602,7 +1602,7 @@ public class ToolService {
      *                        invocation goes on (the tool error is sent to the LLM)
      */
     private void rollBackIfNeeded(
-            List<ToolRoundCall> calls,
+            List<ToolExecutionRoundCall> calls,
             List<ToolExecutionResultMessage> resultMessages,
             @Nullable List<CompensableToolExecution> compensableExecutions,
             boolean anyToolErrored,
@@ -1641,15 +1641,16 @@ public class ToolService {
 
     /**
      * Non-blocking counterpart of {@link #compensateIfNeeded}, used by the {@code CompletableFuture} and reactive
-     * modes, for a completed {@link ToolRound} whose compensable tools were already collected with
-     * {@link #collectCompensableRound(ToolRound.Outcome, List, InvocationContext)}. The compensating actions and the
+     * modes, for a completed {@link ToolExecutionRound} whose compensable tools were already collected with {@link
+     * #collectCompensableRound(ToolExecutionRound.Outcome, List, InvocationContext)}. The compensating actions and the
      * chat-memory rewrite run without blocking the model-delivery thread: a compensating action that performs blocking
-     * I/O should return a {@link CompletableFuture}, and the rewrite uses {@link ChatMemory#setAsync(List)}. This round's {@code resultMessages} are rewritten once the compensating actions
-     * have run, so they must be read after the returned future completes. A compensating action that fails is logged,
-     * and the result of its tool says that the rollback failed; its error is also added as suppressed to
-     * {@code invocationError}, and the events relayed into the event stream carry it
-     * ({@link AiServiceStreamingEvent.ToolCompensatedEvent#compensationError()}). The events are fired once the chat
-     * memory is rewritten, also when rewriting it fails; the returned future then fails with that failure.
+     * I/O should return a {@link CompletableFuture}, and the rewrite uses {@link ChatMemory#setAsync(List)}. This
+     * round's {@code resultMessages} are rewritten once the compensating actions have run, so they must be read after
+     * the returned future completes. A compensating action that fails is logged, and the result of its tool says that
+     * the rollback failed; its error is also added as suppressed to {@code invocationError}, and the events relayed
+     * into the event stream carry it ({@link AiServiceStreamingEvent.ToolCompensatedEvent#compensationError()}). The
+     * events are fired once the chat memory is rewritten, also when rewriting it fails; the returned future then fails
+     * with that failure.
      * <p>
      * Whether a tool is compensable, and the result its compensating action gets, are the ones of the tool as it
      * ran, and the reason of the {@link ToolCompensatedEvent}s tells whether a tool guardrail made the step fail.
@@ -1660,7 +1661,8 @@ public class ToolService {
      *                                   {@code null}; may be {@code null} when there is a chat memory
      * @param streamEventEmitter         receives an event per rolled-back tool to relay into the event stream, or
      *                                   {@code null} when there is no event stream
-     * @param collectedFailedStep what {@link #collectCompensableRound(ToolRound.Outcome, List, InvocationContext)}
+     * @param collectedFailedStep what
+     *                            {@link #collectCompensableRound(ToolExecutionRound.Outcome, List, InvocationContext)}
      *                            returned for the round
      * @param invocationError     the error that fails the invocation after the rollback, or {@code null} when the
      *                            invocation goes on (the tool error is sent to the LLM)
@@ -1668,7 +1670,7 @@ public class ToolService {
      */
     @Internal
     public CompletableFuture<Void> compensateCollectedRoundAsync(
-            ToolRound.Outcome round,
+            ToolExecutionRound.Outcome round,
             List<ToolExecutionResultMessage> resultMessages,
             List<CompensableToolExecution> compensableExecutions,
             boolean anyToolErrored,
@@ -1680,7 +1682,7 @@ public class ToolService {
             Optional<FailedStep> collectedFailedStep,
             @Nullable Throwable invocationError) {
         return failOnThrow(() -> rollBackIfNeededAsync(
-                ToolRound.callsOf(round),
+                ToolExecutionRound.callsOf(round),
                 resultMessages,
                 compensableExecutions,
                 anyToolErrored,
@@ -1701,7 +1703,7 @@ public class ToolService {
      *                               ignored, may be {@code null}
      */
     private CompletableFuture<Void> rollBackIfNeededAsync(
-            List<ToolRoundCall> calls,
+            List<ToolExecutionRoundCall> calls,
             List<ToolExecutionResultMessage> resultMessages,
             @Nullable List<CompensableToolExecution> compensableExecutions,
             boolean anyToolErrored,
@@ -1863,7 +1865,7 @@ public class ToolService {
      */
     @Internal
     public CompletableFuture<Void> compensateOnCancellationAsync(
-            ToolRound.@Nullable Outcome currentRound,
+            ToolExecutionRound.@Nullable Outcome currentRound,
             @Nullable List<ToolExecutionRequest> unsavedRequests,
             @Nullable List<CompensableToolExecution> compensableExecutions,
             @Nullable ChatMemory chatMemory,
@@ -1886,7 +1888,7 @@ public class ToolService {
      * @param currentRound the calls of the drained round, or {@code null} if there is none
      */
     private CompletableFuture<Void> rollBackOnCancellationAsync(
-            @Nullable List<ToolRoundCall> currentRound,
+            @Nullable List<ToolExecutionRoundCall> currentRound,
             @Nullable List<ToolExecutionRequest> unsavedRequests,
             @Nullable List<CompensableToolExecution> compensableExecutions,
             @Nullable ChatMemory chatMemory,
@@ -1910,10 +1912,10 @@ public class ToolService {
     }
 
     /**
-     * Blocking counterpart of {@link #compensateOnCancellationAsync(ToolRound.Outcome, List, List, ChatMemory, List,
-     * InvocationContext, AiServiceListenerRegistrar)}, used by the {@code TokenStream} mode, which uses the chat memory
-     * synchronously: rolls back, on cancellation, every compensable tool that had already executed successfully, across
-     * all rounds, on the calling thread. The compensating actions run in reverse order (one that returns a
+     * Blocking counterpart of {@link #compensateOnCancellationAsync(ToolExecutionRound.Outcome, List, List, ChatMemory,
+     * List, InvocationContext, AiServiceListenerRegistrar)}, used by the {@code TokenStream} mode, which uses the chat
+     * memory synchronously: rolls back, on cancellation, every compensable tool that had already executed successfully,
+     * across all rounds, on the calling thread. The compensating actions run in reverse order (one that returns a
      * {@link CompletableFuture} is waited for), the results of the rolled-back tools are rewritten in the chat memory
      * with its blocking methods, except those of {@code unsavedRequests}, and then a {@link ToolCompensatedEvent} is
      * fired per rolled-back tool (reason {@link CompensationReason#INVOCATION_CANCELLED}), also when rewriting the chat
@@ -1929,7 +1931,7 @@ public class ToolService {
      */
     @Internal
     public void compensateOnCancellation(
-            ToolRound.Outcome currentRound,
+            ToolExecutionRound.Outcome currentRound,
             @Nullable List<ToolExecutionRequest> unsavedRequests,
             @Nullable List<CompensableToolExecution> compensableExecutions,
             @Nullable ChatMemory chatMemory,
@@ -1960,7 +1962,7 @@ public class ToolService {
      * is pending.
      */
     private List<CompensableToolExecution> takeCompensableOnCancellation(
-            @Nullable List<ToolRoundCall> currentRound,
+            @Nullable List<ToolExecutionRoundCall> currentRound,
             @Nullable List<CompensableToolExecution> compensableExecutions,
             InvocationContext invocationContext) {
         List<CompensableToolExecution> toCompensate = List.of();
@@ -1983,7 +1985,7 @@ public class ToolService {
     /**
      * Fails a blocking round (sync and {@code TokenStream} modes) whose calls have all ended, right before the caller
      * rethrows {@code errorToRethrow}, the way the non-blocking modes fail a round before they fail the invocation (the
-     * {@link ToolExecutedEvent}s of the round are fired by {@link ToolRound#failBeforeRethrow}):
+     * {@link ToolExecutedEvent}s of the round are fired by {@link ToolExecutionRound#failBeforeRethrow}):
      * <ol>
      *     <li>when cross-agent compensation is enabled, reports the calls of the round that ran successfully and have a
      *     compensating action to it, and then tells it that a call failed, so it rolls back the compensable tools of
@@ -2002,17 +2004,17 @@ public class ToolService {
      * @param outcome the calls of the round, in the order of the LLM, the ones that did not run without a result
      */
     void failRoundBeforeRethrow(
-            ToolRound round,
-            ToolRound.Outcome outcome,
+            ToolExecutionRound round,
+            ToolExecutionRound.Outcome outcome,
             Throwable errorToRethrow,
             @Nullable List<CompensableToolExecution> compensableExecutions,
             @Nullable ChatMemory chatMemory,
             @Nullable List<ChatMessage> messages) {
         if ((onCompensableToolExecution != null) || (onToolExecutionError != null) || compensateOnToolErrors) {
             InvocationContext invocationContext = round.invocationContext();
-            List<ToolRoundCall> calls = endedCalls(outcome);
+            List<ToolExecutionRoundCall> calls = endedCalls(outcome);
             try {
-                for (ToolRoundCall call : calls) {
+                for (ToolExecutionRoundCall call : calls) {
                     reportCompensableToolExecution(call, invocationContext);
                 }
                 if (onToolExecutionError != null) {
@@ -2040,8 +2042,8 @@ public class ToolService {
      * The calls of a round that ended, with a result or a failure, in the order of the LLM: a blocking round stops at
      * the first call that fails, and a call that never ran has no result.
      */
-    private static List<ToolRoundCall> endedCalls(ToolRound.Outcome outcome) {
-        return ToolRound.callsOf(outcome).stream()
+    private static List<ToolExecutionRoundCall> endedCalls(ToolExecutionRound.Outcome outcome) {
+        return ToolExecutionRound.callsOf(outcome).stream()
                 .filter(call -> call.result() != null)
                 .toList();
     }
@@ -2062,7 +2064,7 @@ public class ToolService {
             List<CompensableToolExecution> compensableExecutions,
             InvocationContext invocationContext) {
         return collectCompensableRound(
-                        ToolRoundCall.unguarded(toolExecutionRequests, toolResults),
+                        ToolExecutionRoundCall.unguarded(toolExecutionRequests, toolResults),
                         compensableExecutions,
                         invocationContext)
                 .map(FailedStep::toolName)
@@ -2070,24 +2072,24 @@ public class ToolService {
     }
 
     /**
-     * As {@link #collectCompensableRound(List, Map, List, InvocationContext)}, for a completed {@link ToolRound} whose
-     * calls may have gone through tool guardrails, returning the first failed step (the first call that ended as an
-     * error result the LLM sees), to pass to
-     * {@link #compensateCollectedRoundAsync(ToolRound.Outcome, List, List, boolean, ChatMemory, List,
+     * As {@link #collectCompensableRound(List, Map, List, InvocationContext)}, for a completed {@link
+     * ToolExecutionRound} whose calls may have gone through tool guardrails, returning the first failed step (the first
+     * call that ended as an error result the LLM sees), to pass to {@link
+     * #compensateCollectedRoundAsync(ToolExecutionRound.Outcome, List, List, boolean, ChatMemory, List,
      * InvocationContext, AiServiceListenerRegistrar, Consumer, Optional, Throwable)}.
      *
      * @param round the completed round
      * @since 1.25.0
      */
     public Optional<FailedStep> collectCompensableRound(
-            ToolRound.Outcome round,
+            ToolExecutionRound.Outcome round,
             List<CompensableToolExecution> compensableExecutions,
             InvocationContext invocationContext) {
-        return collectCompensableRound(ToolRound.callsOf(round), compensableExecutions, invocationContext);
+        return collectCompensableRound(ToolExecutionRound.callsOf(round), compensableExecutions, invocationContext);
     }
 
     private Optional<FailedStep> collectCompensableRound(
-            List<ToolRoundCall> calls,
+            List<ToolExecutionRoundCall> calls,
             List<CompensableToolExecution> compensableExecutions,
             InvocationContext invocationContext) {
         return collectCompensable(calls, resultMessages(calls), compensableExecutions, invocationContext);
@@ -2096,7 +2098,7 @@ public class ToolService {
     /**
      * The tool result message of each call, in the order of the calls.
      */
-    private List<ToolExecutionResultMessage> resultMessages(List<ToolRoundCall> calls) {
+    private List<ToolExecutionResultMessage> resultMessages(List<ToolExecutionRoundCall> calls) {
         return calls.stream()
                 .map(this::toResultMessage)
                 .toList();
@@ -2104,8 +2106,8 @@ public class ToolService {
 
     /**
      * The first call of a round that ended as an error result the LLM sees, and why it rolls the other tools back. It
-     * is returned by {@link #collectCompensableRound(ToolRound.Outcome, List, InvocationContext)} to be passed back to
-     * {@link #compensateCollectedRoundAsync(ToolRound.Outcome, List, List, boolean, ChatMemory, List,
+     * is returned by {@link #collectCompensableRound(ToolExecutionRound.Outcome, List, InvocationContext)} to be passed
+     * back to {@link #compensateCollectedRoundAsync(ToolExecutionRound.Outcome, List, List, boolean, ChatMemory, List,
      * InvocationContext, AiServiceListenerRegistrar, Consumer, Optional, Throwable)}.
      *
      * @since 1.25.0
@@ -2127,14 +2129,14 @@ public class ToolService {
     }
 
     private Optional<FailedStep> collectCompensable(
-            List<ToolRoundCall> calls,
+            List<ToolExecutionRoundCall> calls,
             List<ToolExecutionResultMessage> resultMessages,
             List<CompensableToolExecution> compensableExecutions,
             InvocationContext invocationContext) {
 
         FailedStep failedStep = null;
         for (int i = 0; i < calls.size(); i++) {
-            ToolRoundCall call = calls.get(i);
+            ToolExecutionRoundCall call = calls.get(i);
             ToolExecutionRequest request = call.request();
             ToolExecutionResult result = call.result();
             // a tool is compensable if it ran successfully, whatever its output guardrails made of the result: its
@@ -2188,7 +2190,7 @@ public class ToolService {
      * that ran, is kept as it is (with the note after an input rewrite) instead of the rolled-back text.
      */
     private List<RolledBackTool> rewriteCurrentResults(
-            List<ToolRoundCall> calls,
+            List<ToolExecutionRoundCall> calls,
             List<ToolExecutionResultMessage> resultMessages,
             List<RolledBackTool> rolledBack,
             CompensationReason reason,
@@ -2212,7 +2214,8 @@ public class ToolService {
     }
 
     // by identity: the same tool call can be requested again, with the same id or without an id
-    private static int indexOfUnmatched(List<ToolRoundCall> calls, boolean[] matched, ToolExecutionRequest request) {
+    private static int indexOfUnmatched(
+            List<ToolExecutionRoundCall> calls, boolean[] matched, ToolExecutionRequest request) {
         for (int i = 0; i < calls.size(); i++) {
             if (!matched[i] && (calls.get(i).request() == request)) {
                 return i;
@@ -2568,13 +2571,13 @@ public class ToolService {
     }
 
     /**
-     * Executes the tool calls of {@code aiMessage}, which is already in the history ({@code chatMemory}, or
-     * {@code messages} without a memory), and reports the calls as they were executed, their results and the
-     * messages for the rest of the round. When a call fails with an exception that ends the invocation, the round is
-     * failed first (see {@link ToolRound#failBeforeRethrow}), so that the compensable tools are rolled back before the
-     * exception is thrown.
+     * Executes the tool calls of {@code aiMessage}, which is already in the history ({@code chatMemory}, or {@code
+     * messages} without a memory), and reports the calls as they were executed, their results and the messages for the
+     * rest of the round. When a call fails with an exception that ends the invocation, the round is failed first (see
+     * {@link ToolExecutionRound#failBeforeRethrow}), so that the compensable tools are rolled back before the exception
+     * is thrown.
      */
-    private ToolRound.Outcome executeTools(
+    private ToolExecutionRound.Outcome executeTools(
             AiMessage aiMessage,
             ToolServiceContext toolServiceContext,
             List<CompensableToolExecution> compensableExecutions,
@@ -2606,9 +2609,10 @@ public class ToolService {
     }
 
     /**
-     * Starts a round of tool execution: the tool calls of one model response. The round is the only way to execute
-     * them through the tool guardrails: {@link ToolRound#executeTool} / {@link ToolRound#startTool} execute a call,
-     * and {@link ToolRound#complete} / {@link ToolRound#completeAsync} report the round.
+     * Starts a round of tool execution: the tool calls of one model response. The round is the only way to execute them
+     * through the tool guardrails: {@link ToolExecutionRound#executeTool} / {@link ToolExecutionRound#startTool}
+     * execute a call, and {@link ToolExecutionRound#complete} / {@link ToolExecutionRound#completeAsync} report the
+     * round.
      * <p>
      * The round applies the tool guardrails of the {@linkplain ToolServiceContext#toolGuardrailService() tool guardrail
      * service} of {@code toolServiceContext}: a tool that the context has a {@linkplain
@@ -2622,7 +2626,7 @@ public class ToolService {
      * @param listenerRegistrar  the registrar of the invocation, for the events of the round; may be {@code null}
      */
     @Internal
-    public ToolRound startRound(
+    public ToolExecutionRound startRound(
             ToolServiceContext toolServiceContext,
             InvocationContext invocationContext,
             AiServiceListenerRegistrar listenerRegistrar) {
@@ -2638,12 +2642,12 @@ public class ToolService {
      * @param cancellation canceled when the invocation is canceled; may be {@code null}
      */
     @Internal
-    public ToolRound startRound(
+    public ToolExecutionRound startRound(
             ToolServiceContext toolServiceContext,
             InvocationContext invocationContext,
             AiServiceListenerRegistrar listenerRegistrar,
             CompletableFuture<?> cancellation) {
-        return ToolRound.start(this, toolServiceContext, invocationContext, listenerRegistrar, cancellation);
+        return ToolExecutionRound.start(this, toolServiceContext, invocationContext, listenerRegistrar, cancellation);
     }
 
     /**
@@ -2659,8 +2663,9 @@ public class ToolService {
      *
      * @since 1.20.0
      * @deprecated It cannot apply the tool guardrails of every tool. Use {@link #startRound(ToolServiceContext,
-     *             InvocationContext, AiServiceListenerRegistrar)} and {@link ToolRound#startTool(ToolExecutionRequest,
-     *             Consumer, Consumer, Executor)} instead, which apply them.
+     *             InvocationContext, AiServiceListenerRegistrar)} and {@link
+     *             ToolExecutionRound#startTool(ToolExecutionRequest, Consumer, Consumer, Executor)} instead, which
+     *             apply them.
      */
     @Deprecated(since = "1.25.0")
     public CompletableFuture<ToolExecutionResult> startTool(
@@ -2685,10 +2690,10 @@ public class ToolService {
     /**
      * Initiates a call of a round on the given {@code executor}, through the tool guardrails of the round, returning
      * a future of its result. Nothing is thrown: every failure fails the future, also a rejection of the
-     * {@code executor}. Callers go through {@link ToolRound#startTool}.
+     * {@code executor}. Callers go through {@link ToolExecutionRound#startTool}.
      */
     CompletableFuture<ToolExecutionResult> startTool(
-            ToolRound round,
+            ToolExecutionRound round,
             ToolExecutionRequest toolRequest,
             Map<String, ToolExecutor> toolExecutors,
             InvocationContext invocationContext,
@@ -2782,7 +2787,7 @@ public class ToolService {
     private CompletableFuture<ToolExecutionResult> executeToolAsync(
             InvocationContext invocationContext,
             Map<String, ToolExecutor> toolExecutors,
-            ToolRound round,
+            ToolExecutionRound round,
             ToolExecutionRequest toolRequest,
             Consumer<BeforeToolExecution> externalBeforeToolExecution,
             Consumer<ToolExecution> externalAfterToolExecution,
@@ -2798,9 +2803,9 @@ public class ToolService {
     }
 
     /**
-     * Non-blocking counterpart of
-     * {@link #internalExecuteTool(InvocationContext, Map, ToolRound, ToolExecutionRequest, Consumer, Consumer)}. The
-     * {@code afterToolExecution} callback gets the call as the input guardrails left it, and the guarded result.
+     * Non-blocking counterpart of {@link #internalExecuteTool(InvocationContext, Map, ToolExecutionRound,
+     * ToolExecutionRequest, Consumer, Consumer)}. The {@code afterToolExecution} callback gets the call as the input
+     * guardrails left it, and the guarded result.
      * <p>
      * A call that has not started when the invocation is canceled (it may have waited in the queue of the executor)
      * does not start: it gets neither callback, and the round fails it with a {@link CancellationException}.
@@ -2808,7 +2813,7 @@ public class ToolService {
     private CompletableFuture<ToolExecutionResult> internalExecuteToolAsync(
             InvocationContext invocationContext,
             Map<String, ToolExecutor> toolExecutors,
-            ToolRound round,
+            ToolExecutionRound round,
             ToolExecutionRequest toolRequest,
             Consumer<BeforeToolExecution> beforeToolExecution,
             Consumer<ToolExecution> afterToolExecution,
@@ -2826,7 +2831,7 @@ public class ToolService {
 
         ToolExecutor toolExecutor = toolExecutors.get(toolRequest.name());
         CompletableFuture<ToolExecutionResult> futureToolResult = isCanceledBeforeStart
-                // the round records the failure of the call (ToolRound#startTool), which starts nothing
+                // the round records the failure of the call (ToolExecutionRound#startTool), which starts nothing
                 ? CompletableFuture.failedFuture(new CancellationException())
                 : (toolExecutor == null)
                 // a hallucinated tool name: there is no tool to guard
@@ -2932,7 +2937,7 @@ public class ToolService {
      *         {@link RuntimeException} when it is a checked exception; empty when no call failed
      */
     private Optional<Throwable> executeConcurrently(
-            List<ToolExecutionRequest> toolRequests, ToolRound round, InvocationContext invocationContext) {
+            List<ToolExecutionRequest> toolRequests, ToolExecutionRound round, InvocationContext invocationContext) {
         Executor toolExecutor = CapturedContextSupport.restoringIn(executor, invocationContext);
         List<CompletableFuture<GuardedToolExecution>> futures = new ArrayList<>();
         for (ToolExecutionRequest toolRequest : toolRequests) {
@@ -2940,9 +2945,9 @@ public class ToolService {
             futures.add(round.executeTool(toolRequest, null, null, toolExecutor));
         }
 
-        // The round records the failure of every call (ToolRound#executeTool), and reports each one with its own
-        // ToolExecutedEvent (ToolRound#failBeforeRethrow). Only the first failure, in the order of the LLM, is
-        // rethrown; the others are not attached to it.
+        // The round records the failure of every call (ToolExecutionRound#executeTool), and reports each one with its
+        // own ToolExecutedEvent (ToolExecutionRound#failBeforeRethrow). Only the first failure, in the order of the
+        // LLM, is rethrown; the others are not attached to it.
         Throwable firstError = null;
         for (CompletableFuture<GuardedToolExecution> future : futures) {
             try {
@@ -2968,7 +2973,8 @@ public class ToolService {
      *
      * @return the failure of the call that failed, as it was thrown; empty when no call failed
      */
-    private static Optional<Throwable> executeSequentially(List<ToolExecutionRequest> toolRequests, ToolRound round) {
+    private static Optional<Throwable> executeSequentially(
+            List<ToolExecutionRequest> toolRequests, ToolExecutionRound round) {
         Throwable error = null;
         for (int i = 0; (i < toolRequests.size()) && (error == null); i++) {
             try {
@@ -2984,14 +2990,14 @@ public class ToolService {
 
     /**
      * Fires the events of a round that fails with an exception, reporting each call, by position, as the round knows
-     * it (see {@link ToolRound#reportedRequest(ToolExecutionRequest)}).
+     * it (see {@link ToolExecutionRound#reportedRequest(ToolExecutionRequest)}).
      *
      * @param toolRequests the calls of the round, as they were executed, in the order of the LLM
      */
     static void fireEventsOfFailedRound(
             InvocationContext invocationContext,
             List<ToolExecutionRequest> toolRequests,
-            ToolRound round,
+            ToolExecutionRound round,
             AiServiceListenerRegistrar listenerRegistrar) {
         var calls = toolRequests.stream()
                 .map(call -> new FailedRoundCall(
@@ -3081,8 +3087,8 @@ public class ToolService {
      * The tool guardrails get no listener registrar, so their events are not delivered.
      *
      * @deprecated It cannot apply the tool guardrails of every tool. Use {@link #startRound(ToolServiceContext,
-     *             InvocationContext, AiServiceListenerRegistrar)} and {@link ToolRound#executeTool(ToolExecutionRequest,
-     *             Consumer, Consumer)} instead, which apply them.
+     *             InvocationContext, AiServiceListenerRegistrar)} and {@link
+     *             ToolExecutionRound#executeTool(ToolExecutionRequest, Consumer, Consumer)} instead, which apply them.
      */
     @Deprecated(since = "1.25.0")
     public ToolExecutionResult executeTool(
@@ -3106,7 +3112,7 @@ public class ToolService {
      * registered on this service, whose keys are known, and binds the other tools on demand. An executor that is not
      * the one registered under its name is another tool, so it is bound on demand too.
      */
-    private ToolRound registeredToolsRound(
+    private ToolExecutionRound registeredToolsRound(
             Map<String, ToolExecutor> toolExecutors, InvocationContext invocationContext) {
         Map<String, ToolKey> keysOfRegisteredExecutors = new HashMap<>();
         this.toolGuardrailKeys.forEach((toolName, key) -> {
@@ -3119,17 +3125,17 @@ public class ToolService {
                 .toolGuardrailKeys(keysOfRegisteredExecutors)
                 .toolGuardrailService(this.toolGuardrailService)
                 .build();
-        return ToolRound.start(this, context, invocationContext, null, null);
+        return ToolExecutionRound.start(this, context, invocationContext, null, null);
     }
 
     /**
      * Executes a call of a round through the tool guardrails of the round, blocking. Callers go through
-     * {@link ToolRound#executeTool}.
+     * {@link ToolExecutionRound#executeTool}.
      *
      * @return the call as it was executed, and its result
      */
     GuardedToolExecution executeTool(
-            ToolRound round,
+            ToolExecutionRound round,
             InvocationContext invocationContext,
             Map<String, ToolExecutor> toolExecutors,
             ToolExecutionRequest toolRequest,
@@ -3158,7 +3164,7 @@ public class ToolService {
     private GuardedToolExecution internalExecuteTool(
             InvocationContext invocationContext,
             Map<String, ToolExecutor> toolExecutors,
-            ToolRound round,
+            ToolExecutionRound round,
             ToolExecutionRequest toolRequest,
             Consumer<BeforeToolExecution> beforeToolExecution,
             Consumer<ToolExecution> afterToolExecution) {
@@ -3259,7 +3265,7 @@ public class ToolService {
      * The tool result message the LLM gets for a call of a round: its result, with the contents the tool guardrails
      * give the LLM for it (see {@link GuardedToolExecution#resultContentsForLlm(List)}).
      */
-    ToolExecutionResultMessage toResultMessage(ToolRoundCall call) {
+    ToolExecutionResultMessage toResultMessage(ToolExecutionRoundCall call) {
         var message = toResultMessage(call.request(), call.result());
         return message.toBuilder()
                 .contents(call.resultContentsForLlm(message.contents()))

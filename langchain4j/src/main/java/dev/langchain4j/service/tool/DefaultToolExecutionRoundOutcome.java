@@ -7,26 +7,28 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * The {@link ToolRound.Outcome} of a {@link ToolRound}, which also carries what the compensation of the round needs.
+ * The {@link ToolExecutionRound.Outcome} of a {@link ToolExecutionRound}, which also carries what the compensation of
+ * the round needs.
  *
  * @param calls the calls as they were executed, in the order of the LLM, with their results
  * @param error the first failure of a call, in the order of the LLM, or {@code null}
  */
-record DefaultToolRoundOutcome(List<ToolRoundCall> calls, Throwable error) implements ToolRound.Outcome {
+record DefaultToolExecutionRoundOutcome(List<ToolExecutionRoundCall> calls, Throwable error)
+        implements ToolExecutionRound.Outcome {
 
-    DefaultToolRoundOutcome {
+    DefaultToolExecutionRoundOutcome {
         calls = List.copyOf(calls);
     }
 
     @Override
     public List<ToolExecutionRequest> requests() {
-        return calls.stream().map(ToolRoundCall::request).toList();
+        return calls.stream().map(ToolExecutionRoundCall::request).toList();
     }
 
     @Override
     public Map<ToolExecutionRequest, ToolExecutionResult> results() {
         Map<ToolExecutionRequest, ToolExecutionResult> results = new LinkedHashMap<>();
-        for (ToolRoundCall call : calls) {
+        for (ToolExecutionRoundCall call : calls) {
             results.putIfAbsent(call.request(), call.result());
         }
         return results;

@@ -12,14 +12,14 @@ import java.util.concurrent.Executor;
 import org.junit.jupiter.api.Test;
 
 /**
- * The non-blocking methods of a {@link ToolRound} report every failure through the returned future, including the ones
- * that happen before anything is started.
+ * The non-blocking methods of a {@link ToolExecutionRound} report every failure through the returned future, including
+ * the ones that happen before anything is started.
  */
-class ToolRoundAsyncFailuresTest {
+class ToolExecutionRoundAsyncFailuresTest {
 
     private static final InvocationContext INVOCATION = InvocationContext.builder().build();
 
-    private static ToolRound round() {
+    private static ToolExecutionRound round() {
         return new ToolService().startRound(ToolServiceContext.builder().build(), INVOCATION, null);
     }
 

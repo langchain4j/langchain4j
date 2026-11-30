@@ -32,7 +32,7 @@ import org.jspecify.annotations.Nullable;
  * @param execution        the execution of the call through its tool guardrails, or {@code null} when it has none
  *                         (the call failed with an exception, or the round has no record of it)
  */
-record ToolRoundCall(
+record ToolExecutionRoundCall(
         ToolExecutionRequest request,
         ToolExecutionResult result,
         @Nullable ToolExecutionResult toolResult,
@@ -42,14 +42,14 @@ record ToolRoundCall(
     /**
      * A call whose result is the result of its tool, because no tool guardrail applied to it.
      */
-    static ToolRoundCall unguarded(ToolExecutionRequest request, ToolExecutionResult result) {
-        return new ToolRoundCall(request, result, null, null, null);
+    static ToolExecutionRoundCall unguarded(ToolExecutionRequest request, ToolExecutionResult result) {
+        return new ToolExecutionRoundCall(request, result, null, null, null);
     }
 
     /**
      * The calls of a round reported as requests and results by request, for the methods that take them that way.
      */
-    static List<ToolRoundCall> unguarded(
+    static List<ToolExecutionRoundCall> unguarded(
             List<ToolExecutionRequest> requests, Map<ToolExecutionRequest, ToolExecutionResult> results) {
         return requests.stream()
                 .map(request -> unguarded(request, results.get(request)))
@@ -59,8 +59,8 @@ record ToolRoundCall(
     /**
      * This call, reported with another request.
      */
-    ToolRoundCall withRequest(ToolExecutionRequest request) {
-        return new ToolRoundCall(request, result, toolResult, guardrailFailure, execution);
+    ToolExecutionRoundCall withRequest(ToolExecutionRequest request) {
+        return new ToolExecutionRoundCall(request, result, toolResult, guardrailFailure, execution);
     }
 
     /**

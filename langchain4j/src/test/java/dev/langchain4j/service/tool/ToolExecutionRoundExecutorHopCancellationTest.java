@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test;
  * executor of the tools: the cancellation reaches the tool, whether it is running or still waiting in the queue of the
  * executor.
  */
-class ToolRoundExecutorHopCancellationTest {
+class ToolExecutionRoundExecutorHopCancellationTest {
 
     interface Assistant {}
 
@@ -68,7 +68,7 @@ class ToolRoundExecutorHopCancellationTest {
     private final PausedExecutor executor = new PausedExecutor();
     private final AtomicInteger toolStarts = new AtomicInteger();
 
-    private ToolRound round(CompletableFuture<?> cancellation) {
+    private ToolExecutionRound round(CompletableFuture<?> cancellation) {
         var service = ToolGuardrailService.builder(Assistant.class).build();
         var tool = AiServiceTool.builder()
                 .toolSpecification(SEARCH)
@@ -95,7 +95,7 @@ class ToolRoundExecutorHopCancellationTest {
      * executor instead of being started on the thread of the guardrail.
      */
     private CompletableFuture<ToolExecutionResult> startCallAndQueueItsTool(
-            ToolRound round, CompletableFuture<ToolExecutionResult> toolFuture) {
+            ToolExecutionRound round, CompletableFuture<ToolExecutionResult> toolFuture) {
         var call = round.executeAsync(CALL, tool(toolFuture), CompletableFuture::failedFuture, executor);
         guardrail.pending.complete(ToolInputGuardrailResult.success());
 

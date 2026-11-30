@@ -28,7 +28,7 @@ import org.junit.jupiter.api.Test;
  * example) completes on the executor of the tools, so that what follows the call (its callbacks, the listeners, the
  * rollback, the next model call) never runs on a thread of a guardrail.
  */
-class ToolRoundCompletionThreadTest {
+class ToolExecutionRoundCompletionThreadTest {
 
     interface Assistant {}
 
@@ -83,7 +83,7 @@ class ToolRoundCompletionThreadTest {
         }
     }
 
-    private static ToolRound round(AiServiceTool tool) {
+    private static ToolExecutionRound round(AiServiceTool tool) {
         var service = ToolGuardrailService.builder(Assistant.class).build();
         var context = ToolServiceContext.builder()
                 .toolGuardrailService(service)
