@@ -202,7 +202,13 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
 
         Object response = agentInvoker.invoke(agenticScope, invokedAgent, args);
         if (planner != null && response instanceof TokenStream tokenStream) {
-            return planner.propagateStreaming() ? tokenStream : new StreamingResponse(tokenStream);
+            if (planner.propagateStreaming()) {
+                return tokenStream;
+            }
+            // The supervisor (and any non-streaming planner) reads the invocation output
+            // immediately. Resolving the stream here yields the completed text instead of
+            // DelayedResponse.PENDING ("<pending>") for the next planning turn and LAST result.
+            return new StreamingResponse(tokenStream).blockingGet();
         }
         return response;
     }
