@@ -55,6 +55,7 @@ class OrderTools {
 ChatModel model = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
         .modelName("gpt-6-luna")
+        .reasoningEffort("none") // tools with this model need it, see Get Started
         .build();
 
 Assistant assistant = AiServices.builder(Assistant.class)
@@ -68,10 +69,12 @@ String answer = assistant.chat("Where is my order 12345?");
 
 LangChain4j implements the `Assistant` interface for you. It sends the message to the model, runs `getOrderStatus`
 when the model asks for it, and returns the model's final answer. To use another provider, such as a local model with
-Ollama, you only change how `model` is created.
+Ollama, you add its dependency and change how `model` is created. The model and its integration need to support the
+features you use, such as tool calling: see the [comparison table](https://docs.langchain4j.dev/integrations/language-models/).
 
-Continue with the [Get Started guide](https://docs.langchain4j.dev/get-started) and the
-[AI Services tutorial](https://docs.langchain4j.dev/tutorials/ai-services).
+Continue with the [Get Started guide](https://docs.langchain4j.dev/get-started), which also shows the complete
+program, and the [AI Services tutorial](https://docs.langchain4j.dev/tutorials/ai-services).
+Using Quarkus, Spring Boot, Helidon or Micronaut? See [Frameworks](#frameworks).
 
 ## Features
 
@@ -89,9 +92,10 @@ Continue with the [Get Started guide](https://docs.langchain4j.dev/get-started) 
 - [Guardrails](https://docs.langchain4j.dev/tutorials/guardrails): check inputs and outputs, and let the model retry.
 - [Streaming](https://docs.langchain4j.dev/tutorials/response-streaming) and
   [non-blocking calls](https://docs.langchain4j.dev/tutorials/non-blocking).
-- Multimodal inputs: text, images, audio, video and PDF, as far as the provider supports them.
-- [Observability](https://docs.langchain4j.dev/tutorials/observability): listeners for every call, and Micrometer
-  metrics.
+- Multimodal inputs: text, images, audio, video and PDF, depending on the model and the integration (see the
+  [comparison table](https://docs.langchain4j.dev/integrations/language-models/)).
+- [Observability](https://docs.langchain4j.dev/tutorials/observability): listeners for model calls, tools, RAG and
+  AI Service events, and Micrometer metrics.
 - [Testing](https://docs.langchain4j.dev/tutorials/testing): mock models for fast unit tests, and checks that use a
   model as a judge.
 - [Decision services](https://docs.langchain4j.dev/tutorials/decision-services): ask typed questions (yes/no, one of
@@ -116,9 +120,10 @@ Many integrations are maintained by the community in the
 
 ## Frameworks
 
-- **Quarkus:** the [Quarkus LangChain4j extension](https://docs.quarkiverse.io/quarkus-langchain4j/dev/index.html).
+- **Quarkus:** the [Quarkus LangChain4j extension](https://docs.quarkiverse.io/quarkus-langchain4j/dev/index.html)
+  ([samples](https://github.com/quarkiverse/quarkus-langchain4j/tree/main/samples)).
 - **Spring Boot:** [Spring Boot starters](https://docs.langchain4j.dev/tutorials/spring-boot-integration) for Spring
-  Boot 3 and 4.
+  Boot 3.5+ and 4.
 - **Helidon:** [Helidon integration](https://docs.langchain4j.dev/tutorials/helidon-integration).
 - **Micronaut:** [Micronaut LangChain4j](https://micronaut-projects.github.io/micronaut-langchain4j/latest/guide/).
 - **Jakarta EE:** [LangChain4j CDI](https://github.com/langchain4j/langchain4j-cdi).
@@ -128,7 +133,7 @@ Many integrations are maintained by the community in the
 
 Projects maintained by a foundation or a well-known company that use LangChain4j in a released version:
 
-- [Apache Camel](https://camel.apache.org/components/next/langchain4j-chat-component.html): LangChain4j components
+- [Apache Camel](https://camel.apache.org/components/latest/langchain4j-chat-component.html): LangChain4j components
   for integration routes.
 - [Camunda](https://docs.camunda.io/docs/components/connectors/out-of-the-box-connectors/agentic-ai-aiagent/): the
   AI Agent connector for process orchestration.
@@ -140,18 +145,23 @@ Projects maintained by a foundation or a well-known company that use LangChain4j
 - LangChain4j needs Java 17 or newer.
 - A new minor version is released about every three weeks.
   [Release notes](https://github.com/langchain4j/langchain4j/releases).
-- Use the `langchain4j-bom` to keep the versions of all LangChain4j modules in line. The
-  [Get Started guide](https://docs.langchain4j.dev/get-started) shows how.
-- Modules whose version ends with `-beta` (for example `1.24.1-beta34`) and APIs marked `@Experimental` can still
-  change in a future release.
+- Use the `langchain4j-bom` to keep the versions of the LangChain4j modules in line, including the Spring Boot
+  starters. Community integrations have their own `langchain4j-community-bom`. The
+  [Get Started guide](https://docs.langchain4j.dev/get-started) shows how. With Quarkus, use the LangChain4j version
+  that the Quarkus platform brings.
+- Modules with a `-beta` version (for example `1.24.1-beta34`) and APIs marked `@Experimental` can still change in a
+  future release.
 
 ## Learn
 
 - [Documentation](https://docs.langchain4j.dev) and [Javadoc](https://docs.langchain4j.dev/apidocs/index.html)
 - [Ask the documentation chatbot](https://chat.langchain4j.dev/) (experimental)
-- [Examples](https://github.com/langchain4j/langchain4j-examples): plain Java, Spring Boot, Quarkus, Helidon and more
+- [Examples](https://github.com/langchain4j/langchain4j-examples): plain Java, Quarkus, Spring Boot, Helidon and more,
+  and the [Quarkus LangChain4j samples](https://github.com/quarkiverse/quarkus-langchain4j/tree/main/samples)
 - [LangChain4j for Beginners](https://github.com/microsoft/LangChain4j-for-Beginners), a free course by Microsoft
 - [Useful materials](https://docs.langchain4j.dev/useful-materials)
+- Using a coding agent? Point it to [llms.txt](https://docs.langchain4j.dev/llms.txt), or add `.md` to the address
+  of any documentation page.
 
 ## Not a port of LangChain
 
@@ -164,6 +174,8 @@ cycle are independent of the Python project.
 Ask on [Discord](https://discord.gg/JzTFvyjG6R) or in
 [GitHub Discussions](https://github.com/langchain4j/langchain4j/discussions).
 To request a feature or report a bug, [open an issue](https://github.com/langchain4j/langchain4j/issues/new/choose).
+To report a security vulnerability, follow [SECURITY.md](https://github.com/langchain4j/langchain4j/blob/main/SECURITY.md)
+and do not open a public issue.
 
 ## Contribute
 

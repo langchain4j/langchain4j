@@ -17,7 +17,9 @@ and calls your own Java code.
 Quarkus, Spring Boot, Helidon and Micronaut have their own integrations:
 see [Quarkus](/tutorials/quarkus-integration), [Spring Boot](/tutorials/spring-boot-integration),
 [Helidon](/tutorials/helidon-integration) and [Micronaut](/tutorials/micronaut-integration).
-The concepts on this page are the same everywhere, so it is a good place to start.
+The concepts on this page (AI Services, tools, chat memory) are the same everywhere.
+The setup is different: the framework integration brings the dependencies, creates the models from your
+configuration and wires the AI Services, so follow its guide for those parts.
 :::
 
 ## Prerequisites
@@ -63,7 +65,8 @@ implementation 'dev.langchain4j:langchain4j:1.24.1'
 <details>
 <summary>Bill of Materials (BOM)</summary>
 
-When you use several LangChain4j modules, import the BOM and leave out the versions of the single modules:
+When you use several LangChain4j modules, import the BOM and leave out the versions of the single modules.
+For Maven:
 
 ```xml
 <dependencyManagement>
@@ -77,7 +80,23 @@ When you use several LangChain4j modules, import the BOM and leave out the versi
         </dependency>
     </dependencies>
 </dependencyManagement>
+
+<dependencies>
+    <dependency>
+        <groupId>dev.langchain4j</groupId>
+        <artifactId>langchain4j-open-ai</artifactId>
+    </dependency>
+</dependencies>
 ```
+
+For Gradle:
+
+```groovy
+implementation platform('dev.langchain4j:langchain4j-bom:1.24.1')
+implementation 'dev.langchain4j:langchain4j-open-ai'
+```
+
+Community integrations (artifacts named `langchain4j-community-*`) have their own `langchain4j-community-bom`.
 
 :::note
 `langchain4j-bom` always contains the latest versions of all LangChain4j modules.
@@ -133,8 +152,13 @@ Create a `ChatModel`, here an `OpenAiChatModel`:
 ChatModel model = OpenAiChatModel.builder()
         .apiKey(apiKey)
         .modelName("gpt-6-luna")
+        .reasoningEffort("none")
         .build();
 ```
+
+`reasoningEffort("none")` turns off the model's reasoning, which makes answers faster and cheaper.
+You need it for the tools in step 4: with this model, the OpenAI API that `OpenAiChatModel` uses
+(Chat Completions) accepts tools only without reasoning.
 
 Now it is time to chat:
 ```java
@@ -161,13 +185,16 @@ String answer = assistant.chat("Hello! How can you help me?");
 ```
 
 When you call `chat`, LangChain4j sends the system message and your message to the model and returns its answer.
+`AiServices.create(...)` is a shortcut: the next steps use `AiServices.builder(...)`, which lets you add tools,
+chat memory and more.
 Methods of an AI Service can also take several parameters, use prompt templates,
 and return your own classes and records instead of a `String`:
 see [AI Services](/tutorials/ai-services) and [Structured Outputs](/tutorials/structured-outputs).
 
 ## 4. Give the model a tool
 
-Tools let the model call your Java code. Annotate a method with `@Tool` and describe what it does:
+Tools let the model call your Java code. Annotate a method with `@Tool` and describe what it does,
+then build the `assistant` with the tool instead of the one from step 3:
 ```java
 class OrderTools {
 
@@ -188,12 +215,17 @@ String answer = assistant.chat("Where is my order 12345?");
 
 The model decides when it needs the tool. LangChain4j runs `getOrderStatus` with the order ID chosen by the model,
 sends the result back to the model, and returns the model's final answer.
+
+The user can influence which arguments the model passes, so treat them like user input: in a real application,
+check for example that the order belongs to the current user.
+Compile your code with the `-parameters` option, so that the model sees the real parameter names
+(`orderId` instead of `arg0`): see [Parameter Name](/tutorials/tools#parameter-name).
 See [Tools](/tutorials/tools) for more, and [MCP](/tutorials/mcp) to use the tools of MCP servers.
 
 ## 5. Remember the conversation
 
 By default, each call is independent: the model does not see your earlier messages.
-Add a chat memory to keep the conversation:
+Add a chat memory to keep the conversation, again instead of the `assistant` from the previous step:
 ```java
 Assistant assistant = AiServices.builder(Assistant.class)
         .chatModel(model)
@@ -206,8 +238,63 @@ String answer = assistant.chat("And when will it arrive?");
 // It is expected to arrive tomorrow.
 ```
 
-`MessageWindowChatMemory` keeps the last 10 messages. To keep a separate conversation for each user,
-and to store conversations in a database, see [Chat Memory](/tutorials/chat-memory).
+`MessageWindowChatMemory` keeps up to 10 messages, including the system message, tool calls and tool results,
+and sends them to the model with each new message.
+
+This `assistant` has **one** conversation, shared by everyone who calls it. In an application with several users,
+give each user their own memory with `@MemoryId` and a `chatMemoryProvider`
+(see [Chat Memory in AI Services](/tutorials/ai-services#chat-memory)); otherwise users see each other's messages.
+To store conversations in a database, see [Chat Memory](/tutorials/chat-memory).
+
+<details>
+<summary>Complete code</summary>
+
+All steps in one file, ready to run:
+
+```java
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.openai.OpenAiChatModel;
+import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.SystemMessage;
+
+public class GetStarted {
+
+    interface Assistant {
+
+        @SystemMessage("You are a friendly support agent of an online shop.")
+        String chat(String userMessage);
+    }
+
+    static class OrderTools {
+
+        @Tool("Returns the delivery status of an order")
+        String getOrderStatus(String orderId) {
+            return "Order " + orderId + ": shipped, arrives tomorrow";
+        }
+    }
+
+    public static void main(String[] args) {
+        ChatModel model = OpenAiChatModel.builder()
+                .apiKey(System.getenv("OPENAI_API_KEY"))
+                .modelName("gpt-6-luna")
+                .reasoningEffort("none")
+                .build();
+
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(model)
+                .tools(new OrderTools())
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
+                .build();
+
+        System.out.println(assistant.chat("Where is my order 12345?"));
+        System.out.println(assistant.chat("And when will it arrive?"));
+    }
+}
+```
+
+</details>
 
 ## Use a local model
 
@@ -243,8 +330,9 @@ ChatModel model = OllamaChatModel.builder()
         .build();
 ```
 
-The rest of the code stays the same. This is how you switch between any of the
-[supported LLM providers](/integrations/language-models/).
+The rest of the code stays the same. This is how you switch between the
+[supported LLM providers](/integrations/language-models/). The model and its integration need to support the
+features you use: for example, tools need a model with tool calling (see the Tools column of the comparison table).
 
 ## Next steps
 
@@ -253,4 +341,7 @@ The rest of the code stays the same. This is how you switch between any of the
 - [Agents](/tutorials/agents): combine several AI Services and tools into workflows and agents.
 - [Guardrails](/tutorials/guardrails): check what goes into the model and what comes out.
 - [Observability](/tutorials/observability) and [Testing](/tutorials/testing): get ready for production.
-- [Examples](https://github.com/langchain4j/langchain4j-examples): complete applications in plain Java and with frameworks.
+- [Quarkus](/tutorials/quarkus-integration), [Spring Boot](/tutorials/spring-boot-integration),
+  [Helidon](/tutorials/helidon-integration) and [Micronaut](/tutorials/micronaut-integration): use LangChain4j in your framework.
+- [Examples](https://github.com/langchain4j/langchain4j-examples): complete applications in plain Java and with frameworks,
+  and the [Quarkus LangChain4j samples](https://github.com/quarkiverse/quarkus-langchain4j/tree/main/samples).

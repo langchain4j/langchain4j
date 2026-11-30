@@ -164,6 +164,10 @@ const config = {
                                 label: 'Javadoc',
                                 href: 'https://docs.langchain4j.dev/apidocs/index.html',
                             },
+                            {
+                                label: 'llms.txt (for coding agents)',
+                                href: 'https://docs.langchain4j.dev/llms.txt',
+                            },
                         ],
                     },
                     {

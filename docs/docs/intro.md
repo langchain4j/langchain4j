@@ -29,7 +29,8 @@ Here is what it gives you:
    [Micronaut](/tutorials/micronaut-integration) and [Jakarta EE](/integrations/frameworks/cdi).
 4. **Many examples.**
    The [examples repository](https://github.com/langchain4j/langchain4j-examples) shows how to build different kinds
-   of applications, in plain Java and with the frameworks above.
+   of applications, in plain Java and with the frameworks above. For Quarkus, see also the
+   [Quarkus LangChain4j samples](https://github.com/quarkiverse/quarkus-langchain4j/tree/main/samples).
 
 To write your first code, go to [Get Started](/get-started).
 
@@ -62,7 +63,7 @@ Models and stores:
 - Integration with [10+ image generation models](/category/image-models)
 - Integration with [5+ scoring (re-ranking) models](/category/scoring-reranking-models)
 - Integration with moderation models (OpenAI, Mistral AI, watsonx and more)
-- Multimodal inputs: text, images, audio, video and PDF, as far as the provider supports them
+- Multimodal inputs: text, images, audio, video and PDF, depending on the model and the integration (see the [comparison table](/integrations/language-models/))
 
 Building applications:
 - [AI Services](/tutorials/ai-services): a high-level API where you declare a Java interface and LangChain4j implements it
@@ -102,7 +103,7 @@ Agents:
   - Customization of each step in the RAG flow
 
 Running in production:
-- [Observability](/tutorials/observability): listeners for every call, and Micrometer metrics
+- [Observability](/tutorials/observability): listeners for model calls, tools, RAG and AI Service events, and Micrometer metrics
 - [Logging](/tutorials/logging) of requests and responses
 - [Testing](/tutorials/testing) with mock models and model-based checks, and [evaluation](/tutorials/evaluation) of answer quality
 - [A custom HTTP client](/tutorials/customizable-http-client)
@@ -115,14 +116,15 @@ LangChain4j has a modular design:
   as well as useful tools like document loaders and [chat memory](/tutorials/chat-memory) implementations.
 - Many `langchain4j-{integration}` modules each integrate one LLM provider, embedding store or other service.
   You can use an integration module on its own. For the high-level features, also add the main `langchain4j` module.
-- The `langchain4j-bom` (bill of materials) keeps the versions of all modules in line. See [Get Started](/get-started).
+- The `langchain4j-bom` (bill of materials) keeps the versions of these modules in line, including the Spring Boot
+  starters. Community integrations have their own `langchain4j-community-bom`. See [Get Started](/get-started).
 
 ## Repositories
 
 - [Main repository](https://github.com/langchain4j/langchain4j)
 - [Community integrations](https://github.com/langchain4j/langchain4j-community)
-- [Spring Boot integration](https://github.com/langchain4j/langchain4j-spring)
 - [Quarkus extension](https://github.com/quarkiverse/quarkus-langchain4j)
+- [Spring Boot integration](https://github.com/langchain4j/langchain4j-spring)
 - [Micronaut integration](https://github.com/micronaut-projects/micronaut-langchain4j)
 - [Jakarta EE (CDI) integration](https://github.com/langchain4j/langchain4j-cdi)
 - [Examples](https://github.com/langchain4j/langchain4j-examples)

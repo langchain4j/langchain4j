@@ -22,6 +22,12 @@ class OrderTools {
     }
 }
 
+ChatModel model = OpenAiChatModel.builder()
+        .apiKey(System.getenv("OPENAI_API_KEY"))
+        .modelName("gpt-6-luna")
+        .reasoningEffort("none")
+        .build();
+
 Assistant assistant = AiServices.builder(Assistant.class)
         .chatModel(model)
         .tools(new OrderTools())

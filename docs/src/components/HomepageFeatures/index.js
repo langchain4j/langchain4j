@@ -31,8 +31,8 @@ const BuildingBlocks = [
     },
     {
         title: 'Observability and testing',
-        to: '/tutorials/testing',
-        description: 'Observe every call with listeners and Micrometer metrics, and test your AI code with mock models and model-based checks.',
+        to: '/tutorials/observability',
+        description: 'Observe model calls, tools and RAG with listeners and Micrometer metrics, and test your AI code with mock models and model-based checks.',
     },
 ];
 
@@ -103,7 +103,7 @@ export default function HomepageFeatures() {
         <>
             <section className={clsx(styles.features, 'padding-vert--xl')}>
                 <div className="container">
-                    <Heading as="h2" className="text--center margin-bottom--lg">What you can build</Heading>
+                    <Heading as="h2" className="text--center margin-bottom--lg">Building blocks</Heading>
                     <div className="row">
                         {BuildingBlocks.map((props, idx) => (
                             <BuildingBlock key={idx} {...props} />
