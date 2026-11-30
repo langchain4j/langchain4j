@@ -225,4 +225,4 @@ ChatModel model = OpenAiChatModel.builder()
         .build();
 ```
 
-With LangChain4j versions before 1.24.1, configure HTTP/1.1 explicitly, see [HTTP version](/tutorials/customizable-http-client#http-version).
+With LangChain4j versions before 1.23.0, configure HTTP/1.1 explicitly, see [HTTP version](/tutorials/customizable-http-client#http-version).

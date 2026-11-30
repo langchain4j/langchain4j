@@ -36,7 +36,7 @@ SET CLUSTER SETTING feature.vector_index.enabled = true;
 
 :::note
 Since CockroachDB support is part of `langchain4j-community`, it will be
-available starting from version `1.24.1-beta34` or later.
+available starting from version `1.16.0-beta26` or later.
 :::
 
 ```xml

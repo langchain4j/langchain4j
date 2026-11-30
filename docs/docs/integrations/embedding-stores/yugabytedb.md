@@ -9,7 +9,7 @@ sidebar_position: 25
 ## Maven Dependency
 
 :::note
-Since YugabyteDB support is part of `langchain4j-community`, it will be available starting from version `1.24.1-beta34` or later.
+Since YugabyteDB support is part of `langchain4j-community`, it will be available starting from version `1.8.0-beta15` or later.
 :::
 
 ```xml
