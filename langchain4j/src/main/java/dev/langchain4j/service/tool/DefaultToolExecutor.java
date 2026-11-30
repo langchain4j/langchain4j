@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool;
 
 import static dev.langchain4j.agent.tool.ToolSpecifications.toolNameFrom;
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Exceptions.unwrapRuntimeException;
 import static dev.langchain4j.internal.Utils.allConcreteMethods;
@@ -8,8 +9,8 @@ import static dev.langchain4j.internal.Utils.getAnnotatedMethod;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNotNullOrBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
-import static dev.langchain4j.spi.ServiceHelper.loadFactories;
 import static dev.langchain4j.service.tool.ToolExecutionRequestUtil.argumentsAsMap;
+import static dev.langchain4j.spi.ServiceHelper.loadFactories;
 
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
@@ -43,6 +44,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import org.jspecify.annotations.Nullable;
 
 public class DefaultToolExecutor implements ToolExecutor {
 
@@ -136,7 +138,7 @@ public class DefaultToolExecutor implements ToolExecutor {
 
         try {
             Object result = invokeMethod(arguments);
-            CompletableFuture<?> futureResult = toCompletableFuture(result);
+            CompletableFuture<?> futureResult = toCompletableFuture(result, methodToInvoke.getGenericReturnType());
             if (futureResult != null) {
                 // an asynchronous tool invoked via the synchronous path: wait for its result (blocking by design)
                 return toToolExecutionResult(joinToolFuture(futureResult), futureValueType());
@@ -166,7 +168,13 @@ public class DefaultToolExecutor implements ToolExecutor {
      * the calling thread, like the default implementation.
      */
     @Override
-    public CompletableFuture<ToolExecutionResult> executeAsync(ToolExecutionRequest request, InvocationContext context) {
+    public CompletableFuture<ToolExecutionResult> executeAsync(
+            ToolExecutionRequest request, InvocationContext context) {
+        return failOnThrow(() -> doExecuteAsync(request, context));
+    }
+
+    private CompletableFuture<ToolExecutionResult> doExecuteAsync(
+            ToolExecutionRequest request, InvocationContext context) {
         Object[] arguments = prepareArguments(request, context);
 
         Object result;
@@ -179,7 +187,7 @@ public class DefaultToolExecutor implements ToolExecutor {
             return toFailedOrErrorResult(e.getCause());
         }
 
-        CompletableFuture<?> futureResult = toCompletableFuture(result);
+        CompletableFuture<?> futureResult = toCompletableFuture(result, methodToInvoke.getGenericReturnType());
         if (futureResult != null) {
             return futureResult
                     .handle((value, error) -> {
@@ -196,11 +204,14 @@ public class DefaultToolExecutor implements ToolExecutor {
     }
 
     /**
-     * If the tool returned a single-value asynchronous type, returns it as a {@link CompletableFuture};
+     * If a method returned a single-value asynchronous type, returns it as a {@link CompletableFuture};
      * otherwise returns {@code null} (a synchronous result). {@link CompletableFuture} and
      * {@link CompletionStage} are handled natively; other types via a {@link CompletableFutureAdapter}.
+     *
+     * @param result       the value the method returned
+     * @param declaredType the declared (generic) return type of the method, which selects the adapter
      */
-    private CompletableFuture<?> toCompletableFuture(Object result) {
+    static @Nullable CompletableFuture<?> toCompletableFuture(@Nullable Object result, Type declaredType) {
         if (result instanceof CompletableFuture<?> future) {
             return future;
         }
@@ -209,7 +220,7 @@ public class DefaultToolExecutor implements ToolExecutor {
         }
         if (result != null) {
             for (CompletableFutureAdapter adapter : COMPLETABLE_FUTURE_ADAPTERS) {
-                if (adapter.canAdapt(methodToInvoke.getGenericReturnType())) {
+                if (adapter.canAdapt(declaredType)) {
                     return adapter.toCompletableFuture(result);
                 }
             }
@@ -452,14 +463,12 @@ public class DefaultToolExecutor implements ToolExecutor {
             try {
                 @SuppressWarnings({"unchecked", "rawtypes"})
                 Class<Enum> enumClass = (Class<Enum>) parameterClass;
+                String enumValue = Objects.requireNonNull(argument).toString().strip();
                 try {
-                    return Enum.valueOf(
-                            enumClass, Objects.requireNonNull(argument).toString());
+                    return Enum.valueOf(enumClass, enumValue);
                 } catch (IllegalArgumentException e) {
                     // try to convert to uppercase as a last resort
-                    return Enum.valueOf(
-                            enumClass,
-                            Objects.requireNonNull(argument).toString().toUpperCase(Locale.ROOT));
+                    return Enum.valueOf(enumClass, enumValue.toUpperCase(Locale.ROOT));
                 }
             } catch (Exception | Error e) {
                 throw new IllegalArgumentException(

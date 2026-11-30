@@ -13,7 +13,7 @@ https://www.trychroma.com/
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-chroma</artifactId>
-    <version>1.20.0-beta30</version>
+    <version>1.24.1-beta34</version>
 </dependency>
 ```
 

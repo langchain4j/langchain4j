@@ -4,6 +4,9 @@ import static dev.langchain4j.data.message.AiMessage.aiMessage;
 import static dev.langchain4j.data.message.SystemMessage.systemMessage;
 import static dev.langchain4j.data.message.UserMessage.userMessage;
 import static java.util.Arrays.asList;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
@@ -13,10 +16,14 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.HitCountChatMemoryStore.HitCounts;
+import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 import dev.langchain4j.store.memory.chat.InMemoryChatMemoryStore;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.assertj.core.api.WithAssertions;
 import org.junit.jupiter.api.Test;
@@ -824,5 +831,81 @@ class MessageWindowChatMemoryTest implements WithAssertions {
                 .build();
 
         assertThat(chatMemory.messages()).containsExactly(userMessage, pending, result1);
+    }
+
+    @Test
+    void async_methods_should_return_a_failed_future_when_the_store_throws() {
+
+        RuntimeException failure = new IllegalStateException("store unavailable");
+        ChatMemoryStore store = mock(ChatMemoryStore.class);
+        when(store.getMessagesAsync(any())).thenThrow(failure);
+        when(store.updateMessagesAsync(any(), any())).thenThrow(failure);
+        ChatMemory chatMemory = MessageWindowChatMemory.builder()
+                .maxMessages(10)
+                .chatMemoryStore(store)
+                .build();
+
+        assertThat(chatMemory.messagesAsync())
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .withCause(failure);
+        assertThat(chatMemory.addAsync(List.of(userMessage("hi"))))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .withCause(failure);
+        assertThat(chatMemory.setAsync(List.of(userMessage("hi"))))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .withCause(failure);
+    }
+
+    @Test
+    void async_methods_should_return_a_failed_future_when_the_store_returns_null() {
+
+        ChatMemoryStore store = mock(ChatMemoryStore.class);
+        when(store.getMessagesAsync(any())).thenReturn(null);
+        when(store.updateMessagesAsync(any(), any())).thenReturn(null);
+        ChatMemory chatMemory = MessageWindowChatMemory.builder()
+                .maxMessages(10)
+                .chatMemoryStore(store)
+                .build();
+
+        assertThat(chatMemory.messagesAsync())
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .havingCause()
+                .isInstanceOf(IllegalStateException.class)
+                .withMessageContaining("getMessagesAsync(Object) returned null");
+        assertThat(chatMemory.setAsync(List.of(userMessage("hi"))))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .havingCause()
+                .isInstanceOf(IllegalStateException.class)
+                .withMessageContaining("updateMessagesAsync(Object, List) returned null");
+    }
+
+    @Test
+    void setAsync_should_restore_the_interrupt_flag_when_it_fails_with_an_interrupted_exception() {
+
+        InterruptedException interrupted = new InterruptedException("interrupted");
+        AtomicInteger calls = new AtomicInteger();
+        // build() makes the first call
+        ChatMemory chatMemory = MessageWindowChatMemory.builder()
+                .dynamicMaxMessages(id -> calls.incrementAndGet() == 1 ? 10 : sneakyThrow(interrupted))
+                .build();
+
+        CompletableFuture<Void> future = chatMemory.setAsync(List.of(userMessage("hi")));
+        boolean interruptFlagRestored = Thread.interrupted(); // also clears the flag for the next tests
+
+        assertThat(interruptFlagRestored).isTrue();
+        assertThat(future)
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .withCause(interrupted);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T, E extends Throwable> T sneakyThrow(Throwable throwable) throws E {
+        throw (E) throwable;
     }
 }
