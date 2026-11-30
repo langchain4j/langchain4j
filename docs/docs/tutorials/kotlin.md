@@ -125,7 +125,7 @@ kotlin {
 ## Upgrading from earlier versions
 
 :::warning
-**Breaking change for Kotlin users.** `ChatModel` now declares a Java member
+**Breaking change for Kotlin users, since 1.20.0.** `ChatModel` declares a Java member
 `chatAsync(ChatRequest): CompletableFuture<ChatResponse>`. In Kotlin a same-signature member wins over an
 extension, so a bare single-argument call that previously resolved to the `suspend` extension (returning
 `ChatResponse`) now resolves to the member (returning `CompletableFuture<ChatResponse>`):

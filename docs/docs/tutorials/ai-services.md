@@ -17,7 +17,7 @@ The older [Chains](#chains-legacy) are described at the end of this page.
 
 ## AI Services
 
-We propose a solution called AI Services, tailored for Java.
+AI Services are tailored for Java.
 The idea is to hide the complexities of interacting with LLMs and other components behind a simple API.
 
 This approach is very similar to Spring Data JPA or Retrofit: you declaratively define an interface with the desired API,
@@ -1109,8 +1109,7 @@ or, in the long run, even fine-tune a small specialized model for each specific 
 
 ## Chains (legacy)
 
-The concept of Chains originates from Python's LangChain (before the introduction of LCEL).
-The idea is to have a `Chain` for each common use case, like a chatbot, RAG, etc.
+The idea of Chains is to have a `Chain` for each common use case, like a chatbot, RAG, etc.
 Chains combine multiple low-level components and orchestrate interactions between them.
 The main problem with them is that they are too rigid if you need to customize something.
 LangChain4j has only two Chains implemented (`ConversationalChain` and `ConversationalRetrievalChain`),
