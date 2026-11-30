@@ -42,7 +42,7 @@ function HomepageHeader() {
         <div className="container">
             <div className="row">
                 <div className={clsx('col col--5', styles.heroText)}>
-                    <img src="img/langchain4j-logo-256.png" alt="LangChain4j logo: a parrot with a cup of tea" className={styles.logo}/>
+                    <img src="img/langchain4j-logo-256.png" alt="LangChain4j logo: a parrot with a cup of coffee" className={styles.logo}/>
                     <Heading as="h1" className="hero__title">
                         {siteConfig.title}
                     </Heading>

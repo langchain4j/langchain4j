@@ -39,7 +39,7 @@ const BuildingBlocks = [
 const Highlights = [
     {
         title: 'One API, many providers',
-        Svg: require('@site/static/img/llm-logos.svg').default,
+        Svg: require('@site/static/img/icon-providers.svg').default,
         to: '/integrations/language-models/',
         description: (
             <>
@@ -50,7 +50,7 @@ const Highlights = [
     },
     {
         title: 'Made for Java',
-        Svg: require('@site/static/img/framework-logos.svg').default,
+        Svg: require('@site/static/img/icon-java.svg').default,
         to: '/intro',
         description: (
             <>
@@ -61,7 +61,7 @@ const Highlights = [
     },
     {
         title: 'From a first call to production',
-        Svg: require('@site/static/img/functionality-logos.svg').default,
+        Svg: require('@site/static/img/icon-production.svg').default,
         to: '/get-started',
         description: (
             <>
@@ -89,7 +89,7 @@ function Highlight({Svg, title, to, description}) {
         <div className={clsx('col col--4', styles.featureCard)}>
             <Link to={to} className={clsx('card shadow--md', styles.cardLink)}>
                 <div className="card__body text--center">
-                    <Svg className={styles.featureSvg} role="img"/>
+                    <Svg className={styles.featureSvg} aria-hidden="true"/>
                     <Heading as="h3" className="margin-top--sm">{title}</Heading>
                     <p className="margin-top--sm margin-bottom--none">{description}</p>
                 </div>
