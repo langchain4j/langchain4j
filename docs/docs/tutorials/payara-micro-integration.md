@@ -162,4 +162,4 @@ After the server starts, you can test the endpoints in two ways:
 2. Using the AI Chat Interface
 
     Navigate to http://localhost:8080/ in your browser. This will open an interactive **Chat Page** where you can explore and test the available endpoints directly from your browser:
-    ![](/img/payara-micro-ai-chat.png)
+    ![The chat page of the Payara Micro example application](/img/payara-micro-ai-chat.png)

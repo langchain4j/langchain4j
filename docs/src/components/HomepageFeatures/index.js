@@ -89,7 +89,7 @@ function Highlight({Svg, title, to, description}) {
         <div className={clsx('col col--4', styles.featureCard)}>
             <Link to={to} className={clsx('card shadow--md', styles.cardLink)}>
                 <div className="card__body text--center">
-                    <Svg className={styles.featureSvg} role="img"/>
+                    <Svg className={styles.featureSvg} aria-hidden="true"/>
                     <Heading as="h3" className="margin-top--sm">{title}</Heading>
                     <p className="margin-top--sm margin-bottom--none">{description}</p>
                 </div>

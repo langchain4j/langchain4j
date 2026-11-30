@@ -1037,6 +1037,18 @@ application, if there is one.
 Example:
 ![Example trace: a span named chat gpt-4o-mini inside a span of the application, with its attributes](/img/observation-trace.svg)
 
+The chat span has these attributes:
+
+| Attribute | Example value | Meaning |
+|---|---|---|
+| `gen_ai.operation.name` | `chat` | The kind of operation |
+| `gen_ai.provider.name` | `OPEN_AI` | The provider of the model |
+| `gen_ai.request.model` | `gpt-4o-mini` | The model name in the request |
+| `gen_ai.response.model` | `gpt-4o-mini-2024-07-18` | The model that answered, as reported by the provider |
+| `outcome` | `SUCCESS` | `SUCCESS` or `ERROR` |
+| `input_tokens` | `273` | The number of tokens in the request |
+| `output_tokens` | `26` | The number of tokens in the response |
+
 #### Metrics
 Histograms for:
 - gen_ai_client_token_usage

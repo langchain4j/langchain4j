@@ -1,5 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
-  <title>Made for Java</title>
   <path d="M38 78 H142 V128 C142 152 124 168 100 168 H80 C56 168 38 152 38 128 Z"/>
   <path d="M142 92 H154 C166 92 174 100 174 112 C174 124 166 132 154 132 H142"/>
   <path d="M30 184 H150"/>

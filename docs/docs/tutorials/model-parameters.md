@@ -60,7 +60,7 @@ The DEV UI can be accessed by running your Quarkus application with the command 
 then you can find it on localhost:8080/q/dev-ui (or wherever you deploy your application).
 
 All configuration properties are listed in the
-[Quarkus LangChain4j documentation](https://docs.quarkiverse.io/quarkus-langchain4j/dev/index.html).
+[Quarkus LangChain4j documentation](https://docs.quarkiverse.io/quarkus-langchain4j/dev/includes/quarkus-all-config.html).
 More info on Quarkus integration can be found [here](/tutorials/quarkus-integration).
 
 ## Setting Parameters in Spring Boot

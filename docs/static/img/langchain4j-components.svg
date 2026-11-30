@@ -11,15 +11,15 @@
 <rect x="40.0" y="320" width="244.5" height="74" rx="14" fill="#4285F4"/>
 <text x="162.25" y="357.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Chat Models</text>
 <rect x="308.5" y="320" width="244.5" height="74" rx="14" fill="#4285F4"/>
-<text x="430.75" y="357.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Chat Memory</text>
+<text x="430.75" y="357.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Chat Messages</text>
 <rect x="40.0" y="414" width="244.5" height="74" rx="14" fill="#4285F4"/>
-<text x="162.25" y="451.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Prompt Templates</text>
+<text x="162.25" y="451.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Chat Memory</text>
 <rect x="308.5" y="414" width="244.5" height="74" rx="14" fill="#4285F4"/>
-<text x="430.75" y="451.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Tools and MCP</text>
+<text x="430.75" y="451.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Prompt Templates</text>
 <rect x="40.0" y="508" width="244.5" height="74" rx="14" fill="#4285F4"/>
-<text x="162.25" y="545.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Structured Outputs</text>
+<text x="162.25" y="545.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Tools and MCP</text>
 <rect x="308.5" y="508" width="244.5" height="74" rx="14" fill="#4285F4"/>
-<text x="430.75" y="545.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Guardrails</text>
+<text x="430.75" y="545.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Structured Outputs</text>
 <rect x="615.0" y="238" width="577.0" height="360" rx="30" fill="#FFFFFF" stroke="#4285F4" stroke-width="4"/>
 <text x="903.5" y="278" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="central">Low level: RAG</text>
 <rect x="647.0" y="320" width="244.5" height="74" rx="14" fill="#4285F4"/>

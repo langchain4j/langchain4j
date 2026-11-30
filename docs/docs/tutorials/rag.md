@@ -59,7 +59,7 @@ However, in some scenarios, end users may want to upload their custom documents 
 In this case, indexing should be performed online and be a part of the main application.
 
 Here is a simplified diagram of the indexing stage:
-![Indexing: DocumentLoader and DocumentParser, optional DocumentTransformer, DocumentSplitter, optional TextSegmentTransformer, EmbeddingModel and EmbeddingStore](/img/rag-ingestion.svg)
+![Indexing: a DocumentLoader with a DocumentParser loads your files as Documents; optionally, a DocumentTransformer cleans them, a DocumentSplitter splits them into TextSegments and a TextSegmentTransformer enriches the segments; the EmbeddingModel embeds each TextSegment, and the EmbeddingStore stores the TextSegments with their Embeddings](/img/rag-ingestion.svg)
 
 
 ### Retrieval
@@ -884,7 +884,7 @@ Advanced RAG can be implemented with LangChain4j with the following core compone
 - `ContentInjector`
 
 The following diagram shows how these components work together:
-![Advanced RAG: QueryTransformer, QueryRouter, ContentRetrievers, ContentAggregator and ContentInjector](/img/advanced-rag.svg)
+![Advanced RAG: the QueryTransformer turns the user's query into one or more queries, the QueryRouter sends each query to one or more ContentRetrievers, the ContentAggregator combines and ranks what they return, and the ContentInjector adds it to the original UserMessage, which is sent to the LLM](/img/advanced-rag.svg)
 
 The process is as follows:
 1. The user produces a `UserMessage`, which is converted into a `Query`
