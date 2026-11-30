@@ -24,7 +24,7 @@ https://www.couchbase.com/
 
 ## Examples
 
-- [CouchbaseEmbeddingStoreExample](https://github.com/langchain4j/langchain4j-examples/blob/main/couchbase-example/src/main/java/CouchbaseEmbeddingStoreExample.java)
+- [CouchbaseEmbeddingSearchExample](https://github.com/langchain4j/langchain4j-examples/blob/main/couchbase-example/src/main/java/CouchbaseEmbeddingSearchExample.java)
 
 ## Couchbase Embedding Store
 Couchbase langchain4j integration stores each embedding in a separate document and uses an FTS vector index to perform

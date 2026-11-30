@@ -1,5 +1,6 @@
 ---
 sidebar_position: 8
+description: "Retrieval-Augmented Generation in LangChain4j: load, split, embed and store documents, then retrieve relevant content to ground LLM answers."
 ---
 
 # RAG (Retrieval-Augmented Generation)

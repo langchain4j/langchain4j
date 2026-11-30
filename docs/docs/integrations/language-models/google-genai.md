@@ -34,7 +34,7 @@ https://github.com/googleapis/java-genai
 - [File API](#file-api)
 - [Cached Content Support](#cached-content-support)
 - [Thinking Models (Gemini 3.0+)](#thinking-models-gemini-30)
-- [Token Usage](#token-usage)
+- [Token Usage & Automatic Continuation](#token-usage--automatic-continuation)
 - [Multimodality (Audio, Video, PDF)](#multimodality-audio-video-pdf)
 - [Audio Transcription](#audio-transcription)
 - [Image Generation Output](#image-generation-output)
