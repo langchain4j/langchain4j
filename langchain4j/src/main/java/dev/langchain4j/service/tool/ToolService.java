@@ -1284,7 +1284,7 @@ public class ToolService {
                     .request(request)
                     .result(result)
                     .invocationContext(invocationContext)
-                    .resultRewritten(call.isResultRewritten())
+                    .resultReplaced(call.isResultReplaced())
                     .build();
             toolExecutions.add(toolExecution);
 

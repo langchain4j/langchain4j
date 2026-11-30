@@ -1160,10 +1160,10 @@ class ToolGuardrailExecutionTest {
                 .singleElement()
                 .returns("booked <redacted>", ToolExecution::result)
                 .returns(null, ToolExecution::resultObject)
-                .returns(true, ToolExecution::isResultRewritten);
+                .returns(true, ToolExecution::isResultReplaced);
     }
 
-    // ---------- isResultRewritten ----------
+    // ---------- isResultReplaced ----------
 
     @Test
     void a_result_no_guardrail_replaced_is_not_rewritten() {
@@ -1176,7 +1176,7 @@ class ToolGuardrailExecutionTest {
                 .flatExtracting(run -> run.result.toolExecutions())
                 .allSatisfy(execution -> assertThat(execution)
                         .returns(RAW_RESULT, ToolExecution::resultObject)
-                        .returns(false, ToolExecution::isResultRewritten));
+                        .returns(false, ToolExecution::isResultReplaced));
     }
 
     @Test
@@ -1195,7 +1195,7 @@ class ToolGuardrailExecutionTest {
         assertThat(result.toolExecutions())
                 .singleElement()
                 .returns(null, ToolExecution::resultObject)
-                .returns(false, ToolExecution::isResultRewritten);
+                .returns(false, ToolExecution::isResultReplaced);
     }
 
     @Test
@@ -1208,7 +1208,7 @@ class ToolGuardrailExecutionTest {
                 .singleElement()
                 .returns(true, ToolExecution::hasFailed)
                 .returns(null, ToolExecution::resultObject)
-                .returns(true, ToolExecution::isResultRewritten);
+                .returns(true, ToolExecution::isResultReplaced);
     }
 
     @Test
@@ -1220,7 +1220,7 @@ class ToolGuardrailExecutionTest {
         assertThat(run.result.toolExecutions())
                 .singleElement()
                 .returns(true, ToolExecution::hasFailed)
-                .returns(false, ToolExecution::isResultRewritten);
+                .returns(false, ToolExecution::isResultReplaced);
         assertThat(run.tool.receivedArguments).isEmpty();
     }
 
@@ -1234,32 +1234,32 @@ class ToolGuardrailExecutionTest {
                 .request(request)
                 .result(result)
                 .invocationContext(context)
-                .resultRewritten(true)
+                .resultReplaced(true)
                 .build();
-        var notRewritten = ToolExecution.builder()
+        var notReplaced = ToolExecution.builder()
                 .request(request)
                 .result(result)
                 .invocationContext(context)
                 .build();
 
         assertThat(rewritten)
-                .returns(true, ToolExecution::isResultRewritten)
-                .isNotEqualTo(notRewritten)
+                .returns(true, ToolExecution::isResultReplaced)
+                .isNotEqualTo(notReplaced)
                 .isEqualTo(ToolExecution.builder()
                         .request(request)
                         .result(result)
                         .invocationContext(context)
-                        .resultRewritten(true)
+                        .resultReplaced(true)
                         .build())
                 .hasSameHashCodeAs(ToolExecution.builder()
                         .request(request)
                         .result(result)
                         .invocationContext(context)
-                        .resultRewritten(true)
+                        .resultReplaced(true)
                         .build())
                 .asString()
-                .contains("isResultRewritten=true");
-        assertThat(notRewritten.isResultRewritten()).isFalse();
+                .contains("isResultReplaced=true");
+        assertThat(notReplaced.isResultReplaced()).isFalse();
     }
 
     // ---------- tool search ----------

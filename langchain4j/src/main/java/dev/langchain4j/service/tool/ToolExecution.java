@@ -24,7 +24,7 @@ public class ToolExecution {
     private final LocalDateTime startTime;
     private final LocalDateTime finishTime;
     private final InvocationContext invocationContext;
-    private final boolean isResultRewritten;
+    private final boolean isResultReplaced;
 
     private ToolExecution(Builder builder) {
         this.request = ensureNotNull(builder.request, "request");
@@ -32,7 +32,7 @@ public class ToolExecution {
         this.startTime = builder.startTime;
         this.finishTime = builder.finishTime;
         this.invocationContext = ensureNotNull(builder.invocationContext, "invocationContext");
-        this.isResultRewritten = builder.isResultRewritten;
+        this.isResultReplaced = builder.isResultReplaced;
     }
 
     /**
@@ -74,7 +74,7 @@ public class ToolExecution {
      *
      * @return the result of the tool execution, or {@code null} when the tool returned none, and when a tool output
      *         guardrail rewrote or rejected the result (the object no longer matches what the LLM sees):
-     *         {@link #isResultRewritten()} tells the two apart
+     *         {@link #isResultReplaced()} tells the two apart
      * @see #result()
      */
     public @Nullable Object resultObject() {
@@ -146,8 +146,8 @@ public class ToolExecution {
      * @since 1.25.0
      */
     @Experimental
-    public boolean isResultRewritten() {
-        return isResultRewritten;
+    public boolean isResultReplaced() {
+        return isResultReplaced;
     }
 
     @Override
@@ -159,12 +159,12 @@ public class ToolExecution {
                 && Objects.equals(result, that.result)
                 && Objects.equals(startTime, that.startTime)
                 && Objects.equals(finishTime, that.finishTime)
-                && (isResultRewritten == that.isResultRewritten);
+                && (isResultReplaced == that.isResultReplaced);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(request, result, startTime, finishTime, isResultRewritten);
+        return Objects.hash(request, result, startTime, finishTime, isResultReplaced);
     }
 
     @Override
@@ -174,7 +174,7 @@ public class ToolExecution {
                 ", result=" + result +
                 ", startTime=" + startTime +
                 ", finishTime=" + finishTime +
-                ", isResultRewritten=" + isResultRewritten +
+                ", isResultReplaced=" + isResultReplaced +
                 '}';
     }
 
@@ -189,7 +189,7 @@ public class ToolExecution {
         private LocalDateTime startTime;
         private LocalDateTime finishTime;
         private InvocationContext invocationContext;
-        private boolean isResultRewritten;
+        private boolean isResultReplaced;
 
         private Builder() {
         }
@@ -224,14 +224,14 @@ public class ToolExecution {
          * that runs its own tool loop sets it when the result it gives is not the one the tool returned (see
          * {@code GuardedToolExecution}).
          *
-         * @param isResultRewritten whether a tool output guardrail replaced the result of the tool
+         * @param isResultReplaced whether a tool output guardrail replaced the result of the tool
          * @return this builder
-         * @see ToolExecution#isResultRewritten()
+         * @see ToolExecution#isResultReplaced()
          * @since 1.25.0
          */
         @Experimental
-        public Builder resultRewritten(boolean isResultRewritten) {
-            this.isResultRewritten = isResultRewritten;
+        public Builder resultReplaced(boolean isResultReplaced) {
+            this.isResultReplaced = isResultReplaced;
             return this;
         }
 

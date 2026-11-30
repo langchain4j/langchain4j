@@ -1615,7 +1615,7 @@ class DefaultAiServices<T> extends AiServices<T> {
      * method gets the text of the rewritten result, and any other return type fails.
      */
     private static Object immediateResult(ToolExecution execution, Type returnType, Method method) {
-        if (!execution.isResultRewritten()) {
+        if (!execution.isResultReplaced()) {
             return execution.resultObject();
         }
         if (returnType != String.class) {

@@ -1131,7 +1131,7 @@ Attributes can be read from the `ToolExecution` (see [Accessing Executed Tools](
 They are also propagated into `ToolExecutionResultMessage.attributes()`,
 so they are stored in the [`ChatMemory`](/tutorials/chat-memory) together with the message.
 
-A [tool output guardrail](/tutorials/tool-guardrails#tool-output-guardrails) that rewrites the result of a tool keeps the attributes, and drops the raw `ToolExecution.resultObject()`, which belongs to the original result. `ToolExecution.isResultRewritten()` then returns `true`, which tells a dropped object from a tool that returned `null`.
+A [tool output guardrail](/tutorials/tool-guardrails#tool-output-guardrails) that rewrites the result of a tool keeps the attributes, and drops the raw `ToolExecution.resultObject()`, which belongs to the original result. `ToolExecution.isResultReplaced()` then returns `true`, which tells a dropped object from a tool that returned `null`.
 
 :::note
 If you use a `ChatMemoryStore` that persists messages, they are serialized to JSON.

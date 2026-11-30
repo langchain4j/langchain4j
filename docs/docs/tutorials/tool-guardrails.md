@@ -338,7 +338,7 @@ What the AI Service returns depends on its return type:
     return.
 
   Use `Result<T>` to get the guarded result of a tool whose output a guardrail can rewrite, whatever its type.
-  `ToolExecution#isResultRewritten()` tells a dropped object from a tool that returned `null`: it is `true` when an
+  `ToolExecution#isResultReplaced()` tells a dropped object from a tool that returned `null`: it is `true` when an
   output guardrail replaced the result of a tool that ran, with a rewrite or with the message of a `failure(..)`.
 
 With any return type, the `afterToolExecution` callback, `TokenStream#onToolExecuted` and the `ToolExecutedEvent`
@@ -1029,8 +1029,8 @@ ToolExecutionResultMessage resultMessage = ToolExecutionResultMessage.builder()
 - The function given to `executeGuardrails(..)` runs the tool with the request it gets: the call as the input
   guardrails left it. `execution.request()` holds that request. Report the call, in events for example, with
   `execution.request()` and `execution.result()`, which hold no note.
-- Set `resultRewritten(true)` on the `ToolExecution` the framework reports when the result of the tool was replaced
-  by an output guardrail, so that `ToolExecution#isResultRewritten()` tells it apart from a tool that returned
+- Set `resultReplaced(true)` on the `ToolExecution` the framework reports when the result of the tool was replaced
+  by an output guardrail, so that `ToolExecution#isResultReplaced()` tells it apart from a tool that returned
   `null`.
 - A fatal failure throws a `ToolInputGuardrailException` or a `ToolOutputGuardrailException`, whose
   `toolExecutionRequest()` gives the call it stopped.

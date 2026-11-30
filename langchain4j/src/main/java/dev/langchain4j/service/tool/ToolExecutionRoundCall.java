@@ -84,7 +84,7 @@ record ToolExecutionRoundCall(
      * Whether a tool output guardrail replaced the result of the tool, which then no longer carries the object the
      * tool returned.
      */
-    boolean isResultRewritten() {
+    boolean isResultReplaced() {
         return (toolResult != null) && (result != toolResult);
     }
 
