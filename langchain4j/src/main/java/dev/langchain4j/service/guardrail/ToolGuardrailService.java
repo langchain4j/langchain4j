@@ -393,7 +393,6 @@ public interface ToolGuardrailService {
         var result = new CompletableFuture<GuardedToolExecution>();
         var inFlight = new AtomicReference<CompletableFuture<?>>();
 
-        // canceling the returned future cancels whatever stage is running
         result.whenComplete((ignored, error) -> {
             if (result.isCancelled()) {
                 Optional.ofNullable(inFlight.get()).ifPresent(stage -> stage.cancel(true));

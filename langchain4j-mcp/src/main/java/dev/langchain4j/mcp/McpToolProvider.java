@@ -293,7 +293,6 @@ public class McpToolProvider implements ToolProvider {
         try {
             key = Optional.ofNullable(mcpClient.key()).filter(it -> !isNullOrBlank(it));
         } catch (RuntimeException e) {
-            // the key only labels the tools for tool guardrails: the tools of the client are still provided
             key = Optional.empty();
             if (keylessClientsReported.add(mcpClient)) {
                 log.warn("Failed to get the key() of MCP client {}: tool guardrails see its tools as an MCP source "

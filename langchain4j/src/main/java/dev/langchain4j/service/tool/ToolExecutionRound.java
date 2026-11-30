@@ -88,7 +88,6 @@ public final class ToolExecutionRound {
     private final Map<ToolExecutionRequest, Throwable> errors = new ConcurrentHashMap<>();
     // the future of each call started without blocking, which settles once its failure is recorded
     private final Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> futures = new ConcurrentHashMap<>();
-    // the keys of the tools of the context without a key, bound on demand, for the rest of the round
     private final Map<String, ToolKey> onDemandKeys = new ConcurrentHashMap<>();
 
     private ToolExecutionRound(
@@ -144,7 +143,6 @@ public final class ToolExecutionRound {
             return toolService.executeTool(
                     this, invocationContext, toolExecutors(), call, beforeToolExecution, afterToolExecution);
         } catch (VirtualMachineError e) {
-            // the JVM may not be able to run more code safely: rethrown without recording, as the loops do
             throw e;
         } catch (RuntimeException | Error e) {
             errors.put(call, e);
@@ -569,7 +567,6 @@ public final class ToolExecutionRound {
         return failOnThrow(() -> {
             var callFutures = calls.stream().map(this::future).toArray(CompletableFuture[]::new);
             return CompletableFuture.allOf(callFutures)
-                    // wait for every call to end, normally or not
                     .handle((ignored, ignoredError) -> settled(calls));
         });
     }

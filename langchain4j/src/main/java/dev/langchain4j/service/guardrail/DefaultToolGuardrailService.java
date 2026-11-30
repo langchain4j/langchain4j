@@ -103,7 +103,6 @@ final class DefaultToolGuardrailService implements ToolGuardrailService {
 
     private static <P extends GuardrailRequest<P>, R extends GuardrailResult<R>> R execute(
             Optional<? extends GuardrailExecutor<?, P, R, ?, ?>> executor, P request, R noGuardrailsResult) {
-        // a null result of an executor must not pass as "no guardrails"
         return executor.map(it -> ensureNotNull(it.execute(request), "result of the guardrail executor"))
                 .orElse(noGuardrailsResult);
     }

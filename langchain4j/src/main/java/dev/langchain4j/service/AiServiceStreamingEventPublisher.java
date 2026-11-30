@@ -256,7 +256,6 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         private final AtomicReference<Flow.Subscription> modelSubscription = new AtomicReference<>();
         private final AtomicReference<InflightRound> inflightRound = new AtomicReference<>();
         private final AtomicReference<StartedRound> startedRoundTools = new AtomicReference<>();
-        // canceled when the subscriber cancels, so that the tool rounds start no tool any more
         private final CompletableFuture<Void> cancellation = new CompletableFuture<>();
         private final AtomicReference<CompletableFuture<?>> guardrailsFuture = new AtomicReference<>();
         private final AtomicReference<CompletableFuture<?>> toolResultsPersistence = new AtomicReference<>();

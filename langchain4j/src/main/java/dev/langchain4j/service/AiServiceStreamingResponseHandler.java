@@ -414,7 +414,6 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                         if (e.getCause() instanceof VirtualMachineError vmError) {
                             throw vmError;
                         }
-                        // the call failed, also when the tool executor rejected it
                         firstError = (firstError != null) ? firstError : e.getCause();
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();

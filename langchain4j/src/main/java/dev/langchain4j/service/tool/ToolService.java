@@ -2155,7 +2155,6 @@ public class ToolService {
                 compensableExecutions.add(new CompensableToolExecution(
                         toolExecution, guardedExecution, resultMessages.get(i), call::resultContentsForLlm));
             }
-            // the step fails if the LLM sees an error result
             if (result.isError() && (failedStep == null)) {
                 failedStep = new DefaultFailedStep(request.name(), call.compensationReason());
             }
@@ -2831,7 +2830,6 @@ public class ToolService {
 
         ToolExecutor toolExecutor = toolExecutors.get(toolRequest.name());
         CompletableFuture<ToolExecutionResult> futureToolResult = isCanceledBeforeStart
-                // the round records the failure of the call (ToolExecutionRound#startTool), which starts nothing
                 ? CompletableFuture.failedFuture(new CancellationException())
                 : (toolExecutor == null)
                 // a hallucinated tool name: there is no tool to guard
@@ -3058,7 +3056,7 @@ public class ToolService {
             try {
                 for (FailedRoundCall call : calls) {
                     // A call with both a result and an error failed after it was executed (an afterToolExecution
-                    // callback that threw): it ended as a failure, as ToolRound reports it and rolls it back.
+                    // callback that threw): it ended as a failure, as ToolExecutionRound reports it and rolls it back.
                     if (call.error() != null) {
                         fireFailedToolExecutedEvent(invocationContext, call.request(), call.error(), listenerRegistrar);
                     } else if (call.result() != null) {

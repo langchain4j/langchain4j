@@ -34,7 +34,6 @@ public class AiServiceTool {
     private final ToolExecutor toolExecutor;
     private final ReturnBehavior returnBehavior;
     private final ToolSource toolSource;
-    // the source given to the builder, null for the default: a copy with another executor gets the default of that one
     private final @Nullable ToolSource explicitToolSource;
     private final List<ToolInputGuardrail> toolInputGuardrails;
     private final List<ToolOutputGuardrail> toolOutputGuardrails;
