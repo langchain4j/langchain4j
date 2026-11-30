@@ -2,7 +2,9 @@ package dev.langchain4j.model.openai.internal;
 
 
 import dev.langchain4j.Experimental;
+import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.http.client.HttpClientBuilder;
+import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.openai.internal.audio.texttospeech.OpenAiTextToSpeechRequest;
 import dev.langchain4j.model.openai.internal.audio.texttospeech.OpenAiTextToSpeechResponse;
@@ -12,6 +14,8 @@ import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
 import dev.langchain4j.model.openai.internal.completion.CompletionRequest;
 import dev.langchain4j.model.openai.internal.completion.CompletionResponse;
+import dev.langchain4j.model.openai.internal.decision.DecisionCreateRequest;
+import dev.langchain4j.model.openai.internal.decision.DecisionCreateResponse;
 import dev.langchain4j.model.openai.internal.embedding.EmbeddingRequest;
 import dev.langchain4j.model.openai.internal.embedding.EmbeddingResponse;
 import dev.langchain4j.model.openai.internal.image.EditImageRequest;
@@ -43,13 +47,15 @@ public abstract class OpenAiClient {
     public abstract SyncOrAsyncOrStreaming<ChatCompletionResponse> chatCompletion(ChatCompletionRequest request);
 
     /**
+     * The default implementation returns a failing {@code Publisher} carrying an {@link AsyncNotSupportedException}.
+     *
      * @return a cold {@link Publisher} that streams the chat completion as {@link ChatModelStreamingEvent}s.
      * @since 1.20.0
      */
     @Experimental
     public Publisher<ChatModelStreamingEvent> chatCompletionPublisher(
             ChatCompletionRequest request, ChatCompletionOptions options) {
-        throw new UnsupportedOperationException("Not implemented");
+        return AsyncNotSupported.failingPublisher(getClass(), "chatCompletionPublisher");
     }
 
     public abstract SyncOrAsync<EmbeddingResponse> embedding(EmbeddingRequest request);
@@ -68,6 +74,10 @@ public abstract class OpenAiClient {
 
     public SyncOrAsync<OpenAiTextToSpeechResponse> textToSpeech(OpenAiTextToSpeechRequest request) {
         throw new UnsupportedOperationException("Text-to-speech is not supported by this client implementation");
+    }
+
+    public SyncOrAsync<DecisionCreateResponse> decision(DecisionCreateRequest request) {
+        throw new UnsupportedOperationException("Decisions are not supported by this client implementation");
     }
 
     public SyncOrAsync<ModelsListResponse> listModels() {

@@ -17,6 +17,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.net.HttpURLConnection;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -54,6 +55,9 @@ import org.slf4j.LoggerFactory;
 @Internal
 public class Utils {
     private static final Logger log = LoggerFactory.getLogger(Utils.class);
+
+    private static final int READ_BYTES_CONNECT_TIMEOUT_MILLIS = 10_000;
+    private static final int READ_BYTES_READ_TIMEOUT_MILLIS = 60_000;
 
     private Utils() {}
 
@@ -328,8 +332,15 @@ public class Utils {
     /**
      * Reads the content as bytes from the given URL as a GET request for HTTP/HTTPS resources,
      * and from files stored on the local filesystem.
+     * <p>
+     * An HTTP/HTTPS request fails if connecting takes longer than 10 seconds, or if the server sends no data for
+     * 60 seconds.
+     * <p>
+     * This method trusts its input: it reads any local file that the application can read, and downloads from any
+     * host, including internal ones. Use it only with URLs and paths that you control, never with URLs that come from
+     * end users or models.
      *
-     * @param url The URL to read from.
+     * @param url The URL or path to read from.
      * @return The content as bytes.
      * @throws RuntimeException if the request fails.
      */
@@ -338,6 +349,8 @@ public class Utils {
             if (url.startsWith("http://") || url.startsWith("https://")) {
                 // Handle URLs
                 HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+                connection.setConnectTimeout(READ_BYTES_CONNECT_TIMEOUT_MILLIS);
+                connection.setReadTimeout(READ_BYTES_READ_TIMEOUT_MILLIS);
                 connection.setRequestMethod("GET");
                 // Add headers to appear as a legitimate browser request
                 connection.setRequestProperty(
@@ -370,11 +383,22 @@ public class Utils {
                 }
             } else {
                 // Handle files
-                return Files.readAllBytes(Path.of(new URI(url)));
+                return Files.readAllBytes(toPath(url));
             }
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+    }
+
+    private static Path toPath(String url) {
+        try {
+            URI uri = new URI(url);
+            if (uri.isAbsolute()) {
+                return Path.of(uri);
+            }
+        } catch (URISyntaxException ignored) {
+        }
+        return Path.of(url);
     }
 
     private static InputStream decompress(InputStream inputStream, String contentEncoding) throws IOException {

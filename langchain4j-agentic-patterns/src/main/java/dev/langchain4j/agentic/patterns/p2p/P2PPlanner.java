@@ -10,8 +10,10 @@ import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
+import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.observability.api.listener.AiServiceResponseReceivedListener;
 import dev.langchain4j.service.AiServices;
 import java.util.Collection;
 import java.util.List;
@@ -78,13 +80,13 @@ public class P2PPlanner implements Planner {
                     .distinct()
                     .toList();
 
-            Map<String, String> vars =
-                    createVariablesExtractorAgent(chatModel).extractVariables(request, variableNames);
+            Map<String, String> vars = createVariablesExtractorAgent(chatModel, planningContext)
+                    .extractVariables(request, variableNames);
             LOG.info("Variables extracted from user's prompt: {}", vars);
             vars.forEach(planningContext.agenticScope()::writeState);
         }
 
-        return nextCallAction(planningContext.agenticScope());
+        return nextCallAction(planningContext);
     }
 
     @Override
@@ -93,19 +95,22 @@ public class P2PPlanner implements Planner {
             return done();
         }
 
-        AgentActivator lastExecutedAgent =
-                agentActivators.get(planningContext.previousAgentInvocation().agentId());
+        AgentInvocation lastInvocation = planningContext.previousAgentInvocation();
+        AgentActivator lastExecutedAgent = agentActivators.get(lastInvocation.agentId());
         if (lastExecutedAgent != null) {
             lastExecutedAgent.finishExecution();
-            agentActivators.values().forEach(a -> a.onStateChanged(lastExecutedAgent.agent.outputKey()));
+            // a skipped agent didn't change the state, so it doesn't activate other agents
+            if (!lastInvocation.skipped()) {
+                agentActivators.values().forEach(a -> a.onStateChanged(lastExecutedAgent.agent.outputKey()));
+            }
         }
 
-        return nextCallAction(planningContext.agenticScope());
+        return nextCallAction(planningContext);
     }
 
-    private Action nextCallAction(AgenticScope agenticScope) {
+    private Action nextCallAction(PlanningContext planningContext) {
         AgentInstance[] agentsToCall = agentActivators.values().stream()
-                .filter(agentActivator -> agentActivator.canActivate(agenticScope))
+                .filter(agentActivator -> agentActivator.canActivate(planningContext))
                 .peek(AgentActivator::startExecution)
                 .map(AgentActivator::agent)
                 .toArray(AgentInstance[]::new);
@@ -142,8 +147,11 @@ public class P2PPlanner implements Planner {
             return agent;
         }
 
-        private boolean canActivate(AgenticScope agenticScope) {
-            return !executing && shouldExecute && argumentNames.stream().allMatch(agenticScope::hasState);
+        private boolean canActivate(PlanningContext planningContext) {
+            return !executing
+                    && shouldExecute
+                    && argumentNames.stream().allMatch(planningContext.agenticScope()::hasState)
+                    && planningContext.isActive(agent);
         }
 
         private void startExecution() {
@@ -172,13 +180,18 @@ public class P2PPlanner implements Planner {
         }
     }
 
-    private static VariablesExtractorAgent createVariablesExtractorAgent(ChatModel chatModel) {
+    private static VariablesExtractorAgent createVariablesExtractorAgent(
+            ChatModel chatModel, PlanningContext planningContext) {
         if (chatModel == null) {
             throw new IllegalArgumentException(
                     "ChatModel must be provided for P2PAgent to extract variables from user's prompt.");
         }
+        // each response of the model is reported as soon as it is received, so also when it cannot be parsed
+        AiServiceResponseReceivedListener responseListener =
+                event -> planningContext.reportChatModelResponse(event.response());
         return AiServices.builder(VariablesExtractorAgent.class)
                 .chatModel(chatModel)
+                .registerListener(responseListener)
                 .build();
     }
 

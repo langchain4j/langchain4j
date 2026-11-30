@@ -2,14 +2,26 @@ package dev.langchain4j.agentic.a2a;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
+import dev.langchain4j.agentic.Agent;
+import dev.langchain4j.agentic.UntypedAgent;
+import dev.langchain4j.agentic.a2a.A2ALazyAgentCardTest.ReplyingClient;
+import dev.langchain4j.agentic.agent.MissingArgumentException;
 import dev.langchain4j.agentic.internal.SuspendedResponse;
+import dev.langchain4j.agentic.observability.AgentListener;
+import dev.langchain4j.agentic.observability.ComposedAgentListener;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.service.V;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import org.a2aproject.sdk.client.Client;
+import org.a2aproject.sdk.spec.AgentCapabilities;
+import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.Artifact;
 import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.Part;
@@ -20,6 +32,30 @@ import org.a2aproject.sdk.spec.TextPart;
 import org.junit.jupiter.api.Test;
 
 class DefaultA2AClientBuilderTest {
+
+    @Test
+    void multiple_listeners_are_composed() {
+        AgentCard agentCard = AgentCard.builder()
+                .name("test-agent")
+                .description("Test agent")
+                .version("1.0.0")
+                .url("http://localhost")
+                .capabilities(new AgentCapabilities(false, false, false, List.of()))
+                .defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text"))
+                .skills(List.of())
+                .supportedInterfaces(List.of())
+                .build();
+        AgentListener first = new AgentListener() {};
+        AgentListener second = new AgentListener() {};
+
+        DefaultA2AClientBuilder<UntypedAgent> builder =
+                new DefaultA2AClientBuilder<>(agentCard, UntypedAgent.class, mock(Client.class));
+        builder.listener(first).listener(second);
+
+        assertThat(builder.listener()).isInstanceOf(ComposedAgentListener.class);
+        assertThat(((ComposedAgentListener) builder.listener()).listeners()).containsExactlyInAnyOrder(first, second);
+    }
 
     @Test
     void completeFromTask_failedTaskWithReason_completesExceptionally() {
@@ -311,5 +347,89 @@ class DefaultA2AClientBuilderTest {
         } catch (Exception e) {
             return e.getCause();
         }
+    }
+
+    @Test
+    void untyped_invocation_without_a_declared_input_fails_with_a_clear_exception() {
+        AgentCard agentCard = AgentCard.builder()
+                .name("test-agent")
+                .description("Test agent")
+                .version("1.0.0")
+                .url("http://localhost")
+                .capabilities(new AgentCapabilities(false, false, false, List.of()))
+                .defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text"))
+                .skills(List.of())
+                .supportedInterfaces(List.of())
+                .build();
+        DefaultA2AClientBuilder<UntypedAgent> builder =
+                new DefaultA2AClientBuilder<>(agentCard, UntypedAgent.class, mock(Client.class));
+        builder.inputKeys("first", "second");
+        UntypedAgent agent = builder.build();
+
+        assertThatThrownBy(() -> agent.invoke(Map.of("first", "hello")))
+                .isInstanceOf(MissingArgumentException.class)
+                .hasMessageContaining("second");
+    }
+
+    private static AgentCard remoteFixerCard() {
+        return AgentCard.builder()
+                .name("remote-fixer")
+                .description("Fixes the analyzed problem")
+                .version("1.0.0")
+                .url("http://localhost")
+                .capabilities(new AgentCapabilities(false, false, false, List.of()))
+                .defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text"))
+                .skills(List.of())
+                .supportedInterfaces(List.of())
+                .build();
+    }
+
+    public interface FixerWithAnotherMethod {
+
+        @Agent
+        String fix(@V("analysis") String analysis);
+
+        String explain(@V("analysis") String analysis);
+    }
+
+    @Test
+    void only_the_agent_method_invokes_the_remote_agent() {
+        AgentCard card = remoteFixerCard();
+        Client client = new ReplyingClient("fixed", card).client;
+        FixerWithAnotherMethod typed =
+                new DefaultA2AClientBuilder<>(card, FixerWithAnotherMethod.class, client).build();
+        UntypedAgent untyped = new DefaultA2AClientBuilder<>(card, UntypedAgent.class, client)
+                .inputKeys("analysis")
+                .build();
+
+        assertThatThrownBy(() -> typed.explain("a broken build"))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("'explain'")
+                .hasMessageContaining("is not the agent method of the A2A client agent 'fix'");
+        // UntypedAgent inherits this method from AgenticScopeAccess, and an A2A agent has no agentic scope of its own
+        assertThatThrownBy(() -> untyped.getAgenticScope("memory-id"))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("'getAgenticScope'");
+        verifyNoInteractions(client);
+
+        assertThat(typed.fix("a broken build")).isEqualTo("fixed");
+        assertThat(untyped.invoke(Map.of("analysis", "a broken build"))).isEqualTo("fixed");
+    }
+
+    @Test
+    void object_methods_of_an_a2a_agent_do_not_invoke_the_remote_agent() {
+        Client client = mock(Client.class);
+        FixerWithAnotherMethod fixer =
+                new DefaultA2AClientBuilder<>(remoteFixerCard(), FixerWithAnotherMethod.class, client).build();
+        FixerWithAnotherMethod anotherFixer =
+                new DefaultA2AClientBuilder<>(remoteFixerCard(), FixerWithAnotherMethod.class, client).build();
+
+        assertThat(fixer.toString()).isEqualTo("A2AClientAgent<FixerWithAnotherMethod>");
+        assertThat(fixer.hashCode()).isEqualTo(fixer.hashCode());
+        assertThat(fixer.equals(fixer)).isTrue();
+        assertThat(fixer.equals(anotherFixer)).isFalse();
+        verifyNoInteractions(client);
     }
 }

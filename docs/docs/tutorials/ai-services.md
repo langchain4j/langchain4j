@@ -394,6 +394,9 @@ for more details on the available content types.
 
 AI Service method can return one of the following types:
 - `String` - in this case LLM-generated output is returned without any processing/parsing
+- `AiMessage` or `ChatResponse` - in this case the LLM response is returned as-is, without any processing/parsing.
+`ChatResponse` also carries metadata, such as `TokenUsage` and `FinishReason`.
+If AI service did multiple calls to the LLM (e.g., because tools were executed), the `TokenUsage` is the sum of all calls
 - Any type supported by [Structured Outputs](/tutorials/structured-outputs#supported-types) - in this case
 AI service will parse LLM-generated output into a desired type before returning
 - `TokenStream` - to receive the response [as it is generated](/tutorials/ai-services#streaming)
@@ -483,6 +486,13 @@ PriorityAnalyzer priorityAnalyzer = AiServices.create(PriorityAnalyzer.class, mo
 Priority priority = priorityAnalyzer.analyzePriority("The main payment gateway is down, and customers cannot process transactions.");
 // CRITICAL
 ```
+
+:::tip
+For yes/no questions and choices between fixed options (like the examples above), you can also consider
+[Decision Services](/tutorials/decision-services), which use a [decision model](/tutorials/decision-models)
+instead of a chat model: they can return a probability for each answer and, with dedicated decision models,
+are typically faster and cheaper.
+:::
 
 ### POJO as a return type
 ```java
@@ -702,6 +712,17 @@ tokenStream
 futureResponse.join(); // Blocks the main thread until the streaming process (running in another thread) is complete
 ```
 
+A failure of the model call, including an invalid request, is not thrown from `start()`:
+it is passed to `onError`, possibly before `start()` returns.
+`start()` throws only if the `TokenStream` is not configured correctly (an `IllegalConfigurationException`,
+for example if neither or both of `onError(...)` and `ignoreErrors()` are called),
+or if your `onRetrieved` callback or the chat request transformer of the AI Service throws.
+If your `onError` callback throws an exception, it is logged and not thrown from `start()`,
+but an `Error` that it throws on the calling thread before `start()` returns comes out of `start()`.
+If you call `ignoreErrors()` instead of `onError(...)`, failures are only logged,
+and after a failure of the model call no other callback is called,
+so code that waits for `onCompleteResponse` (like the `futureResponse.join()` above) would wait forever.
+
 ### Streaming Cancellation
 
 If you wish to cancel the streaming, you can do so from one of the following callbacks:
@@ -722,8 +743,18 @@ tokenStream
     .start();
 ```
 
-When `StreamingHandle.cancel()` is called, LangChain4j will close the connection and stop the streaming.
-Once `StreamingHandle.cancel()` has been called, `TokenStream` will not receive any further callbacks.
+When `StreamingHandle.cancel()` is called, LangChain4j will close the connection and stop the streaming,
+so the response that is being streamed delivers no further partial responses.
+Work that is already under way still reports through its callbacks:
+- a tool call that is already running calls `onToolExecuted` when it finishes;
+- a response that had fully arrived and is being processed when you cancel is processed to the end:
+  `onIntermediateResponse`, `beforeToolExecution` and `onToolExecuted` for its tool calls,
+  `onCompleteResponse` when it is the final answer,
+  and `onError` when one of its tool calls fails with an error that ends the call.
+
+If the AI Service is built with `.compensateOnToolErrors(true)`, such a response is the last one:
+no further request is sent to the LLM, and cancelling also rolls back the tool calls that already succeeded
+(see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)).
 
 ### Flux
 You can also use `Flux<String>` instead of `TokenStream`.
@@ -734,7 +765,7 @@ For this, please import `langchain4j-reactor` module:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-reactor</artifactId>
-    <version>1.20.0-beta30</version>
+    <version>1.24.1-beta34</version>
 </dependency>
 ```
 ```java
@@ -795,6 +826,8 @@ String answerToFrancine = assistant.chat(2, "Hello, my name is Francine");
 List<ChatMessage> messagesWithKlaus = assistant.getChatMemory(1).messages();
 boolean chatMemoryWithFrancineEvicted = assistant.evictChatMemory(2);
 ```
+
+Only the chat memories created by a `ChatMemoryProvider` can be evicted. When an AI Service is configured with a single `ChatMemory`, shared by all its invocations, `evictChatMemory` throws an `UnsupportedOperationException`.
 
 :::note
 Please note that if an AI Service method does not have a parameter annotated with `@MemoryId`,
@@ -1078,7 +1111,7 @@ or, in the long run, even fine-tune a small specialized model for each specific 
 
 ## Testing
 
-- [An example of integration testing for a Customer Support Agent](https://github.com/langchain4j/langchain4j-examples/blob/main/customer-support-agent-example/src/test/java/dev/langchain4j/example/CustomerSupportAgentIT.java)
+- [Testing](/tutorials/testing): how to test AI Services, with model mocks, checks of what they did and model judges
 
 
 ## Related Tutorials

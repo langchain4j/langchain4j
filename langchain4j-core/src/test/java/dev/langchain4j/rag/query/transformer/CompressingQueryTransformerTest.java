@@ -1,5 +1,6 @@
 package dev.langchain4j.rag.query.transformer;
 
+import static dev.langchain4j.rag.query.transformer.TransformerTestModels.userMessageText;
 import static java.util.Arrays.asList;
 import static java.util.Collections.emptyList;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -10,15 +11,19 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.chat.mock.ChatModelMock;
+import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.rag.query.Metadata;
 import dev.langchain4j.rag.query.Query;
+import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
 import org.junit.jupiter.api.Test;
 
 class CompressingQueryTransformerTest {
@@ -45,7 +50,7 @@ class CompressingQueryTransformerTest {
 
         String expectedCompressedQuery = "How old is Klaus Heisler?";
 
-        ChatModelMock model = ChatModelMock.thatAlwaysResponds(expectedCompressedQuery);
+        MockChatModel model = MockChatModel.thatResponds(expectedCompressedQuery);
         CompressingQueryTransformer transformer = new CompressingQueryTransformer(model);
 
         // when
@@ -54,7 +59,7 @@ class CompressingQueryTransformerTest {
         // then
         assertThat(queries).containsExactly(Query.from(expectedCompressedQuery, metadata));
 
-        assertThat(model.userMessageText())
+        assertThat(userMessageText(model))
                 .isEqualTo(
                         """
                 Read and understand the conversation between the User and the AI. \
@@ -84,11 +89,36 @@ class CompressingQueryTransformerTest {
         Query query = Query.from(userMessage.singleText(), metadata);
 
         String expectedCompressedQuery = "How old is Klaus Heisler?";
-        ChatModelMock model = ChatModelMock.thatAlwaysResponds(expectedCompressedQuery);
+        MockChatModel model = MockChatModel.thatResponds(expectedCompressedQuery);
         CompressingQueryTransformer transformer = new CompressingQueryTransformer(model);
 
         assertThat(transformer.transformAsync(query).get(5, SECONDS))
                 .containsExactly(Query.from(expectedCompressedQuery, metadata));
+    }
+
+    @Test
+    void transformAsync_should_return_failed_future_when_chat_memory_cannot_be_formatted() {
+
+        SystemMessage systemMessage = SystemMessage.from("Be polite");
+        List<ChatMessage> chatMemory = asList(
+                UserMessage.from(
+                        TextContent.from("Who is on this picture?"),
+                        ImageContent.from("https://example.com/klaus-heisler.png")),
+                AiMessage.from("Klaus Heisler"));
+        UserMessage userMessage = UserMessage.from("How old is he?");
+        Metadata metadata = Metadata.from(userMessage, systemMessage, "default", chatMemory);
+        Query query = Query.from(userMessage.singleText(), metadata);
+
+        MockChatModel model = MockChatModel.thatResponds("does not matter");
+        CompressingQueryTransformer transformer = new CompressingQueryTransformer(model);
+
+        assertThat(transformer.transformAsync(query))
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isExactlyInstanceOf(RuntimeException.class)
+                .withMessageContaining("Expecting single text content");
+        assertThat(model.requests()).isEmpty();
     }
 
     @Test
@@ -116,6 +146,42 @@ class CompressingQueryTransformerTest {
     }
 
     @Test
+    void should_not_compress_when_query_has_no_metadata() {
+
+        // given
+        Query query = Query.from("Hello");
+
+        ChatModel model = mock(ChatModel.class);
+        CompressingQueryTransformer transformer = new CompressingQueryTransformer(model);
+
+        // when
+        Collection<Query> queries = transformer.transform(query);
+
+        // then
+        assertThat(queries).containsExactly(query);
+
+        verifyNoInteractions(model);
+    }
+
+    @Test
+    void transformAsync_should_not_compress_when_query_has_no_metadata() throws Exception {
+
+        // given
+        Query query = Query.from("Hello");
+
+        ChatModel model = mock(ChatModel.class);
+        CompressingQueryTransformer transformer = new CompressingQueryTransformer(model);
+
+        // when
+        Collection<Query> queries = transformer.transformAsync(query).get(5, SECONDS);
+
+        // then
+        assertThat(queries).containsExactly(query);
+
+        verifyNoInteractions(model);
+    }
+
+    @Test
     void should_compress_query_and_chat_memory_into_single_query_using_custom_prompt_template() {
 
         // given
@@ -130,7 +196,7 @@ class CompressingQueryTransformerTest {
         Query query = Query.from(userMessage.singleText(), metadata);
 
         String expectedCompressedQuery = "How old is Klaus Heisler?";
-        ChatModelMock model = ChatModelMock.thatAlwaysResponds(expectedCompressedQuery);
+        MockChatModel model = MockChatModel.thatResponds(expectedCompressedQuery);
 
         CompressingQueryTransformer transformer = new CompressingQueryTransformer(model, promptTemplate);
 
@@ -140,7 +206,7 @@ class CompressingQueryTransformerTest {
         // then
         assertThat(queries).containsExactly(Query.from(expectedCompressedQuery, metadata));
 
-        assertThat(model.userMessageText())
+        assertThat(userMessageText(model))
                 .isEqualTo(
                         """
                 Given the following conversation: \
@@ -164,7 +230,7 @@ class CompressingQueryTransformerTest {
         Query query = Query.from(userMessage.singleText(), metadata);
 
         String expectedCompressedQuery = "How old is Klaus Heisler?";
-        ChatModelMock model = ChatModelMock.thatAlwaysResponds(expectedCompressedQuery);
+        MockChatModel model = MockChatModel.thatResponds(expectedCompressedQuery);
 
         CompressingQueryTransformer transformer = CompressingQueryTransformer.builder()
                 .chatModel(model)
@@ -177,7 +243,7 @@ class CompressingQueryTransformerTest {
         // then
         assertThat(queries).containsExactly(Query.from(expectedCompressedQuery, metadata));
 
-        assertThat(model.userMessageText())
+        assertThat(userMessageText(model))
                 .isEqualTo(
                         """
                 Given the following conversation: \
