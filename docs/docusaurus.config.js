@@ -83,7 +83,7 @@ const config = {
                 title: 'LangChain4j',
                 logo: {
                     alt: 'LangChain4j Logo',
-                    src: 'img/logo.svg',
+                    src: 'img/langchain4j-logo-256.png',
                 },
                 items: [
                     {

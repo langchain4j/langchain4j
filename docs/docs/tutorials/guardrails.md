@@ -34,7 +34,7 @@ Guardrails are only available when using [AI Services](/tutorials/ai-services). 
     light: useBaseUrl('/img/guardrails-light-bg.png'),
     dark: useBaseUrl('/img/guardrails-dark-bg.png'),
   }}
-/>;
+/>
 
 The implementation was originally done in the [Quarkus LangChain4j extension](https://docs.quarkiverse.io/quarkus-langchain4j/dev/) and was backported here. 
 
