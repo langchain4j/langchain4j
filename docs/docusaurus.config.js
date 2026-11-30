@@ -12,7 +12,8 @@ const config = {
     tagline: 'Supercharge your Java application with the power of LLMs',
     favicon: 'img/favicon.ico',
 
-    onBrokenLinks: 'warn', // ideally this should have a stricter value set - 'throw'
+    onBrokenLinks: 'throw',
+    onBrokenAnchors: 'throw',
     onBrokenMarkdownLinks: 'warn', // ideally this should have a stricter value set - 'throw'
     onDuplicateRoutes: 'warn', // ideally this should have a stricter value set - 'throw'
 
@@ -49,13 +50,7 @@ const config = {
                     editUrl:
                         'https://github.com/langchain4j/langchain4j/blob/main/docs',
                 },
-                blog: {
-                    showReadingTime: true,
-                    // Please change this to your repo.
-                    // Remove this to remove the "edit this page" links.
-                    editUrl:
-                        'https://github.com/langchain4j/langchain4j/blob/main/docs',
-                },
+                blog: false,
                 theme: {
                     customCss: './src/css/custom.css',
                 },
@@ -70,8 +65,7 @@ const config = {
     themeConfig:
         /** @type {import('@docusaurus/preset-classic').ThemeConfig} */
         ({
-            // Replace with your project's social card
-            image: 'img/docusaurus-social-card.jpg',
+            image: 'img/langchain4j-social-card.png',
             docs: {
                 sidebar: {
                     hideable: true
