@@ -75,6 +75,9 @@ class ToolSpecificationHelper {
                 continue;
             }
             builder.parameters((JsonObjectSchema) parameters);
+            if (tool.containsKey("inputSchema")) {
+                builder.addMetadata(INPUT_SCHEMA, inputSchema);
+            }
             McpParamHeaders paramHeaders = extractAndValidateMcpParamHeaders(inputSchema, toolName);
             if (paramHeaders == null) {
                 continue;
@@ -458,8 +461,8 @@ class ToolSpecificationHelper {
                 return false;
             }
             if (inliningRefs.size() >= MAX_NESTED_REFS) {
-                throw new SchemaTooLargeException("its input schema nests more than " + MAX_NESTED_REFS
-                        + " '$ref' definitions inside 'allOf'");
+                throw new SchemaTooLargeException(
+                        "its input schema nests more than " + MAX_NESTED_REFS + " '$ref' definitions inside 'allOf'");
             }
             inliningRefs.add(refKey);
             return true;
