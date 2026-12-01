@@ -151,6 +151,8 @@ Projects maintained by a foundation or a well-known company that use LangChain4j
   that the Quarkus platform brings.
 - Modules with a `-beta` version (for example `1.25.0-beta35`) and APIs marked `@Experimental` can still change in a
   future release.
+- [Stability and versioning](https://docs.langchain4j.dev/stability-and-versioning) explains what stable, `-beta` and
+  `@Experimental` mean, how breaking changes and deprecations are handled, and which older versions get fixes.
 
 ## Learn
 
