@@ -16,11 +16,13 @@ import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.exception.ToolArgumentsException;
+import dev.langchain4j.internal.Json;
 import dev.langchain4j.invocation.InvocationContext;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.Duration;
+import java.time.YearMonth;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -771,6 +773,21 @@ class DefaultToolExecutorTest implements WithAssertions {
                     "age": 43
                   }
                 ]""");
+    }
+
+    @Test
+    void should_serialize_year_month_tool_result_with_the_configured_codec() {
+        YearMonth month = YearMonth.of(2026, 3);
+        class Tools {
+            @Tool
+            YearMonth billingMonth() {
+                return month;
+            }
+        }
+        var request = ToolExecutionRequest.builder().name("billingMonth").arguments("{}").build();
+        var executor = new DefaultToolExecutor(new Tools(), request);
+
+        assertThat(executor.execute(request, "default")).isEqualTo(Json.toJson(month));
     }
 
     @Test

@@ -3,11 +3,40 @@ package dev.langchain4j.internal;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.databind.JsonSerializer;
+import com.fasterxml.jackson.databind.SerializerProvider;
+import com.fasterxml.jackson.databind.module.SimpleModule;
+import java.io.IOException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class JsonTest {
+
+    @Test
+    void serializesYearMonthWithoutADateTimeModule() throws Exception {
+        var mapper = JacksonJsonCodec.createObjectMapper(List.of());
+
+        assertThat(mapper.writeValueAsString(YearMonth.of(2026, 3))).isEqualTo("\"2026-03\"");
+    }
+
+    @Test
+    void preservesYearMonthSerializerFromDiscoveredModule() throws Exception {
+        var module = new SimpleModule();
+        module.addSerializer(YearMonth.class, new JsonSerializer<>() {
+            @Override
+            public void serialize(YearMonth value, JsonGenerator gen, SerializerProvider provider) throws IOException {
+                gen.writeNumber(value.getYear());
+            }
+        });
+
+        var mapper = JacksonJsonCodec.createObjectMapper(List.of(module));
+
+        assertThat(mapper.writeValueAsString(YearMonth.of(2026, 3))).isEqualTo("2026");
+    }
 
     @Test
     void conversionToJsonAndFromJsonWorks() {
