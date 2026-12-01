@@ -85,7 +85,9 @@ record DefaultGuardedToolExecution(
             return ArgumentsRewriteNoteTemplates.render(template, changedArguments, resultText);
         }
 
-        // PromptTemplate has no equals: two notes are equal when their template texts are
+        /**
+         * Two notes are equal when their template texts are: {@link PromptTemplate} has no {@code equals}.
+         */
         @Override
         public boolean equals(Object o) {
             return (this == o)

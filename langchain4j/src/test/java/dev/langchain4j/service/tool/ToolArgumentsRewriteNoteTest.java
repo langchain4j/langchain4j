@@ -44,7 +44,9 @@ class ToolArgumentsRewriteNoteTest {
     private static final String NOTE =
             "<tool_arguments_changed>The arguments of this call were changed before it ran: %s</tool_arguments_changed>\n%s";
 
-    // the result factories are default methods of the interface, which lambdas cannot call
+    /**
+     * The result factories are default methods of the interface, which lambdas cannot call.
+     */
     private static final ToolInputGuardrail INPUT = request -> null;
     private static final ToolOutputGuardrail OUTPUT = request -> null;
 

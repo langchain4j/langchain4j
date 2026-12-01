@@ -72,7 +72,9 @@ class ToolGuardrailNonBlockingExecutionTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
     private static final ToolSpecification SEARCH =
             ToolSpecification.builder().name("search").description("Searches").build();
-    // the result factories are default methods of the interfaces, which lambdas cannot call
+    /**
+     * The result factories are default methods of the interfaces, which lambdas cannot call.
+     */
     private static final ToolInputGuardrail INPUT = request -> null;
     private static final ToolOutputGuardrail OUTPUT = request -> null;
 

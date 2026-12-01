@@ -110,7 +110,9 @@ class ToolCancellationBeforeStartTest {
     private SingleThreadExecutor executor;
     private final List<ToolExecutedEvent> executedEvents = new CopyOnWriteArrayList<>();
     private final List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
-    // completed by the compensation listener, so a test can wait for the last thing a rollback does
+    /**
+     * Completed by the compensation listener, so a test can wait for the last thing a rollback does.
+     */
     private final CompletableFuture<ToolCompensatedEvent> firstCompensatedEvent = new CompletableFuture<>();
     private final List<String> callbacks = new CopyOnWriteArrayList<>();
 

@@ -42,7 +42,9 @@ class ToolGuardrailKeysTest {
             .build();
     private static final ToolExecutor TOOL = (request, memoryId) -> "found";
 
-    // the result factories are default methods of the interface, which lambdas cannot call
+    /**
+     * The result factories are default methods of the interface, which lambdas cannot call.
+     */
     private static final ToolInputGuardrail INPUT = request -> null;
 
     private static ToolInputGuardrail rejecting(String message) {

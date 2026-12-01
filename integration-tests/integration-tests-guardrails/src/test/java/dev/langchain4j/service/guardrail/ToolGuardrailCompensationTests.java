@@ -49,7 +49,9 @@ class ToolGuardrailCompensationTests extends BaseGuardrailTests {
     public static class Bank {
 
         final List<String> log = new CopyOnWriteArrayList<>();
-        // the result each compensating action received, by the name of the tool
+        /**
+         * The result each compensating action received, by the name of the tool.
+         */
         final Map<String, String> compensatedResults = new ConcurrentHashMap<>();
 
         @Tool

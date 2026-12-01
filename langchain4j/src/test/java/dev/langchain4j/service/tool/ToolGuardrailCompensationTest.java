@@ -54,7 +54,9 @@ class ToolGuardrailCompensationTest {
 
     private static final String ROLLED_BACK =
             "Tool '%s' was executed successfully but was rolled back because tool '%s' failed";
-    // the result factories are default methods of the interfaces, which lambdas cannot call
+    /**
+     * The result factories are default methods of the interfaces, which lambdas cannot call.
+     */
     private static final ToolInputGuardrail INPUT = request -> null;
     private static final ToolOutputGuardrail OUTPUT = request -> null;
 
@@ -77,9 +79,13 @@ class ToolGuardrailCompensationTest {
     public static class Bank {
 
         final List<String> log = new CopyOnWriteArrayList<>();
-        // the result each compensating action received, by the name of the tool
+        /**
+         * The result each compensating action received, by the name of the tool.
+         */
         final Map<String, String> compensatedResults = new ConcurrentHashMap<>();
-        // whether the compensating action of credit fails
+        /**
+         * Whether the compensating action of credit fails.
+         */
         volatile boolean failingRollback;
 
         @Tool

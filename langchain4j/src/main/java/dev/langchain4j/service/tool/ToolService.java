@@ -129,7 +129,9 @@ public class ToolService {
     private final List<ToolSpecification> toolSpecifications = new ArrayList<>();
     private final Map<String, ToolExecutor> toolExecutors = new HashMap<>();
     private final Map<String, ReturnBehavior> returnBehaviors = new HashMap<>();
-    // the tools registered with this service, kept so that they can be bound again when the guardrail service changes
+    /**
+     * The tools registered with this service, kept so that they can be bound again when the guardrail service changes.
+     */
     private final Map<String, AiServiceTool> guardedTools = new HashMap<>();
     private final Map<String, ToolKey> toolGuardrailKeys = new HashMap<>();
     private ToolGuardrailService toolGuardrailService;

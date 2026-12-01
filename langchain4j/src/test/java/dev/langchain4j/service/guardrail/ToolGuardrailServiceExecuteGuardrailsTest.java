@@ -65,7 +65,9 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
             .invocationContext(InvocationContext.builder().build())
             .build();
 
-    // the result factories are default methods of the interfaces, which lambdas cannot call
+    /**
+     * The result factories are default methods of the interfaces, which lambdas cannot call.
+     */
     private static final ToolInputGuardrail INPUT = request -> null;
     private static final ToolOutputGuardrail OUTPUT = request -> null;
     private static final ToolInputGuardrail INPUT_PASS = request -> ToolInputGuardrailResult.success();

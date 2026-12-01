@@ -79,7 +79,9 @@ final class ToolGuardrailTestSupport {
     static final ToolSpecification SEARCH =
             ToolSpecification.builder().name("search").description("Searches").build();
 
-    // the result factories (failure, fatal) are default methods of the interfaces, which lambdas cannot call
+    /**
+     * The result factories (failure, fatal) are default methods of the interfaces, which lambdas cannot call.
+     */
     private static final ToolInputGuardrail INPUT = request -> null;
     private static final ToolOutputGuardrail OUTPUT = request -> null;
 

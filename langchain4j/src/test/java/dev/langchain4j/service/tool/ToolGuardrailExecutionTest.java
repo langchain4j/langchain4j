@@ -61,7 +61,9 @@ class ToolGuardrailExecutionTest {
     private static final String REWRITTEN_ARGUMENTS = "{\"q\":\"b\"}";
     private static final String MALFORMED_ARGUMENTS = "{\"q\":";
     private static final Object RAW_RESULT = new Object();
-    // the result factories are default methods of the interfaces, which lambdas cannot call
+    /**
+     * The result factories are default methods of the interfaces, which lambdas cannot call.
+     */
     private static final ToolInputGuardrail INPUT = request -> null;
     private static final ToolOutputGuardrail OUTPUT = request -> null;
     private static final ToolSpecification SEARCH =

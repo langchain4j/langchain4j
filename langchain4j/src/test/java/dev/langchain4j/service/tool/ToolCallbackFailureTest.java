@@ -98,7 +98,9 @@ class ToolCallbackFailureTest {
         }
     }
 
-    // a guardrail that passes: the callbacks must not be mistaken for a failure of the guardrails
+    /**
+     * A guardrail that passes: the callbacks must not be mistaken for a failure of the guardrails.
+     */
     private static final ToolInputGuardrail PASSING = new ToolInputGuardrail() {
 
         @Override

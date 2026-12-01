@@ -84,9 +84,13 @@ public final class ToolExecutionRound {
     private final Map<ToolExecutionRequest, GuardedToolExecution> executions = new ConcurrentHashMap<>();
     private final Map<ToolExecutionRequest, ToolExecutionRequest> startedRequests = new ConcurrentHashMap<>();
     private final Map<ToolExecutionRequest, ToolExecutionResult> toolResults = new ConcurrentHashMap<>();
-    // the failure of each call that ended with an exception, recorded at the entries of the round only
+    /**
+     * The failure of each call that ended with an exception, recorded at the entries of the round only.
+     */
     private final Map<ToolExecutionRequest, Throwable> errors = new ConcurrentHashMap<>();
-    // the future of each call started without blocking, which settles once its failure is recorded
+    /**
+     * The future of each call started without blocking, which settles once its failure is recorded.
+     */
     private final Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> futures = new ConcurrentHashMap<>();
     private final Map<String, ToolKey> onDemandKeys = new ConcurrentHashMap<>();
 
