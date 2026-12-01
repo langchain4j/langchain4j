@@ -69,7 +69,7 @@ abstract class PojoCollectionOutputParser<T, CT extends Collection<T>> implement
     public String formatInstructions() {
         // same shape as jsonSchema(), which parse() also accepts
         return "\nYou must answer strictly in the following JSON format: {\n"
-                + "\"values\": (type: array of " + parser.arrayItemDescription() + ")\n"
+                + "\"values\": (type: array of " + parser.arrayItemDescription(type()) + ")\n"
                 + "}";
     }
 }
