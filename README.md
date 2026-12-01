@@ -11,6 +11,11 @@
 LangChain4j is an open-source Java library for building applications and agents powered by large language models
 (LLMs).
 
+Quarkus, Helidon, Micronaut, Apache Camel, Camunda, Kestra and WildFly [build on LangChain4j](#built-on-langchain4j).
+[![GitHub stars](https://img.shields.io/github/stars/langchain4j/langchain4j?style=flat&label=GitHub%20stars)](https://github.com/langchain4j/langchain4j/stargazers)
+[![Contributors](https://img.shields.io/github/contributors/langchain4j/langchain4j?style=flat&label=contributors)](https://github.com/langchain4j/langchain4j/graphs/contributors)
+· [A new release about every three weeks](https://github.com/langchain4j/langchain4j/releases).
+
 - **One API for many providers:** 20+ LLM providers and 40+ embedding (vector) stores. Switch between them without
   rewriting your code.
 - **Building blocks that feel like plain Java:** AI Services, tools, MCP, RAG, agents, guardrails, structured outputs,
@@ -133,6 +138,10 @@ Many integrations are maintained by the community in the
 
 Projects maintained by a foundation or a well-known company that use LangChain4j in a released version:
 
+- [Quarkus](https://docs.quarkiverse.io/quarkus-langchain4j/dev/index.html),
+  [Helidon](https://helidon.io/docs/latest/se/integrations/langchain4j/langchain4j) and
+  [Micronaut](https://micronaut-projects.github.io/micronaut-langchain4j/latest/guide/): their own LangChain4j
+  integrations (see [Frameworks](#frameworks)).
 - [Apache Camel](https://camel.apache.org/components/latest/langchain4j-chat-component.html): LangChain4j components
   for integration routes.
 - [Camunda](https://docs.camunda.io/docs/components/connectors/out-of-the-box-connectors/agentic-ai-aiagent/): the
