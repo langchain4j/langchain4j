@@ -106,7 +106,7 @@ record DefaultGuardedToolExecution(
         }
 
         /**
-         * Two notes are equal when their template texts are: {@link PromptTemplate} has no {@code equals}.
+         * {@link PromptTemplate} has no {@code equals}, so two notes are equal when their template texts are equal.
          */
         @Override
         public boolean equals(Object o) {

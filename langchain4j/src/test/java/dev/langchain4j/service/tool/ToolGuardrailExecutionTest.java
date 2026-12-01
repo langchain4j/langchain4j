@@ -62,9 +62,15 @@ class ToolGuardrailExecutionTest {
     private static final String MALFORMED_ARGUMENTS = "{\"q\":";
     private static final Object RAW_RESULT = new Object();
     /**
-     * The result factories are default methods of the interfaces, which lambdas cannot call.
+     * Gives a lambda the result factories of {@link ToolInputGuardrail}: they are default methods, which a lambda
+     * cannot call.
      */
     private static final ToolInputGuardrail INPUT = request -> null;
+
+    /**
+     * Gives a lambda the result factories of {@link ToolOutputGuardrail}: they are default methods, which a lambda
+     * cannot call.
+     */
     private static final ToolOutputGuardrail OUTPUT = request -> null;
     private static final ToolSpecification SEARCH =
             ToolSpecification.builder().name("search").description("Searches").build();

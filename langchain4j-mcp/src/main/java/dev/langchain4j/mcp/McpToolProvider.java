@@ -289,9 +289,6 @@ public class McpToolProvider implements ToolProvider {
         return key(mcpClient).map(List::of).orElseGet(List::of);
     }
 
-    /**
-     * The keys that more than one of the clients has.
-     */
     private Set<String> sharedKeys(List<McpClient> clients) {
         Map<String, Set<McpClient>> clientsByKey = new HashMap<>();
         for (McpClient client : clients) {

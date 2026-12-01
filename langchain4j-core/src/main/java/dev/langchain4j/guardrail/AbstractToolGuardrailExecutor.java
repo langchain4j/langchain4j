@@ -79,12 +79,6 @@ public abstract sealed class AbstractToolGuardrailExecutor<
         });
     }
 
-    /**
-     * Throws the exception of a fatal result.
-     *
-     * @param request The request the chain was executed with
-     * @param result The result of the chain
-     */
     private void throwIfFatal(P request, R result) {
         if (result.isFatal()) {
             throw withToolCall(

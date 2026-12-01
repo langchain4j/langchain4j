@@ -519,9 +519,6 @@ public final class ToolExecutionRound {
         return result;
     }
 
-    /**
-     * Runs {@code action}, with {@code toolThread} set to the current thread while it runs.
-     */
     private static void onToolThread(AtomicReference<Thread> toolThread, Runnable action) {
         Thread current = Thread.currentThread();
         Thread previous = toolThread.getAndSet(current);
