@@ -63,12 +63,11 @@ class ToolCompensationEqualCallsTest {
         final Bank bank = new Bank();
         final MockChatModel model = MockChatModel.thatResponds("done");
         final AiServiceContext context = AiServiceContext.create(Assistant.class);
-        final InvocationContext invocationContext =
-                InvocationContext.builder().build();
+        final InvocationContext invocationContext = InvocationContext.builder().build();
         final List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
         final List<ToolExecution> compensableExecutions = new CopyOnWriteArrayList<>();
-        final List<ChatMessage> messages = new ArrayList<>(
-                List.of(dev.langchain4j.data.message.UserMessage.from("hello")));
+        final List<ChatMessage> messages =
+                new ArrayList<>(List.of(dev.langchain4j.data.message.UserMessage.from("hello")));
         final ChatResponse firstResponse = ChatResponse.builder()
                 .aiMessage(AiMessage.from(call("transfer"), call("transfer"), call("withdraw")))
                 .build();
@@ -80,7 +79,8 @@ class ToolCompensationEqualCallsTest {
             context.toolService.compensateOnToolErrors(true);
             context.toolService.executionErrorHandler(
                     (error, errorContext) -> ToolErrorHandlerResult.text(error.getMessage()));
-            context.toolService.onCompensableToolExecution((execution, ignored) -> compensableExecutions.add(execution));
+            context.toolService.onCompensableToolExecution(
+                    (execution, ignored) -> compensableExecutions.add(execution));
         }
 
         ToolServiceContext toolServiceContext() {

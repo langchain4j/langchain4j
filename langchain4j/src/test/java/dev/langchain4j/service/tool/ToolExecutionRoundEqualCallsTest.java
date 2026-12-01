@@ -44,8 +44,9 @@ class ToolExecutionRoundEqualCallsTest {
         @Override
         public CompletableFuture<ToolExecutionResult> executeAsync(
                 ToolExecutionRequest request, InvocationContext context) {
-            return CompletableFuture.completedFuture(
-                    ToolExecutionResult.builder().resultText(execute(request, null)).build());
+            return CompletableFuture.completedFuture(ToolExecutionResult.builder()
+                    .resultText(execute(request, null))
+                    .build());
         }
     }
 
@@ -54,9 +55,8 @@ class ToolExecutionRoundEqualCallsTest {
     }
 
     private static ToolExecutionRound roundOf(CountingTool tool) {
-        var context = ToolServiceContext.builder()
-                .toolExecutors(Map.of(TOOL, tool))
-                .build();
+        var context =
+                ToolServiceContext.builder().toolExecutors(Map.of(TOOL, tool)).build();
         return new ToolService().startRound(context, INVOCATION, null);
     }
 
@@ -110,10 +110,7 @@ class ToolExecutionRoundEqualCallsTest {
         var outcome = round.completeAsync();
 
         assertThat(outcome).succeedsWithin(Duration.ofSeconds(10));
-        assertThat(resultTextsOf(outcome.join()))
-                .hasSize(2)
-                .first()
-                .isEqualTo("result 1");
+        assertThat(resultTextsOf(outcome.join())).hasSize(2).first().isEqualTo("result 1");
         assertThat(resultTextsOf(outcome.join()).get(1)).contains("boom 2");
     }
 

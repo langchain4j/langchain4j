@@ -260,8 +260,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 // registered before it starts, so that a cancellation waits for it, also when the executor runs it
                 // inline
                 CompletableFuture<Void> start = new CompletableFuture<>();
-                StartedTool startedTool =
-                        new StartedTool(index, toolRequest, start.thenCompose(ignored -> startTool(index, toolRequest)));
+                StartedTool startedTool = new StartedTool(
+                        index, toolRequest, start.thenCompose(ignored -> startTool(index, toolRequest)));
                 boolean registered;
                 synchronized (compensableExecutions) {
                     registered = !cancelled;
@@ -536,7 +536,9 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                     methodKey,
                     compensableExecutions);
 
-            CurrentInvocation.runWith(invocationContext, () -> context.streamingChatModel.chat(next.chatRequest(), HandlerWithoutInvocation.wrap(handler)));
+            CurrentInvocation.runWith(
+                    invocationContext,
+                    () -> context.streamingChatModel.chat(next.chatRequest(), HandlerWithoutInvocation.wrap(handler)));
         } else {
             ChatResponse finalChatResponse = finalResponse(chatResponse, aiMessage);
 

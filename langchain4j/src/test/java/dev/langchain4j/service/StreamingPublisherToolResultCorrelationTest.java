@@ -23,8 +23,8 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import mutiny.zero.ZeroPublisher;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -114,7 +114,8 @@ class StreamingPublisherToolResultCorrelationTest {
     void should_keep_tool_calls_apart_when_they_share_an_id() throws Exception {
 
         List<ToolExecutionRequest> announced = List.of(
-                request("same", "{\"city\": \"Paris\", \"days\": 1}"), request("same", "{\"city\": \"Rome\", \"days\": 2}"));
+                request("same", "{\"city\": \"Paris\", \"days\": 1}"),
+                request("same", "{\"city\": \"Rome\", \"days\": 2}"));
         List<ToolExecutionRequest> reported = List.of(
                 request("same", "{\"days\":1,\"city\":\"Paris\"}"), request("same", "{\"days\":2,\"city\":\"Rome\"}"));
 
@@ -158,7 +159,10 @@ class StreamingPublisherToolResultCorrelationTest {
             assertThat(result.id()).isEqualTo("final-id");
             assertThat(result.text()).isEqualTo("Paris:1");
         });
-        assertThat(events).singleElement().extracting(ToolExecutedEvent::request).isEqualTo(reported.get(0));
+        assertThat(events)
+                .singleElement()
+                .extracting(ToolExecutedEvent::request)
+                .isEqualTo(reported.get(0));
     }
 
     @Test
@@ -241,7 +245,8 @@ class StreamingPublisherToolResultCorrelationTest {
 
         List<ToolExecutionRequest> announced = List.of(request("first", "{\"city\": \"Paris\", \"days\": 1}"));
         List<ToolExecutionRequest> reported = List.of(
-                request("first", "{\"days\":1,\"city\":\"Paris\"}"), request("second", "{\"days\":2,\"city\":\"Rome\"}"));
+                request("first", "{\"days\":1,\"city\":\"Paris\"}"),
+                request("second", "{\"days\":2,\"city\":\"Rome\"}"));
 
         Tools tools = new Tools();
         ReformattingArgumentsModel model = new ReformattingArgumentsModel(announced, reported);

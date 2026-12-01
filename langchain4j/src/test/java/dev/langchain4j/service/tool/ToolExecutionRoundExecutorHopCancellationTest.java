@@ -172,8 +172,6 @@ class ToolExecutionRoundExecutorHopCancellationTest {
 
         toolFuture.complete(ToolExecutionResult.builder().resultText("found").build());
 
-        assertThat(call)
-                .succeedsWithin(Duration.ofSeconds(5))
-                .returns("found", ToolExecutionResult::resultText);
+        assertThat(call).succeedsWithin(Duration.ofSeconds(5)).returns("found", ToolExecutionResult::resultText);
     }
 }

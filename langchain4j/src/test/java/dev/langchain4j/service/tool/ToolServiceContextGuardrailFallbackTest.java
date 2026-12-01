@@ -25,7 +25,8 @@ class ToolServiceContextGuardrailFallbackTest {
 
     interface Assistant {}
 
-    private static final InvocationContext INVOCATION = InvocationContext.builder().build();
+    private static final InvocationContext INVOCATION =
+            InvocationContext.builder().build();
     private static final ToolSpecification LOOKUP =
             ToolSpecification.builder().name("lookup").build();
     private static final ToolExecutionRequest CALL = ToolExecutionRequest.builder()
@@ -133,9 +134,7 @@ class ToolServiceContextGuardrailFallbackTest {
 
         var started = toolService.startRound(context, INVOCATION, null).startTool(0, CALL, null, null, Runnable::run);
 
-        assertThat(started)
-                .succeedsWithin(Duration.ofSeconds(5))
-                .returns("found", ToolExecutionResult::resultText);
+        assertThat(started).succeedsWithin(Duration.ofSeconds(5)).returns("found", ToolExecutionResult::resultText);
         assertThat(ranGuardrails).containsExactly("global", "own");
     }
 
