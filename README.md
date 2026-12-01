@@ -88,9 +88,9 @@ Using Quarkus, Spring Boot, Helidon or Micronaut? See [Frameworks](#frameworks).
   the model call your Java methods and the tools of Model Context Protocol servers.
 - [RAG (retrieval-augmented generation)](https://docs.langchain4j.dev/tutorials/rag): load, split, embed and
   retrieve your documents, from a few lines of "Easy RAG" to a fully customized pipeline.
-- [Agents](https://docs.langchain4j.dev/tutorials/agents): workflows (sequence, loop, parallel, conditional),
-  supervisor agents, more agentic patterns, human-in-the-loop steps, A2A, and runs that can be suspended, persisted
-  and resumed.
+- [Agents](https://docs.langchain4j.dev/tutorials/ai-agents-in-java): workflows (sequence, loop, parallel,
+  conditional), supervisor agents, more agentic patterns, human-in-the-loop steps, A2A, and runs that can be
+  suspended, persisted and resumed ([full guide](https://docs.langchain4j.dev/tutorials/agents)).
 - [Structured outputs](https://docs.langchain4j.dev/tutorials/structured-outputs): get answers as Java objects.
 - [Chat memory](https://docs.langchain4j.dev/tutorials/chat-memory): keep the conversation, in memory or in a store.
 - [Guardrails](https://docs.langchain4j.dev/tutorials/guardrails): check inputs and outputs, and let the model retry;
@@ -105,6 +105,9 @@ Using Quarkus, Spring Boot, Helidon or Micronaut? See [Frameworks](#frameworks).
   model as a judge.
 - [Decision services](https://docs.langchain4j.dev/tutorials/decision-services): ask typed questions (yes/no, one of
   several options) through plain Java interfaces.
+
+Not sure where to start? [When to use what](https://docs.langchain4j.dev/when-to-use-what) compares AI Services,
+agents, the low-level API and the framework integrations.
 
 ## Integrations
 
