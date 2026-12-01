@@ -1083,6 +1083,12 @@ class ToolGuardrailExecutionTest {
                         .resultText("booked 42")
                         .build();
             }
+
+            @Override
+            public CompletableFuture<ToolExecutionResult> executeAsync(
+                    ToolExecutionRequest request, InvocationContext context) {
+                return CompletableFuture.completedFuture(executeWithContext(request, context));
+            }
         };
         return AiServiceTool.builder()
                 .toolSpecification(SEARCH)
@@ -1165,6 +1171,117 @@ class ToolGuardrailExecutionTest {
                 .returns(true, ToolExecution::isResultReplaced);
     }
 
+    @Test
+    void a_string_method_gets_the_rewritten_texts_of_an_immediate_tool_joined_with_a_newline() {
+        ToolOutputGuardrail rewrite = request -> ToolOutputGuardrailResult.successWith(
+                List.of(TextContent.from("booked"), ImageContent.from("http://example.com/a.png"), TextContent.from("42")),
+                false);
+
+        var answer = immediateAssistant(
+                        StringAssistant.class,
+                        immediateBookingTool().toolOutputGuardrails(rewrite).build())
+                .chat("hello");
+
+        assertThat(answer).isEqualTo("booked\n42");
+    }
+
+    @Test
+    void a_string_method_gets_the_object_an_immediate_tool_made_of_the_rewritten_arguments() {
+        ToolInputGuardrail rewrite = request -> ToolInputGuardrailResult.successWith(REWRITTEN_ARGUMENTS);
+        ToolExecutor echoing = new ToolExecutor() {
+            @Override
+            public String execute(ToolExecutionRequest request, Object memoryId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public ToolExecutionResult executeWithContext(ToolExecutionRequest request, InvocationContext context) {
+                return ToolExecutionResult.builder()
+                        .result("booked " + request.arguments())
+                        .resultText("booked")
+                        .build();
+            }
+        };
+
+        var answer = immediateAssistant(
+                        StringAssistant.class,
+                        AiServiceTool.builder()
+                                .toolSpecification(SEARCH)
+                                .toolExecutor(echoing)
+                                .returnBehavior(ReturnBehavior.IMMEDIATE)
+                                .toolInputGuardrails(rewrite)
+                                .build())
+                .chat("hello");
+
+        // an input rewrite does not replace the result, so the object of the tool is returned
+        assertThat(answer).isEqualTo("booked " + REWRITTEN_ARGUMENTS);
+    }
+
+    interface FutureBookingAssistant {
+
+        CompletableFuture<Booking> chat(@UserMessage String message);
+    }
+
+    @Test
+    void another_future_return_type_fails_the_future_when_an_immediate_tool_result_is_rewritten() {
+        ToolOutputGuardrail rewrite = new ToolOutputGuardrail() {
+            @Override
+            public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+                return successWith("booked <redacted>");
+            }
+
+            @Override
+            public CompletableFuture<ToolOutputGuardrailResult> validateAsync(ToolOutputGuardrailRequest request) {
+                return CompletableFuture.completedFuture(validate(request));
+            }
+        };
+        var assistant = immediateAssistant(
+                FutureBookingAssistant.class,
+                immediateBookingTool().toolOutputGuardrails(rewrite).build());
+
+        // not thrown by the call: the future fails
+        var answer = assistant.chat("hello");
+
+        assertThat(answer)
+                .failsWithin(Duration.ofSeconds(10))
+                .withThrowableThat()
+                .havingRootCause()
+                .isInstanceOf(IllegalConfigurationException.class)
+                .withMessageContaining("a tool output guardrail rewrote the result");
+    }
+
+    @Test
+    void a_rewritten_immediate_if_last_tool_returns_immediately_with_the_rewritten_contents() {
+        ToolOutputGuardrail rewrite = request -> ToolOutputGuardrailResult.successWith("sanitized");
+
+        var run = run(
+                AiServiceTool.builder().returnBehavior(ReturnBehavior.IMMEDIATE_IF_LAST).toolOutputGuardrails(rewrite),
+                false,
+                services -> {});
+
+        assertThat(run.model.requests()).hasSize(1);
+        assertThat(run.result.toolExecutions())
+                .singleElement()
+                .returns("sanitized", ToolExecution::result)
+                .returns(null, ToolExecution::resultObject);
+    }
+
+    @Test
+    void a_rejected_immediate_if_last_tool_does_not_return_immediately() {
+        ToolOutputGuardrail reject = request -> OUTPUT.failure("blocked");
+
+        var run = run(
+                AiServiceTool.builder().returnBehavior(ReturnBehavior.IMMEDIATE_IF_LAST).toolOutputGuardrails(reject),
+                false,
+                services -> {});
+
+        assertThat(run.model.requests()).hasSize(2);
+        assertThat(run.result.content()).isEqualTo("done");
+        assertThat(run.toolResultMessageOfSecondRequest())
+                .returns("blocked", ToolExecutionResultMessage::text)
+                .returns(true, ToolExecutionResultMessage::isError);
+    }
+
     // ---------- isResultReplaced ----------
 
     @Test
@@ -1176,6 +1293,7 @@ class ToolGuardrailExecutionTest {
 
         assertThat(List.of(withoutGuardrails, withAnAcceptingGuardrail))
                 .flatExtracting(run -> run.result.toolExecutions())
+                .hasSize(2)
                 .allSatisfy(execution -> assertThat(execution)
                         .returns(RAW_RESULT, ToolExecution::resultObject)
                         .returns(false, ToolExecution::isResultReplaced));

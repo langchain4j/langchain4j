@@ -8,6 +8,7 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.guardrail.GuardrailException;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.guardrail.ToolInputGuardrail;
@@ -608,24 +609,36 @@ class ToolGuardrailNonBlockingExecutionTest {
                 .singleElement()
                 .returns(REWRITTEN_ARGUMENTS, event -> event.request().arguments())
                 .returns(true, ToolExecutedEvent::isError);
-        assertThat(run.afterToolExecutions)
-                .allSatisfy(
-                        execution -> assertThat(execution.request().arguments()).isEqualTo(REWRITTEN_ARGUMENTS));
+        if (mode == Mode.TOKEN_STREAM || mode == Mode.TOKEN_STREAM_CONCURRENT) {
+            // a TokenStream runs the tools like the blocking mode, which does not call afterToolExecution for a call
+            // that ends the invocation (as for a tool that throws, also without guardrails)
+            assertThat(run.afterToolExecutions).isEmpty();
+        } else {
+            assertThat(run.afterToolExecutions)
+                    .singleElement()
+                    .returns(REWRITTEN_ARGUMENTS, execution -> execution.request().arguments())
+                    .returns(true, ToolExecution::hasFailed);
+        }
     }
 
     @ParameterizedTest
-    @EnumSource(Mode.class)
+    @EnumSource(
+            value = Mode.class,
+            names = {"COMPLETABLE_FUTURE", "REACTIVE"})
     void guardrails_that_validate_on_another_thread_are_applied(Mode mode) {
+        var validateCalls = new AtomicInteger();
         var asyncRewrite = new ToolInputGuardrail() {
             @Override
             public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
+                validateCalls.incrementAndGet();
                 return ToolInputGuardrailResult.successWith(REWRITTEN_ARGUMENTS);
             }
 
             @Override
             public CompletableFuture<ToolInputGuardrailResult> validateAsync(ToolInputGuardrailRequest request) {
                 return CompletableFuture.supplyAsync(
-                        () -> validate(request), CompletableFuture.delayedExecutor(20, TimeUnit.MILLISECONDS));
+                        () -> ToolInputGuardrailResult.successWith(REWRITTEN_ARGUMENTS),
+                        CompletableFuture.delayedExecutor(20, TimeUnit.MILLISECONDS));
             }
         };
 
@@ -633,6 +646,131 @@ class ToolGuardrailNonBlockingExecutionTest {
 
         assertThat(run.answer).isCompletedWithValue("done");
         assertThat(run.tool.receivedArguments).containsExactly(REWRITTEN_ARGUMENTS);
+        assertThat(validateCalls).hasValue(0);
+    }
+
+    /** Counts the calls of {@code validate} and {@code validateAsync} of an input and an output guardrail. */
+    private static final class CountingGuardrails {
+
+        final AtomicInteger inputValidateCalls = new AtomicInteger();
+        final AtomicInteger inputValidateAsyncCalls = new AtomicInteger();
+        final AtomicInteger outputValidateCalls = new AtomicInteger();
+        final AtomicInteger outputValidateAsyncCalls = new AtomicInteger();
+
+        final ToolInputGuardrail input = new ToolInputGuardrail() {
+            @Override
+            public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
+                inputValidateCalls.incrementAndGet();
+                return success();
+            }
+
+            @Override
+            public CompletableFuture<ToolInputGuardrailResult> validateAsync(ToolInputGuardrailRequest request) {
+                inputValidateAsyncCalls.incrementAndGet();
+                return CompletableFuture.completedFuture(success());
+            }
+        };
+
+        final ToolOutputGuardrail output = new ToolOutputGuardrail() {
+            @Override
+            public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+                outputValidateCalls.incrementAndGet();
+                return success();
+            }
+
+            @Override
+            public CompletableFuture<ToolOutputGuardrailResult> validateAsync(ToolOutputGuardrailRequest request) {
+                outputValidateAsyncCalls.incrementAndGet();
+                return CompletableFuture.completedFuture(success());
+            }
+        };
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = Mode.class,
+            names = {"COMPLETABLE_FUTURE", "REACTIVE"})
+    void the_non_blocking_modes_call_validate_async(Mode mode) {
+        var guardrails = new CountingGuardrails();
+
+        var run = run(
+                mode, AiServiceTool.builder().toolInputGuardrails(guardrails.input).toolOutputGuardrails(guardrails.output));
+
+        assertThat(run.answer).isCompletedWithValue("done");
+        assertThat(guardrails.inputValidateAsyncCalls).hasValue(1);
+        assertThat(guardrails.outputValidateAsyncCalls).hasValue(1);
+        assertThat(guardrails.inputValidateCalls).hasValue(0);
+        assertThat(guardrails.outputValidateCalls).hasValue(0);
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = Mode.class,
+            names = {"TOKEN_STREAM", "TOKEN_STREAM_CONCURRENT"})
+    void a_token_stream_calls_the_blocking_validate(Mode mode) {
+        var guardrails = new CountingGuardrails();
+
+        var run = run(
+                mode, AiServiceTool.builder().toolInputGuardrails(guardrails.input).toolOutputGuardrails(guardrails.output));
+
+        assertThat(run.answer).isCompletedWithValue("done");
+        assertThat(guardrails.inputValidateCalls).hasValue(1);
+        assertThat(guardrails.outputValidateCalls).hasValue(1);
+        assertThat(guardrails.inputValidateAsyncCalls).hasValue(0);
+        assertThat(guardrails.outputValidateAsyncCalls).hasValue(0);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void an_input_guardrail_that_implements_only_validate_runs_in_a_token_stream_and_fails_the_non_blocking_modes(
+            Mode mode) {
+        // a lambda implements only validate: validateAsync keeps its default, which reports that it is not supported
+        ToolInputGuardrail blockingOnly = request -> ToolInputGuardrailResult.successWith(REWRITTEN_ARGUMENTS);
+
+        var run = run(mode, AiServiceTool.builder().toolInputGuardrails(blockingOnly));
+
+        if (mode == Mode.TOKEN_STREAM || mode == Mode.TOKEN_STREAM_CONCURRENT) {
+            assertThat(run.answer).isCompletedWithValue("done");
+            assertThat(run.tool.receivedArguments).containsExactly(REWRITTEN_ARGUMENTS);
+        } else {
+            assertThat(run.failure()).isInstanceOf(AsyncNotSupportedException.class);
+            assertThat(causes(run)).hasAtLeastOneElementOfType(ToolInputGuardrailException.class);
+            assertThat(run.tool.receivedArguments).isEmpty();
+            assertThat(run.errorHandlerCalls).hasValue(0);
+            assertThat(run.requests.get()).hasSize(1);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void an_output_guardrail_that_implements_only_validate_runs_in_a_token_stream_and_fails_the_non_blocking_modes(
+            Mode mode) {
+        ToolOutputGuardrail blockingOnly = request -> ToolOutputGuardrailResult.successWith("clean");
+
+        var run = run(mode, AiServiceTool.builder().toolOutputGuardrails(blockingOnly));
+
+        // found out by calling the guardrail, so the tool has run
+        assertThat(run.tool.receivedArguments).containsExactly(ORIGINAL_ARGUMENTS);
+        if (mode == Mode.TOKEN_STREAM || mode == Mode.TOKEN_STREAM_CONCURRENT) {
+            assertThat(run.answer).isCompletedWithValue("done");
+            assertThat(run.toolResultMessageOfSecondRequest().text()).isEqualTo("clean");
+        } else {
+            assertThat(run.failure()).isInstanceOf(AsyncNotSupportedException.class);
+            assertThat(causes(run)).hasAtLeastOneElementOfType(ToolOutputGuardrailException.class);
+            assertThat(run.errorHandlerCalls).hasValue(0);
+            assertThat(run.requests.get()).hasSize(1);
+        }
+    }
+
+    /** The failure of the invocation and its causes, outermost first. */
+    private static List<Throwable> causes(Run run) {
+        var causes = new ArrayList<Throwable>();
+        var cause = run.answer.handle((ignored, error) -> error).join();
+        while ((cause != null) && !causes.contains(cause)) {
+            causes.add(cause);
+            cause = cause.getCause();
+        }
+        return causes;
     }
 
     @ParameterizedTest

@@ -17,6 +17,7 @@ import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.guardrail.ToolInputGuardrailResult;
 import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
+import dev.langchain4j.observability.api.event.ToolExecutedEvent;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
@@ -26,20 +27,23 @@ import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.test.mock.MockChatModel;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * Tool guardrails and tools that return immediately ({@link ReturnBehavior#IMMEDIATE}): the guarded result is what the
- * AI service returns in a {@code Result}, and a rejected tool does not return immediately. Run with the blocking AI
+ * AI service returns in a {@code Result}, and a rejected tool does not return immediately, in every mode of the AI
  * service. A plain return type gets the object the tool returned, which a rewrite drops.
  */
 class ToolGuardrailReturnBehaviorTests extends BaseGuardrailTests {
 
-    @Test
-    void a_rewritten_immediate_tool_returns_immediately_with_the_rewritten_contents() {
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_rewritten_immediate_tool_returns_immediately_with_the_rewritten_contents(Mode mode) {
         var tool = SearchTool.returning("secret");
 
         var run = run(
-                Mode.SYNC,
+                mode,
                 services -> registerTool(
                         services,
                         tool,
@@ -49,13 +53,23 @@ class ToolGuardrailReturnBehaviorTests extends BaseGuardrailTests {
 
         // the LLM is not asked again
         assertThat(run.modelRequests()).hasSize(1);
-        // as without guardrails, an immediate return has no content: the result is in the tool executions
-        assertThat(run.result.content()).isNull();
-        assertThat(run.result.toolExecutions())
-                .singleElement()
-                .returns("[removed]", ToolExecution::result)
-                // the raw result belongs to the original, so it is dropped when the contents are rewritten
-                .returns(null, ToolExecution::resultObject);
+        assertThat(run.afterToolExecutions).singleElement().returns("[removed]", ToolExecution::result);
+        assertThat(run.toolEvents).singleElement().returns("[removed]", ToolExecutedEvent::resultText);
+        switch (mode) {
+            case SYNC -> {
+                // as without guardrails, an immediate return has no content: the result is in the tool executions
+                assertThat(run.result.content()).isNull();
+                assertThat(run.result.toolExecutions())
+                        .singleElement()
+                        .returns("[removed]", ToolExecution::result)
+                        // the raw result belongs to the original, so it is dropped when the contents are rewritten
+                        .returns(null, ToolExecution::resultObject);
+            }
+            // a String method gets the guarded text, not the object the tool returned
+            case COMPLETABLE_FUTURE -> assertThat(run.answerText()).isEqualTo("[removed]");
+            // the final response carries the tool call, with no text of the LLM
+            case TOKEN_STREAM, REACTIVE -> assertThat(run.answerText()).isNull();
+        }
     }
 
     @Test
@@ -70,12 +84,13 @@ class ToolGuardrailReturnBehaviorTests extends BaseGuardrailTests {
                 .isEqualTo("[removed]");
     }
 
-    @Test
-    void an_immediate_tool_whose_input_is_rewritten_returns_what_the_tool_made_of_the_rewritten_arguments() {
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void an_immediate_tool_whose_input_is_rewritten_returns_what_the_tool_made_of_the_rewritten_arguments(Mode mode) {
         var tool = SearchTool.echoing();
 
         var run = run(
-                Mode.SYNC,
+                mode,
                 services -> registerTool(
                         services,
                         tool,
@@ -85,17 +100,24 @@ class ToolGuardrailReturnBehaviorTests extends BaseGuardrailTests {
 
         assertThat(run.modelRequests()).hasSize(1);
         assertThat(tool.receivedArguments).containsExactly(REWRITTEN_ARGUMENTS);
-        assertThat(run.result.toolExecutions())
+        assertThat(run.afterToolExecutions)
                 .singleElement()
+                .returns(REWRITTEN_ARGUMENTS, execution -> execution.request().arguments())
                 .returns("found " + REWRITTEN_ARGUMENTS, ToolExecution::result);
+        if (mode == Mode.SYNC) {
+            assertThat(run.result.toolExecutions())
+                    .singleElement()
+                    .returns("found " + REWRITTEN_ARGUMENTS, ToolExecution::result);
+        }
     }
 
-    @Test
-    void an_immediate_tool_rejected_by_an_input_guardrail_does_not_return_immediately() {
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void an_immediate_tool_rejected_by_an_input_guardrail_does_not_return_immediately(Mode mode) {
         var tool = SearchTool.echoing();
 
         var run = run(
-                Mode.SYNC,
+                mode,
                 services -> registerTool(
                         services,
                         tool,
@@ -105,14 +127,15 @@ class ToolGuardrailReturnBehaviorTests extends BaseGuardrailTests {
         // the failure goes back to the LLM, which answers
         assertThat(tool.receivedArguments).isEmpty();
         assertThat(run.modelRequests()).hasSize(2);
-        assertThat(run.result.content()).isEqualTo("done");
+        assertThat(run.answerText()).isEqualTo("done");
         assertThat(run.toolResultMessageOfSecondRequest("search").text()).isEqualTo("denied");
     }
 
-    @Test
-    void an_immediate_tool_rejected_by_an_output_guardrail_does_not_return_immediately() {
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void an_immediate_tool_rejected_by_an_output_guardrail_does_not_return_immediately(Mode mode) {
         var run = run(
-                Mode.SYNC,
+                mode,
                 services -> registerTool(
                         services,
                         SearchTool.returning("injected"),
@@ -120,7 +143,7 @@ class ToolGuardrailReturnBehaviorTests extends BaseGuardrailTests {
                                 .toolOutputGuardrails(output(request -> outputFailure("blocked")))));
 
         assertThat(run.modelRequests()).hasSize(2);
-        assertThat(run.result.content()).isEqualTo("done");
+        assertThat(run.answerText()).isEqualTo("done");
         assertThat(run.toolResultMessageOfSecondRequest("search").text()).isEqualTo("blocked");
         assertThat(run.everythingTheLlmReceived()).doesNotContain("injected");
     }

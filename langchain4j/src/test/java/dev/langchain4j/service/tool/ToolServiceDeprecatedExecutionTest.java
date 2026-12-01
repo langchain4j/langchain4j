@@ -95,8 +95,8 @@ class ToolServiceDeprecatedExecutionTest {
 
     @Test
     void start_tool_applies_the_guardrails_of_a_registered_tool() {
-        var toolService = toolService(REJECTING, registeredTool("guarded"));
-        var executors = Map.of("guarded", tool());
+        var toolService = toolService(null, registeredTool("guarded", REJECTING));
+        var executors = toolService.toolExecutors();
 
         assertThat(toolService
                         .startTool(call("guarded"), executors, CONTEXT, null, null, SAME_THREAD)
@@ -127,6 +127,11 @@ class ToolServiceDeprecatedExecutionTest {
         var executors = Map.of("guarded", tool());
 
         assertThat(toolService.executeTool(CONTEXT, executors, call("guarded"), null, null))
+                .returns(true, ToolExecutionResult::isError)
+                .returns("rejected", ToolExecutionResult::resultText);
+        assertThat(toolService
+                        .startTool(call("guarded"), executors, CONTEXT, null, null, SAME_THREAD)
+                        .join())
                 .returns(true, ToolExecutionResult::isError)
                 .returns("rejected", ToolExecutionResult::resultText);
     }

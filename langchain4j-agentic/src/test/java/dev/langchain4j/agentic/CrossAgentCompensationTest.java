@@ -29,6 +29,7 @@ import dev.langchain4j.test.mock.MockChatModel;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -214,15 +215,17 @@ public class CrossAgentCompensationTest {
         CreditService creditService = new CreditService();
         DebitService debitService = new DebitService();
 
+        var creditModel = MockChatModel.thatCallsTool("credit", Map.of("amount", 100)).thenResponds("done");
         var creditAgent = AgenticServices.agentBuilder(CreditAgentService.class)
-                .chatModel(modelThatCallsTool("credit", "{\"amount\": 100}"))
+                .chatModel(creditModel)
                 .tools(creditService)
                 .name("creditAgent")
                 .build();
 
         // the debit tool runs, then the output guardrail turns its successful result into an error result
+        var debitModel = MockChatModel.thatCallsTool("debit", Map.of("amount", 100)).thenResponds("done");
         var debitAgent = AgenticServices.agentBuilder(DebitAgentService.class)
-                .chatModel(modelThatCallsTool("debit", "{\"amount\": 100}"))
+                .chatModel(debitModel)
                 .tools(debitService)
                 .toolOutputGuardrails((ToolOutputGuardrail)
                         request -> ToolOutputGuardrailResult.successWith(List.of(TextContent.from("blocked")), true))
@@ -248,6 +251,9 @@ public class CrossAgentCompensationTest {
         assertThat(debitService.compensated).isTrue();
         assertThat(creditService.compensated).isTrue();
         assertThat(compensationLog).contains("undebit:100", "uncredit:100");
+        // each agent called the model once for the tool call and once for its answer, and no more
+        assertThat(creditModel.requests()).hasSize(2);
+        assertThat(debitModel.requests()).hasSize(2);
     }
 
     @Test

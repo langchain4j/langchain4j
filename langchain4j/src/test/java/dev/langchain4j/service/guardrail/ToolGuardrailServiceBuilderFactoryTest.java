@@ -2,6 +2,7 @@ package dev.langchain4j.service.guardrail;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
@@ -38,8 +39,8 @@ class ToolGuardrailServiceBuilderFactoryTest {
 
     static class WeatherTools {
         @Tool
-        String weather() {
-            return "sunny";
+        String weather(@P(name = "days") int days) {
+            return "sunny for " + days + " days";
         }
     }
 
@@ -92,7 +93,8 @@ class ToolGuardrailServiceBuilderFactoryTest {
                 .filteredOn(ToolExecutionResultMessage.class::isInstance)
                 .map(ToolExecutionResultMessage.class::cast)
                 .singleElement()
-                .returns("sunny", ToolExecutionResultMessage::text);
+                // the rewrite reached the tool (1, not 7), and no note precedes the result
+                .returns("sunny for 1 days", ToolExecutionResultMessage::text);
     }
 
     @Test

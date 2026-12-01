@@ -226,6 +226,15 @@ class ToolArgumentsRewriteNoteTest {
     }
 
     @Test
+    void a_changed_value_with_characters_outside_ascii_is_shown_as_it_is() {
+        ToolInputGuardrail translating = request ->
+                ToolInputGuardrailResult.successWithArguments(Map.of("memo", "Miete für März 🏠", "amount", 10000));
+
+        assertThat(noteForObjectArguments("{\"memo\":\"rent\",\"amount\":10000}", translating))
+                .isEqualTo(NOTE.formatted("{\"memo\":\"Miete für März 🏠\"}", "Transfer done"));
+    }
+
+    @Test
     void a_value_turned_into_an_object_is_shown_whole() {
         ToolInputGuardrail wrapping = request -> ToolInputGuardrailResult.successWithArguments(
                 Map.of("amount", Map.of("value", 1000)));
