@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
@@ -20,6 +21,7 @@ import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import java.time.Duration;
@@ -962,6 +964,113 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
         assertThat(executeAsync(List.of(), List.of(), async(new Tool(toolResult(false)))))
                 .succeedsWithin(Duration.ofSeconds(5))
                 .returns(Optional.empty(), GuardedToolExecution::failedStage);
+    }
+
+    // ---------- isResultReplaced ----------
+
+    @Test
+    void a_result_the_output_guardrails_keep_or_that_has_none_is_not_replaced() {
+        ToolOutputGuardrail accepting = request -> OUTPUT.success();
+
+        assertThat(execute(List.of(), List.of(), new Tool(toolResult(false))).isResultReplaced())
+                .isFalse();
+        assertThat(execute(List.of(INPUT_PASS), List.of(accepting), new Tool(toolResult(false)))
+                        .isResultReplaced())
+                .isFalse();
+    }
+
+    @Test
+    void a_rewrite_or_a_non_fatal_failure_of_an_output_guardrail_replaces_the_result() {
+        ToolOutputGuardrail sanitize = request -> OUTPUT.successWith("sanitized");
+        ToolOutputGuardrail fail = request -> OUTPUT.failure("blocked");
+
+        assertThat(execute(List.of(), List.of(sanitize), new Tool(toolResult(false))).isResultReplaced())
+                .isTrue();
+        assertThat(execute(List.of(), List.of(fail), new Tool(toolResult(false))).isResultReplaced())
+                .isTrue();
+    }
+
+    @Test
+    void a_rewrite_of_the_error_result_of_a_tool_that_failed_on_its_own_replaces_the_result() {
+        ToolOutputGuardrail sanitize = request -> OUTPUT.successWith("[removed]");
+
+        var execution = execute(List.of(), List.of(sanitize), new Tool(toolResult(true)));
+
+        assertThat(execution.isResultReplaced()).isTrue();
+        assertThat(execution.failedStage()).isEmpty();
+    }
+
+    @Test
+    void a_call_an_input_guardrail_rejected_has_no_replaced_result() {
+        ToolInputGuardrail reject = request -> INPUT.failure("denied");
+
+        assertThat(execute(List.of(reject), List.of(), new Tool(toolResult(false))).isResultReplaced())
+                .isFalse();
+    }
+
+    @Test
+    void the_async_execution_tells_whether_the_result_was_replaced() {
+        ToolOutputGuardrail sanitize = asyncOutput(request -> OUTPUT.successWith("sanitized"));
+        ToolOutputGuardrail fail = asyncOutput(request -> OUTPUT.failure("blocked"));
+        ToolOutputGuardrail accepting = asyncOutput(request -> OUTPUT.success());
+        ToolInputGuardrail reject = asyncInput(request -> INPUT.failure("denied"));
+
+        assertThat(executeAsync(List.of(), List.of(sanitize), async(new Tool(toolResult(false)))))
+                .succeedsWithin(Duration.ofSeconds(5))
+                .returns(true, GuardedToolExecution::isResultReplaced);
+        assertThat(executeAsync(List.of(), List.of(fail), async(new Tool(toolResult(false)))))
+                .succeedsWithin(Duration.ofSeconds(5))
+                .returns(true, GuardedToolExecution::isResultReplaced);
+        assertThat(executeAsync(List.of(), List.of(sanitize), async(new Tool(toolResult(true)))))
+                .succeedsWithin(Duration.ofSeconds(5))
+                .returns(true, GuardedToolExecution::isResultReplaced);
+        assertThat(executeAsync(List.of(), List.of(accepting), async(new Tool(toolResult(false)))))
+                .succeedsWithin(Duration.ofSeconds(5))
+                .returns(false, GuardedToolExecution::isResultReplaced);
+        assertThat(executeAsync(List.of(), List.of(), async(new Tool(toolResult(false)))))
+                .succeedsWithin(Duration.ofSeconds(5))
+                .returns(false, GuardedToolExecution::isResultReplaced);
+        assertThat(executeAsync(List.of(reject), List.of(), async(new Tool(toolResult(false)))))
+                .succeedsWithin(Duration.ofSeconds(5))
+                .returns(false, GuardedToolExecution::isResultReplaced);
+    }
+
+    @Test
+    void the_flag_is_false_by_default_can_be_set_on_the_builder_and_is_kept_by_to_builder() {
+        var plain = GuardedToolExecution.builder()
+                .request(CALL)
+                .result(toolResult(false))
+                .build();
+        var replaced = plain.toBuilder().resultReplaced(true).build();
+
+        assertThat(plain.isResultReplaced()).isFalse();
+        assertThat(replaced.isResultReplaced()).isTrue();
+        assertThat(replaced.toBuilder().request(CALL.toBuilder().id("2").build()).build().isResultReplaced())
+                .isTrue();
+    }
+
+    // ---------- the arguments rewrite note is rendered once ----------
+
+    @Test
+    void the_note_of_a_template_with_a_time_variable_is_the_same_for_every_result_of_the_call() throws Exception {
+        var execution = GuardedToolExecution.builder()
+                .request(CALL)
+                .result(toolResult(false))
+                .argumentsRewriteNote(
+                        PromptTemplate.from("[{{current_date_time}}] changed: {{arguments}}\n{{result}}"), REWRITTEN)
+                .build();
+
+        var first = execution.resultContentsForLlm(List.of(TextContent.from("found")));
+        Thread.sleep(20);
+        var second = execution.resultContentsForLlm(List.of(TextContent.from("found")));
+        var rolledBack = execution.resultContentsForLlm(List.of(TextContent.from("rolled back")));
+
+        assertThat(second).isEqualTo(first);
+        assertThat(textOf(rolledBack)).isEqualTo(textOf(first).replace("found", "rolled back"));
+    }
+
+    private static String textOf(List<Content> contents) {
+        return ((TextContent) contents.get(0)).text();
     }
 
     // ---------- the request must be about the tool of the key ----------

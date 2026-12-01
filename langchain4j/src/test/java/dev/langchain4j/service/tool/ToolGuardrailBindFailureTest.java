@@ -54,15 +54,30 @@ class ToolGuardrailBindFailureTest {
                 ToolGuardrailService.builder(Assistant.class).build();
         private final String toolName;
         private final Supplier<ToolKey> keyOfTheTool;
+        private final AtomicInteger failuresLeft;
 
         private FailingBindService(String toolName, Supplier<ToolKey> keyOfTheTool) {
             this.toolName = toolName;
             this.keyOfTheTool = keyOfTheTool;
+            this.failuresLeft = new AtomicInteger(Integer.MAX_VALUE);
+        }
+
+        /** A service that fails to bind the tool {@code failures} times, then binds it like the default service. */
+        private FailingBindService(String toolName, int failures) {
+            this.toolName = toolName;
+            this.keyOfTheTool = null;
+            this.failuresLeft = new AtomicInteger(failures);
         }
 
         @Override
         public ToolKey bind(AiServiceTool tool) {
-            return tool.name().equals(toolName) ? keyOfTheTool.get() : delegate.bind(tool);
+            if (tool.name().equals(toolName) && (failuresLeft.getAndDecrement() > 0)) {
+                if (keyOfTheTool == null) {
+                    throw new IllegalStateException("cannot bind " + toolName);
+                }
+                return keyOfTheTool.get();
+            }
+            return delegate.bind(tool);
         }
 
         @Override
@@ -183,6 +198,62 @@ class ToolGuardrailBindFailureTest {
                 .withMessageContaining("lookup")
                 .withMessageContaining(FailingBindService.class.getName());
         assertThat(tool.runs).hasValue(0);
+    }
+
+    // ---------- a failed bind of the registered tools changes nothing ----------
+
+    /**
+     * A tool service with two registered tools: {@code guarded}, whose own guardrail records that it ran, and
+     * {@code lookup}.
+     */
+    private static ToolService toolServiceWithTwoTools(List<String> ranGuardrails) {
+        var toolService = new ToolService();
+        toolService.tools(List.<AiServiceTool>of(
+                AiServiceTool.builder()
+                        .toolSpecification(ToolSpecification.builder().name("guarded").build())
+                        .toolExecutor(new CountingTool())
+                        .toolInputGuardrails(request -> {
+                            ranGuardrails.add("own guardrail of guarded");
+                            return ToolInputGuardrailResult.success();
+                        })
+                        .build(),
+                AiServiceTool.builder()
+                        .toolSpecification(ToolSpecification.builder().name("lookup").build())
+                        .toolExecutor(new CountingTool())
+                        .build()));
+        return toolService;
+    }
+
+    @Test
+    void a_guardrail_service_that_fails_to_bind_a_registered_tool_is_not_set() {
+        var toolService = toolServiceWithTwoTools(new CopyOnWriteArrayList<>());
+        var previous = ToolGuardrailService.builder(Assistant.class).build();
+        toolService.toolGuardrailService(previous);
+
+        assertThatThrownBy(() -> toolService.toolGuardrailService(new FailingBindService("lookup", 1)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("cannot bind lookup");
+
+        assertThat(toolService.toolGuardrailService()).containsSame(previous);
+        assertThat(toolService.createContext(INVOCATION, null, List.of()).toolGuardrailKeys())
+                .containsOnlyKeys("guarded", "lookup")
+                .allSatisfy((toolName, key) -> assertThat(key.toolName()).isEqualTo(toolName));
+    }
+
+    @Test
+    void setting_again_a_guardrail_service_that_failed_to_bind_binds_every_tool_with_its_own_guardrails() {
+        var ranGuardrails = new CopyOnWriteArrayList<String>();
+        var toolService = toolServiceWithTwoTools(ranGuardrails);
+        // fails once, as a build() of an AI service that is retried with the same builder sets the same service again
+        var service = new FailingBindService("lookup", 1);
+
+        assertThatThrownBy(() -> toolService.toolGuardrailService(service)).isInstanceOf(IllegalStateException.class);
+        toolService.toolGuardrailService(service);
+
+        var context = toolService.createContext(INVOCATION, null, List.of());
+        assertThat(context.toolGuardrailKeys()).containsOnlyKeys("guarded", "lookup");
+        toolService.startRound(context, INVOCATION, null).executeTool(call("1", "guarded"), null, null);
+        assertThat(ranGuardrails).containsExactly("own guardrail of guarded");
     }
 
     // ---------- bind fails on demand, next to a compensable tool ----------
