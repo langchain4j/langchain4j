@@ -61,7 +61,8 @@ import java.lang.annotation.Target;
  * }
  * </pre>
  * On a {@link ConditionalAgent}, every activation condition must have a value: a method without value is a
- * configuration error, and so are two conditions naming the same subagent.
+ * configuration error, and so are two conditions naming the same subagent, unless one is declared by a subtype of
+ * the type declaring the other one: it then replaces the inherited one for that subagent.
  * <p>
  * Like every helper method, it can be an instance method of a helper object of the agent instead of a static method
  * of the agent type: see the "Helper objects" section of the agentic tutorial and

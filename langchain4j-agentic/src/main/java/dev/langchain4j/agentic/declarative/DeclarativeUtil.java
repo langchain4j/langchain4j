@@ -35,6 +35,7 @@ import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -394,8 +395,13 @@ public class DeclarativeUtil {
         Class<?> agentClass = helpers.agentType();
         boolean conditionalAgent =
                 getAnnotatedMethodOnClass(agentClass, ConditionalAgent.class).isPresent();
+        // read in two groups, since a condition hides only the inherited ones of its kind, with or without a value
+        Predicate<Method> withValue =
+                method -> method.getAnnotation(ActivationCondition.class).value().length > 0;
+        List<HelperMethod> conditions = new ArrayList<>(helpers.selectAll(ActivationCondition.class, withValue));
+        conditions.addAll(helpers.selectAll(ActivationCondition.class, withValue.negate()));
         HelperMethod conditionMethod = null;
-        for (HelperMethod helper : helpers.selectAll(ActivationCondition.class)) {
+        for (HelperMethod helper : conditions) {
             Method method = helper.method();
             if (method.getAnnotation(ActivationCondition.class).value().length > 0) {
                 if (!conditionalAgent) {

@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import dev.langchain4j.agentic.AgenticServices.AgentConfigurator;
 import dev.langchain4j.agentic.declarative.ActivationCondition;
 import dev.langchain4j.agentic.declarative.BeforeCall;
+import dev.langchain4j.agentic.declarative.ConditionalAgent;
 import dev.langchain4j.agentic.declarative.ExitCondition;
 import dev.langchain4j.agentic.declarative.HumanInTheLoop;
 import dev.langchain4j.agentic.declarative.LoopAgent;
@@ -17,10 +18,13 @@ import dev.langchain4j.service.V;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Tests that a static helper method of an agent type is used whatever its visibility, on a class or on an interface,
- * declared by the type or inherited: a static helper that was not public used to be ignored silently.
+ * declared by the type or inherited: a static helper that was not public used to be ignored silently. A static helper
+ * declared by a type hides the inherited ones with the same annotation.
  */
 class StaticHelperVisibilityTest {
 
@@ -246,6 +250,213 @@ class StaticHelperVisibilityTest {
         assertThat(greet(GreeterInheritingProtectedCondition.class, false)).isNull();
     }
 
+    // ── A static helper hides the ones with the same annotation of the supertypes of its declaring type ──
+
+    /**
+     * Runs the given loop type from 0, as the only subagent of a sequence, and returns the count it stopped at: 2
+     * with the exit condition of {@link ExitRule}, 4 without any.
+     */
+    static Object count(Class<?> loopType) {
+        UntypedAgent sequence = AgenticServices.sequenceBuilder()
+                .subAgents(loopType)
+                .outputKey("count")
+                .build();
+        return sequence.invoke(Map.of("count", 0));
+    }
+
+    public interface LoopReplacingExitWithAnotherName extends ExitRule {
+
+        @LoopAgent(outputKey = "count", maxIterations = 4, subAgents = Counter.class)
+        int count(@V("count") int count);
+
+        @ExitCondition(description = "the count reached 3")
+        static boolean enough(@V("count") int count) {
+            return count >= 3;
+        }
+    }
+
+    public interface LoopReplacingExitWithOtherParameters extends ExitRule {
+
+        @LoopAgent(outputKey = "count", maxIterations = 4, subAgents = Counter.class)
+        int count(@V("count") int count);
+
+        @ExitCondition(description = "the count reached 3")
+        static boolean reached(AgenticScope agenticScope) {
+            return agenticScope.readState("count", 0) >= 3;
+        }
+    }
+
+    public interface LoopReplacingExitWithTheSameSignature extends ExitRule {
+
+        @LoopAgent(outputKey = "count", maxIterations = 4, subAgents = Counter.class)
+        int count(@V("count") int count);
+
+        @ExitCondition(description = "the count reached 3")
+        static boolean reached(@V("count") int count) {
+            return count >= 3;
+        }
+    }
+
+    public interface PrivateExitRule {
+
+        @ExitCondition(description = "the count reached 2")
+        private static boolean reached(@V("count") int count) {
+            return count >= 2;
+        }
+    }
+
+    public interface LoopReplacingPrivateExit extends PrivateExitRule {
+
+        @LoopAgent(outputKey = "count", maxIterations = 4, subAgents = Counter.class)
+        int count(@V("count") int count);
+
+        @ExitCondition(description = "the count reached 3")
+        private static boolean reached(@V("count") int count) {
+            return count >= 3;
+        }
+    }
+
+    public interface StricterExitRule extends ExitRule {
+
+        @ExitCondition(description = "the count reached 3")
+        static boolean enough(@V("count") int count) {
+            return count >= 3;
+        }
+    }
+
+    /**
+     * Declares no exit condition, and lists {@link ExitRule} before the {@link StricterExitRule} hiding it.
+     */
+    public interface LoopInheritingStricterExit extends ExitRule, StricterExitRule {
+
+        @LoopAgent(outputKey = "count", maxIterations = 4, subAgents = Counter.class)
+        int count(@V("count") int count);
+    }
+
+    public interface OtherExitRule {
+
+        @ExitCondition(description = "the count reached 1")
+        static boolean reached(@V("count") int count) {
+            return count >= 1;
+        }
+    }
+
+    /**
+     * Its exit condition hides the two inherited from unrelated types, which conflict without it.
+     */
+    public interface LoopSettlingTwoExits extends ExitRule, OtherExitRule {
+
+        @LoopAgent(outputKey = "count", maxIterations = 4, subAgents = Counter.class)
+        int count(@V("count") int count);
+
+        @ExitCondition(description = "the count reached 3")
+        static boolean enough(@V("count") int count) {
+            return count >= 3;
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            classes = {
+                LoopReplacingExitWithAnotherName.class,
+                LoopReplacingExitWithOtherParameters.class,
+                LoopReplacingExitWithTheSameSignature.class,
+                LoopReplacingPrivateExit.class,
+                LoopInheritingStricterExit.class,
+                LoopSettlingTwoExits.class
+            })
+    void static_helper_hides_the_ones_of_the_supertypes_of_its_declaring_type(Class<?> loopType) {
+        assertThat(count(loopType)).isEqualTo(3);
+    }
+
+    public static class GreeterReplacingCondition extends PoliteBase {
+
+        @Agent(outputKey = "greeting")
+        public static String greet(@V("name") String name) {
+            return "Hello " + name;
+        }
+
+        @ActivationCondition(description = "the user is rude")
+        static boolean rude(@V("polite") boolean polite) {
+            return !polite;
+        }
+    }
+
+    @Test
+    void static_activation_condition_of_a_class_hides_the_one_of_its_superclass() {
+        assertThat(greet(GreeterReplacingCondition.class, false)).isEqualTo("Hello Mario");
+        assertThat(greet(GreeterReplacingCondition.class, true)).isNull();
+    }
+
+    public static class Shouter {
+
+        @Agent(outputKey = "greeting")
+        public static String shout(@V("name") String name) {
+            return name.toUpperCase() + "!";
+        }
+    }
+
+    public interface GreetingRules {
+
+        @ActivationCondition(value = Greeter.class, description = "the user is polite")
+        static boolean polite(@V("polite") boolean polite) {
+            return polite;
+        }
+
+        @ActivationCondition(value = Shouter.class, description = "the user is rude")
+        static boolean rude(@V("polite") boolean polite) {
+            return !polite;
+        }
+    }
+
+    public interface GreetingNeverShouting extends GreetingRules {
+
+        @ConditionalAgent(
+                outputKey = "greeting",
+                subAgents = {Greeter.class, Shouter.class})
+        String greet(@V("name") String name, @V("polite") boolean polite);
+
+        @ActivationCondition(value = Shouter.class, description = "never")
+        static boolean never(@V("polite") boolean polite) {
+            return false;
+        }
+    }
+
+    @Test
+    void static_activation_condition_hides_only_the_inherited_one_naming_the_same_subagent() {
+        GreetingNeverShouting greeting = AgenticServices.createAgenticSystem(GreetingNeverShouting.class);
+
+        assertThat(greeting.greet("Mario", true)).isEqualTo("Hello Mario");
+        assertThat(greeting.greet("Mario", false)).isNull();
+    }
+
+    public interface PoliteRule {
+
+        @ActivationCondition(description = "the user is polite")
+        static boolean polite(@V("polite") boolean polite) {
+            return polite;
+        }
+    }
+
+    public interface GreetingInheritingConditionWithoutValue extends PoliteRule {
+
+        @ConditionalAgent(outputKey = "greeting", subAgents = Greeter.class)
+        String greet(@V("name") String name, @V("polite") boolean polite);
+
+        @ActivationCondition(Greeter.class)
+        static boolean always(@V("polite") boolean polite) {
+            return true;
+        }
+    }
+
+    @Test
+    void static_activation_condition_with_a_value_does_not_hide_an_inherited_one_without_value() {
+        assertThatThrownBy(() -> AgenticServices.createAgenticSystem(GreetingInheritingConditionWithoutValue.class))
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining(PoliteRule.class.getName() + ".polite")
+                .hasMessageContaining("has no value");
+    }
+
     // ── Conflicts ──
 
     public interface PublicAndPrivateExitLoop {
@@ -273,6 +484,20 @@ class StaticHelperVisibilityTest {
                 .hasMessageContaining(PublicAndPrivateExitLoop.class.getName() + ".enough");
     }
 
+    public interface LoopInheritingTwoExits extends ExitRule, OtherExitRule {
+
+        @LoopAgent(outputKey = "count", maxIterations = 4, subAgents = Counter.class)
+        int count(@V("count") int count);
+    }
+
+    @Test
+    void static_helpers_inherited_from_two_unrelated_types_are_rejected_even_with_the_same_signature() {
+        assertThatThrownBy(() -> AgenticServices.createAgenticSystem(LoopInheritingTwoExits.class))
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining("has two @ExitCondition helpers")
+                .hasMessageContaining(ExitRule.class.getName() + ".reached")
+                .hasMessageContaining(OtherExitRule.class.getName() + ".reached");
+    }
 
     public static class LoopHelpers {
 
