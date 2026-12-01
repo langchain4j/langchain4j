@@ -31,7 +31,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -243,6 +245,101 @@ class MethodKeyResolutionTest {
         assertThat(service.hasOutputGuardrails(method("chat"))).isTrue();
 
         assertThat(resolverCalls).hasValue(1);
+    }
+
+    /** A service that records the methods it warns about instead of logging them. */
+    private static final class WarningRecordingService extends AbstractGuardrailService {
+        private final List<Method> warnedAbout = new CopyOnWriteArrayList<>();
+
+        WarningRecordingService(
+                Map<Object, InputGuardrailExecutor> inputGuardrails,
+                Map<Object, OutputGuardrailExecutor> outputGuardrails,
+                Function<Method, Optional<?>> methodKeyResolver) {
+            super(MyAiService.class, inputGuardrails, outputGuardrails, methodKeyResolver);
+        }
+
+        @Override
+        void warnNoKeyFor(Method method) {
+            this.warnedAbout.add(method);
+        }
+    }
+
+    private static Map<Object, InputGuardrailExecutor> rejectingInputOf(Object key) {
+        return Map.of(key, InputGuardrailExecutor.builder().guardrails(REJECTING).build());
+    }
+
+    private static Map<Object, OutputGuardrailExecutor> rejectingOutputOf(Object key) {
+        return Map.of(
+                key, OutputGuardrailExecutor.builder().guardrails(REJECTING_OUTPUT).build());
+    }
+
+    @Test
+    void a_method_without_a_key_among_keys_that_are_not_methods_is_warned_about_once() throws Exception {
+        var service = new WarningRecordingService(
+                rejectingInputOf("chat"), rejectingOutputOf("chat"), method -> Optional.empty());
+
+        assertThat(service.hasInputGuardrails(method("chat"))).isFalse();
+        assertThat(service.hasOutputGuardrails(method("chat"))).isFalse();
+        assertThat(service.executeInputGuardrails(method("chat"), REQUEST).isSuccess())
+                .isTrue();
+        assertThat(service.executeInputGuardrailsAsync(method("chat"), REQUEST))
+                .succeedsWithin(Duration.ofSeconds(5));
+        assertThat(service.executeOutputGuardrailsAsync(method("chat"), OUTPUT_REQUEST))
+                .succeedsWithin(Duration.ofSeconds(5));
+        assertThat(service.hasInputGuardrails(method("other"))).isFalse();
+
+        assertThat(service.warnedAbout).containsExactly(method("chat"), method("other"));
+    }
+
+    @Test
+    void a_subclass_built_with_the_protected_constructor_warns_about_a_method_it_cannot_translate()
+            throws Exception {
+        var warnedAbout = new CopyOnWriteArrayList<Method>();
+        var service = new AbstractGuardrailService(MyAiService.class, rejectingInputOf("chat"), Map.of()) {
+            @Override
+            void warnNoKeyFor(Method method) {
+                warnedAbout.add(method);
+            }
+        };
+
+        assertThat(service.hasInputGuardrails("chat")).isTrue();
+        assertThat(warnedAbout).isEmpty();
+
+        assertThat(service.hasInputGuardrails(method("chat"))).isFalse();
+        assertThat(service.hasInputGuardrails(method("chat"))).isFalse();
+        assertThat(warnedAbout).containsExactly(method("chat"));
+    }
+
+    @Test
+    void a_method_whose_key_is_resolved_is_not_warned_about() throws Exception {
+        var service = new WarningRecordingService(
+                rejectingInputOf("chat"), Map.of(), method -> Optional.of(method.getName()));
+
+        assertThat(service.hasInputGuardrails(method("chat"))).isTrue();
+        assertThat(service.hasInputGuardrails(method("other"))).isFalse();
+
+        assertThat(service.warnedAbout).isEmpty();
+    }
+
+    @Test
+    void a_method_without_a_key_is_not_warned_about_when_a_registered_key_is_a_method() throws Exception {
+        var service = new WarningRecordingService(
+                rejectingInputOf(method("chat")), rejectingOutputOf("other"), method -> Optional.empty());
+
+        assertThat(service.hasInputGuardrails(method("chat"))).isTrue();
+        assertThat(service.hasOutputGuardrails(method("other"))).isFalse();
+
+        assertThat(service.warnedAbout).isEmpty();
+    }
+
+    @Test
+    void a_service_without_guardrails_warns_about_nothing() throws Exception {
+        var service = new WarningRecordingService(Map.of(), null, method -> Optional.empty());
+
+        assertThat(service.hasInputGuardrails(method("chat"))).isFalse();
+        assertThat(service.hasOutputGuardrails(method("chat"))).isFalse();
+
+        assertThat(service.warnedAbout).isEmpty();
     }
 
     @Test

@@ -31,7 +31,7 @@ import org.junit.jupiter.api.Test;
 /**
  * The guardrails of an AI service are found, and run, when the method keys of the {@code ClassMetadataProviderFactory}
  * are not {@link Method}s, in the blocking and in the non-blocking modes: input and output guardrails,
- * declared on the method or on the class.
+ * declared on the method or on the class, and for AI services that inherit the same method.
  */
 class StringKeyedGuardrailsTests {
     static final AtomicInteger KO_RUNS = new AtomicInteger();
@@ -85,6 +85,16 @@ class StringKeyedGuardrailsTests {
         @UserMessage("Say Hi!")
         String hi();
     }
+
+    public interface BaseAiService {
+        @UserMessage("Say Hi!")
+        String hi();
+    }
+
+    @InputGuardrails(KOGuardrail.class)
+    public interface GuardedAiService extends BaseAiService {}
+
+    public interface UnguardedAiService extends BaseAiService {}
 
     public static class OKGuardrail implements InputGuardrail {
         @Override
@@ -173,6 +183,21 @@ class StringKeyedGuardrailsTests {
                 .build();
 
         assertThatThrownBy(classLevelAiService::hi).hasMessageContaining("KO");
+        assertThat(KO_RUNS.get()).isEqualTo(before + 1);
+    }
+
+    @Test
+    void servicesInheritingTheSameMethodRunTheirOwnGuardrails() {
+        var before = KO_RUNS.get();
+        var guardedAiService = AiServices.builder(GuardedAiService.class)
+                .chatModel(CHAT_MODEL)
+                .build();
+        var unguardedAiService = AiServices.builder(UnguardedAiService.class)
+                .chatModel(CHAT_MODEL)
+                .build();
+
+        assertThatThrownBy(guardedAiService::hi).hasMessageContaining("KO");
+        assertThat(unguardedAiService.hi()).isEqualTo("Hi!");
         assertThat(KO_RUNS.get()).isEqualTo(before + 1);
     }
 

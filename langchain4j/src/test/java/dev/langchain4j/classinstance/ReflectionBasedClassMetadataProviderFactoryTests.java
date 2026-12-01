@@ -79,6 +79,6 @@ class ReflectionBasedClassMetadataProviderFactoryTests {
     void methodIsItsOwnKey() throws Exception {
         var method = Object.class.getMethod("toString");
 
-        assertThat(factory.resolveMethodKey(method)).containsSame(method);
+        assertThat(factory.resolveMethodKey(Object.class, method)).containsSame(method);
     }
 }

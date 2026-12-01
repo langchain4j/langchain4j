@@ -11,7 +11,7 @@ import java.util.stream.Stream;
  * Implementation of the {@link ClassMetadataProviderFactory} interface using Java Reflection.
  * This class provides methods to retrieve annotations and method metadata from classes
  * via reflection-based mechanisms. Its method keys are the {@link Method}s themselves, so
- * {@link #resolveMethodKey(Method)} returns the method it is given.
+ * {@link #resolveMethodKey(Class, Method)} returns the method it is given.
  */
 public final class ReflectionBasedClassMetadataProviderFactory implements ClassMetadataProviderFactory<Method> {
     @Override
@@ -30,7 +30,7 @@ public final class ReflectionBasedClassMetadataProviderFactory implements ClassM
     }
 
     @Override
-    public Optional<Method> resolveMethodKey(Method method) {
+    public Optional<Method> resolveMethodKey(Class<?> clazz, Method method) {
         return Optional.of(method);
     }
 

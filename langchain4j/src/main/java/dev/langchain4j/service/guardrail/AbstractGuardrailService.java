@@ -19,6 +19,9 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
+import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Responsible for managing and applying input and output guardrails to methods
@@ -34,23 +37,31 @@ import java.util.function.Function;
  *     The guardrail service that {@link GuardrailService#builder(Class)} builds by default registers them under the
  *     keys of the {@link ClassMetadataProviderFactory} that scanned the AI service class, and also accepts the
  *     {@link Method} of the AI service method being invoked: it translates a {@link Method} that is not registered as
- *     is into the factory's key with {@link ClassMetadataProviderFactory#resolveMethodKey(Method)}, in every lookup,
+ *     is into the factory's key with {@link ClassMetadataProviderFactory#resolveMethodKey(Class, Method)}, in every lookup,
  *     blocking and non-blocking alike. A subclass created through the protected constructor does not translate.
+ * </p>
+ * <p>
+ *     When a lookup is given a {@link Method} that has no key, and none of the registered keys is a {@link Method},
+ *     the guardrails of that method cannot be found, so a warning is logged, once per method.
  * </p>
  */
 @Internal
 public abstract class AbstractGuardrailService implements GuardrailService {
+    private static final Logger log = LoggerFactory.getLogger(AbstractGuardrailService.class);
+
     private final Class<?> aiServiceClass;
     private final KeyedGuardrailExecutors<InputGuardrailRequest, InputGuardrailResult, InputGuardrailExecutor>
             inputGuardrails;
     private final KeyedGuardrailExecutors<OutputGuardrailRequest, OutputGuardrailResult, OutputGuardrailExecutor>
             outputGuardrails;
     private final Map<Method, Optional<?>> keysByMethod = new ConcurrentHashMap<>();
+    private final boolean hasOnlyKeysThatAreNotMethods;
 
     /**
      * Creates a service that looks up the executors by the keys it is given, as is: a {@link Method} that is not
      * registered as is has no guardrails. A subclass whose keys are not {@link Method}s has to translate a
      * {@link Method} into its key itself, in every lookup method it overrides, the non-blocking ones included.
+     * Otherwise a warning is logged, once per method, when a lookup is given a {@link Method}.
      *
      * @param aiServiceClass   the AI service class
      * @param inputGuardrails  the input guardrail executor of each method key. {@code null} means none.
@@ -69,6 +80,8 @@ public abstract class AbstractGuardrailService implements GuardrailService {
      *
      * @param methodKeyResolver finds the key a {@link Method} is registered under. It is never called with
      *                          {@code null}, and its answer is cached, for the input and output guardrails alike.
+     *                          When it finds no key and none of the registered keys is a {@link Method}, a warning
+     *                          is logged, once per method.
      */
     AbstractGuardrailService(
             Class<?> aiServiceClass,
@@ -77,8 +90,9 @@ public abstract class AbstractGuardrailService implements GuardrailService {
             Function<Method, Optional<?>> methodKeyResolver) {
         this.aiServiceClass = ensureNotNull(aiServiceClass, "aiServiceClass");
         ensureNotNull(methodKeyResolver, "methodKeyResolver");
-        Function<Method, Optional<?>> cachedResolver =
-                method -> this.keysByMethod.computeIfAbsent(method, methodKeyResolver);
+        this.hasOnlyKeysThatAreNotMethods = hasOnlyKeysThatAreNotMethods(inputGuardrails, outputGuardrails);
+        Function<Method, Optional<?>> cachedResolver = method ->
+                this.keysByMethod.computeIfAbsent(method, m -> resolveMethodKey(m, methodKeyResolver));
         this.inputGuardrails =
                 new KeyedGuardrailExecutors<>(inputGuardrails, InputGuardrailResult::success, cachedResolver);
         this.outputGuardrails =
@@ -152,5 +166,42 @@ public abstract class AbstractGuardrailService implements GuardrailService {
                 .executor(method)
                 .map(OutputGuardrailExecutor::guardrails)
                 .orElseGet(List::of);
+    }
+
+    /**
+     * Called, at most once per method, when no key is found for a {@link Method} and none of the registered keys is a
+     * {@link Method}: the guardrails of that method, if it has any, do not run.
+     */
+    void warnNoKeyFor(Method method) {
+        log.warn(
+                """
+                No guardrail method key was found for method {} of AI service {}, whose guardrails are \
+                registered under keys that are not java.lang.reflect.Method, so the guardrails of that method, \
+                if it has any, do not run. If the keys come from a ClassMetadataProviderFactory, override its \
+                resolveMethodKey(Class, Method). If a subclass of AbstractGuardrailService registers them, \
+                translate the Method into its key in every lookup it overrides, the non-blocking ones included.""",
+                method,
+                this.aiServiceClass.getName());
+    }
+
+    private Optional<?> resolveMethodKey(Method method, Function<Method, Optional<?>> methodKeyResolver) {
+        var key = methodKeyResolver.apply(method);
+
+        if (key.isEmpty() && this.hasOnlyKeysThatAreNotMethods) {
+            warnNoKeyFor(method);
+        }
+
+        return key;
+    }
+
+    private static boolean hasOnlyKeysThatAreNotMethods(
+            Map<Object, InputGuardrailExecutor> inputGuardrails,
+            Map<Object, OutputGuardrailExecutor> outputGuardrails) {
+        var keys = Stream.<Map<Object, ?>>of(inputGuardrails, outputGuardrails)
+                .flatMap(executors -> Optional.ofNullable(executors).stream())
+                .flatMap(executors -> executors.keySet().stream())
+                .toList();
+
+        return !keys.isEmpty() && keys.stream().noneMatch(key -> key instanceof Method);
     }
 }

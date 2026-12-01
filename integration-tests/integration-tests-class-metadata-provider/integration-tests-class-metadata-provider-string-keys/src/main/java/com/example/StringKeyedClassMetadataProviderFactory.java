@@ -12,8 +12,9 @@ import java.util.stream.Stream;
 
 /**
  * A {@link ClassMetadataProviderFactory} whose method keys are strings, as a framework that does not work with
- * {@link Method}s would have. {@link #resolveMethodKey(Method)} tells the guardrail service how the {@link Method}
- * an AI service passes when it is invoked maps to those keys.
+ * {@link Method}s would have. A key belongs to the class that was scanned, not to the class that declares the method,
+ * so the inherited methods of two AI services have different keys. {@link #resolveMethodKey(Class, Method)} tells the
+ * guardrail service how the {@link Method} an AI service passes when it is invoked maps to those keys.
  */
 public class StringKeyedClassMetadataProviderFactory implements ClassMetadataProviderFactory<String> {
     private final Map<String, Method> methodsByKey = new ConcurrentHashMap<>();
@@ -33,7 +34,7 @@ public class StringKeyedClassMetadataProviderFactory implements ClassMetadataPro
         return Stream.of(clazz.getMethods())
                 .filter(method -> !Modifier.isStatic(method.getModifiers()))
                 .map(method -> {
-                    var key = keyOf(method);
+                    var key = keyOf(clazz, method);
                     methodsByKey.put(key, method);
                     return key;
                 })
@@ -41,12 +42,11 @@ public class StringKeyedClassMetadataProviderFactory implements ClassMetadataPro
     }
 
     @Override
-    public Optional<String> resolveMethodKey(Method method) {
-        return Optional.of(keyOf(method));
+    public Optional<String> resolveMethodKey(Class<?> clazz, Method method) {
+        return Optional.of(keyOf(clazz, method));
     }
 
-    private static String keyOf(Method method) {
-        return method.getDeclaringClass().getName() + "#" + method.getName()
-                + Arrays.toString(method.getParameterTypes());
+    private static String keyOf(Class<?> clazz, Method method) {
+        return "%s#%s%s".formatted(clazz.getName(), method.getName(), Arrays.toString(method.getParameterTypes()));
     }
 }
