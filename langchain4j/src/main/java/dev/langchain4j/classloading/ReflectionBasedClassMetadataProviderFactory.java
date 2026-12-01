@@ -24,6 +24,11 @@ public final class ReflectionBasedClassMetadataProviderFactory implements ClassM
     }
 
     @Override
+    public <T extends Annotation> Optional<T> getDeclaredAnnotation(Class<?> clazz, Class<T> annotationClass) {
+        return Optional.ofNullable(clazz.getDeclaredAnnotation(annotationClass));
+    }
+
+    @Override
     public Iterable<Method> getNonStaticMethodsOnClass(Class<?> clazz) {
         return Stream.of(clazz.getMethods())
                 .filter(method -> !Modifier.isStatic(method.getModifiers()))

@@ -73,7 +73,8 @@ Building applications:
 - [Chat memory](/tutorials/chat-memory): message window and token window, in memory or persisted
 - Prompt templates
 - [Streaming of responses](/tutorials/response-streaming) and [non-blocking and reactive calls](/tutorials/non-blocking)
-- [Guardrails](/tutorials/guardrails) for inputs and outputs
+- [Guardrails](/tutorials/guardrails) for inputs and outputs, and [tool guardrails](/tutorials/tool-guardrails) for
+  the calls and the results of tools
 - [Skills](/tutorials/skills): reusable instructions that the model loads when it needs them
 - [Classification](/tutorials/classification) of text
 - [Model routing](/tutorials/model-routing): send each request to the model that fits it
