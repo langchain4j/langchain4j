@@ -30,6 +30,9 @@ const config = {
     // Set the /<baseUrl>/ pathname under which your site is served
     // For GitHub pages deployment, it is often '/<projectName>/'
     baseUrl: '/',
+    // GitHub Pages serves every page from a folder and redirects /intro to /intro/.
+    // With a trailing slash, links, canonical URLs and the sitemap point to the served URL, not to a redirect.
+    trailingSlash: true,
 
     // GitHub pages deployment config.
     // If you aren't using GitHub pages, you don't need these.

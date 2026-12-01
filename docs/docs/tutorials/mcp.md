@@ -11,7 +11,7 @@ website](https://modelcontextprotocol.io/).
 
 :::note
 Looking to build an MCP **server** in Java?
-See [Building a Java MCP server](./mcp-stdio-server).
+See [Building a Java MCP server](./mcp-stdio-server.md).
 :::
 
 The protocol specifies two types of transport, both of these are supported:
