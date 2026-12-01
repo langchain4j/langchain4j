@@ -142,7 +142,7 @@ Many integrations are maintained by the community in the
 Projects maintained by a foundation or a well-known company that use LangChain4j in a released version:
 
 - [Quarkus](https://docs.quarkiverse.io/quarkus-langchain4j/dev/index.html),
-  [Helidon](https://helidon.io/docs/latest/se/integrations/langchain4j/langchain4j) and
+  [Helidon](https://github.com/helidon-io/helidon-extensions/blob/main/extensions/langchain4j/docs/README.md) and
   [Micronaut](https://micronaut-projects.github.io/micronaut-langchain4j/latest/guide/): their own LangChain4j
   integrations (see [Frameworks](#frameworks)).
 - [Apache Camel](https://camel.apache.org/components/latest/langchain4j-chat-component.html): LangChain4j components
