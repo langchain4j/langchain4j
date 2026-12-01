@@ -145,6 +145,7 @@ class ToolGuardrailCompensationTests extends BaseGuardrailTests {
         assertThat(scenario.compensatedTools()).containsExactlyInAnyOrder("credit", "debit");
         assertThat(scenario.compensationReasons()).containsOnly(CompensationReason.TOOL_OUTPUT_GUARDRAIL_FAILED);
         // the LLM sees the guardrail's message verbatim for the rejected tool, the rolled-back text for the others
+        assertThat(scenario.run().toolResultMessagesOfSecondRequest()).hasSize(2);
         assertThat(scenario.run().toolResultMessageOfSecondRequest("debit"))
                 .returns(true, ToolExecutionResultMessage::isError)
                 .returns("blocked", ToolExecutionResultMessage::text);

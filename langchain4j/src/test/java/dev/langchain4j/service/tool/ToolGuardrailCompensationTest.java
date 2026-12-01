@@ -13,7 +13,6 @@ import dev.langchain4j.guardrail.ToolInputGuardrailException;
 import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolInputGuardrailResult;
 import dev.langchain4j.guardrail.ToolOutputGuardrail;
-import dev.langchain4j.guardrail.ToolOutputGuardrailException;
 import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.memory.ChatMemory;
@@ -45,10 +44,11 @@ import java.util.concurrent.TimeoutException;
 import java.util.stream.IntStream;
 
 /**
- * What a tool guardrail rejection means for compensation. The result the LLM ends up with decides whether a step
- * failed; the tool as it ran decides whether it is compensable, and its compensating action gets its original result.
- * A fatal rejection fails the invocation like a tool error that is rethrown, so the compensable tools are rolled back
- * before it. The {@code TokenStream} and reactive modes are covered end to end in {@code integration-tests-guardrails}.
+ * What a tool guardrail rejection means for compensation, in the cases that {@code ToolGuardrailCompensationTests} of
+ * {@code integration-tests-guardrails} does not cover: the result the compensating action and the events get, chains
+ * whose last result decides, failures that are not the guardrails', mixed rounds, a failing compensating action and a
+ * cancellation. The basic cases (output and input rejections, rewrites, later rounds, fatal rejections) run there, in
+ * every AI service mode.
  */
 class ToolGuardrailCompensationTest {
 
@@ -145,14 +145,6 @@ class ToolGuardrailCompensationTest {
                     .collect(Collectors.toMap(ToolExecutionResultMessage::toolName, message -> message));
         }
 
-        /** The tool result messages chat memory holds, by tool name. */
-        Map<String, ToolExecutionResultMessage> toolMessagesInMemory() {
-            return memory.messages().stream()
-                    .filter(ToolExecutionResultMessage.class::isInstance)
-                    .map(ToolExecutionResultMessage.class::cast)
-                    .collect(Collectors.toMap(ToolExecutionResultMessage::toolName, message -> message));
-        }
-
         List<String> compensatedTools() {
             return compensatedEvents.stream()
                     .map(event -> event.request().name())
@@ -178,19 +170,6 @@ class ToolGuardrailCompensationTest {
                         .mapToObj(i -> call("call-" + i, tools[i]))
                         .toList()),
                 AiMessage.from("done"));
-    }
-
-    /** A model that calls the tools of each round in turn, then answers. */
-    private static MockChatModel modelCallingInRounds(List<String>... rounds) {
-        var messages = new ArrayList<AiMessage>();
-        for (int round = 0; round < rounds.length; round++) {
-            int roundNumber = round;
-            messages.add(AiMessage.from(IntStream.range(0, rounds[round].size())
-                    .mapToObj(i -> call("call-" + roundNumber + "-" + i, rounds[roundNumber].get(i)))
-                    .toList()));
-        }
-        messages.add(AiMessage.from("done"));
-        return MockChatModel.thatResponds(messages);
     }
 
     private static ToolOutputGuardrail onOutputOf(
@@ -264,63 +243,6 @@ class ToolGuardrailCompensationTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void an_output_failure_is_a_failed_step_that_rolls_back_the_tool_too_with_its_original_result(Mode mode) {
-        var run = run(
-                mode,
-                modelCalling("credit", "debit"),
-                services -> services.toolOutputGuardrails(onOutputOf("debit", request -> OUTPUT.failure("blocked"))));
-
-        assertThat(run.answer).isEqualTo("done");
-        assertThat(run.bank.log).containsExactlyInAnyOrder("credit", "debit", "uncredit", "undebit");
-        // the compensating action of the rejected tool gets the result the tool ran with
-        assertThat(run.bank.compensatedResults)
-                .containsEntry("debit", "debited")
-                .containsEntry("credit", "credited");
-        assertThat(run.compensatedTools()).containsExactlyInAnyOrder("credit", "debit");
-        assertThat(run.compensationReasons()).containsOnly(CompensationReason.TOOL_OUTPUT_GUARDRAIL_FAILED);
-        // the LLM sees the message of the guardrail verbatim for the rejected tool, the rolled-back text for the others
-        assertThat(run.toolMessagesOfRequest(1)).hasSize(2).satisfies(messages -> {
-            assertThat(messages.get("debit").text()).isEqualTo("blocked");
-            assertThat(messages.get("debit").isError()).isTrue();
-            assertThat(messages.get("credit").text()).isEqualTo(ROLLED_BACK.formatted("credit", "debit"));
-        });
-        assertThat(run.toolMessagesInMemory().get("debit").text()).isEqualTo("blocked");
-        assertThat(run.toolMessagesInMemory().get("credit").text()).isEqualTo(ROLLED_BACK.formatted("credit", "debit"));
-    }
-
-    @ParameterizedTest
-    @EnumSource(Mode.class)
-    void a_rewrite_to_an_error_is_a_failed_step_like_a_failure(Mode mode) {
-        var run = run(
-                mode,
-                modelCalling("credit", "debit"),
-                services -> services.toolOutputGuardrails(onOutputOf(
-                        "debit", request -> OUTPUT.successWith(List.of(TextContent.from("flagged")), true))));
-
-        assertThat(run.bank.log).containsExactlyInAnyOrder("credit", "debit", "uncredit", "undebit");
-        assertThat(run.compensationReasons()).containsOnly(CompensationReason.TOOL_OUTPUT_GUARDRAIL_FAILED);
-        assertThat(run.toolMessagesOfRequest(1).get("debit").text()).isEqualTo("flagged");
-        assertThat(run.toolMessagesOfRequest(1).get("credit").text())
-                .isEqualTo(ROLLED_BACK.formatted("credit", "debit"));
-    }
-
-    @ParameterizedTest
-    @EnumSource(Mode.class)
-    void a_rewrite_that_stays_a_success_sanitizes_without_a_rollback(Mode mode) {
-        var run = run(
-                mode,
-                modelCalling("credit", "debit"),
-                services ->
-                        services.toolOutputGuardrails(onOutputOf("debit", request -> OUTPUT.successWith("sanitized"))));
-
-        assertThat(run.bank.log).containsExactlyInAnyOrder("credit", "debit");
-        assertThat(run.compensatedEvents).isEmpty();
-        assertThat(run.toolMessagesOfRequest(1).get("debit").text()).isEqualTo("sanitized");
-        assertThat(run.toolMessagesOfRequest(1).get("credit").text()).isEqualTo("credited");
-    }
-
-    @ParameterizedTest
-    @EnumSource(Mode.class)
     void a_sanitized_tool_that_is_rolled_back_reports_the_sanitized_result_and_its_action_gets_the_raw_one(Mode mode) {
         var run = run(
                 mode,
@@ -372,23 +294,6 @@ class ToolGuardrailCompensationTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void an_error_result_sanitized_with_a_text_rewrite_stays_a_failed_step(Mode mode) {
-        var run = run(
-                mode,
-                modelCalling("credit", "withdraw"),
-                services -> services.toolOutputGuardrails(
-                        onOutputOf("withdraw", request -> OUTPUT.successWith("[removed]"))));
-
-        assertThat(run.bank.log).containsExactlyInAnyOrder("credit", "withdraw", "uncredit");
-        // the tool failed on its own, so it is not a guardrail failure, and the tool of the error is not compensable
-        assertThat(run.compensatedTools()).containsExactly("credit");
-        assertThat(run.compensationReasons()).containsOnly(CompensationReason.TOOL_EXECUTION_FAILED);
-        assertThat(run.toolMessagesOfRequest(1).get("withdraw").text()).isEqualTo("[removed]");
-        assertThat(run.toolMessagesOfRequest(1).get("withdraw").isError()).isTrue();
-    }
-
-    @ParameterizedTest
-    @EnumSource(Mode.class)
     void an_error_result_that_a_guardrail_flips_to_a_success_is_not_a_failed_step(Mode mode) {
         var run = run(
                 mode,
@@ -400,25 +305,6 @@ class ToolGuardrailCompensationTest {
         assertThat(run.compensatedEvents).isEmpty();
         assertThat(run.toolMessagesOfRequest(1).get("withdraw").text()).isEqualTo("recovered");
         assertThat(run.toolMessagesOfRequest(1).get("withdraw").isError()).isFalse();
-    }
-
-    // ---------- input guardrail ----------
-
-    @ParameterizedTest
-    @EnumSource(Mode.class)
-    void an_input_rejection_is_a_failed_step_and_the_rejected_tool_is_not_compensable(Mode mode) {
-        var run = run(
-                mode,
-                modelCalling("credit", "debit"),
-                services -> services.toolInputGuardrails(onInputOf("debit", request -> INPUT.failure("denied"))));
-
-        // the rejected tool never ran, so there is nothing to roll back for it
-        assertThat(run.bank.log).containsExactly("credit", "uncredit");
-        assertThat(run.compensatedTools()).containsExactly("credit");
-        assertThat(run.compensationReasons()).containsOnly(CompensationReason.TOOL_INPUT_GUARDRAIL_FAILED);
-        assertThat(run.toolMessagesOfRequest(1).get("debit").text()).isEqualTo("denied");
-        assertThat(run.toolMessagesOfRequest(1).get("credit").text())
-                .isEqualTo(ROLLED_BACK.formatted("credit", "debit"));
     }
 
     // ---------- failures that are not the guardrails' ----------
@@ -475,89 +361,7 @@ class ToolGuardrailCompensationTest {
                 .isEqualTo(ROLLED_BACK.formatted("credit", "debit"));
     }
 
-    @SuppressWarnings("unchecked")
-    @ParameterizedTest
-    @EnumSource(Mode.class)
-    void a_rejection_in_a_later_round_rolls_back_the_tools_of_the_earlier_rounds(Mode mode) {
-        var run = run(
-                mode,
-                modelCallingInRounds(List.of("credit"), List.of("debit")),
-                services -> services.toolOutputGuardrails(onOutputOf("debit", request -> OUTPUT.failure("blocked"))));
-
-        assertThat(run.answer).isEqualTo("done");
-        assertThat(run.bank.log).containsExactlyInAnyOrder("credit", "debit", "uncredit", "undebit");
-        assertThat(run.compensationReasons()).containsOnly(CompensationReason.TOOL_OUTPUT_GUARDRAIL_FAILED);
-        assertThat(run.toolMessagesInMemory().get("credit").text()).isEqualTo(ROLLED_BACK.formatted("credit", "debit"));
-        assertThat(run.toolMessagesInMemory().get("debit").text()).isEqualTo("blocked");
-    }
-
-    @ParameterizedTest
-    @EnumSource(Mode.class)
-    void nothing_is_rolled_back_when_compensation_is_off(Mode mode) {
-        var run = run(
-                mode,
-                modelCalling("credit", "debit"),
-                services -> services.compensateOnToolErrors(false)
-                        .toolOutputGuardrails(onOutputOf("debit", request -> OUTPUT.failure("blocked"))));
-
-        assertThat(run.bank.log).containsExactlyInAnyOrder("credit", "debit");
-        assertThat(run.compensatedEvents).isEmpty();
-        assertThat(run.toolMessagesOfRequest(1).get("credit").text()).isEqualTo("credited");
-        assertThat(run.toolMessagesOfRequest(1).get("debit").text()).isEqualTo("blocked");
-    }
-
     // ---------- fatal rejections ----------
-
-    @SuppressWarnings("unchecked")
-    @ParameterizedTest
-    @EnumSource(Mode.class)
-    void a_fatal_output_failure_rolls_back_the_tools_of_earlier_rounds_and_the_tool_that_ran(Mode mode) {
-        var run = run(
-                mode,
-                modelCallingInRounds(List.of("credit"), List.of("debit")),
-                services -> services.toolOutputGuardrails(onOutputOf("debit", request -> OUTPUT.fatal("poisoned"))));
-
-        assertThat(run.failure).isInstanceOf(ToolOutputGuardrailException.class);
-        assertThat(run.bank.log).containsExactlyInAnyOrder("credit", "debit", "uncredit", "undebit");
-        // the tool whose output was rejected ran, so it is rolled back with the result it ran with
-        assertThat(run.bank.compensatedResults)
-                .containsEntry("debit", "debited")
-                .containsEntry("credit", "credited");
-        assertThat(run.compensatedTools()).containsExactlyInAnyOrder("credit", "debit");
-        assertThat(run.compensationReasons()).containsOnly(CompensationReason.TOOL_OUTPUT_GUARDRAIL_FAILED);
-        // the result of the earlier round is in the chat memory, so it is rewritten there
-        assertThat(run.toolMessagesInMemory().get("credit").text()).isEqualTo(ROLLED_BACK.formatted("credit", "debit"));
-    }
-
-    @SuppressWarnings("unchecked")
-    @ParameterizedTest
-    @EnumSource(Mode.class)
-    void a_fatal_input_failure_rolls_back_the_tools_of_earlier_rounds_but_not_the_rejected_tool(Mode mode) {
-        var run = run(
-                mode,
-                modelCallingInRounds(List.of("credit"), List.of("debit")),
-                services -> services.toolInputGuardrails(onInputOf("debit", request -> INPUT.fatal("attack"))));
-
-        assertThat(run.failure).isInstanceOf(ToolInputGuardrailException.class);
-        assertThat(run.bank.log).containsExactly("credit", "uncredit");
-        assertThat(run.compensatedTools()).containsExactly("credit");
-        assertThat(run.compensationReasons()).containsOnly(CompensationReason.TOOL_INPUT_GUARDRAIL_FAILED);
-        assertThat(run.toolMessagesInMemory().get("credit").text()).isEqualTo(ROLLED_BACK.formatted("credit", "debit"));
-    }
-
-    @ParameterizedTest
-    @EnumSource(Mode.class)
-    void a_fatal_failure_rolls_back_the_tools_of_the_same_round(Mode mode) {
-        var run = run(
-                mode,
-                modelCalling("credit", "debit"),
-                services -> services.toolInputGuardrails(onInputOf("debit", request -> INPUT.fatal("attack"))));
-
-        assertThat(run.failure).isInstanceOf(ToolInputGuardrailException.class);
-        assertThat(run.bank.log).containsExactly("credit", "uncredit");
-        assertThat(run.compensatedTools()).containsExactly("credit");
-        assertThat(run.compensationReasons()).containsOnly(CompensationReason.TOOL_INPUT_GUARDRAIL_FAILED);
-    }
 
     @ParameterizedTest
     @EnumSource(Mode.class)
