@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
 
+import com.fasterxml.jackson.annotation.JsonSubTypes;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.core.type.TypeReference;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -403,6 +405,37 @@ class ServiceOutputParserTest {
                 .isExactlyInstanceOf(IllegalConfigurationException.class)
                 .hasMessageContaining("Illegal method return type")
                 .hasMessageContaining("NoFields");
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+    @JsonSubTypes({
+        @JsonSubTypes.Type(value = Dog.class, name = "dog"),
+        @JsonSubTypes.Type(value = Cat.class, name = "cat")
+    })
+    interface Animal {}
+
+    record Dog(String name) implements Animal {}
+
+    record Cat(String name) implements Animal {}
+
+    @Test
+    void outputFormatInstructions_ListOfPolymorphicType_fails_with_message_naming_the_list() {
+
+        Type returnType = new TypeReference<List<Animal>>() {}.getType();
+
+        assertThatThrownBy(() -> sut.outputFormatInstructions(returnType))
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessage("Illegal method return type: java.util.List<" + Animal.class.getName() + ">");
+    }
+
+    @Test
+    void outputFormatInstructions_SetOfPolymorphicType_fails_with_message_naming_the_set() {
+
+        Type returnType = new TypeReference<Set<Animal>>() {}.getType();
+
+        assertThatThrownBy(() -> sut.outputFormatInstructions(returnType))
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessage("Illegal method return type: java.util.Set<" + Animal.class.getName() + ">");
     }
 
     static class PersonWithFirstNameList {
