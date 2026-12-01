@@ -1,0 +1,173 @@
+package dev.langchain4j.service.tool;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import dev.langchain4j.agent.tool.CompensateFor;
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.model.chat.request.ChatRequestParameters;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.observability.api.event.ToolCompensatedEvent;
+import dev.langchain4j.observability.api.listener.ToolCompensatedEventListener;
+import dev.langchain4j.service.AiServiceContext;
+import dev.langchain4j.service.UserMessage;
+import dev.langchain4j.test.mock.MockChatModel;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Compensation of a round whose calls are equal, as a model that sends no tool call ids makes them: each call is
+ * rolled back with its own result, and each is reported on its own. The first response of the model is built by hand,
+ * because a {@link MockChatModel} gives every call an id.
+ */
+class ToolCompensationEqualCallsTest {
+
+    interface Assistant {
+
+        String chat(@UserMessage String message);
+    }
+
+    /** A compensable tool that returns a different result on every call, and one that always fails. */
+    public static class Bank {
+
+        final AtomicInteger transfers = new AtomicInteger();
+        /** The result each compensating action received, in the order the actions ran. */
+        final List<String> compensatedResults = new CopyOnWriteArrayList<>();
+
+        @Tool
+        String transfer(String name) {
+            return "transferred " + transfers.incrementAndGet();
+        }
+
+        @CompensateFor("transfer")
+        void untransfer(ToolExecution execution) {
+            compensatedResults.add(execution.result());
+        }
+
+        @Tool
+        String withdraw(String name) {
+            throw new IllegalStateException("insufficient funds");
+        }
+    }
+
+    /** A tool loop whose first model response is given, so its tool calls can have no id. */
+    private static final class Loop {
+
+        final Bank bank = new Bank();
+        final MockChatModel model = MockChatModel.thatResponds("done");
+        final AiServiceContext context = AiServiceContext.create(Assistant.class);
+        final InvocationContext invocationContext =
+                InvocationContext.builder().build();
+        final List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+        final List<ToolExecution> compensableExecutions = new CopyOnWriteArrayList<>();
+        final List<ChatMessage> messages = new ArrayList<>(
+                List.of(dev.langchain4j.data.message.UserMessage.from("hello")));
+        final ChatResponse firstResponse = ChatResponse.builder()
+                .aiMessage(AiMessage.from(call("transfer"), call("transfer"), call("withdraw")))
+                .build();
+
+        Loop() {
+            context.chatModel = model;
+            context.eventListenerRegistrar.register((ToolCompensatedEventListener) compensatedEvents::add);
+            context.toolService.tools(List.<Object>of(bank));
+            context.toolService.compensateOnToolErrors(true);
+            context.toolService.executionErrorHandler(
+                    (error, errorContext) -> ToolErrorHandlerResult.text(error.getMessage()));
+            context.toolService.onCompensableToolExecution((execution, ignored) -> compensableExecutions.add(execution));
+        }
+
+        ToolServiceContext toolServiceContext() {
+            return context.toolService.createContext(invocationContext, null, messages);
+        }
+
+        private static ToolExecutionRequest call(String tool) {
+            return ToolExecutionRequest.builder()
+                    .name(tool)
+                    .arguments("{\"arg0\": \"Mario\"}")
+                    .build();
+        }
+
+        ToolServiceResult run() {
+            return context.toolService.executeInferenceAndToolsLoop(
+                    context,
+                    null,
+                    firstResponse,
+                    ChatRequestParameters.builder().build(),
+                    messages,
+                    null,
+                    invocationContext,
+                    toolServiceContext(),
+                    false);
+        }
+
+        /** The tool result messages the model got in its next request. */
+        List<String> resultTextsOfNextRequest() {
+            return model.requests().get(0).messages().stream()
+                    .filter(ToolExecutionResultMessage.class::isInstance)
+                    .map(message -> ((ToolExecutionResultMessage) message).text())
+                    .toList();
+        }
+    }
+
+    @Test
+    void each_of_two_equal_compensable_calls_is_rolled_back_with_its_own_result() {
+        var loop = new Loop();
+
+        var result = loop.run();
+
+        assertThat(result).isNotNull();
+        assertThat(loop.bank.transfers).hasValue(2);
+        assertThat(loop.bank.compensatedResults).containsExactlyInAnyOrder("transferred 1", "transferred 2");
+        assertThat(loop.compensatedEvents)
+                .hasSize(2)
+                .extracting(event -> event.request().name())
+                .containsOnly("transfer");
+        assertThat(loop.resultTextsOfNextRequest())
+                .hasSize(3)
+                .filteredOn(text -> text.contains("rolled back"))
+                .hasSize(2);
+    }
+
+    @Test
+    void each_of_two_equal_compensable_calls_is_reported_to_the_compensation_observer() {
+        var loop = new Loop();
+
+        loop.run();
+
+        assertThat(loop.compensableExecutions)
+                .hasSize(2)
+                .extracting(ToolExecution::result)
+                .containsExactlyInAnyOrder("transferred 1", "transferred 2");
+    }
+
+    @Test
+    void two_equal_compensable_calls_that_all_succeed_are_not_rolled_back() {
+        var loop = new Loop();
+        var response = ChatResponse.builder()
+                .aiMessage(AiMessage.from(Loop.call("transfer"), Loop.call("transfer")))
+                .build();
+
+        var result = loop.context.toolService.executeInferenceAndToolsLoop(
+                loop.context,
+                null,
+                response,
+                ChatRequestParameters.builder().build(),
+                loop.messages,
+                null,
+                loop.invocationContext,
+                loop.toolServiceContext(),
+                false);
+
+        assertThat(result).isNotNull();
+        assertThat(loop.bank.compensatedResults).isEmpty();
+        assertThat(loop.compensatedEvents).isEmpty();
+        assertThat(loop.resultTextsOfNextRequest()).containsExactlyInAnyOrder("transferred 1", "transferred 2");
+    }
+}

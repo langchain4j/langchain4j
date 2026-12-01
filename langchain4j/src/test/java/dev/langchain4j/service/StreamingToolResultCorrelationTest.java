@@ -17,8 +17,10 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class StreamingToolResultCorrelationTest {
 
@@ -114,11 +116,120 @@ class StreamingToolResultCorrelationTest {
         assertThat(results.get(1).text()).isEqualTo(toolFails ? "days must be positive" : "Rome:2");
     }
 
-    private static ToolExecutionRequest request(String id, String arguments) {
+    /** A tool that returns a different result on every call, so two equal calls that collapsed are visible. */
+    static class CountingTools {
+
+        final AtomicInteger runs = new AtomicInteger();
+        private final int failingRun;
+
+        CountingTools(int failingRun) {
+            this.failingRun = failingRun;
+        }
+
+        @Tool
+        String roll() {
+            var run = runs.incrementAndGet();
+            if (run == failingRun) {
+                throw new IllegalArgumentException("boom " + run);
+            }
+            return "roll:" + run;
+        }
+    }
+
+    /**
+     * Two tool calls of one round that are equal, as a model that sends no tool call ids makes them: each keeps its
+     * own result.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void should_keep_two_equal_tool_calls_apart(boolean concurrent) throws Exception {
+        var tools = new CountingTools(0);
+
+        var results = runEqualCalls(tools, concurrent);
+
+        assertThat(tools.runs).hasValue(2);
+        assertThat(results)
+                .hasSize(2)
+                .extracting(ToolExecutionResultMessage::text)
+                .containsExactlyInAnyOrder("roll:1", "roll:2");
+    }
+
+    /** The failure of one of two equal calls does not replace the result of the other, and is not lost. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void should_keep_the_failure_of_one_of_two_equal_tool_calls(boolean concurrent) throws Exception {
+        var tools = new CountingTools(2);
+
+        var results = runEqualCalls(tools, concurrent);
+
+        assertThat(tools.runs).hasValue(2);
+        assertThat(results)
+                .hasSize(2)
+                .extracting(ToolExecutionResultMessage::text)
+                .containsExactlyInAnyOrder("roll:1", "boom 2");
+    }
+
+    private static List<ToolExecutionResultMessage> runEqualCalls(CountingTools tools, boolean concurrent)
+            throws Exception {
+        var call = request(null, "{}", "roll");
+        List<ToolExecutionRequest> announced = List.of(call, call);
+        List<ChatRequest> modelRequests = new ArrayList<>();
+        StreamingChatModel model = new StreamingChatModel() {
+            @Override
+            public void doChat(ChatRequest request, StreamingChatResponseHandler handler) {
+                modelRequests.add(request);
+                if (modelRequests.size() == 1) {
+                    for (int i = 0; i < announced.size(); i++) {
+                        handler.onCompleteToolCall(new CompleteToolCall(i, announced.get(i)));
+                    }
+                    handler.onCompleteResponse(ChatResponse.builder()
+                            .aiMessage(AiMessage.from(announced))
+                            .build());
+                } else {
+                    handler.onCompleteResponse(ChatResponse.builder()
+                            .aiMessage(AiMessage.from("done"))
+                            .build());
+                }
+            }
+        };
+        var builder =
+                AiServices.builder(Assistant.class).streamingChatModel(model).tools(tools);
+        if (concurrent) {
+            List<Runnable> pending = new ArrayList<>();
+            builder.executeToolsConcurrently(task -> {
+                pending.add(task);
+                if (pending.size() == 2) {
+                    pending.get(1).run();
+                    pending.get(0).run();
+                }
+            });
+        }
+        var assistant = builder.build();
+        var response = new CompletableFuture<ChatResponse>();
+
+        assistant
+                .chat("Roll twice")
+                .onCompleteResponse(response::complete)
+                .onError(response::completeExceptionally)
+                .start();
+
+        assertThat(response.get(5, TimeUnit.SECONDS).aiMessage().text()).isEqualTo("done");
+        assertThat(modelRequests).hasSize(2);
+        return modelRequests.get(1).messages().stream()
+                .filter(ToolExecutionResultMessage.class::isInstance)
+                .map(ToolExecutionResultMessage.class::cast)
+                .toList();
+    }
+
+    private static ToolExecutionRequest request(String id, String arguments, String name) {
         return ToolExecutionRequest.builder()
                 .id(id)
-                .name("lookup")
+                .name(name)
                 .arguments(arguments)
                 .build();
+    }
+
+    private static ToolExecutionRequest request(String id, String arguments) {
+        return request(id, arguments, "lookup");
     }
 }

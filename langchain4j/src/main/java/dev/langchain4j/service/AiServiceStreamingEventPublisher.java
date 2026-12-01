@@ -54,10 +54,10 @@ import dev.langchain4j.service.tool.ToolExecutionRound;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import org.jspecify.annotations.Nullable;
 import java.util.concurrent.Flow;
@@ -299,12 +299,11 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 } else if (startedRound != null && !startedRound.tools().isEmpty()) {
                     // the tools registered for the round may not have started in the round yet, so they are waited
                     // for before the round is settled
-                    CompletableFuture.allOf(startedRound.tools().values().toArray(CompletableFuture[]::new))
+                    CompletableFuture.allOf(startedRound.tools().values().stream()
+                                    .map(StartedCall::future)
+                                    .toArray(CompletableFuture[]::new))
                             .handle((ignored, ignoredError) -> null)
-                            .thenCompose(ignored -> startedRound
-                                    .round()
-                                    .completeAsync(
-                                            new ArrayList<>(startedRound.tools().keySet())))
+                            .thenCompose(ignored -> startedRound.round().completeAsync())
                             .whenComplete((outcome, error) -> compensateCanceledRound(outcome));
                 } else {
                     CompletableFuture<?> persistence = toolResultsPersistence.get();
@@ -355,7 +354,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 return;
             }
 
-            Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> startedTools = new LinkedHashMap<>();
+            Map<Integer, StartedCall> startedTools = new ConcurrentHashMap<>();
             StartedRound startedRound = new StartedRound(
                     context.toolService.startRound(
                             currentToolContext, invocationContext, context.eventListenerRegistrar, cancellation),
@@ -402,6 +401,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                     } else if (event instanceof CompleteToolCall completeToolCall) {
                         tube.send(new CompleteToolCallEvent(completeToolCall, invocationContext));
                         ToolExecutionRequest toolRequest = completeToolCall.toolExecutionRequest();
+                        int index = completeToolCall.index();
                         // registered before it starts, so that a cancellation waits for it, also when the
                         // executor runs it inline
                         CompletableFuture<Void> start = new CompletableFuture<>();
@@ -409,6 +409,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                                 start.thenCompose(ignored -> startedRound
                                         .round()
                                         .startTool(
+                                                index,
                                                 toolRequest,
                                                 Loop.this::emitBeforeToolExecution,
                                                 Loop.this::emitAfterToolExecution,
@@ -417,7 +418,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                             boolean isCurrentRound =
                                     !tube.cancelled() && (startedRoundTools.get() == startedRound);
                             if (isCurrentRound) {
-                                startedTools.put(toolRequest, startedTool);
+                                startedTools.put(index, new StartedCall(index, toolRequest, startedTool));
                             }
                             return isCurrentRound;
                         });
@@ -599,53 +600,44 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         private record InflightRound(CompletableFuture<ToolExecutionRound.Outcome> outcome) {}
 
         /**
-         * The round of a model response, and the tools started for it as their {@code CompleteToolCall} arrived, in
-         * the order they were announced.
+         * The round of a model response, and the tools started for it as their {@code CompleteToolCall} arrived, by
+         * the position of their tool call in the response.
          */
-        private record StartedRound(
-                ToolExecutionRound round, Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tools) {}
+        private record StartedRound(ToolExecutionRound round, Map<Integer, StartedCall> tools) {}
+
+        /** A tool started for the call announced at {@code index}, which is the position the round executes it at. */
+        private record StartedCall(
+                int index, ToolExecutionRequest request, CompletableFuture<ToolExecutionResult> future) {}
 
         /**
          * Completes the round of {@code aiMessage} once the tools that were already started eagerly (on their
          * CompleteToolCall) have ended, reporting them in request order, with the requests of {@code aiMessage}, which
-         * the chat memory keeps. Any requested tool that was not started
-         * eagerly (e.g. a provider emitted no matching CompleteToolCall) is started now, so the round is always
-         * complete.
+         * the chat memory keeps. Any requested tool that was not started eagerly (e.g. a provider emitted no matching
+         * CompleteToolCall) is started now, at its own position, so the round is always complete.
          * <p>
-         * A tool call is matched to what was started for it by position, because the same call is not always
-         * {@link Object#equals(Object) equal} on both sides: some providers rebuild the request for the final
-         * response, re-serializing the arguments JSON with a different key order or spacing. Tool calls are
-         * announced in the order they appear in the response, so positions line up whenever every call was
-         * announced; otherwise each request is looked up on its own and the missing ones are started here.
+         * A tool call is handled by its position in the response, never by its request: the same call is not always
+         * {@link Object#equals(Object) equal} on both sides (some providers rebuild the request for the final
+         * response, re-serializing the arguments JSON with a different key order or spacing), and a model that sends
+         * no tool call ids can make the same call twice, which is two calls.
          */
         private CompletableFuture<ToolExecutionRound.Outcome> completeStartedRound(
                 AiMessage aiMessage, StartedRound startedRound) {
 
             List<ToolExecutionRequest> toolRequests = aiMessage.toolExecutionRequests();
-            Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> startedTools = startedRound.tools();
-            List<ToolExecutionRequest> startedInAnnouncedOrder = new ArrayList<>(startedTools.keySet());
-            boolean everyToolCallWasAnnounced = startedInAnnouncedOrder.size() == toolRequests.size();
-
-            // each call as it was started, in request order
-            List<ToolExecutionRequest> calls = new ArrayList<>();
+            Map<Integer, StartedCall> startedTools = startedRound.tools();
             for (int i = 0; i < toolRequests.size(); i++) {
-                ToolExecutionRequest toolRequest = toolRequests.get(i);
-                if (everyToolCallWasAnnounced) {
-                    calls.add(startedInAnnouncedOrder.get(i));
-                } else {
-                    if (!startedTools.containsKey(toolRequest)) {
-                        startedRound
-                                .round()
-                                .startTool(
-                                        toolRequest,
-                                        this::emitBeforeToolExecution,
-                                        this::emitAfterToolExecution,
-                                        toolExecutor);
-                    }
-                    calls.add(toolRequest);
+                if (!startedTools.containsKey(i)) {
+                    startedRound
+                            .round()
+                            .startTool(
+                                    i,
+                                    toolRequests.get(i),
+                                    this::emitBeforeToolExecution,
+                                    this::emitAfterToolExecution,
+                                    toolExecutor);
                 }
             }
-            return startedRound.round().completeAsync(calls, toolRequests);
+            return startedRound.round().completeAsync(toolRequests);
         }
 
         private void afterToolsExecuted(
@@ -733,7 +725,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                                     nextMessages,
                                     invocationContext,
                                     currentToolContext,
-                                    round.results(),
+                                    ToolService.resultsOf(round),
                                     parameters);
 
                             startRound(next.chatRequest(), next.toolServiceContext(), next.parameters());
