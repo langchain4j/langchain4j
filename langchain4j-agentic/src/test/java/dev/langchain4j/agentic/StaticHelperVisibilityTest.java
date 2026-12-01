@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import dev.langchain4j.agentic.AgenticServices.AgentConfigurator;
 import dev.langchain4j.agentic.declarative.ActivationCondition;
 import dev.langchain4j.agentic.declarative.BeforeCall;
+import dev.langchain4j.agentic.declarative.ChatModelSupplier;
 import dev.langchain4j.agentic.declarative.ConditionalAgent;
 import dev.langchain4j.agentic.declarative.ExitCondition;
 import dev.langchain4j.agentic.declarative.HumanInTheLoop;
@@ -14,7 +15,10 @@ import dev.langchain4j.agentic.declarative.Output;
 import dev.langchain4j.agentic.declarative.SequenceAgent;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
+import dev.langchain4j.test.mock.MockChatModel;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -181,6 +185,37 @@ class StaticHelperVisibilityTest {
         PublicExitLoop loop = AgenticServices.createAgenticSystem(PublicExitLoop.class);
 
         assertThat(loop.count(0)).isEqualTo(2);
+    }
+
+    static final MockChatModel PRIVATE_MODEL = MockChatModel.thatResponds("private").thenRepeats();
+
+    public interface PrivatelySuppliedTranslator {
+
+        @UserMessage("Translate {{text}}")
+        @Agent(outputKey = "translation")
+        String translate(@V("text") String text);
+
+        @ChatModelSupplier
+        private static ChatModel chatModel() {
+            return PRIVATE_MODEL;
+        }
+    }
+
+    public interface PrivatelySuppliedTranslation {
+
+        @SequenceAgent(outputKey = "translation", subAgents = PrivatelySuppliedTranslator.class)
+        String run(@V("text") String text);
+    }
+
+    @Test
+    void private_static_chat_model_supplier_of_an_ai_agent_interface_is_used() {
+        MockChatModel systemModel = MockChatModel.thatResponds("system");
+
+        PrivatelySuppliedTranslation translation =
+                AgenticServices.createAgenticSystem(PrivatelySuppliedTranslation.class, systemModel);
+
+        assertThat(translation.run("ciao")).isEqualTo("private");
+        assertThat(systemModel.requests()).isEmpty();
     }
 
     // ── Inherited static helpers ──
@@ -457,6 +492,38 @@ class StaticHelperVisibilityTest {
                 .hasMessageContaining("has no value");
     }
 
+    public interface PoliteRoute {
+
+        @ActivationCondition(value = Greeter.class, description = "the user is polite")
+        static boolean enabled(@V("polite") boolean polite) {
+            return polite;
+        }
+    }
+
+    public interface RudeRoute {
+
+        @ActivationCondition(value = Shouter.class, description = "the user is rude")
+        static boolean enabled(@V("polite") boolean polite) {
+            return !polite;
+        }
+    }
+
+    public interface RoutedGreeting extends PoliteRoute, RudeRoute {
+
+        @ConditionalAgent(
+                outputKey = "greeting",
+                subAgents = {Greeter.class, Shouter.class})
+        String greet(@V("name") String name, @V("polite") boolean polite);
+    }
+
+    @Test
+    void same_signature_conditions_of_two_unrelated_superinterfaces_both_apply() {
+        RoutedGreeting greeting = AgenticServices.createAgenticSystem(RoutedGreeting.class);
+
+        assertThat(greeting.greet("Mario", true)).isEqualTo("Hello Mario");
+        assertThat(greeting.greet("Mario", false)).isEqualTo("MARIO!");
+    }
+
     // ── Conflicts ──
 
     public interface PublicAndPrivateExitLoop {
@@ -481,7 +548,8 @@ class StaticHelperVisibilityTest {
                 .isInstanceOf(AgenticSystemConfigurationException.class)
                 .hasMessageContaining("has two @ExitCondition helpers")
                 .hasMessageContaining(PublicAndPrivateExitLoop.class.getName() + ".reached")
-                .hasMessageContaining(PublicAndPrivateExitLoop.class.getName() + ".enough");
+                .hasMessageContaining(PublicAndPrivateExitLoop.class.getName() + ".enough")
+                .hasMessageContaining("keep only one of them");
     }
 
     public interface LoopInheritingTwoExits extends ExitRule, OtherExitRule {
@@ -496,7 +564,8 @@ class StaticHelperVisibilityTest {
                 .isInstanceOf(AgenticSystemConfigurationException.class)
                 .hasMessageContaining("has two @ExitCondition helpers")
                 .hasMessageContaining(ExitRule.class.getName() + ".reached")
-                .hasMessageContaining(OtherExitRule.class.getName() + ".reached");
+                .hasMessageContaining(OtherExitRule.class.getName() + ".reached")
+                .hasMessageContaining("declare one in " + LoopInheritingTwoExits.class.getName());
     }
 
     public static class LoopHelpers {

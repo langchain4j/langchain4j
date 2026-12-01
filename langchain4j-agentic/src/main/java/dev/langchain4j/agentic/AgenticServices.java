@@ -833,12 +833,11 @@ public class AgenticServices {
 
         AgentHelpers helpers = AgentHelpers.of(agentServiceClass, helperObjects);
         for (Class<?> subagent : annotation.subAgents()) {
-            predicateHelper(
-                            helpers,
-                            ActivationCondition.class,
-                            method -> Arrays.asList(method.getAnnotation(ActivationCondition.class)
-                                            .value())
-                                    .contains(subagent))
+            Predicate<Method> namesSubagent = method -> Arrays.asList(
+                            method.getAnnotation(ActivationCondition.class).value())
+                    .contains(subagent);
+            checkSingleCondition(helpers, subagent, namesSubagent);
+            predicateHelper(helpers, ActivationCondition.class, namesSubagent)
                     .ifPresent(helper -> builder.subAgent(
                             helper.method()
                                     .getAnnotation(ActivationCondition.class)
@@ -849,6 +848,17 @@ public class AgenticServices {
 
         applyConfigurator(agentServiceClass, builder, agentConfigurator);
         return builder.build();
+    }
+
+    private static void checkSingleCondition(
+            AgentHelpers helpers, Class<?> subagent, Predicate<Method> namesSubagent) {
+        List<HelperMethod> conditions = helpers.selectAll(ActivationCondition.class, namesSubagent);
+        if (conditions.size() > 1) {
+            throw new AgenticSystemConfigurationException("The subagent " + subagent.getName()
+                    + " of the @ConditionalAgent " + helpers.agentType().getName()
+                    + " is named by two @ActivationCondition helpers, " + conditions.get(0).describe() + " and "
+                    + conditions.get(1).describe() + ": name each subagent in only one condition.");
+        }
     }
 
     private static <T> T buildParallelAgent(

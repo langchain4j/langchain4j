@@ -1832,9 +1832,10 @@ class HelperObjectsTest {
     void two_static_activation_conditions_naming_the_same_subagent_are_rejected() {
         assertThatThrownBy(() -> AgenticServices.createAgenticSystem(GreetingWithTwoConditionsForOneSubagent.class))
                 .isInstanceOf(AgenticSystemConfigurationException.class)
-                .hasMessageContaining("has two @ActivationCondition helpers")
-                .hasMessageContaining("any")
-                .hasMessageContaining("quiet");
+                .hasMessageContaining("The subagent " + Whisperer.class.getName())
+                .hasMessageContaining("is named by two @ActivationCondition helpers")
+                .hasMessageContaining(GreetingWithTwoConditionsForOneSubagent.class.getName() + ".any(")
+                .hasMessageContaining(GreetingWithTwoConditionsForOneSubagent.class.getName() + ".quiet(");
     }
 
     public static class OtherLoopHelpers {

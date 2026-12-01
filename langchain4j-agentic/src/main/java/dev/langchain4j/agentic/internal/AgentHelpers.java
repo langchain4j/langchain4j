@@ -353,8 +353,18 @@ public final class AgentHelpers {
             Class<? extends Annotation> annotation, HelperMethod first, HelperMethod second) {
         return new AgenticSystemConfigurationException("The agent " + agentType.getName()
                 + " has two @" + annotation.getSimpleName() + " helpers, " + first.describe() + " and "
-                + second.describe() + ": provide only one of them, either as a static method of the agent type or as"
-                + " an instance method of one helper object.");
+                + second.describe() + ": " + howToSettle(first, second));
+    }
+
+    private String howToSettle(HelperMethod first, HelperMethod second) {
+        if (!first.isStatic() || !second.isStatic()) {
+            return "provide only one of them, either as a static method of the agent type or as an instance method"
+                    + " of one helper object.";
+        }
+        if (first.method().getDeclaringClass() == second.method().getDeclaringClass()) {
+            return "keep only one of them.";
+        }
+        return "declare one in " + agentType.getName() + ", which hides the ones it inherits.";
     }
 
     private static List<Object> distinct(Class<?> agentType, List<Object> helperObjects) {

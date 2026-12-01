@@ -223,8 +223,8 @@ public class DeclarativeUtil {
             return false;
         }
         return agentMethod.isAnnotationPresent(Decide.class)
-                || getAnnotatedMethodOnClass(agentType, DecisionModelSupplier.class)
-                        .isPresent();
+                || !AgentHelpers.methodsAnnotatedWith(agentType, List.of(DecisionModelSupplier.class))
+                        .isEmpty();
     }
 
     public static void configureDecisionAgent(Class<?> agentType, DecisionAgentBuilder<?> builder) {
