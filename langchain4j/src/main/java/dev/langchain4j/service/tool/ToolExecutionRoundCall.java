@@ -68,7 +68,7 @@ record ToolExecutionRoundCall(
     }
 
     boolean isResultReplaced() {
-        return (toolResult != null) && (result != toolResult);
+        return (execution != null) && execution.isResultReplaced();
     }
 
     /**

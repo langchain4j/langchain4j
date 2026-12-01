@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -24,6 +25,7 @@ record DefaultGuardedToolExecution(
         ToolExecutionRequest request,
         ToolExecutionResult result,
         Optional<ToolGuardrailStage> failedStage,
+        boolean isResultReplaced,
         Optional<ArgumentsRewriteNote> argumentsRewriteNote)
         implements GuardedToolExecution {
 
@@ -39,15 +41,16 @@ record DefaultGuardedToolExecution(
                 builder.request,
                 builder.result,
                 Optional.ofNullable(builder.failedStage),
+                builder.resultReplaced,
                 Optional.ofNullable(builder.argumentsRewriteNoteTemplate)
                         .map(template -> new ArgumentsRewriteNote(template, builder.changedArguments)));
     }
 
     /**
      * The note goes into the first text content, so that a result with a text keeps its number of contents: some
-     * providers (the OpenAI Chat Completions API) reject a tool result with more than one content. Those providers
-     * reject a result without text anyway, so the note of such a result is a text content of its own (none when the
-     * template has no text of its own: an empty text content is rejected by some providers).
+     * model integrations (the one of the OpenAI Chat Completions API) reject a tool result with more than one content.
+     * Those integrations reject a result without text anyway, so the note of such a result is a text content of its
+     * own (none when the template has no text of its own: an empty text content is rejected by some providers).
      */
     @Override
     public List<Content> resultContentsForLlm(List<Content> contents) {
@@ -74,15 +77,32 @@ record DefaultGuardedToolExecution(
                         .orElse(contents));
     }
 
-    record ArgumentsRewriteNote(PromptTemplate template, String changedArguments) {
+    /**
+     * The note is rendered once, so that every result message of the call gets the same note, also from a template
+     * with date and time variables.
+     */
+    static final class ArgumentsRewriteNote {
 
-        ArgumentsRewriteNote {
-            ensureNotNull(template, "template");
-            ensureNotNull(changedArguments, "changedArguments");
+        private final PromptTemplate template;
+        private final String changedArguments;
+        private final UnaryOperator<String> withResult;
+
+        ArgumentsRewriteNote(PromptTemplate template, String changedArguments) {
+            this.template = ensureNotNull(template, "template");
+            this.changedArguments = ensureNotNull(changedArguments, "changedArguments");
+            this.withResult = ArgumentsRewriteNoteTemplates.render(template, changedArguments);
+        }
+
+        PromptTemplate template() {
+            return template;
+        }
+
+        String changedArguments() {
+            return changedArguments;
         }
 
         String render(String resultText) {
-            return ArgumentsRewriteNoteTemplates.render(template, changedArguments, resultText);
+            return withResult.apply(resultText);
         }
 
         /**

@@ -98,7 +98,8 @@ public interface ToolInputGuardrail extends Guardrail<ToolInputGuardrailRequest,
      * Produces a non-fatal failure. The tool is not executed and the message is sent to the LLM
      * <strong>verbatim</strong> as the content of an error tool result, so it is fully under your control.
      * <p>
-     *     Do not quote the checked content in the message: that would send it to the LLM anyway.
+     *     Do not quote the checked content in the message: that would send it to the LLM anyway. Do not leave it
+     *     blank either: some LLM providers reject an empty tool result.
      * </p>
      *
      * @param message

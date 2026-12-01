@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 
+import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
@@ -185,6 +186,7 @@ class DefaultAiServiceListenerRegistrarTests {
                             .toolSpecification(
                                     ToolSpecification.builder().name("tool").build())
                             .requestParams(TOOL_GUARDRAIL_REQUEST_PARAMS)
+                            .toolSource(ToolSource.programmatic())
                             .build())
                     .result(ToolInputGuardrailResult.success())
                     .duration(Duration.ofMillis(10))
@@ -201,6 +203,7 @@ class DefaultAiServiceListenerRegistrarTests {
                                     ToolSpecification.builder().name("tool").build())
                             .resultContents(List.of(TextContent.from("result")))
                             .requestParams(TOOL_GUARDRAIL_REQUEST_PARAMS)
+                            .toolSource(ToolSource.programmatic())
                             .build())
                     .result(ToolOutputGuardrailResult.success())
                     .duration(Duration.ofMillis(20))

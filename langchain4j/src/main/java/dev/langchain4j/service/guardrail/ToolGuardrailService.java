@@ -41,6 +41,8 @@ import dev.langchain4j.internal.ToolArgumentsParser;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.spi.classloading.ClassInstanceFactory;
 import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
+import java.math.BigDecimal;
+import java.util.stream.IntStream;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -49,8 +51,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * Executes the tool guardrails of the tools of an AI service: the {@link ToolInputGuardrail}s, which validate or
  * rewrite the arguments of a tool call before the tool runs, and the {@link ToolOutputGuardrail}s, which validate or
- * rewrite its result before the LLM sees it. It is the tool counterpart of {@link GuardrailService}, and its
- * {@link #aiServiceClass()} is the AI service class.
+ * rewrite its result before the LLM sees it. It is the tool counterpart of {@link GuardrailService}.
  * <p>
  *     <strong>Keys.</strong> The key of a tool is the {@link ToolKey} that {@link #bind(AiServiceTool)}
  *     returns for it: it is only meaningful to the service that created it. A tool provided anew for every
@@ -72,8 +73,9 @@ import org.jspecify.annotations.Nullable;
  * <p>
  *     The output guardrails run the levels in the reverse order: the guardrails of the {@link AiServiceTool}, those of
  *     the {@link ToolOutputGuardrails} annotation of the tool method, then of its class, and the guardrails given to
- *     the builder last, so that they check exactly what the LLM gets. Within a level, the guardrails keep the order
- *     they are given in, in both directions.
+ *     the builder last, so that they are the last to see the result before it goes to the LLM (the note of
+ *     {@link GuardedToolExecution#resultContentsForLlm(List)} is added after them). Within a level, the guardrails keep
+ *     the order they are given in, in both directions.
  * </p>
  * <p>
  *     No level replaces another. This deliberately differs from the AI service guardrails of {@link GuardrailService},
@@ -118,27 +120,23 @@ import org.jspecify.annotations.Nullable;
 public interface ToolGuardrailService {
 
     /**
-     * The class the tool guardrails of this service apply to: the AI service class whose tools are guarded.
-     *
-     * @return The AI service class.
-     */
-    Class<?> aiServiceClass();
-
-    /**
      * Binds a tool to this service: resolves the tool guardrails that apply to the tool, and returns the key to run
      * them with.
      * <p>
      *     The {@link ToolInputGuardrails} / {@link ToolOutputGuardrails} annotations of a tool are read when its
-     *     executor is a {@code DefaultToolExecutor}: those of its method, and those of the class hierarchy that
-     *     declares the method (for a JDK dynamic proxy, which only implements interfaces, the declaring interface of
-     *     the method). Any other tool gets no annotation.
+     *     executor is a {@code DefaultToolExecutor}: those of its method, and those of the class hierarchy of the
+     *     object the method is invoked on (for a JDK dynamic proxy, which only implements interfaces, of the class that
+     *     declares the method). Any other tool gets no annotation.
      * </p>
      * <p>
      *     A framework that runs its own tool loop, and has no {@code Method} for a tool, passes the guardrails of the
      *     class and of the method of the tool as the guardrails of the {@link AiServiceTool}, and binds a tool whose
      *     executor is not a {@code DefaultToolExecutor}: no annotation is read then, and the chain of the tool is the
      *     {@link AiServiceTool} guardrails and the guardrails given to the builder (see {@link ToolGuardrailService}
-     *     for the order).
+     *     for the order). For input, it passes the class guardrails before the method guardrails, and for output the
+     *     method guardrails before the class guardrails. Guardrail instances only count as duplicates of themselves,
+     *     so it leaves out the guardrails it already gave to the builder. It binds every tool once, and binds again a
+     *     tool whose guardrails change: a key keeps the guardrails the tool had when it was bound.
      * </p>
      *
      * @param tool The tool. Must not be null.
@@ -327,7 +325,7 @@ public interface ToolGuardrailService {
         var toolResult = tool.apply(request);
         var guardedResult = applyOutputGuardrails(key, request, toolResult, requestParams);
 
-        return guardedExecution(request, guardedResult, failedOutputStage(toolResult, guardedResult));
+        return guardedExecution(request, toolResult, guardedResult);
     }
 
     /**
@@ -342,7 +340,16 @@ public interface ToolGuardrailService {
      *     Nothing is thrown from this method: a fatal guardrail failure, an exception thrown by a guardrail or by
      *     {@code tool} (including the {@link ToolArgumentsException} of an input
      *     guardrail), a failed future of {@code tool}, a {@code null} parameter, a key this service rejects and a key
-     *     of another tool than the one {@code request} calls all fail the returned future. Canceling the returned future cancels the guardrails or the tool in flight.
+     *     of another tool than the one {@code request} calls all fail the returned future. Canceling the returned
+     *     future cancels the guardrails or the tool in flight.
+     * </p>
+     * <p>
+     *     Nothing moves to another thread here: {@code tool} is called on the thread that completes the input
+     *     guardrails (the calling thread when the tool has none, or when they complete at once), and the returned
+     *     future completes on the thread that completes the last stage. A guardrail whose {@code validateAsync}
+     *     completes on a thread of its own (an I/O thread, for example) therefore runs {@code tool}, and what the caller
+     *     chains to the returned future, on that thread: a caller that must run the tool on its own executor starts it
+     *     there in {@code tool}, and moves back to it when the returned future completes.
      * </p>
      *
      * @param key           The key {@link #bind(AiServiceTool)} returned for the tool. It also gives the
@@ -421,10 +428,7 @@ public interface ToolGuardrailService {
                                     .thenCompose(toolResult -> applyOutputGuardrailsAsync(
                                                     result, inFlight, key, effectiveRequest, toolResult, requestParams)
                                             .thenApply(guardedResult -> withArgumentsRewriteNote(
-                                                    guardedExecution(
-                                                            effectiveRequest,
-                                                            guardedResult,
-                                                            failedOutputStage(toolResult, guardedResult)),
+                                                    guardedExecution(effectiveRequest, toolResult, guardedResult),
                                                     request)))
                             : CompletableFuture.completedFuture(guardedExecution(
                                     effectiveRequest,
@@ -641,7 +645,26 @@ public interface ToolGuardrailService {
                 ? modelObject.entrySet().stream()
                         .anyMatch(field -> !executedObject.containsKey(field.getKey())
                                 || isChanged(field.getValue(), executedObject.get(field.getKey())))
-                : !Objects.equals(modelValue, executedValue);
+                : !isSameValue(modelValue, executedValue);
+    }
+
+    /**
+     * Whether two parsed JSON values are the same: numbers are compared by value, since a guardrail that rewrites the
+     * arguments can turn {@code 500} into {@code 500.0} without changing it.
+     */
+    private static boolean isSameValue(@Nullable Object first, @Nullable Object second) {
+        if ((first instanceof Number firstNumber) && (second instanceof Number secondNumber)) {
+            return new BigDecimal(firstNumber.toString()).compareTo(new BigDecimal(secondNumber.toString())) == 0;
+        } else if ((first instanceof Map<?, ?> firstObject) && (second instanceof Map<?, ?> secondObject)) {
+            return firstObject.keySet().equals(secondObject.keySet())
+                    && firstObject.entrySet().stream()
+                            .allMatch(field -> isSameValue(field.getValue(), secondObject.get(field.getKey())));
+        } else if ((first instanceof List<?> firstList) && (second instanceof List<?> secondList)) {
+            return (firstList.size() == secondList.size())
+                    && IntStream.range(0, firstList.size())
+                            .allMatch(i -> isSameValue(firstList.get(i), secondList.get(i)));
+        }
+        return Objects.equals(first, second);
     }
 
     private static @Nullable Object changedValue(@Nullable Object modelValue, @Nullable Object executedValue) {
@@ -674,6 +697,20 @@ public interface ToolGuardrailService {
                 .request(request)
                 .result(result)
                 .failedStage(failedStage.orElse(null))
+                .build();
+    }
+
+    /**
+     * The execution of a call whose tool ran. The output guardrails return the result of the tool itself when they
+     * keep it, and a new one when they replace it.
+     */
+    private static GuardedToolExecution guardedExecution(
+            ToolExecutionRequest request, ToolExecutionResult toolResult, ToolExecutionResult guardedResult) {
+        return GuardedToolExecution.builder()
+                .request(request)
+                .result(guardedResult)
+                .failedStage(failedOutputStage(toolResult, guardedResult).orElse(null))
+                .resultReplaced(guardedResult != toolResult)
                 .build();
     }
 

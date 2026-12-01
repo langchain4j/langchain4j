@@ -48,22 +48,36 @@ class ToolGuardrailRequestTest {
         return ToolOutputGuardrailRequest.builder()
                 .toolExecutionRequest(EXEC)
                 .toolSpecification(SPEC)
-                .requestParams(PARAMS);
+                .requestParams(PARAMS)
+                .toolSource(ToolSource.programmatic());
     }
 
     @Test
     void input_requires_execution_request_and_params() {
         assertThatThrownBy(() -> ToolInputGuardrailRequest.builder()
                         .requestParams(PARAMS)
+                        .toolSource(ToolSource.programmatic())
                         .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("toolExecutionRequest");
         assertThatThrownBy(() -> ToolInputGuardrailRequest.builder()
                         .toolExecutionRequest(EXEC)
                         .toolSpecification(SPEC)
+                        .toolSource(ToolSource.programmatic())
                         .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("requestParams");
+    }
+
+    @Test
+    void input_requires_a_tool_source() {
+        assertThatThrownBy(() -> ToolInputGuardrailRequest.builder()
+                        .toolExecutionRequest(EXEC)
+                        .toolSpecification(SPEC)
+                        .requestParams(PARAMS)
+                        .build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("toolSource");
     }
 
     @Test
@@ -71,6 +85,7 @@ class ToolGuardrailRequestTest {
         assertThatThrownBy(() -> ToolInputGuardrailRequest.builder()
                         .toolExecutionRequest(EXEC)
                         .requestParams(PARAMS)
+                        .toolSource(ToolSource.programmatic())
                         .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("toolSpecification");
@@ -82,6 +97,7 @@ class ToolGuardrailRequestTest {
                 .toolExecutionRequest(EXEC)
                 .toolSpecification(SPEC)
                 .requestParams(PARAMS)
+                .toolSource(ToolSource.programmatic())
                 .build();
 
         assertThat(request.toolSpecification()).isSameAs(SPEC);
@@ -96,7 +112,8 @@ class ToolGuardrailRequestTest {
     @Test
     void input_memory_id_is_null_safe_and_reachable() {
         ToolInputGuardrailRequest.Builder builder =
-                ToolInputGuardrailRequest.builder().toolExecutionRequest(EXEC).toolSpecification(SPEC);
+                ToolInputGuardrailRequest.builder().toolExecutionRequest(EXEC).toolSpecification(SPEC)
+                .toolSource(ToolSource.programmatic());
 
         assertThat(builder.requestParams(paramsWithMemory(null)).build().memoryId())
                 .isNull();
@@ -131,6 +148,7 @@ class ToolGuardrailRequestTest {
                 .toolExecutionRequest(EXEC.toBuilder().arguments(arguments).build())
                 .toolSpecification(SPEC)
                 .requestParams(PARAMS)
+                .toolSource(ToolSource.programmatic())
                 .build();
     }
 
@@ -249,15 +267,28 @@ class ToolGuardrailRequestTest {
     void output_requires_execution_request_and_params() {
         assertThatThrownBy(() -> ToolOutputGuardrailRequest.builder()
                         .requestParams(PARAMS)
+                        .toolSource(ToolSource.programmatic())
                         .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("toolExecutionRequest");
         assertThatThrownBy(() -> ToolOutputGuardrailRequest.builder()
                         .toolExecutionRequest(EXEC)
                         .toolSpecification(SPEC)
+                        .toolSource(ToolSource.programmatic())
                         .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("requestParams");
+    }
+
+    @Test
+    void output_requires_a_tool_source() {
+        assertThatThrownBy(() -> ToolOutputGuardrailRequest.builder()
+                        .toolExecutionRequest(EXEC)
+                        .toolSpecification(SPEC)
+                        .requestParams(PARAMS)
+                        .build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("toolSource");
     }
 
     @Test
@@ -265,6 +296,7 @@ class ToolGuardrailRequestTest {
         assertThatThrownBy(() -> ToolOutputGuardrailRequest.builder()
                         .toolExecutionRequest(EXEC)
                         .requestParams(PARAMS)
+                        .toolSource(ToolSource.programmatic())
                         .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("toolSpecification");
@@ -353,6 +385,7 @@ class ToolGuardrailRequestTest {
                         .toolExecutionRequest(EXEC)
                         .toolSpecification(SPEC)
                         .requestParams(PARAMS)
+                        .toolSource(ToolSource.programmatic())
                         .build()
                         .withText(null))
                 .isInstanceOf(IllegalArgumentException.class)

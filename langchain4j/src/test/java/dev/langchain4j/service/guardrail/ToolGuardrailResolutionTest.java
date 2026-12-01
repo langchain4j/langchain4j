@@ -1018,12 +1018,6 @@ class ToolGuardrailResolutionTest {
     }
 
     @Test
-    void the_ai_service_class_is_the_one_given_to_the_builder() {
-        assertThat(ToolGuardrailService.builder(Assistant.class).build().aiServiceClass())
-                .isEqualTo(Assistant.class);
-    }
-
-    @Test
     void a_key_the_service_did_not_create_fails_instead_of_skipping_the_guardrails() {
         var service = ToolGuardrailService.builder(Assistant.class)
                 .outputGuardrails(new OutGlobal())

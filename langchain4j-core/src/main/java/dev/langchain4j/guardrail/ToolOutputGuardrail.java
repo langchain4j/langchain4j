@@ -86,7 +86,8 @@ public interface ToolOutputGuardrail extends Guardrail<ToolOutputGuardrailReques
      * addition: when an input guardrail changed the arguments of the call, the note that says so comes before the
      * message (see {@link ToolInputGuardrailsConfig}), since the changed arguments may be why the result was rejected.
      * <p>
-     *     Do not quote the checked content in the message: that would send it to the LLM anyway.
+     *     Do not quote the checked content in the message: that would send it to the LLM anyway. Do not leave it
+     *     blank either: some LLM providers reject an empty tool result.
      * </p>
      *
      * @param message

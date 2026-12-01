@@ -256,9 +256,9 @@ public class AiServiceTool {
         }
 
         /**
-         * Sets the {@link ToolOutputGuardrail}s of this tool, which run in the order given, after the guardrails set
-         * on the {@link AiServices} builder, after the ones of the class
-         * annotation and after the ones of the method annotation, if any. {@code null} means none.
+         * Sets the {@link ToolOutputGuardrail}s of this tool, which run in the order given, first: before the ones of
+         * the method annotation, of the class annotation and the guardrails set on the {@link AiServices} builder, if
+         * any. {@code null} means none.
          *
          * @param toolOutputGuardrails the tool output guardrails of this tool, or {@code null} for none
          * @return this builder

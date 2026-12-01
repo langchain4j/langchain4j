@@ -1341,10 +1341,12 @@ public abstract class AiServices<T> {
      *
      * @param config the configuration. Must not be null.
      * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
      * @since 1.25.0
      */
     @Experimental
     public AiServices<T> toolInputGuardrailsConfig(ToolInputGuardrailsConfig config) {
+        ensureToolGuardrailsCanChange();
         context.toolGuardrailServiceBuilder.inputGuardrailsConfig(config);
         return this;
     }
@@ -1360,10 +1362,12 @@ public abstract class AiServices<T> {
      *
      * @param config the configuration. Must not be null.
      * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
      * @since 1.25.0
      */
     @Experimental
     public AiServices<T> toolOutputGuardrailsConfig(ToolOutputGuardrailsConfig config) {
+        ensureToolGuardrailsCanChange();
         context.toolGuardrailServiceBuilder.outputGuardrailsConfig(config);
         return this;
     }
@@ -1384,11 +1388,13 @@ public abstract class AiServices<T> {
      * @param guardrails the tool input guardrails, or {@code null} to clear them
      * @param <I>        the type of the guardrails
      * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
      * @since 1.25.0
      */
     @Experimental
     public <I extends ToolInputGuardrail> AiServices<T> toolInputGuardrails(@Nullable List<I> guardrails) {
         ensureNoNullElements(guardrails, "toolInputGuardrails");
+        ensureToolGuardrailsCanChange();
         context.toolGuardrailServiceBuilder.inputGuardrails(guardrails);
         return this;
     }
@@ -1409,18 +1415,22 @@ public abstract class AiServices<T> {
      * @param guardrails the tool input guardrails
      * @param <I>        the type of the guardrails
      * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
      * @since 1.25.0
      */
     @Experimental
     @SuppressWarnings("unchecked")
     public <I extends ToolInputGuardrail> AiServices<T> toolInputGuardrails(I... guardrails) {
         ensureNoNullElements(guardrails, "toolInputGuardrails");
+        ensureToolGuardrailsCanChange();
         context.toolGuardrailServiceBuilder.inputGuardrails(guardrails);
         return this;
     }
 
     /**
-     * Sets the classes of the {@link ToolInputGuardrail}s that apply to every tool. They are instantiated like the classes of {@link #inputGuardrailClasses(List)}, after the instances set with {@link #toolInputGuardrails(List)}.
+     * Sets the classes of the {@link ToolInputGuardrail}s that apply to every tool. They are instantiated the way the
+     * classes of {@link #inputGuardrailClasses(List)} are, and run after the instances set with
+     * {@link #toolInputGuardrails(List)}.
      * <p>
      *     These guardrails apply to <strong>every</strong> tool of the AI service, including tools without a method
      *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>first</strong>,
@@ -1435,12 +1445,14 @@ public abstract class AiServices<T> {
      * @param guardrailClasses the classes of the tool input guardrails, or {@code null} to clear them
      * @param <I>              the type of the guardrails
      * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
      * @since 1.25.0
      */
     @Experimental
     public <I extends ToolInputGuardrail> AiServices<T> toolInputGuardrailClasses(
             @Nullable List<Class<? extends I>> guardrailClasses) {
         ensureNoNullElements(guardrailClasses, "toolInputGuardrailClasses");
+        ensureToolGuardrailsCanChange();
         context.toolGuardrailServiceBuilder.inputGuardrailClasses(guardrailClasses);
         return this;
     }
@@ -1461,6 +1473,7 @@ public abstract class AiServices<T> {
      * @param guardrailClasses the classes of the tool input guardrails
      * @param <I>              the type of the guardrails
      * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
      * @since 1.25.0
      */
     @Experimental
@@ -1468,6 +1481,7 @@ public abstract class AiServices<T> {
     public <I extends ToolInputGuardrail> AiServices<T> toolInputGuardrailClasses(
             Class<? extends I>... guardrailClasses) {
         ensureNoNullElements(guardrailClasses, "toolInputGuardrailClasses");
+        ensureToolGuardrailsCanChange();
         context.toolGuardrailServiceBuilder.inputGuardrailClasses(guardrailClasses);
         return this;
     }
@@ -1488,11 +1502,13 @@ public abstract class AiServices<T> {
      * @param guardrails the tool output guardrails, or {@code null} to clear them
      * @param <O>        the type of the guardrails
      * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
      * @since 1.25.0
      */
     @Experimental
     public <O extends ToolOutputGuardrail> AiServices<T> toolOutputGuardrails(@Nullable List<O> guardrails) {
         ensureNoNullElements(guardrails, "toolOutputGuardrails");
+        ensureToolGuardrailsCanChange();
         context.toolGuardrailServiceBuilder.outputGuardrails(guardrails);
         return this;
     }
@@ -1513,18 +1529,22 @@ public abstract class AiServices<T> {
      * @param guardrails the tool output guardrails
      * @param <O>        the type of the guardrails
      * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
      * @since 1.25.0
      */
     @Experimental
     @SuppressWarnings("unchecked")
     public <O extends ToolOutputGuardrail> AiServices<T> toolOutputGuardrails(O... guardrails) {
         ensureNoNullElements(guardrails, "toolOutputGuardrails");
+        ensureToolGuardrailsCanChange();
         context.toolGuardrailServiceBuilder.outputGuardrails(guardrails);
         return this;
     }
 
     /**
-     * Sets the classes of the {@link ToolOutputGuardrail}s that apply to every tool. They are instantiated like the classes of {@link #outputGuardrailClasses(List)}, after the instances set with {@link #toolOutputGuardrails(List)}.
+     * Sets the classes of the {@link ToolOutputGuardrail}s that apply to every tool. They are instantiated the way the
+     * classes of {@link #outputGuardrailClasses(List)} are, and run after the instances set with
+     * {@link #toolOutputGuardrails(List)}.
      * <p>
      *     These guardrails apply to <strong>every</strong> tool of the AI service, including tools without a method
      *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>last</strong>,
@@ -1539,12 +1559,14 @@ public abstract class AiServices<T> {
      * @param guardrailClasses the classes of the tool output guardrails, or {@code null} to clear them
      * @param <O>              the type of the guardrails
      * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
      * @since 1.25.0
      */
     @Experimental
     public <O extends ToolOutputGuardrail> AiServices<T> toolOutputGuardrailClasses(
             @Nullable List<Class<? extends O>> guardrailClasses) {
         ensureNoNullElements(guardrailClasses, "toolOutputGuardrailClasses");
+        ensureToolGuardrailsCanChange();
         context.toolGuardrailServiceBuilder.outputGuardrailClasses(guardrailClasses);
         return this;
     }
@@ -1565,6 +1587,7 @@ public abstract class AiServices<T> {
      * @param guardrailClasses the classes of the tool output guardrails
      * @param <O>              the type of the guardrails
      * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
      * @since 1.25.0
      */
     @Experimental
@@ -1572,8 +1595,20 @@ public abstract class AiServices<T> {
     public <O extends ToolOutputGuardrail> AiServices<T> toolOutputGuardrailClasses(
             Class<? extends O>... guardrailClasses) {
         ensureNoNullElements(guardrailClasses, "toolOutputGuardrailClasses");
+        ensureToolGuardrailsCanChange();
         context.toolGuardrailServiceBuilder.outputGuardrailClasses(guardrailClasses);
         return this;
+    }
+
+    /**
+     * The AI services built from this builder share one tool guardrail service, created by the first {@link #build()}:
+     * a change after that would not reach them, nor the AI services built later.
+     */
+    private void ensureToolGuardrailsCanChange() {
+        if (context.isToolGuardrailServiceBuilt()) {
+            throw new IllegalStateException("The tool guardrails of an AiServices builder cannot be changed after"
+                    + " build(): the AI services built from it already use them. Create a new builder instead.");
+        }
     }
 
     /**

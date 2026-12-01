@@ -57,7 +57,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import org.jspecify.annotations.Nullable;
@@ -516,34 +515,32 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
             }
 
             toolResultsFuture.whenComplete((outcome, error) -> {
-                if (error != null) {
-                    fail(error);
-                    return;
-                }
-                List<Optional<ToolService.FailedStep>> failedStepHolder = new ArrayList<>(List.of(Optional.empty()));
-                boolean won = underAccumulatorLock(() -> {
-                    if (!inflightRound.compareAndSet(round, null)) {
-                        return false;
-                    }
-                    unsavedRoundRequests = outcome.requests();
-                    if (compensableExecutions != null) {
-                        failedStepHolder.set(
-                                0,
-                                context.toolService.collectCompensableRound(
-                                        outcome, compensableExecutions, invocationContext));
-                    }
-                    return true;
-                });
-                if (!won) {
-                    return; // the cancel path claimed the round; it compensates
-                }
-                if (tube.cancelled()) {
-                    doCancellationCompensation(null); // this round is already collected above
-                    return;
-                }
+                // anything that throws here (collecting the round for compensation included) must end the stream:
+                // whenComplete would drop it, and the subscriber would wait forever
                 try {
-                    afterToolsExecuted(
-                            chatResponse, aiMessage, currentToolContext, parameters, outcome, failedStepHolder.get(0));
+                    if (error != null) {
+                        fail(error);
+                        return;
+                    }
+                    boolean won = underAccumulatorLock(() -> {
+                        if (!inflightRound.compareAndSet(round, null)) {
+                            return false;
+                        }
+                        unsavedRoundRequests = outcome.requests();
+                        if (compensableExecutions != null) {
+                            context.toolService.collectCompensableRound(
+                                    outcome, compensableExecutions, invocationContext);
+                        }
+                        return true;
+                    });
+                    if (!won) {
+                        return; // the cancel path claimed the round; it compensates
+                    }
+                    if (tube.cancelled()) {
+                        doCancellationCompensation(null); // this round is already collected above
+                        return;
+                    }
+                    afterToolsExecuted(chatResponse, aiMessage, currentToolContext, parameters, outcome);
                 } catch (Throwable t) {
                     fail(t);
                 }
@@ -656,8 +653,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 AiMessage aiMessage,
                 ToolServiceContext currentToolContext,
                 ChatRequestParameters parameters,
-                ToolExecutionRound.Outcome round,
-                Optional<ToolService.FailedStep> collectedFailedStep) {
+                ToolExecutionRound.Outcome round) {
 
             Throwable firstError = round.firstError().orElse(null);
             ToolService.ToolResultsOutcome outcome = context.toolService.processToolResults(
@@ -673,7 +669,6 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                     invocationContext,
                     context.eventListenerRegistrar,
                     tube::send,
-                    collectedFailedStep,
                     firstError);
 
             compensated.whenComplete((ignoredCompensation, compensationError) -> {

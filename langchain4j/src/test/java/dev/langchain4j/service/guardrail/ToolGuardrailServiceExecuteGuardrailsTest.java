@@ -788,11 +788,6 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
         }
 
         @Override
-        public Class<?> aiServiceClass() {
-            return delegate.aiServiceClass();
-        }
-
-        @Override
         public ToolInputGuardrailsConfig toolInputGuardrailsConfig() {
             return delegate.toolInputGuardrailsConfig();
         }

@@ -3,6 +3,7 @@ package dev.langchain4j.guardrail;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.Content;
@@ -38,6 +39,7 @@ class ToolGuardrailResultTest {
                 .requestParams(PARAMS)
                 .resultContents(List.of(contents))
                 .isError(isError)
+                .toolSource(ToolSource.programmatic())
                 .build();
     }
 
@@ -83,6 +85,7 @@ class ToolGuardrailResultTest {
                                 .build())
                         .toolSpecification(SPEC)
                         .requestParams(PARAMS)
+                        .toolSource(ToolSource.programmatic())
                         .build()
                         .argumentsAsMap())
                 .containsExactly(Map.entry("q", "say \"hi\" \\ bye"));

@@ -371,6 +371,26 @@ class McpToolProviderTest {
     }
 
     @Test
+    void should_stamp_an_mcp_source_without_server_keys_for_clients_that_share_a_key() {
+        var firstClient = mockResourceClient("shared", "first_tool");
+        var secondClient = mockResourceClient("shared", "second_tool");
+        var keyedClient = mockResourceClient("keyed", "keyed_tool");
+
+        var result = resourcesToolProvider(firstClient, secondClient, keyedClient)
+                .provideTools(toolProviderRequest());
+
+        // a guardrail that trusts the server 'shared' could not tell the two servers apart
+        assertThat(result.aiServiceTools())
+                .extracting(AiServiceTool::name, AiServiceTool::toolSource)
+                .containsExactlyInAnyOrder(
+                        tuple("first_tool", ToolSource.mcp(List.of())),
+                        tuple("second_tool", ToolSource.mcp(List.of())),
+                        tuple("keyed_tool", ToolSource.mcp("keyed")),
+                        tuple("list_resources", ToolSource.mcp(List.of())),
+                        tuple("get_resource", ToolSource.mcp(List.of())));
+    }
+
+    @Test
     void should_skip_a_null_client_in_considered_clients_when_one_server_may_fail() {
         var toolProvider = McpToolProvider.builder()
                 .mcpClients(mcpClient)

@@ -273,7 +273,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     }
 
     private CompletableFuture<GuardedToolExecution> startTool(ToolExecutionRequest toolRequest) {
-        return toolRound.executeTool(toolRequest, beforeToolExecutionHandler, toolExecutionHandler, toolExecutor);
+        return toolRound.executeToolAsync(toolRequest, beforeToolExecutionHandler, toolExecutionHandler, toolExecutor);
     }
 
     @Override
@@ -399,18 +399,23 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             List<ToolExecutionRequest> calls = aiMessage.toolExecutionRequests();
             if (toolExecutor != null) {
                 calls = new ArrayList<>();
-                // The round records the failure of every call (ToolExecutionRound#executeTool), and reports each one
-                // with its own ToolExecutedEvent (ToolExecutionRound#failBeforeRethrow). Only the first failure, in the
-                // order of the calls, is rethrown; the others are not attached to it.
+                // The round records the failure of every call (ToolExecutionRound#executeToolAsync), and reports each
+                // one with its own ToolExecutedEvent (ToolExecutionRound#failBeforeRethrow). Only the first failure, in
+                // the order of the calls, is rethrown; the others are not attached to it.
                 Throwable firstError = null;
                 for (StartedTool startedTool : startedTools) {
                     calls.add(startedTool.request());
                     try {
-                        startedTool.execution().get();
-                    } catch (ExecutionException e) {
-                        if (e.getCause() instanceof VirtualMachineError vmError) {
+                        // the failure as the call threw it: get() would unwrap a CompletionException the tool threw
+                        Throwable failure = startedTool
+                                .execution()
+                                .handle((ignored, error) -> error)
+                                .get();
+                        if (failure instanceof VirtualMachineError vmError) {
                             throw vmError;
                         }
+                        firstError = (firstError != null) ? firstError : failure;
+                    } catch (ExecutionException e) {
                         firstError = (firstError != null) ? firstError : e.getCause();
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();

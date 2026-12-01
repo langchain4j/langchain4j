@@ -139,8 +139,9 @@ public class ToolServiceContext {
      * <p>
      *     A tool without a key is bound on demand by the tool guardrail service when it is called, with its
      *     specification and executor from this context, so it gets at least the guardrails that apply to every tool:
-     *     no tool skips the tool guardrails because it was not bound beforehand. Without a tool guardrail service, no
-     *     tool guardrails run. A key from another tool guardrail service fails the call with an
+     *     no tool skips the tool guardrails because it was not bound beforehand. A context without a tool guardrail
+     *     service gets the one of the {@link ToolService} that runs its tools, if it has one, and these keys are not
+     *     used. A key from another tool guardrail service fails the call with an
      *     {@link IllegalArgumentException}.
      * </p>
      *
@@ -328,8 +329,9 @@ public class ToolServiceContext {
          * Sets the service that executes the tool guardrails, and binds on demand the tools that have no
          * {@linkplain #toolGuardrailKeys(Map) key}.
          *
-         * @param toolGuardrailService the tool guardrail service, or {@code null} (the default) for no tool
-         *                             guardrails: then no tool guardrail runs, whatever the keys
+         * @param toolGuardrailService the tool guardrail service, or {@code null} (the default) for the one of the
+         *                             {@link ToolService} that runs the tools of the context, if it has one; the keys
+         *                             are then not used
          * @return this builder
          * @since 1.25.0
          */

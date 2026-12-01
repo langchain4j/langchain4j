@@ -45,7 +45,8 @@ public sealed interface GuardedToolExecution permits DefaultGuardedToolExecution
      * {@link #resultContentsForLlm(List)}), also when it is given another request: the note describes what the input
      * guardrails changed in the call of the LLM.
      *
-     * @return A new builder, with the request, the result, the failed stage and the note of this execution.
+     * @return A new builder, with the request, the result, the failed stage, whether the result was replaced and the
+     *         note of this execution.
      */
     default Builder toBuilder() {
         return new Builder(this);
@@ -85,6 +86,20 @@ public sealed interface GuardedToolExecution permits DefaultGuardedToolExecution
     Optional<ToolGuardrailStage> failedStage();
 
     /**
+     * Whether a tool output guardrail replaced the result of the tool, with a rewrite or with the message of a
+     * non-fatal failure: {@link #result()} is then not the result the tool returned. That is also the case when an
+     * output guardrail rewrote the error result of a tool that failed on its own. {@code false} when the tool's result
+     * is sent as it is, and when an input guardrail rejected the call (the tool did not run).
+     * <p>
+     *     A framework that reports the call with its own {@code ToolExecution} passes it to
+     *     {@code ToolExecution.Builder.resultReplaced(boolean)}.
+     * </p>
+     *
+     * @return Whether a tool output guardrail replaced the result of the tool.
+     */
+    boolean isResultReplaced();
+
+    /**
      * The contents that the LLM gets for contents of a result of this call. They are the contents as they are, unless
      * an input guardrail changed a value the LLM sent and the tool ran with it: the chat memory keeps the call as the
      * LLM made it, so the arguments rewrite note of the {@link ToolInputGuardrailsConfig} of the service tells the LLM
@@ -113,6 +128,7 @@ public sealed interface GuardedToolExecution permits DefaultGuardedToolExecution
         ToolExecutionRequest request;
         ToolExecutionResult result;
         ToolGuardrailStage failedStage;
+        boolean resultReplaced;
         PromptTemplate argumentsRewriteNoteTemplate;
         String changedArguments;
 
@@ -122,6 +138,7 @@ public sealed interface GuardedToolExecution permits DefaultGuardedToolExecution
             this.request = execution.request();
             this.result = execution.result();
             this.failedStage = execution.failedStage().orElse(null);
+            this.resultReplaced = execution.isResultReplaced();
             if (execution instanceof DefaultGuardedToolExecution defaultExecution) {
                 defaultExecution.argumentsRewriteNote().ifPresent(note -> {
                     this.argumentsRewriteNoteTemplate = note.template();
@@ -156,6 +173,17 @@ public sealed interface GuardedToolExecution permits DefaultGuardedToolExecution
          */
         public Builder failedStage(@Nullable ToolGuardrailStage failedStage) {
             this.failedStage = failedStage;
+            return this;
+        }
+
+        /**
+         * @param resultReplaced Whether a tool output guardrail replaced the result of the tool; {@code false} by
+         *                       default.
+         * @return This builder.
+         * @see GuardedToolExecution#isResultReplaced()
+         */
+        public Builder resultReplaced(boolean resultReplaced) {
+            this.resultReplaced = resultReplaced;
             return this;
         }
 

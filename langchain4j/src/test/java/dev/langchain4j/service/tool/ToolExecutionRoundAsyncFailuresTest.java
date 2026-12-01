@@ -6,7 +6,6 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.invocation.InvocationContext;
 import java.time.Duration;
 import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import org.junit.jupiter.api.Test;
@@ -44,7 +43,7 @@ class ToolExecutionRoundAsyncFailuresTest {
 
     @Test
     void execute_tool_on_an_executor_fails_its_future_for_a_null_call() {
-        assertThat(round().executeTool(null, null, null, Runnable::run))
+        assertThat(round().executeToolAsync(null, null, null, Runnable::run))
                 .failsWithin(Duration.ofSeconds(5))
                 .withThrowableThat()
                 .havingRootCause()
@@ -65,7 +64,7 @@ class ToolExecutionRoundAsyncFailuresTest {
                 .build();
         var round = round();
 
-        assertThat(round.executeTool(call, null, null, throwing))
+        assertThat(round.executeToolAsync(call, null, null, throwing))
                 .failsWithin(Duration.ofSeconds(5))
                 .withThrowableOfType(ExecutionException.class)
                 .withCause(error);
@@ -86,30 +85,6 @@ class ToolExecutionRoundAsyncFailuresTest {
                         null,
                         List.of(),
                         INVOCATION,
-                        null,
-                        null,
-                        Optional.empty(),
-                        null))
-                .failsWithin(Duration.ofSeconds(5))
-                .withThrowableThat()
-                .havingRootCause()
-                .isInstanceOf(NullPointerException.class);
-    }
-
-    @Test
-    void compensate_collected_round_async_fails_its_future_for_a_null_failed_step() {
-        var toolService = new ToolService();
-        var round = round();
-
-        assertThat(toolService.compensateCollectedRoundAsync(
-                        round.completeAsync(List.of()).join(),
-                        List.of(),
-                        null,
-                        false,
-                        null,
-                        List.of(),
-                        INVOCATION,
-                        null,
                         null,
                         null,
                         null))

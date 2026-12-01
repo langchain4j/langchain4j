@@ -20,13 +20,16 @@ import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
@@ -43,7 +46,8 @@ import dev.langchain4j.mcp.client.DefaultMcpClient;
  * <p>
  * Every tool emitted by this provider carries a {@link ToolSource.Mcp} source with the
  * {@link McpClient#key() key} of the client it belongs to. The source of a client whose key is {@code null} or blank
- * has no server keys, and a warning is logged once for that client.
+ * has no server keys, and a warning is logged once for that client. So has the source of clients that share a key: a
+ * guardrail could not tell their servers apart, and a warning is logged once for that key.
  * <p>
  * When a {@link McpResourcesAsToolsPresenter} is configured, the provider also emits the synthetic
  * {@code list_resources} and {@code get_resource} tools. Their source holds the keys of all the clients the
@@ -62,6 +66,7 @@ public class McpToolProvider implements ToolProvider {
 
     private final Set<McpClient> keylessClientsReported =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private final Set<String> sharedKeysReported = ConcurrentHashMap.newKeySet();
     private static final Map<String, Object> SEARCH_BEHAVIOR_ALWAYS_VISIBLE =
             Map.of(ToolSpecification.METADATA_SEARCH_BEHAVIOR, ALWAYS_VISIBLE);
 
@@ -202,10 +207,13 @@ public class McpToolProvider implements ToolProvider {
         ToolProviderResult.Builder builder = ToolProviderResult.builder();
         List<String> resourcesServerKeys = new ArrayList<>();
         boolean everyClientHasAKey = true;
+        Set<String> sharedKeys = sharedKeys(clientsSnapshot);
 
         for (McpClient mcpClient : consideredClientsSnapshot) {
             try {
-                List<String> clientServerKeys = serverKeys(mcpClient);
+                List<String> clientServerKeys = serverKeys(mcpClient).stream()
+                        .filter(key -> !sharedKeys.contains(key))
+                        .toList();
                 resourcesServerKeys.addAll(clientServerKeys);
                 everyClientHasAKey &= !clientServerKeys.isEmpty();
                 ToolSource clientToolSource = ToolSource.mcp(clientServerKeys);
@@ -279,6 +287,33 @@ public class McpToolProvider implements ToolProvider {
 
     private List<String> serverKeys(McpClient mcpClient) {
         return key(mcpClient).map(List::of).orElseGet(List::of);
+    }
+
+    /**
+     * The keys that more than one of the clients has.
+     */
+    private Set<String> sharedKeys(List<McpClient> clients) {
+        Map<String, Set<McpClient>> clientsByKey = new HashMap<>();
+        for (McpClient client : clients) {
+            key(client).ifPresent(key -> clientsByKey
+                    .computeIfAbsent(key, ignored -> Collections.newSetFromMap(new IdentityHashMap<>()))
+                    .add(client));
+        }
+        Set<String> sharedKeys = new HashSet<>();
+        clientsByKey.forEach((key, clientsWithKey) -> {
+            if (clientsWithKey.size() > 1) {
+                sharedKeys.add(key);
+                if (sharedKeysReported.add(key)) {
+                    log.warn(
+                            "{} MCP clients have the key '{}': tool guardrails see their tools as an MCP source without "
+                                    + "server keys, so a guardrail cannot route on these servers. Give each client a "
+                                    + "key of its own to route on it",
+                            clientsWithKey.size(),
+                            key);
+                }
+            }
+        });
+        return sharedKeys;
     }
 
     private Optional<String> key(McpClient mcpClient) {

@@ -59,8 +59,9 @@ public interface ToolInputGuardrailsConfig extends GuardrailsConfig {
      * <p>
      *     The note is stored in the chat memory. A value a guardrail added (a tenant or a user id from the invocation,
      *     for example) is not in it, but a guardrail that overwrites a value the LLM sent with a value the LLM must not
-     *     see does show that value: leave {@code {{arguments}}} out of the template, or disable the note, for such a
-     *     guardrail.
+     *     see does show that value. The LLM decides which keys it sends (a prompt injection can make it send any key),
+     *     so a value a guardrail adds is an overwrite whenever the LLM sends that key too: for a guardrail that puts in
+     *     a value the LLM must not see, leave {@code {{arguments}}} out of the template, or disable the note.
      * </p>
      *
      * @return the template, which contains {@code {{result}}}
@@ -70,12 +71,13 @@ public interface ToolInputGuardrailsConfig extends GuardrailsConfig {
     }
 
     /**
-     * Gets a builder instance for building {@link ToolInputGuardrailsConfig} instances.
+     * Gets a builder instance for building {@link ToolInputGuardrailsConfig} instances: the builder of the first
+     * {@link ToolInputGuardrailsConfigBuilderFactory} that {@link ServiceLoader} finds, looked up
+     * once, or the default one.
      * @return A {@link ToolInputGuardrailsConfigBuilder} for building {@link ToolInputGuardrailsConfig} instances.
      */
     static ToolInputGuardrailsConfigBuilder builder() {
-        return ServiceLoader.load(ToolInputGuardrailsConfigBuilderFactory.class)
-                .findFirst()
+        return ToolGuardrailsConfigBuilderFactories.INPUT
                 .map(ToolInputGuardrailsConfigBuilderFactory::get)
                 .orElseGet(DefaultToolInputGuardrailsConfig::builder);
     }

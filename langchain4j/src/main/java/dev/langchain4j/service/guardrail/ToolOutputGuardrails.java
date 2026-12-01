@@ -40,7 +40,8 @@ import dev.langchain4j.service.IllegalConfigurationException;
  * </p>
  * <p>
  *     The levels add up, as one chain. They run in the reverse order of the input guardrails, so that the guardrails
- *     set on the builder, which belong to the application, check exactly what the LLM gets:
+ *     set on the builder, which belong to the application, are the last to see the result before it goes to the LLM
+ *     (the note that an input guardrail changed the arguments, if any, is added after them):
  * </p>
  * <ol>
  *     <li>the guardrails of the {@link AiServiceTool} of the tool</li>

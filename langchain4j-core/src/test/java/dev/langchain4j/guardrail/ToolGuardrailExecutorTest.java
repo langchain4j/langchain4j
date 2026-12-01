@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.Content;
@@ -58,6 +59,7 @@ class ToolGuardrailExecutorTest {
                 .toolExecutionRequest(EXEC)
                 .toolSpecification(SPEC)
                 .requestParams(params())
+                .toolSource(ToolSource.programmatic())
                 .build();
     }
 
@@ -66,6 +68,7 @@ class ToolGuardrailExecutorTest {
                 .toolExecutionRequest(EXEC.toBuilder().arguments("{not json").build())
                 .toolSpecification(SPEC)
                 .requestParams(params())
+                .toolSource(ToolSource.programmatic())
                 .build();
     }
 
@@ -76,6 +79,7 @@ class ToolGuardrailExecutorTest {
                 .requestParams(params())
                 .resultContents(List.of(contents))
                 .isError(isError)
+                .toolSource(ToolSource.programmatic())
                 .build();
     }
 

@@ -142,11 +142,6 @@ public class TestToolGuardrailServiceBuilderFactory implements ToolGuardrailServ
         }
 
         @Override
-        public Class<?> aiServiceClass() {
-            return this.delegate.aiServiceClass();
-        }
-
-        @Override
         public ToolInputGuardrailsConfig toolInputGuardrailsConfig() {
             return this.delegate.toolInputGuardrailsConfig();
         }

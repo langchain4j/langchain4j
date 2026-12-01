@@ -28,7 +28,8 @@ public interface Guardrail<P extends GuardrailRequest, R extends GuardrailResult
     }
 
     /**
-     * Validate the interaction between the model and the user in one of the two directions.
+     * Validate the interaction between the model and the user, or between the model and a tool, in one of the two
+     * directions.
      *
      * @param request
      *            The parameters of the request or the response to be validated

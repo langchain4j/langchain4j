@@ -77,13 +77,14 @@ public non-sealed class ToolOutputGuardrailExecutor
     }
 
     /**
-     * Creates and returns a new builder for {@link ToolOutputGuardrailExecutor}.
+     * Creates and returns a new builder for {@link ToolOutputGuardrailExecutor}: the builder of the first
+     * {@link ToolOutputGuardrailExecutorBuilderFactory} that {@link ServiceLoader} finds, looked up
+     * once, or the default one.
      *
      * @return A {@link ToolOutputGuardrailExecutorBuilder} used to create {@link ToolOutputGuardrailExecutor} instances
      */
     public static ToolOutputGuardrailExecutorBuilder builder() {
-        return ServiceLoader.load(ToolOutputGuardrailExecutorBuilderFactory.class)
-                .findFirst()
+        return ToolGuardrailExecutorBuilderFactories.OUTPUT
                 .map(ToolOutputGuardrailExecutorBuilderFactory::getBuilder)
                 .orElseGet(ToolOutputGuardrailExecutorBuilder::new);
     }

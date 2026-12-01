@@ -14,14 +14,13 @@ import java.util.stream.Stream;
 
 final class ToolGuardrailServiceBuilder implements Builder {
 
-    private final Class<?> aiServiceClass;
     private final GuardrailBuilderSettings<ToolInputGuardrail, ToolInputGuardrailsConfig> input =
             new GuardrailBuilderSettings<>();
     private final GuardrailBuilderSettings<ToolOutputGuardrail, ToolOutputGuardrailsConfig> output =
             new GuardrailBuilderSettings<>();
 
     ToolGuardrailServiceBuilder(Class<?> aiServiceClass) {
-        this.aiServiceClass = ensureNotNull(aiServiceClass, "aiServiceClass");
+        ensureNotNull(aiServiceClass, "aiServiceClass");
     }
 
     @Override
@@ -62,9 +61,7 @@ final class ToolGuardrailServiceBuilder implements Builder {
 
     @Override
     public ToolGuardrailService build() {
-        return new DefaultToolGuardrailService(
-                this.aiServiceClass,
-                new ToolGuardrailChainResolver(
+        return new DefaultToolGuardrailService(new ToolGuardrailChainResolver(
                         globalGuardrails(this.input),
                         globalGuardrails(this.output),
                         this.input.config().orElse(null),

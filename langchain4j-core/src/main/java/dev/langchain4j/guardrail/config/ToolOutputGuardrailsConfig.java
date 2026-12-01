@@ -17,12 +17,13 @@ import java.util.ServiceLoader;
 @Experimental
 public interface ToolOutputGuardrailsConfig extends GuardrailsConfig {
     /**
-     * Gets a builder instance for building {@link ToolOutputGuardrailsConfig} instances.
+     * Gets a builder instance for building {@link ToolOutputGuardrailsConfig} instances: the builder of the first
+     * {@link ToolOutputGuardrailsConfigBuilderFactory} that {@link ServiceLoader} finds, looked up
+     * once, or the default one.
      * @return A {@link ToolOutputGuardrailsConfigBuilder} for building {@link ToolOutputGuardrailsConfig} instances.
      */
     static ToolOutputGuardrailsConfigBuilder builder() {
-        return ServiceLoader.load(ToolOutputGuardrailsConfigBuilderFactory.class)
-                .findFirst()
+        return ToolGuardrailsConfigBuilderFactories.OUTPUT
                 .map(ToolOutputGuardrailsConfigBuilderFactory::get)
                 .orElseGet(DefaultToolOutputGuardrailsConfig::builder);
     }

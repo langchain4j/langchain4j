@@ -11,7 +11,8 @@ class ArgumentsRewriteNoteTemplatesTest {
     void the_variables_are_filled_in_one_pass() {
         var template = PromptTemplate.from("changed: {{arguments}}\n{{result}}");
 
-        assertThat(ArgumentsRewriteNoteTemplates.render(template, "{\"a\":\"{{result}}\"}", "done {{arguments}}"))
+        assertThat(ArgumentsRewriteNoteTemplates.render(template, "{\"a\":\"{{result}}\"}")
+                        .apply("done {{arguments}}"))
                 .isEqualTo("changed: {\"a\":\"{{result}}\"}\ndone {{arguments}}");
     }
 
@@ -19,7 +20,7 @@ class ArgumentsRewriteNoteTemplatesTest {
     void a_template_without_text_of_its_own_renders_an_empty_result_as_it_is() {
         var template = PromptTemplate.from("{{result}}");
 
-        assertThat(ArgumentsRewriteNoteTemplates.render(template, "{\"a\":1}", "")).isEmpty();
+        assertThat(ArgumentsRewriteNoteTemplates.render(template, "{\"a\":1}").apply("")).isEmpty();
     }
 
     @Test

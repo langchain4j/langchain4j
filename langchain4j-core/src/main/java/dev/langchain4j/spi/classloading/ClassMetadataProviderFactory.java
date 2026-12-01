@@ -1,5 +1,6 @@
 package dev.langchain4j.spi.classloading;
 
+import dev.langchain4j.Experimental;
 import java.lang.annotation.Annotation;
 import java.util.Optional;
 
@@ -14,8 +15,8 @@ import java.util.Optional;
  *     It is asked about AI service classes and their methods, for the AI service guardrail annotations, and also about
  *     tool classes, for the tool guardrail annotations ({@code ToolInputGuardrails} and {@code ToolOutputGuardrails}):
  *     {@link #getDeclaredAnnotation(Class, Class)} is called with the class of the object a {@code @Tool} method is
- *     invoked on (for a JDK dynamic proxy, the interface that declares the method), and with each of its superclasses
- *     and interfaces, in the order LangChain4j defines. A factory must return {@link Optional#empty()} for an
+ *     invoked on (for a JDK dynamic proxy, which only implements interfaces, the class that declares the method), and
+ *     with each of its superclasses and interfaces, in the order LangChain4j defines. A factory must return {@link Optional#empty()} for an
  *     annotation or a class it has no metadata for, and must not throw.
  * </p>
  *
@@ -62,6 +63,7 @@ public interface ClassMetadataProviderFactory<MethodKey> {
      *         declared on the specified class.
      * @since 1.25.0
      */
+    @Experimental
     default <T extends Annotation> Optional<T> getDeclaredAnnotation(Class<?> clazz, Class<T> annotationClass) {
         return getAnnotation(clazz, annotationClass);
     }

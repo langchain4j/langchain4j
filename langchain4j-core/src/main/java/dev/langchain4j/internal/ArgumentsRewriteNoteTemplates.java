@@ -6,6 +6,8 @@ import dev.langchain4j.Internal;
 import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
 import dev.langchain4j.model.input.PromptTemplate;
 import java.util.Map;
+import java.util.UUID;
+import java.util.function.UnaryOperator;
 
 /**
  * Renders and checks the template of the arguments rewrite note of {@link ToolInputGuardrailsConfig}: the one place
@@ -18,25 +20,26 @@ public final class ArgumentsRewriteNoteTemplates {
 
     private static final String ARGUMENTS = "arguments";
     private static final String RESULT = "result";
-    private static final String PROBE = "<langchain4j-arguments-rewrite-note-result-probe>";
 
     private ArgumentsRewriteNoteTemplates() {}
 
     /**
-     * Renders the note. The variables are filled in one pass, so {@code {{arguments}}} or {@code {{result}}} in the
+     * Renders the note, once: the date and time variables of the template keep their value for every result the note
+     * is put into. The variables are filled in one pass, so {@code {{arguments}}} or {@code {{result}}} in the
      * arguments or in the result stay as they are. The text may be empty: a template with no text of its own around
      * {@code {{result}}} gives the text of the result as is, also when it is empty.
      *
      * @param template         the template of the note
      * @param changedArguments the changed arguments, as a JSON object
-     * @param resultText       the text of the result of the tool
-     * @return the text the LLM gets
+     * @return the function that gives the text the LLM gets for the text of a result of the tool
      */
-    public static String render(PromptTemplate template, String changedArguments, String resultText) {
-        // the result goes in after rendering, since a rendered prompt cannot be blank and the result may be empty
-        return template.apply(Map.of(ARGUMENTS, changedArguments, RESULT, PROBE))
-                .text()
-                .replace(PROBE, resultText);
+    public static UnaryOperator<String> render(PromptTemplate template, String changedArguments) {
+        // the result goes in after rendering, since a rendered prompt cannot be blank and the result may be empty; the
+        // placeholder is new for every note, so the arguments cannot contain it
+        String placeholder = newPlaceholder();
+        String rendered = template.apply(Map.of(ARGUMENTS, changedArguments, RESULT, placeholder))
+                .text();
+        return resultText -> rendered.replace(placeholder, resultText);
     }
 
     /**
@@ -51,20 +54,25 @@ public final class ArgumentsRewriteNoteTemplates {
      */
     public static PromptTemplate ensureValid(PromptTemplate template) {
         ensureNotNull(template, "template");
+        String probe = newPlaceholder();
         String rendered;
         try {
-            rendered = render(template, "{}", PROBE);
+            rendered = render(template, "{}").apply(probe);
         } catch (RuntimeException e) {
             throw new IllegalArgumentException(
                     "The template of the arguments rewrite note '%s' cannot be rendered: it may only use the variables {{arguments}} and {{result}}"
                             .formatted(template.template()),
                     e);
         }
-        if (!rendered.contains(PROBE)) {
+        if (!rendered.contains(probe)) {
             throw new IllegalArgumentException(
                     "The template of the arguments rewrite note '%s' must contain {{result}}, or the LLM would not get the result of the tool"
                             .formatted(template.template()));
         }
         return template;
+    }
+
+    private static String newPlaceholder() {
+        return "<langchain4j-arguments-rewrite-note-result-%s>".formatted(UUID.randomUUID());
     }
 }

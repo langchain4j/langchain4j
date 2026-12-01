@@ -108,7 +108,8 @@ public non-sealed class ToolInputGuardrailExecutor
     private ToolInputGuardrailResult ensureValidRewrite(
             ToolInputGuardrailRequest request, ToolInputGuardrail guardrail, ToolInputGuardrailResult result) {
         if (result.hasRewrittenResult() && !isJsonObject(result.successfulText())) {
-            var message = "The tool input guardrail %s rewrote the arguments to something that is not a JSON object";
+            var message = "The tool input guardrail %s rewrote the arguments to something that is not a JSON object:"
+                    + " return successWithArguments(Map) or successWith(String) with the JSON object the tool runs with";
             throw withToolCall(
                     createGuardrailException(message.formatted(guardrail.getClass().getName()), null),
                     request.toolExecutionRequest());
@@ -196,13 +197,14 @@ public non-sealed class ToolInputGuardrailExecutor
     }
 
     /**
-     * Creates and returns a new builder for {@link ToolInputGuardrailExecutor}.
+     * Creates and returns a new builder for {@link ToolInputGuardrailExecutor}: the builder of the first
+     * {@link ToolInputGuardrailExecutorBuilderFactory} that {@link ServiceLoader} finds, looked up
+     * once, or the default one.
      *
      * @return A {@link ToolInputGuardrailExecutorBuilder} used to create {@link ToolInputGuardrailExecutor} instances
      */
     public static ToolInputGuardrailExecutorBuilder builder() {
-        return ServiceLoader.load(ToolInputGuardrailExecutorBuilderFactory.class)
-                .findFirst()
+        return ToolGuardrailExecutorBuilderFactories.INPUT
                 .map(ToolInputGuardrailExecutorBuilderFactory::getBuilder)
                 .orElseGet(ToolInputGuardrailExecutorBuilder::new);
     }

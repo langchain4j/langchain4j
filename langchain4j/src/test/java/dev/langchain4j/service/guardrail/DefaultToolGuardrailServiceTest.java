@@ -44,6 +44,7 @@ class DefaultToolGuardrailServiceTest {
             .toolExecutionRequest(CALL)
             .toolSpecification(ToolSpecification.builder().name("search").build())
             .requestParams(PARAMS)
+            .toolSource(ToolSource.programmatic())
             .build();
     private static final ToolOutputGuardrailRequest OUTPUT_REQUEST = ToolOutputGuardrailRequest.builder()
             .toolExecutionRequest(CALL)
@@ -51,6 +52,7 @@ class DefaultToolGuardrailServiceTest {
             .requestParams(PARAMS)
             .resultContents(List.of(TextContent.from("found")))
             .isError(false)
+            .toolSource(ToolSource.programmatic())
             .build();
 
     private static final ToolInputGuardrail ACCEPTING_INPUT = new ToolInputGuardrail() {

@@ -43,17 +43,10 @@ import java.util.concurrent.CompletableFuture;
  */
 final class DefaultToolGuardrailService implements ToolGuardrailService {
 
-    private final Class<?> aiServiceClass;
     private final ToolGuardrailChainResolver chainResolver;
 
-    DefaultToolGuardrailService(Class<?> aiServiceClass, ToolGuardrailChainResolver chainResolver) {
-        this.aiServiceClass = ensureNotNull(aiServiceClass, "aiServiceClass");
+    DefaultToolGuardrailService(ToolGuardrailChainResolver chainResolver) {
         this.chainResolver = ensureNotNull(chainResolver, "chainResolver");
-    }
-
-    @Override
-    public Class<?> aiServiceClass() {
-        return this.aiServiceClass;
     }
 
     @Override

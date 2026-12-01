@@ -110,7 +110,7 @@ class ToolGuardrailClassMetadataTest {
                 null,
                 null,
                 (ClassMetadataProviderFactory<Object>) (ClassMetadataProviderFactory<?>) factory);
-        return new DefaultToolGuardrailService(Assistant.class, resolver);
+        return new DefaultToolGuardrailService(resolver);
     }
 
     private static List<Class<?>> inputChain(ToolGuardrailService.ToolKey key) {
@@ -233,7 +233,7 @@ class ToolGuardrailClassMetadataTest {
     private static ToolGuardrailService serviceWith(ClassMetadataProviderFactory<?> factory) {
         var resolver = new ToolGuardrailChainResolver(
                 List.of(), List.of(), null, null, (ClassMetadataProviderFactory<Object>) factory);
-        return new DefaultToolGuardrailService(Assistant.class, resolver);
+        return new DefaultToolGuardrailService(resolver);
     }
 
     @Test

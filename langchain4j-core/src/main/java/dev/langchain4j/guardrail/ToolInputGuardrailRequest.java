@@ -1,6 +1,5 @@
 package dev.langchain4j.guardrail;
 
-import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
@@ -28,7 +27,7 @@ public final class ToolInputGuardrailRequest implements GuardrailRequest<ToolInp
     private ToolInputGuardrailRequest(Builder builder) {
         this.toolExecutionRequest = ensureNotNull(builder.toolExecutionRequest, "toolExecutionRequest");
         this.toolSpecification = ensureNotNull(builder.toolSpecification, "toolSpecification");
-        this.toolSource = getOrDefault(builder.toolSource, ToolSource.programmatic());
+        this.toolSource = ensureNotNull(builder.toolSource, "toolSource");
         this.requestParams = ensureNotNull(builder.requestParams, "requestParams");
     }
 
@@ -47,7 +46,7 @@ public final class ToolInputGuardrailRequest implements GuardrailRequest<ToolInp
     }
 
     /**
-     * @return the trusted origin of the tool, never null ({@link ToolSource#programmatic()} by default)
+     * @return the trusted origin of the tool, never null
      */
     public ToolSource toolSource() {
         return toolSource;
@@ -193,12 +192,13 @@ public final class ToolInputGuardrailRequest implements GuardrailRequest<ToolInp
         }
 
         /**
-         * Sets where the tool comes from. Defaults to {@link ToolSource#programmatic()}.
+         * Sets where the tool comes from. Required: guardrails can trust a tool, or not, by its source, so it has no
+         * default.
          *
          * @param toolSource the tool source
          * @return this builder
          */
-        public Builder toolSource(@Nullable ToolSource toolSource) {
+        public Builder toolSource(ToolSource toolSource) {
             this.toolSource = toolSource;
             return this;
         }

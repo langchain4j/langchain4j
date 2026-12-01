@@ -121,4 +121,8 @@ public class AiServiceContext {
         return this.toolGuardrailService.updateAndGet(
                 service -> (service != null) ? service : toolGuardrailServiceBuilder.build());
     }
+
+    boolean isToolGuardrailServiceBuilt() {
+        return this.toolGuardrailService.get() != null;
+    }
 }

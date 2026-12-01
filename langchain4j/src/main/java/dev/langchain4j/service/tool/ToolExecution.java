@@ -135,11 +135,12 @@ public class ToolExecution {
     /**
      * Whether a tool output guardrail replaced the result of a tool that ran: with a rewrite, or with the message of a
      * non-fatal failure. {@link #resultObject()} then no longer holds the object the tool returned (it is dropped,
-     * since it does not match what the LLM sees), even when the tool returned one.
+     * since it does not match what the LLM sees), even when the tool returned one. That is also the case when an output
+     * guardrail rewrote the error result of a tool that failed on its own.
      * <p>
-     *     {@code false} when no guardrail replaced the result, when the tool failed on its own, and when an input
-     *     guardrail rejected the call (the tool did not run, and {@link #hasFailed()} is {@code true}). A fatal
-     *     guardrail failure gives no execution.
+     *     {@code false} when no guardrail replaced the result (also for a tool that failed on its own and whose error
+     *     result was sent as it is), and when an input guardrail rejected the call (the tool did not run, and
+     *     {@link #hasFailed()} is {@code true}). A fatal guardrail failure gives no execution.
      * </p>
      *
      * @return whether a tool output guardrail replaced the result of the tool
@@ -221,8 +222,7 @@ public class ToolExecution {
 
         /**
          * Sets whether a tool output guardrail replaced the result of the tool. {@code false} by default. A framework
-         * that runs its own tool loop sets it when the result it gives is not the one the tool returned (see
-         * {@code GuardedToolExecution}).
+         * that runs its own tool loop passes {@code GuardedToolExecution.isResultReplaced()}.
          *
          * @param isResultReplaced whether a tool output guardrail replaced the result of the tool
          * @return this builder

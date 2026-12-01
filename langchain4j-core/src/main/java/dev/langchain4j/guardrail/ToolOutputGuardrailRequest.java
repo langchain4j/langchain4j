@@ -35,7 +35,7 @@ public final class ToolOutputGuardrailRequest implements GuardrailRequest<ToolOu
     private ToolOutputGuardrailRequest(Builder builder) {
         this.toolExecutionRequest = ensureNotNull(builder.toolExecutionRequest, "toolExecutionRequest");
         this.toolSpecification = ensureNotNull(builder.toolSpecification, "toolSpecification");
-        this.toolSource = getOrDefault(builder.toolSource, ToolSource.programmatic());
+        this.toolSource = ensureNotNull(builder.toolSource, "toolSource");
         this.requestParams = ensureNotNull(builder.requestParams, "requestParams");
         this.resultContents = getOrDefault(builder.resultContents, List.of()).stream()
                 .map(content -> ensureNotNull(content, "resultContents element"))
@@ -59,7 +59,7 @@ public final class ToolOutputGuardrailRequest implements GuardrailRequest<ToolOu
     }
 
     /**
-     * @return the trusted origin of the tool, never null ({@link ToolSource#programmatic()} by default)
+     * @return the trusted origin of the tool, never null
      */
     public ToolSource toolSource() {
         return toolSource;
@@ -90,7 +90,7 @@ public final class ToolOutputGuardrailRequest implements GuardrailRequest<ToolOu
      * map, exactly like {@link ToolInputGuardrailRequest#argumentsAsMap()}: leniently, as the default executor of local
      * {@code @Tool} methods does, into a deep, unmodifiable snapshot, parsed on every call.
      * <p>
-     * These are the arguments of the tool call produced by the LLM, and are <b>untrusted</b>.
+     * They come from the tool call produced by the LLM (as the input guardrails left them), and are <b>untrusted</b>.
      *
      * @return the parsed arguments, never null
      * @throws ToolArgumentsException if the arguments are not a valid JSON object. Thrown
@@ -247,12 +247,13 @@ public final class ToolOutputGuardrailRequest implements GuardrailRequest<ToolOu
         }
 
         /**
-         * Sets where the tool comes from. Defaults to {@link ToolSource#programmatic()}.
+         * Sets where the tool comes from. Required: guardrails can trust a tool, or not, by its source, so it has no
+         * default.
          *
          * @param toolSource the tool source
          * @return this builder
          */
-        public Builder toolSource(@Nullable ToolSource toolSource) {
+        public Builder toolSource(ToolSource toolSource) {
             this.toolSource = toolSource;
             return this;
         }

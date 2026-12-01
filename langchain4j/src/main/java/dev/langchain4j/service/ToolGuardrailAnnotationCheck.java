@@ -21,8 +21,8 @@ import org.slf4j.LoggerFactory;
  * AI service interface cannot reach any tool: these annotations guard the tool they are put on, not the tools the AI
  * service calls, so there they guard nothing, and the tools the user meant to guard would run without them. They do
  * guard something when a method of the interface is itself a tool (an AI service used as a tool of another AI service),
- * so a class annotation on an interface with a {@link Tool @Tool} method, and a method annotation on a {@code @Tool}
- * method, are accepted.
+ * so a class annotation on an interface that declares a {@link Tool @Tool} method (itself or through a subinterface),
+ * and a method annotation on a {@code @Tool} method, are accepted.
  */
 class ToolGuardrailAnnotationCheck {
 
@@ -58,18 +58,29 @@ class ToolGuardrailAnnotationCheck {
         var methods = Stream.of(aiServiceClass.getMethods())
                 .filter(method -> method.getDeclaringClass() != Object.class)
                 .toList();
-        var hasToolMethod = methods.stream().anyMatch(ToolGuardrailAnnotationCheck::isTool);
+        var annotatedTypes = interfaces(aiServiceClass).stream()
+                .filter(type -> ANNOTATIONS.stream()
+                        .anyMatch(annotation -> factory.getDeclaredAnnotation(type, annotation).isPresent()))
+                .toList();
+        var annotatedMethods = methods.stream()
+                .filter(method -> ANNOTATIONS.stream().anyMatch(method::isAnnotationPresent))
+                .toList();
+        if (annotatedTypes.isEmpty() && annotatedMethods.isEmpty()) {
+            return List.of();
+        }
 
-        var classPlaces = hasToolMethod
-                ? Stream.<String>empty()
-                : interfaces(aiServiceClass).stream()
-                        .flatMap(type -> ANNOTATIONS.stream()
-                                .filter(annotation ->
-                                        factory.getDeclaredAnnotation(type, annotation).isPresent())
-                                .map(annotation -> "@%s on %s".formatted(annotation.getSimpleName(), type.getName())));
+        var toolMethods = methods.stream().filter(ToolGuardrailAnnotationCheck::isTool).toList();
 
-        var methodPlaces = methods.stream()
-                .filter(method -> !isTool(method))
+        // the class annotations of a tool method are looked up from the interface that declares it
+        var classPlaces = annotatedTypes.stream()
+                .filter(type -> toolMethods.stream()
+                        .noneMatch(tool -> type.isAssignableFrom(tool.getDeclaringClass())))
+                .flatMap(type -> ANNOTATIONS.stream()
+                        .filter(annotation -> factory.getDeclaredAnnotation(type, annotation).isPresent())
+                        .map(annotation -> "@%s on %s".formatted(annotation.getSimpleName(), type.getName())));
+
+        var methodPlaces = annotatedMethods.stream()
+                .filter(method -> !toolMethods.contains(method))
                 .flatMap(method -> ANNOTATIONS.stream()
                         .filter(method::isAnnotationPresent)
                         .map(annotation -> "@%s on %s#%s"

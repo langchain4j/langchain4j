@@ -29,6 +29,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -157,21 +158,29 @@ public final class ToolExecutionRound {
     /**
      * Executes a call of the round on a thread of {@code executor}, blocking that thread, as
      * {@link #executeTool(ToolExecutionRequest, Consumer, Consumer)} does. Nothing is thrown: every exception that ends
-     * the call fails the returned future, and the round records it. When {@code executor} rejects the call, the call
-     * fails with the rejection, so the round reports it like a call that threw.
+     * the call fails the returned future as it was thrown (not wrapped), and the round records it. When
+     * {@code executor} rejects the call, the call fails with the rejection, so the round reports it like a call that
+     * threw.
      *
      * @return the future of the request the call was executed with, and its result
      */
-    public CompletableFuture<GuardedToolExecution> executeTool(
+    public CompletableFuture<GuardedToolExecution> executeToolAsync(
             ToolExecutionRequest call,
             Consumer<BeforeToolExecution> beforeToolExecution,
             Consumer<ToolExecution> afterToolExecution,
             Executor executor) {
         return failOnThrow(() -> {
             ensureNotNull(call, "call");
+            var execution = new CompletableFuture<GuardedToolExecution>();
             try {
-                return CompletableFuture.supplyAsync(
-                        () -> executeTool(call, beforeToolExecution, afterToolExecution), executor);
+                executor.execute(() -> {
+                    try {
+                        execution.complete(executeTool(call, beforeToolExecution, afterToolExecution));
+                    } catch (Throwable failure) {
+                        execution.completeExceptionally(failure);
+                    }
+                });
+                return execution;
             } catch (VirtualMachineError e) {
                 throw e;
             } catch (RuntimeException | Error rejected) {
@@ -251,6 +260,12 @@ public final class ToolExecutionRound {
         return Optional.ofNullable(executions.get(call)).map(GuardedToolExecution::result);
     }
 
+    boolean isResultReplaced(ToolExecutionRequest call) {
+        return Optional.ofNullable(executions.get(call))
+                .map(GuardedToolExecution::isResultReplaced)
+                .orElse(false);
+    }
+
     Optional<Throwable> error(ToolExecutionRequest call) {
         return Optional.ofNullable(errors.get(call));
     }
@@ -317,8 +332,9 @@ public final class ToolExecutionRound {
      * @param tool           starts the tool for a request (the call, or the call as the input guardrails rewrote
      *                       it), handling its errors
      * @param argumentsError handles the arguments error of an input guardrail, before the tool started
-     * @param executor       the executor of the tools: the tool is started on it when the input guardrails complete
-     *                       on another thread, so it never runs on a thread of a guardrail; and the returned future
+     * @param executor       the executor of the tools: the tool, or the handler of an arguments error of an input
+     *                       guardrail, is started on it when the input guardrails complete on another thread, so it
+     *                       never runs on a thread of a guardrail; and the returned future
      *                       completes on it when the guardrails complete on another thread than the tool (than the
      *                       starting thread, for a call whose tool did not run), so that what follows the call (its
      *                       callbacks, the listeners, the rollback, the next model call) does not run on a thread of a
@@ -334,7 +350,8 @@ public final class ToolExecutionRound {
 
         Thread startingThread = Thread.currentThread();
         AtomicBoolean starting = new AtomicBoolean(true);
-        // the thread the result of the tool completed on, once it did
+        // the thread of the tool while it completes, and while what follows its completion runs on that thread: once
+        // that is over, the thread can run anything else (a pooled thread), so it is no longer the thread of the tool
         var toolThread = new AtomicReference<Thread>();
         // completes when the tool of the call has ended, or will not run because the round was canceled
         var toolEnded = new CompletableFuture<Void>();
@@ -352,13 +369,17 @@ public final class ToolExecutionRound {
                 var toolResult = (onStartingThread || executor == null)
                         ? failOnThrow(tool, "apply(ToolExecutionRequest)", () -> tool.apply(request))
                         : startOn(executor, tool, request, toolThread);
-                recorded = toolResult
-                        // also when the tool fails, so that its failure stays on the thread of the tool
-                        .whenComplete((result, error) -> toolThread.set(Thread.currentThread()))
-                        .thenApply(result -> {
-                            toolResults.put(call, result);
-                            return result;
-                        });
+                var completed = new CompletableFuture<ToolExecutionResult>();
+                // also when the tool fails, so that its failure stays on the thread of the tool
+                toolResult.whenComplete((result, error) -> onToolThread(toolThread, () -> {
+                    if (error != null) {
+                        completed.completeExceptionally(unwrapCompletionException(error));
+                    } else {
+                        toolResults.put(call, result);
+                        completed.complete(result);
+                    }
+                }));
+                recorded = completed;
                 propagateCancellation(recorded, toolResult);
                 // after the result of the tool is recorded, which is all that its rollback needs
                 recorded.whenComplete((ignored, error) -> toolEnded.complete(null));
@@ -381,8 +402,16 @@ public final class ToolExecutionRound {
                     .orElseGet(() -> recordingTool.apply(call).thenApply(result -> unguarded(call, result))));
             var guarded = execution;
             execution = guarded.exceptionallyCompose(error -> argumentsErrorBeforeTool(call, error)
-                    .map(argumentsException ->
-                            argumentsError.apply(argumentsException).thenApply(result -> unguarded(call, result)))
+                    .map(argumentsException -> {
+                        // the error handler of the application, like the tool, never runs on a thread of a guardrail
+                        boolean onStartingThread = starting.get() && Thread.currentThread() == startingThread;
+                        Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> handler =
+                                ignored -> argumentsError.apply(argumentsException);
+                        var handled = (onStartingThread || executor == null)
+                                ? handler.apply(call)
+                                : startOn(executor, handler, call, toolThread);
+                        return handled.thenApply(result -> unguarded(call, result));
+                    })
                     .orElseGet(() -> CompletableFuture.failedFuture(error)));
             propagateCancellation(execution, guarded);
             cancelUnlessToolRuns(call, execution, toolEnded);
@@ -400,8 +429,8 @@ public final class ToolExecutionRound {
      * The execution, completing on {@code executor} when it completes on a thread where {@code isOnToolThread} is
      * {@code false}: a guardrail never decides which thread the code that follows the call runs on. When the executor
      * rejects the task (a full queue, a shutdown), the execution completes on the current thread: the tool has
-     * already run, so only what follows it moves. A {@link VirtualMachineError} of the executor fails the execution
-     * instead, since it cannot be thrown from here. Canceling the returned future cancels the execution.
+     * already run, so only what follows it moves. Anything else the executor throws fails the execution, since it
+     * cannot be thrown from here. Canceling the returned future cancels the execution.
      */
     private static CompletableFuture<GuardedToolExecution> completeOnToolThread(
             CompletableFuture<GuardedToolExecution> execution, Executor executor, BooleanSupplier isOnToolThread) {
@@ -419,11 +448,11 @@ public final class ToolExecutionRound {
             } else {
                 try {
                     executor.execute(complete);
-                } catch (VirtualMachineError fatal) {
-                    result.completeExceptionally(fatal);
-                } catch (Throwable rejected) {
-                    restoreInterruptIfInterrupted(rejected);
+                } catch (RejectedExecutionException rejected) {
                     complete.run();
+                } catch (Throwable failure) {
+                    restoreInterruptIfInterrupted(failure);
+                    result.completeExceptionally(failure);
                 }
             }
         });
@@ -432,11 +461,12 @@ public final class ToolExecutionRound {
     }
 
     /**
-     * Starts the tool on the executor. Canceling the returned future cancels the future of the tool. The cancellation
-     * is checked again when the task starts on the executor: a tool that waited in its queue while the returned
-     * future or the round was canceled does not start.
+     * Starts the tool on the executor. Canceling the returned future cancels the future of the tool. A tool that waits
+     * in the queue of the executor while the returned future or the round is canceled does not start, and the returned
+     * future fails at once with a {@link CancellationException}: an executor may never run a queued task (one that is
+     * shut down, for example), and the rollback waits for the tool.
      *
-     * @param toolThread set to the thread of the executor the task runs on
+     * @param toolThread the thread of the executor the task runs on, while it runs
      */
     private CompletableFuture<ToolExecutionResult> startOn(
             Executor executor,
@@ -444,14 +474,20 @@ public final class ToolExecutionRound {
             ToolExecutionRequest request,
             AtomicReference<Thread> toolThread) {
         var result = new CompletableFuture<ToolExecutionResult>();
+        // claimed by the task when it starts the tool, or by a cancellation while the task waits in the queue
+        var claimed = new AtomicBoolean();
+        Runnable cancelIfQueued = () -> {
+            if (claimed.compareAndSet(false, true)) {
+                result.completeExceptionally(new CancellationException());
+            }
+        };
         try {
             executor.execute(() -> {
-                toolThread.set(Thread.currentThread());
-                // the task may have waited in the queue of the executor: a cancellation that came meanwhile, of the
-                // returned future or of the round, keeps the tool from starting
-                if (isCancelled()) {
-                    result.completeExceptionally(new CancellationException());
-                } else if (!result.isDone()) {
+                if (isCancelled() || result.isDone() || !claimed.compareAndSet(false, true)) {
+                    cancelIfQueued.run();
+                    return;
+                }
+                onToolThread(toolThread, () -> {
                     var toolResult = failOnThrow(tool, "apply(ToolExecutionRequest)", () -> tool.apply(request));
                     propagateCancellation(result, toolResult);
                     toolResult.whenComplete((value, error) -> {
@@ -461,13 +497,39 @@ public final class ToolExecutionRound {
                             result.complete(value);
                         }
                     });
-                }
+                });
             });
         } catch (Throwable rejected) {
             restoreInterruptIfInterrupted(rejected);
             result.completeExceptionally(rejected);
+            return result;
         }
+        if (cancellation != null) {
+            cancellation.whenComplete((ignored, error) -> {
+                if (cancellation.isCancelled()) {
+                    cancelIfQueued.run();
+                }
+            });
+        }
+        result.whenComplete((ignored, error) -> {
+            if (result.isCancelled()) {
+                cancelIfQueued.run();
+            }
+        });
         return result;
+    }
+
+    /**
+     * Runs {@code action}, with {@code toolThread} set to the current thread while it runs.
+     */
+    private static void onToolThread(AtomicReference<Thread> toolThread, Runnable action) {
+        Thread current = Thread.currentThread();
+        Thread previous = toolThread.getAndSet(current);
+        try {
+            action.run();
+        } finally {
+            toolThread.compareAndSet(current, previous);
+        }
     }
 
     GuardedToolExecution record(ToolExecutionRequest call, ToolExecutionResult result) {

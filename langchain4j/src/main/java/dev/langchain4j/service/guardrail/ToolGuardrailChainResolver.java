@@ -6,6 +6,7 @@ import static java.util.function.Predicate.not;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -104,10 +105,12 @@ final class ToolGuardrailChainResolver {
     /**
      * Checks the template of the arguments rewrite note of the configuration the tools run with, whoever built it (a
      * framework's builder factory, or an implementation of its own), so that a bad template fails when the AI service
-     * is built, and not after a tool ran.
+     * is built, and not after a tool ran. The default template is known to be valid.
      */
     private static ToolInputGuardrailsConfig ensureValidNoteTemplate(ToolInputGuardrailsConfig config) {
-        if (config.isArgumentsRewriteNoteEnabled()) {
+        if (config.isArgumentsRewriteNoteEnabled()
+                && (config.argumentsRewriteNoteTemplate()
+                        != ToolInputGuardrailsConfig.DEFAULT_ARGUMENTS_REWRITE_NOTE_TEMPLATE)) {
             ArgumentsRewriteNoteTemplates.ensureValid(config.argumentsRewriteNoteTemplate());
         }
         return config;
@@ -319,12 +322,14 @@ final class ToolGuardrailChainResolver {
     /**
      * The method of {@code clazz} that is {@code method}, overrides it, or is overridden by it: the same name and
      * parameter types, or, for a method of a generic type (whose parameters are erased), an override that the compiler
-     * bridged (see {@link #overridesThroughABridge}). An overload is not part of the override chain. When more than one
-     * method of the class could be the generic override, none is taken. Bridge methods themselves are skipped.
+     * bridged (see {@link #overridesThroughABridge}). An overload is not part of the override chain, and neither is a
+     * method that cannot override or be overridden (see {@link #canBeInOverrideChain}). When more than one method of
+     * the class could be the generic override, none is taken. Bridge methods themselves are skipped.
      */
     private static Optional<Method> sameMethodIn(Class<?> clazz, Method method) {
         var candidates = Stream.of(clazz.getDeclaredMethods())
                 .filter(not(Method::isBridge))
+                .filter(candidate -> candidate.equals(method) || canBeInOverrideChain(candidate, method))
                 .filter(candidate -> candidate.getName().equals(method.getName()))
                 .filter(candidate -> candidate.getParameterCount() == method.getParameterCount())
                 .toList();
@@ -336,6 +341,28 @@ final class ToolGuardrailChainResolver {
                                 .toList())
                         .filter(overrides -> overrides.size() == 1)
                         .map(overrides -> overrides.get(0)));
+    }
+
+    /**
+     * Whether a method with the same signature as {@code method} in another class can override it or be overridden by
+     * it: neither is private or static, and a package-private one is in the same package as the other.
+     */
+    private static boolean canBeInOverrideChain(Method candidate, Method method) {
+        var samePackage = candidate.getDeclaringClass()
+                .getPackageName()
+                .equals(method.getDeclaringClass().getPackageName());
+        return isOverridable(candidate)
+                && isOverridable(method)
+                && ((!isPackagePrivate(candidate) && !isPackagePrivate(method)) || samePackage);
+    }
+
+    private static boolean isOverridable(Method method) {
+        return !Modifier.isPrivate(method.getModifiers()) && !Modifier.isStatic(method.getModifiers());
+    }
+
+    private static boolean isPackagePrivate(Method method) {
+        int modifiers = method.getModifiers();
+        return !Modifier.isPublic(modifiers) && !Modifier.isProtected(modifiers) && !Modifier.isPrivate(modifiers);
     }
 
     /**
@@ -385,15 +412,17 @@ final class ToolGuardrailChainResolver {
     private record Declared<A extends Annotation>(String site, A annotation) {}
 
     /**
-     * The class, its superclasses, then their interfaces, nearest first: the interfaces the classes implement, then
-     * the interfaces those extend, level by level, so an interface comes before the interfaces it extends, also when
-     * another interface of the class extends them too.
+     * The class, its superclasses up to {@code Object} (excluded: it declares no tool), then their interfaces, nearest
+     * first: the interfaces the classes implement, then the interfaces those extend, level by level, so an interface
+     * comes before the interfaces it extends, also when another interface of the class extends them too.
      */
     private static Stream<Class<?>> hierarchy(Class<?> clazz) {
         var classes = new ArrayList<Class<?>>();
 
-        for (Class<?> current = clazz; current != null; current = current.getSuperclass()) {
+        Class<?> current = clazz;
+        while ((current != null) && (current != Object.class)) {
             classes.add(current);
+            current = current.getSuperclass();
         }
 
         var interfaces = new LinkedHashSet<Class<?>>();
