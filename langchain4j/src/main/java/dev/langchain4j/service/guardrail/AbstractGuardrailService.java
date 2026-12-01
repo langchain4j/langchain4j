@@ -91,8 +91,8 @@ public abstract class AbstractGuardrailService implements GuardrailService {
         this.aiServiceClass = ensureNotNull(aiServiceClass, "aiServiceClass");
         ensureNotNull(methodKeyResolver, "methodKeyResolver");
         this.hasOnlyKeysThatAreNotMethods = hasOnlyKeysThatAreNotMethods(inputGuardrails, outputGuardrails);
-        Function<Method, Optional<?>> cachedResolver = method ->
-                this.keysByMethod.computeIfAbsent(method, m -> resolveMethodKey(m, methodKeyResolver));
+        Function<Method, Optional<?>> cachedResolver =
+                method -> this.keysByMethod.computeIfAbsent(method, m -> resolveMethodKey(m, methodKeyResolver));
         this.inputGuardrails =
                 new KeyedGuardrailExecutors<>(inputGuardrails, InputGuardrailResult::success, cachedResolver);
         this.outputGuardrails =
@@ -173,15 +173,12 @@ public abstract class AbstractGuardrailService implements GuardrailService {
      * {@link Method}: the guardrails of that method, if it has any, do not run.
      */
     void warnNoKeyFor(Method method) {
-        log.warn(
-                """
+        log.warn("""
                 No guardrail method key was found for method {} of AI service {}, whose guardrails are \
                 registered under keys that are not java.lang.reflect.Method, so the guardrails of that method, \
                 if it has any, do not run. If the keys come from a ClassMetadataProviderFactory, override its \
                 resolveMethodKey(Class, Method). If a subclass of AbstractGuardrailService registers them, \
-                translate the Method into its key in every lookup it overrides, the non-blocking ones included.""",
-                method,
-                this.aiServiceClass.getName());
+                translate the Method into its key in every lookup it overrides, the non-blocking ones included.""", method, this.aiServiceClass.getName());
     }
 
     private Optional<?> resolveMethodKey(Method method, Function<Method, Optional<?>> methodKeyResolver) {

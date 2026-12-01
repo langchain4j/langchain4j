@@ -133,7 +133,8 @@ class StringKeyedGuardrailsTests {
         }
     }
 
-    private static final ChatModel CHAT_MODEL = MockChatModel.thatResponds("Hi!").thenRepeats();
+    private static final ChatModel CHAT_MODEL =
+            MockChatModel.thatResponds("Hi!").thenRepeats();
 
     private final MyAiService aiService =
             AiServices.builder(MyAiService.class).chatModel(CHAT_MODEL).build();
@@ -189,9 +190,8 @@ class StringKeyedGuardrailsTests {
     @Test
     void servicesInheritingTheSameMethodRunTheirOwnGuardrails() {
         var before = KO_RUNS.get();
-        var guardedAiService = AiServices.builder(GuardedAiService.class)
-                .chatModel(CHAT_MODEL)
-                .build();
+        var guardedAiService =
+                AiServices.builder(GuardedAiService.class).chatModel(CHAT_MODEL).build();
         var unguardedAiService = AiServices.builder(UnguardedAiService.class)
                 .chatModel(CHAT_MODEL)
                 .build();

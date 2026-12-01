@@ -211,12 +211,13 @@ class KeyedGuardrailExecutorsTest {
 
     @Test
     void a_null_future_from_the_executor_fails_the_non_blocking_execution() {
-        var executor = new InputGuardrailExecutor(InputGuardrailsConfig.builder().build(), List.of(REJECTING)) {
-            @Override
-            public CompletableFuture<InputGuardrailResult> executeAsync(InputGuardrailRequest request) {
-                return null;
-            }
-        };
+        var executor =
+                new InputGuardrailExecutor(InputGuardrailsConfig.builder().build(), List.of(REJECTING)) {
+                    @Override
+                    public CompletableFuture<InputGuardrailResult> executeAsync(InputGuardrailRequest request) {
+                        return null;
+                    }
+                };
 
         assertThat(executors(Map.of("key", executor)).executeAsync("key", REQUEST))
                 .failsWithin(Duration.ofSeconds(5))

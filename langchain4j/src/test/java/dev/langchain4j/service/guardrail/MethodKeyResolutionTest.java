@@ -30,8 +30,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Flow;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
@@ -265,12 +265,14 @@ class MethodKeyResolutionTest {
     }
 
     private static Map<Object, InputGuardrailExecutor> rejectingInputOf(Object key) {
-        return Map.of(key, InputGuardrailExecutor.builder().guardrails(REJECTING).build());
+        return Map.of(
+                key, InputGuardrailExecutor.builder().guardrails(REJECTING).build());
     }
 
     private static Map<Object, OutputGuardrailExecutor> rejectingOutputOf(Object key) {
         return Map.of(
-                key, OutputGuardrailExecutor.builder().guardrails(REJECTING_OUTPUT).build());
+                key,
+                OutputGuardrailExecutor.builder().guardrails(REJECTING_OUTPUT).build());
     }
 
     @Test
@@ -282,8 +284,7 @@ class MethodKeyResolutionTest {
         assertThat(service.hasOutputGuardrails(method("chat"))).isFalse();
         assertThat(service.executeInputGuardrails(method("chat"), REQUEST).isSuccess())
                 .isTrue();
-        assertThat(service.executeInputGuardrailsAsync(method("chat"), REQUEST))
-                .succeedsWithin(Duration.ofSeconds(5));
+        assertThat(service.executeInputGuardrailsAsync(method("chat"), REQUEST)).succeedsWithin(Duration.ofSeconds(5));
         assertThat(service.executeOutputGuardrailsAsync(method("chat"), OUTPUT_REQUEST))
                 .succeedsWithin(Duration.ofSeconds(5));
         assertThat(service.hasInputGuardrails(method("other"))).isFalse();
@@ -292,8 +293,7 @@ class MethodKeyResolutionTest {
     }
 
     @Test
-    void a_subclass_built_with_the_protected_constructor_warns_about_a_method_it_cannot_translate()
-            throws Exception {
+    void a_subclass_built_with_the_protected_constructor_warns_about_a_method_it_cannot_translate() throws Exception {
         var warnedAbout = new CopyOnWriteArrayList<Method>();
         var service = new AbstractGuardrailService(MyAiService.class, rejectingInputOf("chat"), Map.of()) {
             @Override
@@ -357,7 +357,8 @@ class MethodKeyResolutionTest {
     void a_failing_key_resolver_fails_a_reactive_stream_of_text_instead_of_throwing() {
         var failure = new IllegalStateException("the key resolver failed");
 
-        Flow.Publisher<String> text = reactiveServiceWithKeyResolverFailing(failure).text("hi");
+        Flow.Publisher<String> text =
+                reactiveServiceWithKeyResolverFailing(failure).text("hi");
 
         assertThat(terminalSignal(text))
                 .failsWithin(Duration.ofSeconds(5))
