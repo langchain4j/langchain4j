@@ -29,6 +29,43 @@ class ToolGuardrailAnnotationCheckBuildTest {
         String answer(String question);
     }
 
+    interface AnsweringTool {
+        @Tool("Answers a question")
+        String answer(String question);
+    }
+
+    /**
+     * Its only tool is declared by its superinterface, and the class annotations of a tool are looked up from the
+     * interface that declares it, so this annotation guards nothing.
+     */
+    @ToolInputGuardrails(ToolGuardrailAnnotationCheckTest.InputCheck.class)
+    interface AnnotatedAssistantWithAnInheritedTool extends AnsweringTool {}
+
+    @ToolInputGuardrails(ToolGuardrailAnnotationCheckTest.InputCheck.class)
+    interface AnnotatedToolParent {}
+
+    interface AssistantDeclaringItsToolUnderAnAnnotatedParent extends AnnotatedToolParent {
+        @Tool("Answers a question")
+        String answer(String question);
+    }
+
+    @Test
+    void a_class_annotation_on_an_ai_service_whose_only_tool_is_inherited_from_another_interface_fails() {
+        assertThatThrownBy(() -> AiServices.builder(AnnotatedAssistantWithAnInheritedTool.class)
+                        .chatModel(MockChatModel.thatResponds("done"))
+                        .build())
+                .isInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("@ToolInputGuardrails on " + AnnotatedAssistantWithAnInheritedTool.class.getName());
+    }
+
+    @Test
+    void a_class_annotation_on_a_superinterface_of_the_interface_that_declares_the_tool_is_accepted() {
+        assertThat(AiServices.builder(AssistantDeclaringItsToolUnderAnAnnotatedParent.class)
+                        .chatModel(MockChatModel.thatResponds("done"))
+                        .build())
+                .isNotNull();
+    }
+
     @Test
     void building_an_ai_service_whose_tool_guardrail_annotations_guard_no_tool_fails() {
         assertThatThrownBy(() -> AiServices.builder(AnnotatedAssistant.class)

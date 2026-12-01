@@ -14,6 +14,7 @@ import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
@@ -242,6 +243,30 @@ class ToolGuardrailClassMetadataTest {
         var tool = ToolService.findTools(new ChildTools()).get(0);
 
         assertThat(inputChain(service.bind(tool))).containsExactly(ClassGuardrail.class);
+    }
+
+    /** A {@link SearchingFactory} with the declared-only lookup, recording the classes it is asked about. */
+    private static final class RecordingFactory extends SearchingFactory {
+
+        final List<Class<?>> askedClasses = new CopyOnWriteArrayList<>();
+
+        @Override
+        public <T extends Annotation> Optional<T> getDeclaredAnnotation(Class<?> clazz, Class<T> annotationClass) {
+            askedClasses.add(clazz);
+            return Optional.ofNullable(clazz.getDeclaredAnnotation(annotationClass));
+        }
+    }
+
+    @Test
+    void the_hierarchy_walk_never_asks_about_object() {
+        var factory = new RecordingFactory();
+        var service = serviceWith(factory);
+        var tool = ToolService.findTools(new ChildTools()).get(0);
+
+        assertThat(inputChain(service.bind(tool))).containsExactly(ClassGuardrail.class);
+        assertThat(factory.askedClasses)
+                .contains(ChildTools.class, AnnotatedParent.class, AnnotatedInterface.class)
+                .doesNotContain(Object.class);
     }
 
     @Test

@@ -23,6 +23,7 @@ import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
 import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.service.guardrail.lookalike.ParentWithAPackagePrivateLookalike;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.DefaultToolExecutor;
 import dev.langchain4j.service.tool.ToolExecutor;
@@ -486,6 +487,95 @@ class ToolGuardrailResolutionTest {
         var setup = mapTool(proxy, method);
 
         assertThat(setup.outputChain("tool")).containsExactly(OutClass.class);
+    }
+
+    // a method with the signature of the tool that cannot override it, nor be overridden by it, is not in its chain
+
+    public interface GuardedLookupTool {
+        @Tool
+        @ToolInputGuardrails(InMethod.class)
+        String lookup();
+    }
+
+    public static class ParentWithAPrivateLookalike {
+        @ToolInputGuardrails({})
+        private String lookup() {
+            return "parent";
+        }
+    }
+
+    public static class LookupNextToAPrivateLookalike extends ParentWithAPrivateLookalike
+            implements GuardedLookupTool {
+        @Override
+        public String lookup() {
+            return "found";
+        }
+    }
+
+    public interface StaticLookalike {
+        @ToolInputGuardrails({})
+        static String lookup() {
+            return "static";
+        }
+    }
+
+    public static class LookupNextToAStaticLookalike implements StaticLookalike, GuardedLookupTool {
+        @Override
+        public String lookup() {
+            return "found";
+        }
+    }
+
+    public static class LookupNextToAPackagePrivateLookalike extends ParentWithAPackagePrivateLookalike
+            implements GuardedLookupTool {
+        @Override
+        public String lookup() {
+            return "found";
+        }
+    }
+
+    public static class ParentWithAnOverriddenPackagePrivateMethod {
+        @ToolInputGuardrails({})
+        String lookup() {
+            return "parent";
+        }
+    }
+
+    public static class LookupOverridingAPackagePrivateMethod extends ParentWithAnOverriddenPackagePrivateMethod
+            implements GuardedLookupTool {
+        @Override
+        public String lookup() {
+            return "found";
+        }
+    }
+
+    @Test
+    void a_private_superclass_method_with_the_signature_of_the_tool_does_not_remove_its_guardrails() throws Exception {
+        var setup = mapTool(new LookupNextToAPrivateLookalike(), GuardedLookupTool.class.getMethod("lookup"));
+
+        assertThat(setup.inputChain("tool")).containsExactly(InMethod.class);
+    }
+
+    @Test
+    void a_static_interface_method_with_the_signature_of_the_tool_does_not_remove_its_guardrails() throws Exception {
+        var setup = mapTool(new LookupNextToAStaticLookalike(), GuardedLookupTool.class.getMethod("lookup"));
+
+        assertThat(setup.inputChain("tool")).containsExactly(InMethod.class);
+    }
+
+    @Test
+    void a_package_private_method_of_another_package_does_not_remove_the_guardrails_of_the_tool() throws Exception {
+        var setup = mapTool(new LookupNextToAPackagePrivateLookalike(), GuardedLookupTool.class.getMethod("lookup"));
+
+        assertThat(setup.inputChain("tool")).containsExactly(InMethod.class);
+    }
+
+    @Test
+    void a_package_private_method_of_the_same_package_that_the_tool_overrides_is_in_its_chain() throws Exception {
+        var setup = mapTool(new LookupOverridingAPackagePrivateMethod(), GuardedLookupTool.class.getMethod("lookup"));
+
+        // the overridden method is nearer than the interface, and its empty annotation removes the guardrails
+        assertThat(setup.inputChain("tool")).isEmpty();
     }
 
     @Test
