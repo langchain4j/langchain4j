@@ -23,7 +23,7 @@ class HuggingFaceStreamingChatModelIT {
         StreamingChatModel model = OpenAiStreamingChatModel.builder()
                 .apiKey(System.getenv("HF_API_KEY"))
                 .baseUrl("https://router.huggingface.co/v1")
-                .modelName("Qwen/Qwen3.8-Flash-Next-FP8:nscale")
+                .modelName("Qwen/Qwen3.5-9B")
                 .build();
 
         // when

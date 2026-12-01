@@ -1,10 +1,9 @@
 ---
 sidebar_position: 12
 toc_max_heading_level: 5
+description: "Check and fix what goes into and comes out of an LLM with input and output guardrails in AI Services: rewrite, fail, retry or reprompt."
 ---
 
-import useBaseUrl from '@docusaurus/useBaseUrl';
-import ThemedImage from '@theme/ThemedImage';
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 
@@ -27,13 +26,7 @@ Those are just examples. You can do many other things with guardrails.
 Guardrails are only available when using [AI Services](/tutorials/ai-services). They are a higher-level construct that can not be applied to a `ChatModel` or `StreamingChatModel`.
 :::
 
-<ThemedImage
-  alt="Guardrails"
-  sources={{
-    light: useBaseUrl('/img/guardrails-light-bg.png'),
-    dark: useBaseUrl('/img/guardrails-dark-bg.png'),
-  }}
-/>;
+![Guardrails in an AI Service: input guardrails check the user message before the LLM is called, output guardrails check the response and can retry or reprompt the LLM](/img/guardrails.svg)
 
 The implementation was originally done in the [Quarkus LangChain4j extension](https://docs.quarkiverse.io/quarkus-langchain4j/dev/) and was backported here. 
 

@@ -1,5 +1,6 @@
 ---
 sidebar_position: 2
+description: "The low-level ChatModel API: send messages to an LLM, read the response, and use text, images, audio, video and PDF as input."
 ---
 
 # Chat and Language Models

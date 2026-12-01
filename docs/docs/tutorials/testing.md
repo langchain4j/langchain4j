@@ -1,5 +1,6 @@
 ---
 sidebar_position: 34
+description: "Test LangChain4j applications: unit tests with mock models, checks on what an AI Service did, judging answers with a model, and real-model tests."
 ---
 
 import Tabs from '@theme/Tabs';

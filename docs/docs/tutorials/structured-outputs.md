@@ -1,5 +1,6 @@
 ---
 sidebar_position: 11
+description: "Get structured data from an LLM as Java objects using JSON schema, JSON mode or prompting, with ChatModel or with AI Services."
 ---
 
 # Structured Outputs
@@ -389,7 +390,7 @@ JsonSchemaElement stringSchema = JsonStringSchema.builder()
 #### Limitations
 
 When using JSON Schema with `ChatModel`, there are some limitations:
-- It works only with supported Amazon Bedrock, Azure OpenAI, Google AI Gemini, Mistral, Ollama and OpenAI models.
+- It works only with models and integrations that support it: see the JSON Schema column of the [comparison table](/integrations/language-models/).
 - It does not work in the [streaming mode](/tutorials/ai-services#streaming) for OpenAI yet.
 For Google AI Gemini, Mistral and Ollama, JSON Schema can be specified via `responseSchema(...)` when creating/building the model.
 - `JsonReferenceSchema` and `JsonAnyOfSchema` are currently supported only by Azure OpenAI, Mistral and OpenAI.
@@ -506,7 +507,7 @@ in this case: "Person".
 Once LLM responds, the output is parsed into an object and returned from the AI Service method.
 
 You can find many examples of supported use cases
-[here](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/test/java/dev/langchain4j/service/AiServicesWithJsonSchemaIT.java)
+[here](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/test/java/dev/langchain4j/service/common/AbstractAiServiceWithJsonSchemaIT.java)
 and [here](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/test/java/dev/langchain4j/service/AiServicesWithJsonSchemaWithDescriptionsIT.java).
 
 #### Required and Optional
@@ -757,7 +758,7 @@ on a sealed-only base), schema generation fails with a clear message. Fix option
 #### Limitations
 
 When using JSON Schema with AI Services, there are some limitations:
-- It works only with supported Amazon Bedrock, Azure OpenAI, Google AI Gemini, Mistral, Ollama and OpenAI models.
+- It works only with models and integrations that support it: see the JSON Schema column of the [comparison table](/integrations/language-models/).
 - Support for JSON Schema needs to be enabled explicitly when configuring `ChatModel`.
 - It does not work in the [streaming mode](/tutorials/ai-services#streaming).
 - Not all types are supported. See the list of supported types [here](/tutorials/structured-outputs#supported-types).

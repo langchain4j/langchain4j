@@ -146,7 +146,7 @@ interface (`submit`, `retrieve`, `cancel`, `list`). Each request is submitted wi
 ```java
 AnthropicBatchChatModel model = AnthropicBatchChatModel.builder()
     .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-    .modelName("claude-sonnet-4-5")
+    .modelName("claude-sonnet-4-6")
     .maxTokens(1024)
     .build();
 
@@ -184,7 +184,7 @@ exactly as for `AnthropicChatModel`, and can be overridden per request:
 ```java
 AnthropicBatchChatModel model = AnthropicBatchChatModel.builder()
     .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-    .modelName("claude-sonnet-4-5")
+    .modelName("claude-sonnet-4-6")
     .maxTokens(4096)
     .defaultRequestParameters(AnthropicChatRequestParameters.builder()
         .thinkingType("enabled")
@@ -231,7 +231,7 @@ AnthropicServerTool webSearchTool = AnthropicServerTool.builder()
 
 ChatModel model = AnthropicChatModel.builder()
         .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-        .modelName("claude-sonnet-4-5")
+        .modelName("claude-sonnet-4-6")
         .serverTools(webSearchTool)
         .logRequests(true)
         .logResponses(true)
@@ -251,7 +251,7 @@ The results will be available in `AiMessage.attributes()` under the key `"server
 ```java
 ChatModel model = AnthropicChatModel.builder()
         .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-        .modelName("claude-sonnet-4-5")
+        .modelName("claude-sonnet-4-6")
         .serverTools(webSearchTool)
         .returnServerToolResults(true)
         .build();
@@ -334,7 +334,7 @@ class Tools {
 
 ChatModel chatModel = AnthropicChatModel.builder()
         .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-        .modelName(CLAUDE_SONNET_4_5_20250929)
+        .modelName(CLAUDE_SONNET_4_6)
         .beta("advanced-tool-use-2025-11-20")
         .serverTools(toolSearchTool)
         .toolMetadataKeysToSend("defer_loading") // need to specify it explicitly
@@ -384,7 +384,7 @@ ToolSpecification timeTool = ToolSpecification.builder()
 
 ChatModel model = AnthropicChatModel.builder()
         .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-        .modelName(CLAUDE_SONNET_4_5_20250929)
+        .modelName(CLAUDE_SONNET_4_6)
         .beta("advanced-tool-use-2025-11-20")
         .serverTools(toolSearchTool)
         .toolMetadataKeysToSend(toolMetadata.keySet()) // need to specify it explicitly
@@ -450,7 +450,7 @@ class Tools {
 
 ChatModel chatModel = AnthropicChatModel.builder()
         .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-        .modelName(CLAUDE_SONNET_4_5_20250929)
+        .modelName(CLAUDE_SONNET_4_6)
         .beta("advanced-tool-use-2025-11-20")
         .serverTools(codeExecutionTool)
         .toolMetadataKeysToSend("allowed_callers") // need to specify it explicitly
@@ -516,7 +516,7 @@ class Tools {
 
 ChatModel chatModel = AnthropicChatModel.builder()
         .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-        .modelName(CLAUDE_SONNET_4_5_20250929)
+        .modelName(CLAUDE_SONNET_4_6)
         .beta("advanced-tool-use-2025-11-20")
         .toolMetadataKeysToSend("input_examples") // need to specify it explicitly
         .logRequests(true)
@@ -763,7 +763,7 @@ Here is an example of how to configure thinking:
 ```java
 ChatModel model = AnthropicChatModel.builder()
         .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-        .modelName("claude-sonnet-4-5-20250929")
+        .modelName("claude-sonnet-4-6")
         .thinkingType("enabled")
         .thinkingBudgetTokens(1024)
         .maxTokens(1024 + 100)
@@ -872,7 +872,7 @@ Map<String, Object> customParameters = Map.of("context_management", new ContextM
 
 ChatModel model = AnthropicChatModel.builder()
     .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-    .modelName(CLAUDE_SONNET_4_5_20250929)
+    .modelName(CLAUDE_SONNET_4_6)
     .beta("context-management-2025-06-27")
     .customParameters(customParameters)
     .logRequests(true)
@@ -885,7 +885,7 @@ String answer = model.chat("Hi");
 This will produce an HTTP request with the following body:
 ```json
 {
-    "model" : "claude-sonnet-4-5-20250929",
+    "model" : "claude-sonnet-4-6",
     "messages" : [ {
         "role" : "user",
         "content" : [ {
@@ -977,4 +977,3 @@ langchain4j.anthropic.streaming-chat-model.api-key = ${ANTHROPIC_API_KEY}
 - [AnthropicChatModelTest](https://github.com/langchain4j/langchain4j-examples/blob/main/anthropic-examples/src/main/java/AnthropicChatModelTest.java)
 - [AnthropicStreamingChatModelTest](https://github.com/langchain4j/langchain4j-examples/blob/main/anthropic-examples/src/main/java/AnthropicStreamingChatModelTest.java)
 - [AnthropicToolsTest](https://github.com/langchain4j/langchain4j-examples/blob/main/anthropic-examples/src/main/java/AnthropicToolsTest.java)
-- [AnthropicPdfExample](https://github.com/langchain4j/langchain4j-examples/blob/main/anthropic-examples/src/main/java/AnthropicPdfExample.java)
