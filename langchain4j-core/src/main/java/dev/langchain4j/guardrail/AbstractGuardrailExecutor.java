@@ -227,7 +227,7 @@ public abstract sealed class AbstractGuardrailExecutor<
      * @param finisher Applied to the result of the chain, e.g. to throw on a failure the executor does not tolerate
      * @return A future completing with the result returned by {@code finisher}
      */
-    protected CompletableFuture<R> executeGuardrailsAsyncAndFinish(P request, UnaryOperator<R> finisher) {
+    CompletableFuture<R> executeGuardrailsAsyncAndFinish(P request, UnaryOperator<R> finisher) {
         var result = new CompletableFuture<R>();
         failOnThrow(() -> executeGuardrailsAsync(request, new CancellationChain(result)))
                 .thenApply(finisher)
@@ -282,7 +282,7 @@ public abstract sealed class AbstractGuardrailExecutor<
      * @param result The successful result of the guardrail, which {@linkplain GuardrailResult#hasRewrittenResult() carries a rewrite}
      * @return The request for the next guardrail
      */
-    protected P rewriteRequest(P request, R result) {
+    P rewriteRequest(P request, R result) {
         return request.withText(result.successfulText());
     }
 

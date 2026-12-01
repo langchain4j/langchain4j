@@ -86,7 +86,7 @@ final class GuardrailBuilderSettings<G extends Guardrail<?, ?>, C extends Guardr
         return List.copyOf(this.guardrails);
     }
 
-    List<G> instantiateGuardrailClasses() {
+    private List<G> instantiateGuardrailClasses() {
         return this.guardrailClasses.stream()
                 .<G>map(GuardrailBuilderSettings::instantiate)
                 .toList();

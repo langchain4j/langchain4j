@@ -58,7 +58,7 @@ public non-sealed class ToolOutputGuardrailExecutor
      * Chains a rewrite of the contents and error flag, not only of the text, to the next guardrail.
      */
     @Override
-    protected ToolOutputGuardrailRequest rewriteRequest(
+    ToolOutputGuardrailRequest rewriteRequest(
             ToolOutputGuardrailRequest request, ToolOutputGuardrailResult result) {
         return result.apply(request);
     }

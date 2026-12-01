@@ -85,7 +85,7 @@ public abstract sealed class AbstractToolGuardrailExecutor<
      * @param request The request the chain was executed with
      * @param result The result of the chain
      */
-    protected void throwIfFatal(P request, R result) {
+    private void throwIfFatal(P request, R result) {
         if (result.isFatal()) {
             throw withToolCall(
                     createGuardrailException(result.toString(), result.getFirstFailureException()),

@@ -3245,7 +3245,7 @@ public class ToolService {
                 .build();
     }
 
-    ToolExecutionResultMessage toResultMessage(ToolExecutionRoundCall call) {
+    private ToolExecutionResultMessage toResultMessage(ToolExecutionRoundCall call) {
         var message = toResultMessage(call.request(), call.result());
         return message.toBuilder()
                 .contents(call.resultContentsForLlm(message.contents()))
