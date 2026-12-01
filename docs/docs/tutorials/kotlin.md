@@ -14,7 +14,7 @@ Add `langchain4j-kotlin` module to your project dependencies:
  <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-kotlin</artifactId>
-    <version>[LATEST_VERSION]</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -24,7 +24,8 @@ If you want to use data classes, make sure you have [Jackson module kotlin](http
  <dependency>
     <groupId>com.fasterxml.jackson.module</groupId>
     <artifactId>jackson-module-kotlin</artifactId>
-    <version>[LATEST_VERSION]</version>
+    <!-- the same version as jackson-databind in mvn dependency:tree -->
+    <version>2.23.0</version>
     <scope>runtime</scope>
 </dependency>
 ```
