@@ -74,8 +74,8 @@ Beta modules and experimental APIs can change without being deprecated first.
 
 - Pull requests are compiled and unit-tested on Java 17, 21 and 25.
 - Pull requests are also checked with [revapi](https://revapi.org/), a tool that compares the public API of each
-  changed module with its latest release. The check fails when an API changes in an incompatible way, unless the
-  change is listed, together with the reason for it, in the `revapi.json` file of the module.
+  changed module with its latest release. It reports every API that changes in an incompatible way. Such a change
+  must be listed, together with the reason for it, in the `revapi.json` file of the module.
   APIs marked `@Internal` are not checked.
 
 ## Release cadence
