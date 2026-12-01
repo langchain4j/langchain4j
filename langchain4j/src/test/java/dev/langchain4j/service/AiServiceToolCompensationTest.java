@@ -423,11 +423,13 @@ class AiServiceToolCompensationTest {
     static class QueueingBank {
 
         final List<String> calls = new CopyOnWriteArrayList<>();
+        final CountDownLatch started = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
 
         @Tool
         String credit(String name, double amount) {
             calls.add("credit:" + name);
+            started.countDown();
             try {
                 release.await(10, SECONDS);
             } catch (InterruptedException e) {
@@ -2174,7 +2176,10 @@ class AiServiceToolCompensationTest {
         streamingThread.start();
 
         try {
+            // the processing of the response has claimed it, so this is the claimed-response path
             assertThat(responseReceived.await(10, SECONDS)).isTrue();
+            // and the only thread of the executor is inside credit, so withdraw is waiting in its queue
+            assertThat(bank.started.await(10, SECONDS)).isTrue();
             streamingHandle.get().cancel();
             bank.release.countDown();
             streamingThread.join(10_000);
