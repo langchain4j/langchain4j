@@ -184,7 +184,7 @@ public final class ToolExecutionRound {
      * Executes a call of the round, blocking: its tool, through the tool guardrails of the tool if it has any, with
      * the callbacks of the {@link ToolService} and the given ones. Every exception that ends the call is thrown (a
      * fatal guardrail failure, an error of the tool that its error handler rethrows, a failing callback), and the round
-     * records it, for {@link #failBeforeRethrow(List, Throwable, List, ChatMemory, List)}; a {@link VirtualMachineError}
+     * records it, for {@link #failBeforeRethrow(Throwable, List, ChatMemory, List)}; a {@link VirtualMachineError}
      * is rethrown without being recorded.
      *
      * @param index               the position of the call in the {@link AiMessage} of the LLM
@@ -291,7 +291,8 @@ public final class ToolExecutionRound {
     }
 
     /**
-     * Starts a call of the round on {@code executor}, as {@link #executeTool(ToolExecutionRequest, Consumer, Consumer)}
+     * Starts a call of the round on {@code executor}, as
+     * {@link #executeTool(int, ToolExecutionRequest, Consumer, Consumer)}
      * does, without blocking. Nothing is thrown: every failure fails the returned future, and the round records it.
      * Once the round is canceled, a call that has not started fails with a {@link CancellationException} instead of
      * starting: neither its tool nor its callbacks run.

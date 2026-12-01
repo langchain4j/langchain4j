@@ -2714,7 +2714,7 @@ public class ToolService {
      * @since 1.20.0
      * @deprecated It cannot apply the tool guardrails of every tool. Use {@link #startRound(ToolServiceContext,
      *             InvocationContext, AiServiceListenerRegistrar)} and {@link
-     *             ToolExecutionRound#startTool(ToolExecutionRequest, Consumer, Consumer, Executor)} instead, which
+     *             ToolExecutionRound#startTool(int, ToolExecutionRequest, Consumer, Consumer, Executor)} instead, which
      *             apply them.
      */
     @Deprecated(since = "1.25.0")
@@ -3136,7 +3136,7 @@ public class ToolService {
      *
      * @deprecated It cannot apply the tool guardrails of every tool. Use {@link #startRound(ToolServiceContext,
      *             InvocationContext, AiServiceListenerRegistrar)} and {@link
-     *             ToolExecutionRound#executeTool(ToolExecutionRequest, Consumer, Consumer)} instead, which apply them.
+     *             ToolExecutionRound#executeTool(int, ToolExecutionRequest, Consumer, Consumer)} instead, which apply them.
      */
     @Deprecated(since = "1.25.0")
     public ToolExecutionResult executeTool(
