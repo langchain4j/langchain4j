@@ -3,7 +3,6 @@
 [![Build Status](https://img.shields.io/github/actions/workflow/status/langchain4j/langchain4j/main.yaml?branch=main&style=for-the-badge&label=CI%20BUILD&logo=github)](https://github.com/langchain4j/langchain4j/actions/workflows/main.yaml)
 [![Maven Version](https://img.shields.io/maven-central/v/dev.langchain4j/langchain4j?logo=apachemaven&style=for-the-badge)](https://central.sonatype.com/artifact/dev.langchain4j/langchain4j)
 [![License](https://img.shields.io/github/license/langchain4j/langchain4j?style=for-the-badge)](https://github.com/langchain4j/langchain4j/blob/main/LICENSE)
-[![CODACY](https://img.shields.io/badge/Codacy-Dashboard-blue?style=for-the-badge&logo=codacy)](https://app.codacy.com/gh/langchain4j/langchain4j/dashboard)
 
 [![Discord](https://img.shields.io/discord/1156626270772269217?logo=discord&style=for-the-badge)](https://discord.gg/JzTFvyjG6R)
 [![BlueSky](https://img.shields.io/badge/@langchain4j-follow-blue?logo=bluesky&style=for-the-badge)](https://bsky.app/profile/langchain4j.dev)
@@ -89,7 +88,8 @@ Using Quarkus, Spring Boot, Helidon or Micronaut? See [Frameworks](#frameworks).
   and resumed.
 - [Structured outputs](https://docs.langchain4j.dev/tutorials/structured-outputs): get answers as Java objects.
 - [Chat memory](https://docs.langchain4j.dev/tutorials/chat-memory): keep the conversation, in memory or in a store.
-- [Guardrails](https://docs.langchain4j.dev/tutorials/guardrails): check inputs and outputs, and let the model retry.
+- [Guardrails](https://docs.langchain4j.dev/tutorials/guardrails): check inputs and outputs, and let the model retry;
+  [tool guardrails](https://docs.langchain4j.dev/tutorials/tool-guardrails) check the calls and the results of tools.
 - [Streaming](https://docs.langchain4j.dev/tutorials/response-streaming) and
   [non-blocking calls](https://docs.langchain4j.dev/tutorials/non-blocking).
 - Multimodal inputs: text, images, audio, video and PDF, depending on the model and the integration (see the

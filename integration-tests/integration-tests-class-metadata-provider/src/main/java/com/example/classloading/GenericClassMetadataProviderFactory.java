@@ -18,6 +18,15 @@ public class GenericClassMetadataProviderFactory implements ClassMetadataProvide
         return Optional.ofNullable(clazz.getAnnotation(annotationClass));
     }
 
+    /**
+     * Only the annotation declared on the class itself: LangChain4j walks the class hierarchy itself where it needs to,
+     * in an order it defines.
+     */
+    @Override
+    public <T extends Annotation> Optional<T> getDeclaredAnnotation(Class<?> clazz, Class<T> annotationClass) {
+        return Optional.ofNullable(clazz.getDeclaredAnnotation(annotationClass));
+    }
+
     @Override
     public Iterable<Method> getNonStaticMethodsOnClass(Class<?> clazz) {
         return Stream.of(clazz.getDeclaredMethods())

@@ -133,7 +133,7 @@ you can use the most recent `SNAPSHOT` dependency:
     <dependency>
         <groupId>dev.langchain4j</groupId>
         <artifactId>langchain4j</artifactId>
-        <version>1.24.1-SNAPSHOT</version>
+        <version>1.25.0-SNAPSHOT</version>
     </dependency>
 </dependencies>
 ```
@@ -339,7 +339,8 @@ features you use: for example, tools need a model with tool calling (see the Too
 - [AI Services](/tutorials/ai-services): everything an AI Service can do.
 - [RAG (Retrieval-Augmented Generation)](/tutorials/rag): answer questions from your own documents.
 - [Agents](/tutorials/agents): combine several AI Services and tools into workflows and agents.
-- [Guardrails](/tutorials/guardrails): check what goes into the model and what comes out.
+- [Guardrails](/tutorials/guardrails) and [tool guardrails](/tutorials/tool-guardrails): check what goes into the
+  model and what comes out, and the calls and the results of tools.
 - [Observability](/tutorials/observability) and [Testing](/tutorials/testing): get ready for production.
 - [Quarkus](/tutorials/quarkus-integration), [Spring Boot](/tutorials/spring-boot-integration),
   [Helidon](/tutorials/helidon-integration) and [Micronaut](/tutorials/micronaut-integration): use LangChain4j in your framework.

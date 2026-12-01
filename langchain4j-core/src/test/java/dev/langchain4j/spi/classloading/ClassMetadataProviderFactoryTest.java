@@ -3,6 +3,8 @@ package dev.langchain4j.spi.classloading;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.lang.annotation.Annotation;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Optional;
@@ -10,12 +12,18 @@ import org.junit.jupiter.api.Test;
 
 class ClassMetadataProviderFactoryTest {
 
-    /** A factory that does not override {@code resolveMethodKey}, like one written before it existed. */
-    private static final class MethodKeyedFactory implements ClassMetadataProviderFactory<Method> {
+    @Retention(RetentionPolicy.RUNTIME)
+    @interface Marker {}
+
+    @Marker
+    static class Annotated {}
+
+    /** A factory that only implements the abstract methods. */
+    private static final class ClassLookupOnly implements ClassMetadataProviderFactory<Method> {
 
         @Override
         public <T extends Annotation> Optional<T> getAnnotation(Method method, Class<T> annotationClass) {
-            return Optional.ofNullable(method.getAnnotation(annotationClass));
+            return Optional.empty();
         }
 
         @Override
@@ -25,14 +33,24 @@ class ClassMetadataProviderFactoryTest {
 
         @Override
         public Iterable<Method> getNonStaticMethodsOnClass(Class<?> clazz) {
-            return List.of(clazz.getMethods());
+            return List.of();
         }
+    }
+
+    @Test
+    void the_declared_lookup_delegates_to_the_class_lookup_by_default() {
+        var factory = new ClassLookupOnly();
+
+        assertThat(factory.getDeclaredAnnotation(Annotated.class, Marker.class))
+                .isEqualTo(factory.getAnnotation(Annotated.class, Marker.class))
+                .isPresent();
+        assertThat(factory.getDeclaredAnnotation(Object.class, Marker.class)).isEmpty();
     }
 
     @Test
     void by_default_a_method_has_no_key_so_callers_fall_back_to_the_method_itself() throws Exception {
         var method = Object.class.getMethod("toString");
 
-        assertThat(new MethodKeyedFactory().resolveMethodKey(method)).isEmpty();
+        assertThat(new ClassLookupOnly().resolveMethodKey(method)).isEmpty();
     }
 }

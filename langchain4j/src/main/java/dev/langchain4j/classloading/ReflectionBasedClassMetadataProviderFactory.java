@@ -25,6 +25,11 @@ public final class ReflectionBasedClassMetadataProviderFactory implements ClassM
     }
 
     @Override
+    public <T extends Annotation> Optional<T> getDeclaredAnnotation(Class<?> clazz, Class<T> annotationClass) {
+        return Optional.ofNullable(clazz.getDeclaredAnnotation(annotationClass));
+    }
+
+    @Override
     public Optional<Method> resolveMethodKey(Method method) {
         return Optional.of(method);
     }
