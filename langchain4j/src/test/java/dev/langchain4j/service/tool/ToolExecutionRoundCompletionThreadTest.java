@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.guardrail.ToolInputGuardrail;
 import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolInputGuardrailResult;
@@ -19,6 +20,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -246,5 +248,91 @@ class ToolExecutionRoundCompletionThreadTest {
                 .succeedsWithin(Duration.ofSeconds(5))
                 .returns("found", ToolExecutionResult::resultText);
         assertThat(completionThread.join().getName()).isEqualTo("guardrail-thread");
+    }
+
+    @Test
+    void a_call_fails_when_the_executor_throws_anything_but_a_rejection_at_the_dispatch() throws Exception {
+        var guardrail = new PendingOutputGuardrail();
+        var failure = new IllegalStateException("the executor is broken");
+        Executor broken = task -> {
+            throw failure;
+        };
+        var call = round(searchTool().toolOutputGuardrails(guardrail).build())
+                .executeAsync(CALL, found(), CompletableFuture::failedFuture, broken);
+
+        completeOnAnotherThread(guardrail.pending, ToolOutputGuardrailResult.success());
+
+        assertThat(call)
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .withCause(failure);
+    }
+
+    @Test
+    void the_arguments_error_handler_of_an_input_guardrail_that_failed_on_another_thread_runs_on_the_executor()
+            throws Exception {
+        var guardrail = new PendingInputGuardrail();
+        var executor = new PausedExecutor();
+        var handlerThread = new AtomicReference<Thread>();
+        Function<ToolArgumentsException, CompletableFuture<ToolExecutionResult>> argumentsError = error -> {
+            handlerThread.set(Thread.currentThread());
+            return CompletableFuture.completedFuture(ToolExecutionResult.builder()
+                    .isError(true)
+                    .resultText("invalid arguments")
+                    .build());
+        };
+        var call = round(searchTool().toolInputGuardrails(guardrail).build())
+                .executeAsync(CALL, found(), argumentsError, executor);
+
+        var guardrailThread = new Thread(
+                () -> guardrail.pending.completeExceptionally(new ToolArgumentsException("cannot parse")),
+                "guardrail-thread");
+        guardrailThread.start();
+        guardrailThread.join();
+
+        assertThat(handlerThread.get()).isNull();
+        assertThat(executor.tasks).hasSize(1);
+
+        executor.tasks.get(0).run();
+
+        assertThat(handlerThread.get()).isSameAs(Thread.currentThread());
+        assertThat(call)
+                .succeedsWithin(Duration.ofSeconds(5))
+                .returns("invalid arguments", ToolExecutionResult::resultText);
+        // the handler ran on the executor, so what follows it does not move again
+        assertThat(executor.tasks).hasSize(1);
+    }
+
+    @Test
+    void a_guardrail_that_completes_later_on_the_pooled_thread_of_the_tool_moves_back_to_the_executor()
+            throws Exception {
+        var guardrail = new PendingOutputGuardrail();
+        var executor = new PausedExecutor();
+        var toolFuture = new CompletableFuture<ToolExecutionResult>();
+        var pool = Executors.newSingleThreadExecutor(task -> new Thread(task, "pooled-thread"));
+        try {
+            var call = round(searchTool().toolOutputGuardrails(guardrail).build())
+                    .executeAsync(CALL, request -> toolFuture, CompletableFuture::failedFuture, executor);
+
+            // the tool completes on the pooled thread, and its output guardrail is still in flight then
+            pool.submit(() -> toolFuture.complete(ToolExecutionResult.builder().resultText("found").build()))
+                    .get();
+            assertThat(call).isNotDone();
+
+            // the guardrail completes later, in another task of the same thread, which no longer runs the tool
+            pool.submit(() -> guardrail.pending.complete(ToolOutputGuardrailResult.success()))
+                    .get();
+
+            assertThat(call).isNotDone();
+            assertThat(executor.tasks).hasSize(1);
+
+            executor.tasks.get(0).run();
+
+            assertThat(call)
+                    .succeedsWithin(Duration.ofSeconds(5))
+                    .returns("found", ToolExecutionResult::resultText);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

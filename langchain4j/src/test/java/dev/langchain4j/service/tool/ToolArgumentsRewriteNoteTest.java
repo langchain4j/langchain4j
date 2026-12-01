@@ -235,6 +235,35 @@ class ToolArgumentsRewriteNoteTest {
     }
 
     @Test
+    void a_number_rewritten_to_the_same_value_of_another_type_adds_no_note() {
+        ToolInputGuardrail reserializing = request -> ToolInputGuardrailResult.successWith(
+                "{\"amount\":10000.0,\"limits\":[500.0,1e3],\"request\":{\"fee\":5.00}}");
+
+        assertThat(noteForObjectArguments(
+                        "{\"amount\":10000,\"limits\":[500,1000],\"request\":{\"fee\":5}}", reserializing))
+                .isEqualTo("Transfer done");
+    }
+
+    @Test
+    void a_number_rewritten_to_another_value_is_shown() {
+        ToolInputGuardrail capping = request -> ToolInputGuardrailResult.successWith(
+                "{\"amount\":1000.5,\"limits\":[500.0,1e3]}");
+
+        assertThat(noteForObjectArguments("{\"amount\":10000,\"limits\":[500,1000]}", capping))
+                .isEqualTo(NOTE.formatted("{\"amount\":1000.5}", "Transfer done"));
+    }
+
+    @Test
+    void a_changed_value_that_looks_like_the_placeholder_of_the_result_is_shown_as_it_is() {
+        var placeholderLike = "<langchain4j-arguments-rewrite-note-result-probe>";
+        ToolInputGuardrail rewriting = request ->
+                ToolInputGuardrailResult.successWithArguments(Map.of("memo", placeholderLike, "amount", 10000));
+
+        assertThat(noteForObjectArguments("{\"memo\":\"rent\",\"amount\":10000}", rewriting))
+                .isEqualTo(NOTE.formatted("{\"memo\":\"" + placeholderLike + "\"}", "Transfer done"));
+    }
+
+    @Test
     void a_value_turned_into_an_object_is_shown_whole() {
         ToolInputGuardrail wrapping = request -> ToolInputGuardrailResult.successWithArguments(
                 Map.of("amount", Map.of("value", 1000)));
