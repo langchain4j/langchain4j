@@ -4,7 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.agent.AgentInvocationException;
+import dev.langchain4j.agentic.agent.ErrorContext;
+import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.internal.DelayedResponse;
+import dev.langchain4j.agentic.observability.AgentInvocationError;
+import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.StreamingChatModel;
@@ -15,6 +20,8 @@ import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
 import dev.langchain4j.test.mock.MockChatModel;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -95,6 +102,93 @@ class SupervisorTokenStreamSubagentTest {
         assertThat(plannerModel.requests()).hasSize(2);
         String secondPlannerPrompt = plannerModel.requests().get(1).messages().toString();
         assertThat(secondPlannerPrompt).contains(STORY);
+        assertThat(secondPlannerPrompt).doesNotContain(DelayedResponse.PENDING);
+    }
+
+    /**
+     * Completes with {@code onError} on another thread after a delay, so the supervisor
+     * has to consume the TokenStream to observe the failure.
+     */
+    private static class DelayedErrorStreamingChatModel implements StreamingChatModel {
+
+        private final RuntimeException error;
+        private final long delayMillis;
+
+        DelayedErrorStreamingChatModel(RuntimeException error, long delayMillis) {
+            this.error = error;
+            this.delayMillis = delayMillis;
+        }
+
+        @Override
+        public void doChat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
+            Thread thread = new Thread(() -> {
+                try {
+                    Thread.sleep(delayMillis);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    handler.onError(e);
+                    return;
+                }
+                handler.onError(error);
+            }, "delayed-error-streaming-chat-model");
+            thread.start();
+        }
+    }
+
+    @Test
+    void supervisor_routes_token_stream_subagent_failure_through_error_handler() {
+        MockChatModel plannerModel = MockChatModel.thatResponds(
+                        """
+                        {"agentName": "write", "arguments": {"topic": "a cat"}}
+                        """)
+                .thenResponds(
+                        """
+                        {"agentName": "done", "arguments": {"response": "recap"}}
+                        """);
+
+        AtomicInteger errorHandlerCalls = new AtomicInteger();
+        AtomicReference<ErrorContext> capturedError = new AtomicReference<>();
+        AtomicReference<AgentInvocationError> invocationError = new AtomicReference<>();
+
+        StreamingWriter writer = AgenticServices.agentBuilder(StreamingWriter.class)
+                .streamingChatModel(new DelayedErrorStreamingChatModel(new RuntimeException("stream failed"), 200))
+                .listener(new AgentListener() {
+                    @Override
+                    public void onAgentInvocationError(AgentInvocationError agentInvocationError) {
+                        invocationError.set(agentInvocationError);
+                    }
+                })
+                .build();
+
+        SupervisorAgent supervisor = AgenticServices.supervisorBuilder()
+                .chatModel(plannerModel)
+                .responseStrategy(SupervisorResponseStrategy.LAST)
+                .subAgents(writer)
+                .errorHandler(errorContext -> {
+                    errorHandlerCalls.incrementAndGet();
+                    capturedError.set(errorContext);
+                    return ErrorRecoveryResult.result("fallback story");
+                })
+                .build();
+
+        ResultWithAgenticScope<String> result = supervisor.invokeWithAgenticScope("Tell me a story about a cat");
+
+        assertThat(errorHandlerCalls.get()).isEqualTo(1);
+        assertThat(capturedError.get().agentName()).isEqualTo("write");
+        assertThat(capturedError.get().exception())
+                .isInstanceOf(AgentInvocationException.class)
+                .hasRootCauseMessage("stream failed");
+        assertThat(invocationError.get()).isNotNull();
+        assertThat(invocationError.get().error())
+                .isInstanceOf(AgentInvocationException.class)
+                .hasRootCauseMessage("stream failed");
+        assertThat(result.result()).isEqualTo("fallback story");
+        assertThat(result.agenticScope().readState("story")).isEqualTo("fallback story");
+        assertThat(result.agenticScope().state().keySet())
+                .noneMatch(key -> key.startsWith("__activated_"));
+        assertThat(plannerModel.requests()).hasSize(2);
+        String secondPlannerPrompt = plannerModel.requests().get(1).messages().toString();
+        assertThat(secondPlannerPrompt).contains("fallback story");
         assertThat(secondPlannerPrompt).doesNotContain(DelayedResponse.PENDING);
     }
 }

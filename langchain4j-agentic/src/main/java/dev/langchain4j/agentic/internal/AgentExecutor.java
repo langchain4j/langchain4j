@@ -208,7 +208,18 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             // The supervisor (and any non-streaming planner) reads the invocation output
             // immediately. Resolving the stream here yields the completed text instead of
             // DelayedResponse.PENDING ("<pending>") for the next planning turn and LAST result.
-            return new StreamingResponse(tokenStream).blockingGet();
+            // Wrap a stream failure so handleAgentFailure can recover it, just like a
+            // synchronous sub-agent exception.
+            try {
+                return new StreamingResponse(tokenStream).blockingGet();
+            } catch (AgentInvocationException e) {
+                throw e;
+            } catch (Exception e) {
+                AgentInvocationException failure =
+                        new AgentInvocationException("Failed to consume TokenStream of agent '" + name() + "'", e);
+                agentError(agentInvoker.listener(), agenticScope, agentInvoker, args.namedArgs(), failure);
+                throw failure;
+            }
         }
         return response;
     }
