@@ -1,7 +1,7 @@
 package dev.langchain4j.service.tool;
 
-import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
@@ -19,7 +19,10 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.event.CompensationReason;
+import dev.langchain4j.observability.api.event.ToolExecutedEvent;
 import dev.langchain4j.service.guardrail.GuardedToolExecution;
+import dev.langchain4j.service.guardrail.ToolGuardrailService;
+import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
 import dev.langchain4j.service.guardrail.ToolGuardrailStage;
 import java.util.List;
 import java.util.Map;
@@ -37,13 +40,10 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import dev.langchain4j.observability.api.event.ToolExecutedEvent;
-import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
-import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * One round of tool execution: the tool calls of one {@link AiMessage}, in every AI service mode (blocking,
@@ -343,8 +343,7 @@ public final class ToolExecutionRound {
         try {
             execution = binding(call.name())
                     .map(binding -> binding.service()
-                            .executeGuardrails(
-                                    binding.key(), call, guardrailRequestParams(), recordingTool))
+                            .executeGuardrails(binding.key(), call, guardrailRequestParams(), recordingTool))
                     .orElseGet(() -> unguarded(call, recordingTool.apply(call)));
         } catch (ToolArgumentsException e) {
             // once the tool has started, its own error handling already ran
@@ -665,8 +664,7 @@ public final class ToolExecutionRound {
     public CompletableFuture<Outcome> completeAsync(List<ToolExecutionRequest> calls) {
         return failOnThrow(() -> {
             var callFutures = calls.stream().map(this::future).toArray(CompletableFuture[]::new);
-            return CompletableFuture.allOf(callFutures)
-                    .handle((ignored, ignoredError) -> settled(calls));
+            return CompletableFuture.allOf(callFutures).handle((ignored, ignoredError) -> settled(calls));
         });
     }
 
@@ -700,7 +698,8 @@ public final class ToolExecutionRound {
                         .get(i)
                         .withRequest(aiMessageCall(roundCalls.get(i).request(), calls.get(i), aiMessageCalls.get(i))))
                 .toList();
-        return new DefaultToolExecutionRoundOutcome(reportedCalls, outcome.firstError().orElse(null));
+        return new DefaultToolExecutionRoundOutcome(
+                reportedCalls, outcome.firstError().orElse(null));
     }
 
     private static ToolExecutionRequest aiMessageCall(
@@ -845,11 +844,13 @@ public final class ToolExecutionRound {
      * for a tool that the context has no executor for (a tool name that the LLM made up).
      */
     private Optional<Binding> binding(String toolName) {
-        return Optional.ofNullable(toolServiceContext).flatMap(context -> context.toolGuardrailService()
-                .flatMap(service -> Optional.ofNullable(context.toolGuardrailKeys().get(toolName))
-                        .or(() -> Optional.ofNullable(
-                                onDemandKeys.computeIfAbsent(toolName, name -> bindOnDemand(context, service, name))))
-                        .map(key -> new Binding(service, key))));
+        return Optional.ofNullable(toolServiceContext)
+                .flatMap(context -> context.toolGuardrailService()
+                        .flatMap(service -> Optional.ofNullable(
+                                        context.toolGuardrailKeys().get(toolName))
+                                .or(() -> Optional.ofNullable(onDemandKeys.computeIfAbsent(
+                                        toolName, name -> bindOnDemand(context, service, name))))
+                                .map(key -> new Binding(service, key))));
     }
 
     /**
@@ -860,8 +861,7 @@ public final class ToolExecutionRound {
     private boolean isBound(String toolName) {
         return (toolServiceContext != null)
                 && toolServiceContext.toolGuardrailService().isPresent()
-                && (toolServiceContext.toolGuardrailKeys().containsKey(toolName)
-                        || onDemandKeys.containsKey(toolName));
+                && (toolServiceContext.toolGuardrailKeys().containsKey(toolName) || onDemandKeys.containsKey(toolName));
     }
 
     /**
