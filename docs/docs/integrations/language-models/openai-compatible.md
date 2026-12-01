@@ -45,7 +45,7 @@ StreamingChatModel model = OpenAiStreamingChatModel.builder()
         .accumulateToolCallId(false) // Set to false for DeepSeek, Qwen, etc.
         .build();
     ```
-Below we provide specific examples for popular OpenAI-compatible APIs, including OrcaRouter, Tuning Engines, Groq, Docker Model Runner, GPT4All, Ollama, and LM Studio.
+Below we provide specific examples for popular OpenAI-compatible APIs, including OrcaRouter, Tuning Engines, Groq, Docker Model Runner, GPT4All, Ollama, LM Studio, and Rapid-MLX.
 
 ### Contents:
 - [Prerequisites for Using OpenAI-Compatible Language Models](#prerequisites-for-using-openai-compatible-language-models)
@@ -56,6 +56,7 @@ Below we provide specific examples for popular OpenAI-compatible APIs, including
 - [GPT4All](#gpt4all)
 - [Ollama](#ollama)
 - [LM Studio](#lm-studio)
+- [Rapid-MLX](#rapid-mlx)
 
 ## Prerequisites for Using OpenAI-Compatible Language Models
 
@@ -226,3 +227,24 @@ ChatModel model = OpenAiChatModel.builder()
 ```
 
 With LangChain4j versions before 1.23.0, configure HTTP/1.1 explicitly, see [HTTP version](/tutorials/customizable-http-client#http-version).
+
+## Rapid-MLX
+
+**Deployment:** Local
+
+**Description:** [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) is a local inference server for Apple Silicon Macs that serves MLX models through an OpenAI-compatible API.
+
+**Setup:**
+1. Install Rapid-MLX with `brew install rapid-mlx` or `pip install rapid-mlx`.
+2. Start the server with `rapid-mlx serve qwen3.5-4b-4bit --port 8000`. The model downloads on first run.
+3. Get the model ID with `curl http://localhost:8000/v1/models` (e.g., `mlx-community/Qwen3.5-4B-MLX-4bit`).
+4. Configure LangChain4j with the server address:
+```java
+ChatModel model = OpenAiChatModel.builder()
+        .baseUrl("http://localhost:8000/v1")
+        .apiKey("not-needed")
+        .modelName("mlx-community/Qwen3.5-4B-MLX-4bit")
+        .build();
+```
+
+`OpenAiStreamingChatModel` and tool calling (`AiServices` with `@Tool`) work with the same configuration. The placeholder key works when authentication is disabled (the default); if the server was started with `--api-key` or `RAPID_MLX_API_KEY`, use that key instead.
