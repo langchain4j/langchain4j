@@ -352,7 +352,8 @@ Some things to be aware of:
   whichever thread is current and does not get the captured context. The exception is a tool call whose
   [tool guardrails](/tutorials/tool-guardrails#non-blocking-and-reactive-modes) complete on another thread: the rest
   of its round moves back to the executor of the tools, with the captured context, so adding an asynchronous tool
-  guardrail does not move your callbacks and listeners to a thread of the guardrail.
+  guardrail does not move your callbacks and the listeners of the tool events to a thread of the guardrail. The
+  listeners of the tool guardrail events themselves run on the thread that completes the guardrail.
 - Work offloaded outside an AI Service invocation does not get it either: retry backoff, threads that a model
   integration starts on its own (for example to read a streaming response), and the parallel and asynchronous agents
   of `langchain4j-agentic`. Combine `captureContext()` with a context-propagating executor if you need context

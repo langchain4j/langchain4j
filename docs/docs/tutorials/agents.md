@@ -998,7 +998,8 @@ check that, add an [input guardrail](/tutorials/guardrails#input-guardrails) (`i
 that reads its output.
 
 In a Quarkus application, the tool guardrail methods of the agent builder are not applied yet: the Quarkus LangChain4j
-extension has its own tool guardrails (see [Tool Guardrails](/tutorials/tool-guardrails)).
+extension builds the AI Services of the agents, with its own tool loop and its own tool guardrails (see
+[Tool Guardrails](/tutorials/tool-guardrails)).
 
 ## Observability
 

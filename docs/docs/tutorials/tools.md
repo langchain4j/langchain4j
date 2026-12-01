@@ -1497,7 +1497,7 @@ Tool search is currently marked as experimental and may evolve in future release
 :::
 
 :::note
-[Tool guardrails](/tutorials/tool-guardrails#why-tool-guardrails) check the calls and the results of the tool search
+[Tool guardrails](/tutorials/tool-guardrails#which-tools-are-guarded) check the calls and the results of the tool search
 tool, like those of any other tool. They do not check the specifications of the tools it finds, which are added to the
 tools the LLM sees.
 :::

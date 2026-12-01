@@ -89,7 +89,8 @@ Using Quarkus, Spring Boot, Helidon or Micronaut? See [Frameworks](#frameworks).
   and resumed.
 - [Structured outputs](https://docs.langchain4j.dev/tutorials/structured-outputs): get answers as Java objects.
 - [Chat memory](https://docs.langchain4j.dev/tutorials/chat-memory): keep the conversation, in memory or in a store.
-- [Guardrails](https://docs.langchain4j.dev/tutorials/guardrails): check inputs and outputs, and let the model retry.
+- [Guardrails](https://docs.langchain4j.dev/tutorials/guardrails): check inputs and outputs, and let the model retry;
+  [tool guardrails](https://docs.langchain4j.dev/tutorials/tool-guardrails) check the calls and the results of tools.
 - [Streaming](https://docs.langchain4j.dev/tutorials/response-streaming) and
   [non-blocking calls](https://docs.langchain4j.dev/tutorials/non-blocking).
 - Multimodal inputs: text, images, audio, video and PDF, depending on the model and the integration (see the
