@@ -1,6 +1,8 @@
 ---
 sidebar_position: 8
-description: "Retrieval-Augmented Generation in LangChain4j: load, split, embed and store documents, then retrieve relevant content to ground LLM answers."
+title: "RAG (Retrieval-Augmented Generation) in Java"
+sidebar_label: "RAG (Retrieval-Augmented Generation)"
+description: "RAG in Java with LangChain4j: load, split, embed and store your documents, then retrieve the relevant parts so the LLM answers from your own data."
 ---
 
 # RAG (Retrieval-Augmented Generation)

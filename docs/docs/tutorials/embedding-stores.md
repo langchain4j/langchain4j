@@ -1,5 +1,6 @@
 ---
 sidebar_position: 14
+description: "Embedding (vector) stores in LangChain4j: store the embeddings of your documents in a vector database and search them for RAG in Java. Links to every supported store."
 ---
 
 # Embedding (Vector) Stores

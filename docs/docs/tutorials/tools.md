@@ -1,6 +1,8 @@
 ---
 sidebar_position: 7
-description: "Let the LLM call your Java methods: declare tools with @Tool or programmatically, use them in AI Services, and control how tool calls run."
+title: "Tools and Function Calling in Java"
+sidebar_label: "Tools (Function Calling)"
+description: "Tool calling (function calling) in Java: let the LLM call your Java methods with @Tool, use tools in AI Services, and control how tool calls run."
 ---
 
 # Tools (Function Calling)

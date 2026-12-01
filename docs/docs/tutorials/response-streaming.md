@@ -1,6 +1,6 @@
 ---
 sidebar_position: 5
-description: "Stream LLM responses token by token with StreamingChatModel and StreamingChatResponseHandler, using the low-level API."
+description: "Stream LLM responses token by token in Java with StreamingChatModel and StreamingChatResponseHandler, the low-level streaming API of LangChain4j."
 ---
 
 # Response Streaming

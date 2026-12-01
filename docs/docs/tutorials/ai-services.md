@@ -1,6 +1,6 @@
 ---
 sidebar_position: 6
-description: "AI Services let you declare a plain Java interface and have LangChain4j implement it, with chat memory, tools, RAG and structured outputs."
+description: "AI Services in LangChain4j: declare a plain Java interface and let LangChain4j implement it with an LLM, including chat memory, tools, RAG and structured outputs."
 ---
 
 # AI Services

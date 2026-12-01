@@ -1,6 +1,8 @@
 ---
 sidebar_position: 11
-description: "Get structured data from an LLM as Java objects using JSON schema, JSON mode or prompting, with ChatModel or with AI Services."
+title: "Structured Outputs in Java"
+sidebar_label: "Structured Outputs"
+description: "Structured output in Java: get LLM answers as Java objects such as records, using JSON schema, JSON mode or prompting, with ChatModel or AI Services."
 ---
 
 # Structured Outputs
