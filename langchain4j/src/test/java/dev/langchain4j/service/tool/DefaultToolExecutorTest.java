@@ -784,7 +784,10 @@ class DefaultToolExecutorTest implements WithAssertions {
                 return month;
             }
         }
-        var request = ToolExecutionRequest.builder().name("billingMonth").arguments("{}").build();
+        var request = ToolExecutionRequest.builder()
+                .name("billingMonth")
+                .arguments("{}")
+                .build();
         var executor = new DefaultToolExecutor(new Tools(), request);
 
         assertThat(executor.execute(request, "default")).isEqualTo(Json.toJson(month));
