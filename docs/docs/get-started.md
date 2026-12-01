@@ -133,7 +133,7 @@ you can use the most recent `SNAPSHOT` dependency:
     <dependency>
         <groupId>dev.langchain4j</groupId>
         <artifactId>langchain4j</artifactId>
-        <version>1.24.1-SNAPSHOT</version>
+        <version>1.25.0-SNAPSHOT</version>
     </dependency>
 </dependencies>
 ```
