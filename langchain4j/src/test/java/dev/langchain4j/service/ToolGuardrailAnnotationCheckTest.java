@@ -15,10 +15,10 @@ import dev.langchain4j.service.guardrail.ToolOutputGuardrails;
 import org.junit.jupiter.api.Test;
 
 /**
- * Where a tool guardrail annotation on an AI service cannot reach a tool. Logging it is covered by
- * {@link ToolGuardrailAnnotationNoticeLoggingTest}.
+ * Where a tool guardrail annotation on an AI service cannot reach a tool. Failing the build for it is covered by
+ * {@link ToolGuardrailAnnotationCheckBuildTest}.
  */
-class ToolGuardrailAnnotationNoticeTest {
+class ToolGuardrailAnnotationCheckTest {
 
     private static final ReflectionBasedClassMetadataProviderFactory FACTORY =
             new ReflectionBasedClassMetadataProviderFactory();
@@ -78,31 +78,31 @@ class ToolGuardrailAnnotationNoticeTest {
 
     @Test
     void a_class_annotation_on_an_interface_without_tools_is_reported() {
-        assertThat(ToolGuardrailAnnotationNotice.unreachablePlaces(AnnotatedAssistant.class, FACTORY))
+        assertThat(ToolGuardrailAnnotationCheck.unreachablePlaces(AnnotatedAssistant.class, FACTORY))
                 .containsExactly("@ToolInputGuardrails on " + AnnotatedAssistant.class.getName());
     }
 
     @Test
     void a_class_annotation_on_an_ai_service_used_as_a_tool_is_not_reported() {
-        assertThat(ToolGuardrailAnnotationNotice.unreachablePlaces(AssistantUsedAsATool.class, FACTORY))
+        assertThat(ToolGuardrailAnnotationCheck.unreachablePlaces(AssistantUsedAsATool.class, FACTORY))
                 .isEmpty();
     }
 
     @Test
     void a_method_annotation_is_reported_on_a_method_that_is_not_a_tool_only() {
-        assertThat(ToolGuardrailAnnotationNotice.unreachablePlaces(MethodAnnotatedAssistant.class, FACTORY))
+        assertThat(ToolGuardrailAnnotationCheck.unreachablePlaces(MethodAnnotatedAssistant.class, FACTORY))
                 .containsExactly("@ToolOutputGuardrails on " + MethodAnnotatedAssistant.class.getName() + "#chat");
     }
 
     @Test
     void a_class_annotation_of_a_superinterface_is_reported() {
-        assertThat(ToolGuardrailAnnotationNotice.unreachablePlaces(ChildAssistant.class, FACTORY))
+        assertThat(ToolGuardrailAnnotationCheck.unreachablePlaces(ChildAssistant.class, FACTORY))
                 .containsExactly("@ToolOutputGuardrails on " + AnnotatedParent.class.getName());
     }
 
     @Test
     void every_place_is_reported() {
-        assertThat(ToolGuardrailAnnotationNotice.unreachablePlaces(AnnotatedEverywhere.class, FACTORY))
+        assertThat(ToolGuardrailAnnotationCheck.unreachablePlaces(AnnotatedEverywhere.class, FACTORY))
                 .containsExactly(
                         "@ToolInputGuardrails on " + AnnotatedEverywhere.class.getName(),
                         "@ToolOutputGuardrails on " + AnnotatedEverywhere.class.getName(),
@@ -111,7 +111,7 @@ class ToolGuardrailAnnotationNoticeTest {
 
     @Test
     void an_ai_service_without_tool_guardrail_annotations_is_not_reported() {
-        assertThat(ToolGuardrailAnnotationNotice.unreachablePlaces(PlainAssistant.class, FACTORY))
+        assertThat(ToolGuardrailAnnotationCheck.unreachablePlaces(PlainAssistant.class, FACTORY))
                 .isEmpty();
     }
 }

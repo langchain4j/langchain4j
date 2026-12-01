@@ -199,7 +199,7 @@ class DefaultAiServices<T> extends AiServices<T> {
         validate();
         context.toolService.toolGuardrailService(context.toolGuardrailService());
         ToolErrorHandlingNotice.logOnceIfNeeded(context, this::hasBlockingMethod);
-        ToolGuardrailAnnotationNotice.logOnceIfNeeded(context.aiServiceClass);
+        ToolGuardrailAnnotationCheck.check(context.aiServiceClass);
 
         context.streamingBufferSize = ensureGreaterThanZero(
                 getOrDefault(context.streamingBufferSize, AiServiceStreamingEventPublisher.DEFAULT_BUFFER_SIZE),

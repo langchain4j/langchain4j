@@ -1,12 +1,12 @@
 package dev.langchain4j.service;
 
 import static dev.langchain4j.internal.Utils.getAnnotatedMethod;
+import static dev.langchain4j.service.IllegalConfigurationException.illegalConfiguration;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.classloading.ClassMetadataProvider;
@@ -17,51 +17,40 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Logs a WARN, once per AI service class, when a {@link ToolInputGuardrails} / {@link ToolOutputGuardrails}
- * annotation on the AI service interface cannot reach any tool: these annotations guard the tool they are put on, not
- * the tools the AI service calls, so there they guard nothing. They do guard something when a method of the interface
- * is itself a tool (an AI service used as a tool of another AI service), so a class annotation on an interface with a
- * {@link Tool @Tool} method, and a method annotation on a {@code @Tool} method, are not reported.
+ * Fails the build of an AI service when a {@link ToolInputGuardrails} / {@link ToolOutputGuardrails} annotation on the
+ * AI service interface cannot reach any tool: these annotations guard the tool they are put on, not the tools the AI
+ * service calls, so there they guard nothing, and the tools the user meant to guard would run without them. They do
+ * guard something when a method of the interface is itself a tool (an AI service used as a tool of another AI service),
+ * so a class annotation on an interface with a {@link Tool @Tool} method, and a method annotation on a {@code @Tool}
+ * method, are accepted.
  */
-class ToolGuardrailAnnotationNotice {
+class ToolGuardrailAnnotationCheck {
 
-    private static final Logger LOG = LoggerFactory.getLogger(ToolGuardrailAnnotationNotice.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ToolGuardrailAnnotationCheck.class);
 
     private static final List<Class<? extends Annotation>> ANNOTATIONS =
             List.of(ToolInputGuardrails.class, ToolOutputGuardrails.class);
 
-    // whether an AI service class was checked; a ClassValue, so that the AI service classes of a redeployed
-    // application are not kept
-    private static final ClassValue<AtomicBoolean> LOGGED = new ClassValue<>() {
-        @Override
-        protected AtomicBoolean computeValue(Class<?> type) {
-            return new AtomicBoolean();
-        }
-    };
+    private ToolGuardrailAnnotationCheck() {}
 
-    private ToolGuardrailAnnotationNotice() {}
-
-    static void logOnceIfNeeded(Class<?> aiServiceClass) {
+    static void check(Class<?> aiServiceClass) {
+        List<String> places;
         try {
-            logOnceIfNeeded(aiServiceClass, ClassMetadataProvider.getClassMetadataProviderFactory());
+            places = unreachablePlaces(aiServiceClass, ClassMetadataProvider.getClassMetadataProviderFactory());
         } catch (RuntimeException e) {
+            // a factory that throws (which it must not) is a bug of the framework, not of this AI service
             LOG.debug("Could not check the tool guardrail annotations of AI Service '{}'", aiServiceClass.getName(), e);
+            return;
         }
-    }
-
-    static void logOnceIfNeeded(Class<?> aiServiceClass, ClassMetadataProviderFactory<?> factory) {
-        if (LOGGED.get(aiServiceClass).compareAndSet(false, true)) {
-            var places = unreachablePlaces(aiServiceClass, factory);
-            if (!places.isEmpty()) {
-                LOG.warn(
-                        "AI Service '{}' has tool guardrail annotations that guard no tool: {}. "
-                                + "@ToolInputGuardrails and @ToolOutputGuardrails guard the tool they are put on, not "
-                                + "the tools this AI Service calls, unless a method of this interface is used as a "
-                                + "tool. Put them on the classes or the methods of the tools, on the AiServiceTool, or "
-                                + "set the guardrails on the AiServices or AgentBuilder builder.",
-                        aiServiceClass.getName(),
-                        String.join(", ", places));
-            }
+        if (!places.isEmpty()) {
+            throw illegalConfiguration(
+                    "AI Service '%s' has tool guardrail annotations that guard no tool: %s. @ToolInputGuardrails and "
+                            + "@ToolOutputGuardrails guard the tool they are put on, not the tools this AI Service "
+                            + "calls, unless a method of this interface is used as a tool. Put them on the classes or "
+                            + "the methods of the tools, on the AiServiceTool, or set the guardrails on the AiServices "
+                            + "or AgentBuilder builder.",
+                    aiServiceClass.getName(),
+                    String.join(", ", places));
         }
     }
 
@@ -69,7 +58,7 @@ class ToolGuardrailAnnotationNotice {
         var methods = Stream.of(aiServiceClass.getMethods())
                 .filter(method -> method.getDeclaringClass() != Object.class)
                 .toList();
-        var hasToolMethod = methods.stream().anyMatch(ToolGuardrailAnnotationNotice::isTool);
+        var hasToolMethod = methods.stream().anyMatch(ToolGuardrailAnnotationCheck::isTool);
 
         var classPlaces = hasToolMethod
                 ? Stream.<String>empty()

@@ -543,7 +543,7 @@ meaning.
 `@ToolInputGuardrails` and `@ToolOutputGuardrails` on an AI Service interface, or on its methods, do not guard the
 tools of that AI Service. Set those guardrails on the `AiServices` builder (see above), or on the tool classes. They
 only guard a method of the interface that is itself a tool. When such an annotation guards no tool, building the AI
-Service logs a WARN message, once per AI Service class, that lists where the annotations are.
+Service fails with an `IllegalConfigurationException` that lists where the annotations are.
 :::
 
 ### `AiServiceTool`

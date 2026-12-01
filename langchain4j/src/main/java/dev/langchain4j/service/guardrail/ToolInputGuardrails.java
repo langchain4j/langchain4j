@@ -12,6 +12,7 @@ import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
+import dev.langchain4j.service.IllegalConfigurationException;
 
 /**
  * Applies {@link ToolInputGuardrail}s to a tool: they validate, or rewrite, the arguments the LLM produced
@@ -73,7 +74,7 @@ import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
  *     (the user message), this one applies to tools (the tool arguments). On a class that is both an AI service
  *     and is used as a tool, each annotation keeps its own meaning. On an AI service interface, it does not guard the
  *     tools the AI service calls: it only guards a method of the interface that is itself a tool. Building an AI
- *     service whose annotation guards no tool logs a WARN.
+ *     service whose annotation guards no tool fails with an {@link IllegalConfigurationException}.
  * </p>
  *
  * @since 1.25.0
