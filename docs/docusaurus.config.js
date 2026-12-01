@@ -95,11 +95,20 @@ const config = {
                     { to: '/get-started', label: 'Get Started', position: 'left' },
                     { to: '/category/tutorials', label: 'Tutorials', position: 'left' },
                     { to: '/category/integrations', label: 'Integrations', position: 'left' },
-                    { to: '/useful-materials', label: 'Useful Materials', position: 'left' },
                     {
-                        href: 'https://github.com/langchain4j/langchain4j-examples',
-                        label: 'Examples',
+                        label: 'Resources',
                         position: 'left',
+                        items: [
+                            { to: '/useful-materials', label: 'Useful Materials' },
+                            {
+                                href: 'https://github.com/langchain4j/langchain4j-examples',
+                                label: 'Examples',
+                            },
+                            {
+                                href: 'https://docs.langchain4j.dev/apidocs/index.html',
+                                label: 'Javadoc',
+                            },
+                        ],
                     },
                     {
                         href: 'https://chat.langchain4j.dev/',
@@ -107,24 +116,27 @@ const config = {
                         position: 'left',
                     },
                     {
-                        href: 'https://docs.langchain4j.dev/apidocs/index.html',
-                        label: 'Javadoc',
-                        position: 'left'
-                    },
-                    {
                         href: 'https://github.com/langchain4j/langchain4j',
                         label: 'GitHub',
                         position: 'right',
                     },
                     {
-                        href: 'https://x.com/langchain4j',
-                        label: 'X',
+                        label: 'Community',
                         position: 'right',
-                    },
-                    {
-                        href: 'https://discord.com/invite/JzTFvyjG6R',
-                        label: 'Discord',
-                        position: 'right',
+                        items: [
+                            {
+                                href: 'https://x.com/langchain4j',
+                                label: 'X',
+                            },
+                            {
+                                href: 'https://bsky.app/profile/langchain4j.dev',
+                                label: 'Bluesky',
+                            },
+                            {
+                                href: 'https://discord.com/invite/JzTFvyjG6R',
+                                label: 'Discord',
+                            },
+                        ],
                     },
                 ],
             },
