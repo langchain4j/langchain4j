@@ -13,7 +13,6 @@ import dev.langchain4j.agentic.declarative.ChatModelSupplier;
 import dev.langchain4j.agentic.declarative.ContentRetrieverSupplier;
 import dev.langchain4j.agentic.declarative.DecisionModelSupplier;
 import dev.langchain4j.agentic.declarative.DecisionThresholdSupplier;
-import dev.langchain4j.agentic.declarative.DeclarativeUtil;
 import dev.langchain4j.agentic.declarative.ErrorHandler;
 import dev.langchain4j.agentic.declarative.ExitCondition;
 import dev.langchain4j.agentic.declarative.McpClientSupplier;
@@ -44,9 +43,12 @@ import java.util.function.Predicate;
  * Locates the helper methods of a declarative agent: the static methods of the agent type, as declared on it or
  * inherited, and the instance methods of its helper objects, searched in the class hierarchy of each object.
  * <p>
- * For one annotation an agent can have a single helper, unless the annotation is allowed several times: a static
- * method on the type together with an instance method on a helper object, or two instance methods, are a
- * configuration error.
+ * A static helper can have any visibility, private included, on a class as on an interface: it is invoked on no
+ * object, so no proxy has to override it.
+ * <p>
+ * For one annotation an agent can have a single helper, unless the annotation is allowed several times: two static
+ * methods on the type, a static method on the type together with an instance method on a helper object, or two
+ * instance methods, are a configuration error.
  * <p>
  * A helper declared by the agent type itself that is not static needs one of the helper objects to be invoked on,
  * an instance of its declaring class, typically the agent bean of a container: {@link #checkNonStaticHelpers}
@@ -186,19 +188,17 @@ public final class AgentHelpers {
      * @throws AgenticSystemConfigurationException if there is more than one such method
      */
     public Optional<HelperMethod> select(Class<? extends Annotation> annotation, Predicate<Method> filter) {
-        Optional<Method> staticMethod = DeclarativeUtil.selectMethod(
-                agentType, method -> method.isAnnotationPresent(annotation) && filter.test(method));
-        List<HelperMethod> instanceMethods = instanceMethods(annotation, filter);
-        if (instanceMethods.size() > 1) {
-            throw conflict(annotation, instanceMethods.get(0), instanceMethods.get(1));
+        List<HelperMethod> helpers = new ArrayList<>();
+        for (Method method : staticMethodsAnnotatedWith(agentType, annotation)) {
+            if (filter.test(method)) {
+                helpers.add(HelperMethod.ofStatic(method));
+            }
         }
-        if (staticMethod.isPresent() && !instanceMethods.isEmpty()) {
-            throw conflict(annotation, HelperMethod.ofStatic(staticMethod.get()), instanceMethods.get(0));
+        helpers.addAll(instanceMethods(annotation, filter));
+        if (helpers.size() > 1) {
+            throw conflict(annotation, helpers.get(0), helpers.get(1));
         }
-        if (!instanceMethods.isEmpty()) {
-            return Optional.of(instanceMethods.get(0));
-        }
-        return staticMethod.map(HelperMethod::ofStatic);
+        return helpers.stream().findFirst();
     }
 
     /**
@@ -207,11 +207,25 @@ public final class AgentHelpers {
      */
     public List<HelperMethod> selectAll(Class<? extends Annotation> annotation) {
         List<HelperMethod> helpers = new ArrayList<>();
-        for (Method method : DeclarativeUtil.staticMethodsAnnotatedWith(agentType, annotation)) {
+        for (Method method : staticMethodsAnnotatedWith(agentType, annotation)) {
             helpers.add(HelperMethod.ofStatic(method));
         }
         helpers.addAll(instanceMethods(annotation, method -> true));
         return helpers;
+    }
+
+    /**
+     * The static methods annotated with the given annotation declared by the given type, its superclasses and its
+     * interfaces, made accessible, whatever their visibility.
+     */
+    private static List<Method> staticMethodsAnnotatedWith(Class<?> type, Class<? extends Annotation> annotation) {
+        List<Method> methods = new ArrayList<>();
+        for (Method method : methodsAnnotatedWith(type, List.of(annotation))) {
+            if (Modifier.isStatic(method.getModifiers())) {
+                methods.add(method);
+            }
+        }
+        return methods;
     }
 
     private List<HelperMethod> instanceMethods(Class<? extends Annotation> annotation, Predicate<Method> filter) {

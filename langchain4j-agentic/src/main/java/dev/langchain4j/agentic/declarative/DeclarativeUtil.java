@@ -35,12 +35,9 @@ import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
@@ -435,31 +432,6 @@ public class DeclarativeUtil {
                         agenticScopeFunction(agentClass, conditionMethod, Boolean.class, false)::apply);
     }
 
-    /**
-     * The static methods annotated with the given annotation declared by the given type, its superclasses and its
-     * interfaces.
-     */
-    public static Set<Method> staticMethodsAnnotatedWith(Class<?> type, Class<? extends Annotation> annotation) {
-        Set<Method> methods = new LinkedHashSet<>();
-        collectStaticMethodsAnnotatedWith(type, annotation, methods);
-        return methods;
-    }
-
-    private static void collectStaticMethodsAnnotatedWith(
-            Class<?> type, Class<? extends Annotation> annotation, Set<Method> methods) {
-        for (Method method : type.getMethods()) {
-            if (method.isAnnotationPresent(annotation) && Modifier.isStatic(method.getModifiers())) {
-                methods.add(method);
-            }
-        }
-        if (type.getSuperclass() != null) {
-            collectStaticMethodsAnnotatedWith(type.getSuperclass(), annotation, methods);
-        }
-        for (Class<?> interf : type.getInterfaces()) {
-            collectStaticMethodsAnnotatedWith(interf, annotation, methods);
-        }
-    }
-
     private static Optional<Consumer<AgenticScope>> buildBeforeCall(AgentHelpers helpers) {
         return helpers.select(BeforeCall.class).map(helper -> {
             checkReturnType(helper.method(), void.class);
@@ -505,27 +477,6 @@ public class DeclarativeUtil {
                     return invokeSupplierWithResolvers(helpers.agentType(), helper, AgentListener.class);
                 })
                 .orElse(null);
-    }
-
-    public static Optional<Method> selectMethod(Class<?> agentServiceClass, Predicate<Method> methodSelector) {
-        for (Method method : agentServiceClass.getMethods()) {
-            if (methodSelector.test(method) && Modifier.isStatic(method.getModifiers())) {
-                return Optional.of(method);
-            }
-        }
-        if (agentServiceClass.getSuperclass() != null) {
-            Optional<Method> method = selectMethod(agentServiceClass.getSuperclass(), methodSelector);
-            if (method.isPresent()) {
-                return method;
-            }
-        }
-        for (Class<?> interf : agentServiceClass.getInterfaces()) {
-            Optional<Method> method = selectMethod(interf, methodSelector);
-            if (method.isPresent()) {
-                return method;
-            }
-        }
-        return Optional.empty();
     }
 
     public static Predicate<AgenticScope> agenticScopePredicate(Class<?> agentType, HelperMethod predicateMethod) {
