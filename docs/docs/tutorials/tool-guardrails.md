@@ -77,7 +77,7 @@ public class ToolGuardrailsExample {
 
     static class WebTools {
 
-        @Tool(name = "fetch_page", value = "Fetches a web page")
+        @Tool(name = "fetch_page", description = "Fetches a web page")
         String fetchPage(@P(name = "url", value = "The URL of the page") String url) {
             return "<html>...</html>"; // fetch the page here
         }
@@ -532,7 +532,7 @@ Here is a complete example, with the `AllowedHostsInputGuardrail` and the `Injec
 ```java
 class WebTools {
 
-    @Tool(name = "fetch_page", value = "Fetches a web page")
+    @Tool(name = "fetch_page", description = "Fetches a web page")
     String fetchPage(@P(name = "url", value = "The URL of the page") String url) {
         return "<html>...</html>"; // fetch the page here
     }
@@ -590,7 +590,7 @@ builder methods. Here is the `WebTools` class of the example above, with the sam
 @ToolOutputGuardrails(InjectionOutputGuardrail.class) // every tool of the class
 class WebTools {
 
-    @Tool(name = "fetch_page", value = "Fetches a web page")
+    @Tool(name = "fetch_page", description = "Fetches a web page")
     @ToolInputGuardrails(AllowedHostsInputGuardrail.class) // this tool only
     String fetchPage(@P(name = "url", value = "The URL of the page") String url) {
         return "<html>...</html>"; // fetch the page here

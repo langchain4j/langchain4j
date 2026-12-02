@@ -129,7 +129,7 @@ public class ToolSpecifications {
         Tool tool = method.getAnnotation(Tool.class);
         return ToolSpecification.builder()
                 .name(toolNameFrom(method))
-                .description(getDescription(tool))
+                .description(getDescription(tool, method))
                 .parameters(parametersFrom(method.getParameters()))
                 .metadata(getMetadata(tool))
                 .build();
@@ -160,9 +160,16 @@ public class ToolSpecifications {
         return isNullOrBlank(tool.name()) ? method.getName() : tool.name();
     }
 
-    private static String getDescription(Tool tool) {
-        String description = String.join("\n", tool.value());
-        return description.isEmpty() ? null : description;
+    private static String getDescription(Tool tool, Method method) {
+        String value = String.join("\n", tool.value());
+        String description = String.join("\n", tool.description());
+        if (!value.isEmpty() && !description.isEmpty()) {
+            throw new IllegalArgumentException(String.format(
+                    "Tool '%s' has both 'value' and 'description' set in @Tool. Use one or the other, but not both.",
+                    toolNameFrom(method)));
+        }
+        String result = description.isEmpty() ? value : description;
+        return result.isEmpty() ? null : result;
     }
 
     private static Map<String, Object> getMetadata(Tool annotation) {

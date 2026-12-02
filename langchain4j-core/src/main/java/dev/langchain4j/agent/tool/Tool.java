@@ -35,10 +35,28 @@ public @interface Tool {
     /**
      * Description of the tool.
      * It should be clear and descriptive to allow language model to understand the tool's purpose and its intended use.
+     * Several elements are joined with line breaks.
+     * <p>
+     * This is an alias for {@link #description()}. Use either {@code value} or {@code description}, but not both.
+     * Convenient for the shorthand form: {@code @Tool("description here")}.
      *
      * @return description of the tool.
      */
     String[] value() default "";
+
+    /**
+     * Description of the tool.
+     * It should be clear and descriptive to allow language model to understand the tool's purpose and its intended use.
+     * Several elements are joined with line breaks.
+     * <p>
+     * This is an alias for {@link #value()}. Use either {@code value} or {@code description}, but not both.
+     * Reads better when other attributes are set too, for example
+     * {@code @Tool(name = "get_weather", description = "Returns the weather forecast for a city")}.
+     *
+     * @return description of the tool.
+     * @since 1.25.0
+     */
+    String[] description() default "";
 
     /**
      * Return behavior of the tool.

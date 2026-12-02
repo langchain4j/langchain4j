@@ -479,6 +479,74 @@ class ToolSpecificationsTest implements WithAssertions {
     }
 
     @Test
+    void should_use_description_when_only_description_is_set_in_Tool() throws NoSuchMethodException {
+        class Tools {
+            @Tool(name = "get_weather", description = "Returns the weather forecast for a city")
+            public void tool(String city) {}
+        }
+        Method method = Tools.class.getMethod("tool", String.class);
+
+        ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
+
+        assertThat(ts.name()).isEqualTo("get_weather");
+        assertThat(ts.description()).isEqualTo("Returns the weather forecast for a city");
+    }
+
+    @Test
+    void should_join_lines_of_description_in_Tool() throws NoSuchMethodException {
+        class Tools {
+            @Tool(description = {"Returns the balance.", "Amounts are in EUR."})
+            public void tool() {}
+        }
+        Method method = Tools.class.getMethod("tool");
+
+        ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
+
+        assertThat(ts.description()).isEqualTo("Returns the balance.\nAmounts are in EUR.");
+    }
+
+    @Test
+    void should_use_value_when_only_value_is_set_in_Tool() throws NoSuchMethodException {
+        class Tools {
+            @Tool(name = "get_weather", value = "Returns the weather forecast for a city")
+            public void tool(String city) {}
+        }
+        Method method = Tools.class.getMethod("tool", String.class);
+
+        ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
+
+        assertThat(ts.description()).isEqualTo("Returns the weather forecast for a city");
+    }
+
+    @Test
+    void should_fail_when_both_value_and_description_are_set_in_Tool() throws NoSuchMethodException {
+        class Tools {
+            @Tool(name = "get_weather", value = "desc via value", description = "desc via description")
+            public void tool(String city) {}
+        }
+        Method method = Tools.class.getMethod("tool", String.class);
+
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> ToolSpecifications.toolSpecificationFrom(method))
+                .withMessage("Tool 'get_weather' has both 'value' and 'description' set in @Tool. "
+                        + "Use one or the other, but not both.");
+    }
+
+    @Test
+    void should_have_null_description_when_neither_value_nor_description_is_set_in_Tool()
+            throws NoSuchMethodException {
+        class Tools {
+            @Tool(name = "get_weather")
+            public void tool(String city) {}
+        }
+        Method method = Tools.class.getMethod("tool", String.class);
+
+        ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
+
+        assertThat(ts.description()).isNull();
+    }
+
+    @Test
     void should_use_description_when_only_description_is_set_in_P() throws NoSuchMethodException {
         class Tools {
             @Tool
