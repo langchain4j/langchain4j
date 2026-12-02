@@ -46,6 +46,9 @@ class ToolSpecificationHelper {
             }
             Map<String, Object> inputSchema = object(tool.get("inputSchema"));
             builder.parameters((JsonObjectSchema) jsonNodeToJsonSchemaElement(inputSchema));
+            if (tool.containsKey("inputSchema")) {
+                builder.addMetadata(INPUT_SCHEMA, inputSchema);
+            }
             McpParamHeaders paramHeaders = extractAndValidateMcpParamHeaders(inputSchema, toolName);
             if (paramHeaders == null) {
                 continue;
