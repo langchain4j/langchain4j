@@ -56,32 +56,31 @@ class SupervisorTokenStreamSubagentTest {
 
         @Override
         public void doChat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
-            Thread thread = new Thread(() -> {
-                try {
-                    Thread.sleep(delayMillis);
-                    handler.onPartialResponse(text);
-                    handler.onCompleteResponse(ChatResponse.builder()
-                            .aiMessage(AiMessage.from(text))
-                            .build());
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    handler.onError(e);
-                } catch (RuntimeException e) {
-                    handler.onError(e);
-                }
-            }, "delayed-streaming-chat-model");
+            Thread thread = new Thread(
+                    () -> {
+                        try {
+                            Thread.sleep(delayMillis);
+                            handler.onPartialResponse(text);
+                            handler.onCompleteResponse(ChatResponse.builder()
+                                    .aiMessage(AiMessage.from(text))
+                                    .build());
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            handler.onError(e);
+                        } catch (RuntimeException e) {
+                            handler.onError(e);
+                        }
+                    },
+                    "delayed-streaming-chat-model");
             thread.start();
         }
     }
 
     @Test
     void supervisor_waits_for_token_stream_subagent_before_planning_again() {
-        MockChatModel plannerModel = MockChatModel.thatResponds(
-                        """
+        MockChatModel plannerModel = MockChatModel.thatResponds("""
                         {"agentName": "write", "arguments": {"topic": "a cat"}}
-                        """)
-                .thenResponds(
-                        """
+                        """).thenResponds("""
                         {"agentName": "done", "arguments": {"response": "recap"}}
                         """);
 
@@ -121,28 +120,27 @@ class SupervisorTokenStreamSubagentTest {
 
         @Override
         public void doChat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
-            Thread thread = new Thread(() -> {
-                try {
-                    Thread.sleep(delayMillis);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    handler.onError(e);
-                    return;
-                }
-                handler.onError(error);
-            }, "delayed-error-streaming-chat-model");
+            Thread thread = new Thread(
+                    () -> {
+                        try {
+                            Thread.sleep(delayMillis);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            handler.onError(e);
+                            return;
+                        }
+                        handler.onError(error);
+                    },
+                    "delayed-error-streaming-chat-model");
             thread.start();
         }
     }
 
     @Test
     void supervisor_routes_token_stream_subagent_failure_through_error_handler() {
-        MockChatModel plannerModel = MockChatModel.thatResponds(
-                        """
+        MockChatModel plannerModel = MockChatModel.thatResponds("""
                         {"agentName": "write", "arguments": {"topic": "a cat"}}
-                        """)
-                .thenResponds(
-                        """
+                        """).thenResponds("""
                         {"agentName": "done", "arguments": {"response": "recap"}}
                         """);
 
@@ -184,8 +182,7 @@ class SupervisorTokenStreamSubagentTest {
                 .hasRootCauseMessage("stream failed");
         assertThat(result.result()).isEqualTo("fallback story");
         assertThat(result.agenticScope().readState("story")).isEqualTo("fallback story");
-        assertThat(result.agenticScope().state().keySet())
-                .noneMatch(key -> key.startsWith("__activated_"));
+        assertThat(result.agenticScope().state().keySet()).noneMatch(key -> key.startsWith("__activated_"));
         assertThat(plannerModel.requests()).hasSize(2);
         String secondPlannerPrompt = plannerModel.requests().get(1).messages().toString();
         assertThat(secondPlannerPrompt).contains("fallback story");
