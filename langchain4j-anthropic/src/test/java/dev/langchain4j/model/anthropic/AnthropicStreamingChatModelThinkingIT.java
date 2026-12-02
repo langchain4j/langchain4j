@@ -2,9 +2,9 @@ package dev.langchain4j.model.anthropic;
 
 import static dev.langchain4j.JsonTestUtils.jsonify;
 import static dev.langchain4j.MockitoUtils.ignoreInteractions;
-import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_SONNET_4_5_20250929;
+import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_SONNET_4_6;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.params.provider.EnumSource.Mode.EXCLUDE;
+import static org.junit.jupiter.params.provider.EnumSource.Mode.INCLUDE;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.atLeast;
@@ -41,8 +41,8 @@ class AnthropicStreamingChatModelThinkingIT {
     @ParameterizedTest
     @EnumSource(
             value = AnthropicChatModelName.class,
-            mode = EXCLUDE,
-            names = {"CLAUDE_OPUS_4_7"})
+            mode = INCLUDE,
+            names = {"CLAUDE_OPUS_4_6", "CLAUDE_SONNET_4_6", "CLAUDE_OPUS_4_5_20251101", "CLAUDE_HAIKU_4_5_20251001"})
     void should_return_and_send_thinking(AnthropicChatModelName modelName) {
 
         // given
@@ -122,8 +122,8 @@ class AnthropicStreamingChatModelThinkingIT {
     @ParameterizedTest
     @EnumSource(
             value = AnthropicChatModelName.class,
-            mode = EXCLUDE,
-            names = {"CLAUDE_OPUS_4_7"})
+            mode = INCLUDE,
+            names = {"CLAUDE_OPUS_4_6", "CLAUDE_SONNET_4_6", "CLAUDE_OPUS_4_5_20251101", "CLAUDE_HAIKU_4_5_20251001"})
     void should_return_and_NOT_send_thinking(AnthropicChatModelName modelName) {
 
         // given
@@ -203,8 +203,8 @@ class AnthropicStreamingChatModelThinkingIT {
     @ParameterizedTest
     @EnumSource(
             value = AnthropicChatModelName.class,
-            mode = EXCLUDE,
-            names = {"CLAUDE_OPUS_4_7"})
+            mode = INCLUDE,
+            names = {"CLAUDE_OPUS_4_6", "CLAUDE_SONNET_4_6", "CLAUDE_OPUS_4_5_20251101", "CLAUDE_HAIKU_4_5_20251001"})
     void should_return_and_send_thinking_with_tools(AnthropicChatModelName modelName) {
 
         // given
@@ -372,7 +372,7 @@ class AnthropicStreamingChatModelThinkingIT {
         StreamingChatModel model = AnthropicStreamingChatModel.builder()
                 .baseUrl(System.getenv("ANTHROPIC_CACHING_BASE_URL"))
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_SONNET_4_5_20250929)
+                .modelName(CLAUDE_SONNET_4_6)
                 .thinkingType("enabled")
                 .thinkingBudgetTokens(THINKING_BUDGET_TOKENS)
                 .maxTokens(THINKING_BUDGET_TOKENS + 100)

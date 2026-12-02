@@ -66,7 +66,7 @@ class AnthropicChatModelIT extends AbstractChatModelIT {
 
     @Override
     protected String customModelName() {
-        return "claude-sonnet-4-5-20250929";
+        return "claude-sonnet-4-6";
     }
 
     @Override

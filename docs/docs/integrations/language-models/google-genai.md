@@ -13,9 +13,9 @@ https://github.com/googleapis/java-genai
 ## Table of Contents
 
 - [Maven Dependency](#maven-dependency)
-- [API Key](#api-key)
+- [Authentication](#authentication)
 - [Models Available](#models-available)
-- [GoogleGenAiChatModel](#googlegenAichatmodel)
+- [GoogleGenAiChatModel](#googlegenaichatmodel)
     - [Configuring](#configuring)
 - [GoogleGenAiStreamingChatModel](#googlegenaistreamingchatmodel)
     - [Executor](#executor)
@@ -34,7 +34,7 @@ https://github.com/googleapis/java-genai
 - [File API](#file-api)
 - [Cached Content Support](#cached-content-support)
 - [Thinking Models (Gemini 3.0+)](#thinking-models-gemini-30)
-- [Token Usage](#token-usage)
+- [Token Usage & Automatic Continuation](#token-usage--automatic-continuation)
 - [Multimodality (Audio, Video, PDF)](#multimodality-audio-video-pdf)
 - [Audio Transcription](#audio-transcription)
 - [Image Generation Output](#image-generation-output)
@@ -47,7 +47,7 @@ https://github.com/googleapis/java-genai
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-google-genai</artifactId>
-    <version>1.24.0-beta34</version>
+    <version>1.24.1-beta34</version>
 </dependency>
 ```
 
