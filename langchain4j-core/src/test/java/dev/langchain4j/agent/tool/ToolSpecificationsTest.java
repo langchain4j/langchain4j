@@ -479,6 +479,46 @@ class ToolSpecificationsTest implements WithAssertions {
     }
 
     @Test
+    void should_use_description_when_only_description_is_set_in_P() throws NoSuchMethodException {
+        class Tools {
+            @Tool
+            public void tool(@P(description = "desc via description") String param) {}
+        }
+        Method method = Tools.class.getMethod("tool", String.class);
+        ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
+
+        JsonSchemaElement element = ts.parameters().properties().get("arg0");
+        assertThat(element).isEqualTo(JsonStringSchema.builder().description("desc via description").build());
+    }
+
+    @Test
+    void should_use_value_when_only_value_is_set_in_P() throws NoSuchMethodException {
+        class Tools {
+            @Tool
+            public void tool(@P(value = "desc via value") String param) {}
+        }
+        Method method = Tools.class.getMethod("tool", String.class);
+        ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
+
+        JsonSchemaElement element = ts.parameters().properties().get("arg0");
+        assertThat(element).isEqualTo(JsonStringSchema.builder().description("desc via value").build());
+    }
+
+    @Test
+    void should_have_null_description_when_only_name_is_set_in_P() throws NoSuchMethodException {
+        class Tools {
+            @Tool
+            public void tool(@P(name = "myParam") String param) {}
+        }
+        Method method = Tools.class.getMethod("tool", String.class);
+        ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
+
+        assertThat(ts.parameters().properties()).containsKey("myParam");
+        JsonStringSchema element = (JsonStringSchema) ts.parameters().properties().get("myParam");
+        assertThat(element.description()).isNull();
+    }
+
+    @Test
     void should_use_description_when_only_description_is_set_in_Tool() throws NoSuchMethodException {
         class Tools {
             @Tool(name = "get_weather", description = "Returns the weather forecast for a city")
@@ -547,43 +587,16 @@ class ToolSpecificationsTest implements WithAssertions {
     }
 
     @Test
-    void should_use_description_when_only_description_is_set_in_P() throws NoSuchMethodException {
+    void should_ignore_blank_value_when_description_is_set_in_Tool() throws NoSuchMethodException {
         class Tools {
-            @Tool
-            public void tool(@P(description = "desc via description") String param) {}
+            @Tool(value = " ", description = "Returns the weather forecast for a city")
+            public void tool(String city) {}
         }
         Method method = Tools.class.getMethod("tool", String.class);
+
         ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
 
-        JsonSchemaElement element = ts.parameters().properties().get("arg0");
-        assertThat(element).isEqualTo(JsonStringSchema.builder().description("desc via description").build());
-    }
-
-    @Test
-    void should_use_value_when_only_value_is_set_in_P() throws NoSuchMethodException {
-        class Tools {
-            @Tool
-            public void tool(@P(value = "desc via value") String param) {}
-        }
-        Method method = Tools.class.getMethod("tool", String.class);
-        ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
-
-        JsonSchemaElement element = ts.parameters().properties().get("arg0");
-        assertThat(element).isEqualTo(JsonStringSchema.builder().description("desc via value").build());
-    }
-
-    @Test
-    void should_have_null_description_when_only_name_is_set_in_P() throws NoSuchMethodException {
-        class Tools {
-            @Tool
-            public void tool(@P(name = "myParam") String param) {}
-        }
-        Method method = Tools.class.getMethod("tool", String.class);
-        ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
-
-        assertThat(ts.parameters().properties()).containsKey("myParam");
-        JsonStringSchema element = (JsonStringSchema) ts.parameters().properties().get("myParam");
-        assertThat(element.description()).isNull();
+        assertThat(ts.description()).isEqualTo("Returns the weather forecast for a city");
     }
 
     // --- Inheritance tests ---

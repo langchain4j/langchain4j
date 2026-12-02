@@ -78,7 +78,7 @@ public class ToolGuardrailsExample {
     static class WebTools {
 
         @Tool(name = "fetch_page", description = "Fetches a web page")
-        String fetchPage(@P(name = "url", value = "The URL of the page") String url) {
+        String fetchPage(@P(name = "url", description = "The URL of the page") String url) {
             return "<html>...</html>"; // fetch the page here
         }
     }
@@ -533,12 +533,12 @@ Here is a complete example, with the `AllowedHostsInputGuardrail` and the `Injec
 class WebTools {
 
     @Tool(name = "fetch_page", description = "Fetches a web page")
-    String fetchPage(@P(name = "url", value = "The URL of the page") String url) {
+    String fetchPage(@P(name = "url", description = "The URL of the page") String url) {
         return "<html>...</html>"; // fetch the page here
     }
 
     @Tool("Searches the web")
-    String search(@P(name = "query", value = "What to search for") String query) {
+    String search(@P(name = "query", description = "What to search for") String query) {
         return "1. ..."; // search the web here
     }
 }
@@ -592,12 +592,12 @@ class WebTools {
 
     @Tool(name = "fetch_page", description = "Fetches a web page")
     @ToolInputGuardrails(AllowedHostsInputGuardrail.class) // this tool only
-    String fetchPage(@P(name = "url", value = "The URL of the page") String url) {
+    String fetchPage(@P(name = "url", description = "The URL of the page") String url) {
         return "<html>...</html>"; // fetch the page here
     }
 
     @Tool("Searches the web")
-    String search(@P(name = "query", value = "What to search for") String query) {
+    String search(@P(name = "query", description = "What to search for") String query) {
         return "1. ..."; // search the web here
     }
 }

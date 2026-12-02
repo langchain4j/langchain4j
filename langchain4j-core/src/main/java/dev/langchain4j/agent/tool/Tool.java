@@ -34,10 +34,12 @@ public @interface Tool {
 
     /**
      * Description of the tool.
-     * It should be clear and descriptive to allow language model to understand the tool's purpose and its intended use.
+     * It should be clear and descriptive to allow the language model to understand the tool's purpose
+     * and its intended use.
      * Several elements are joined with line breaks.
      * <p>
-     * This is an alias for {@link #description()}. Use either {@code value} or {@code description}, but not both.
+     * This is an alias for {@link #description()}. Use either {@code value} or {@code description}, but not both:
+     * setting both causes an {@link IllegalArgumentException} when the {@link ToolSpecification} is created.
      * Convenient for the shorthand form: {@code @Tool("description here")}.
      *
      * @return description of the tool.
@@ -46,10 +48,12 @@ public @interface Tool {
 
     /**
      * Description of the tool.
-     * It should be clear and descriptive to allow language model to understand the tool's purpose and its intended use.
+     * It should be clear and descriptive to allow the language model to understand the tool's purpose
+     * and its intended use.
      * Several elements are joined with line breaks.
      * <p>
-     * This is an alias for {@link #value()}. Use either {@code value} or {@code description}, but not both.
+     * This is an alias for {@link #value()}. Use either {@code value} or {@code description}, but not both:
+     * setting both causes an {@link IllegalArgumentException} when the {@link ToolSpecification} is created.
      * Reads better when other attributes are set too, for example
      * {@code @Tool(name = "get_weather", description = "Returns the weather forecast for a city")}.
      *

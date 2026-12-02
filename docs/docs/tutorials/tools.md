@@ -758,7 +758,7 @@ The `@Tool` annotation has these fields:
 - `name`: the tool's name. If this is not provided, the method's name will serve as the tool's name.
 - `description`: the tool's description. Several strings are joined with line breaks.
 - `value`: alias of `description`, convenient for the shorthand form `@Tool("...")`.
-  Use one or the other, but not both.
+  Use one or the other, but not both: setting both causes an `IllegalArgumentException` at AI Service creation time.
 - `returnBehavior`: see [this](/tutorials/tools#returning-immediately-the-result-of-a-tool-execution-request) for more details
 - `metadata`: a valid JSON string that contains LLM-provider-specific tool metadata entries.
 By default, it is not sent to the LLM provider, you must explicitly specify which metadata keys should be sent
@@ -1159,7 +1159,7 @@ class WebTools {
 
     @Tool(name = "fetch_page", description = "Fetches a web page")
     @ToolOutputGuardrails(InjectionOutputGuardrail.class)
-    String fetchPage(@P(name = "url", value = "The URL of the page") String url) {
+    String fetchPage(@P(name = "url", description = "The URL of the page") String url) {
         return "<html>...</html>"; // fetch the page here
     }
 }
