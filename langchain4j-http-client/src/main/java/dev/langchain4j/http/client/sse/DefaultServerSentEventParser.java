@@ -30,9 +30,10 @@ public class DefaultServerSentEventParser implements ServerSentEventParser {
                     if (!data.isEmpty() && !parsingHandle.isCancelled()) {
                         ServerSentEvent sse = new ServerSentEvent(event, data.toString());
                         ignoringExceptions(() -> listener.onEvent(sse, context));
-                        event = null;
                         data.setLength(0);
                     }
+                    // a blank line ends the event, also one without data, so its name must not carry over
+                    event = null;
                     continue;
                 }
 
@@ -131,9 +132,10 @@ public class DefaultServerSentEventParser implements ServerSentEventParser {
             if (line.isEmpty()) {
                 if (!currentData.isEmpty()) {
                     events.add(new ServerSentEvent(currentEvent, currentData.toString()));
-                    currentEvent = null;
                     currentData.setLength(0);
                 }
+                // a blank line ends the event, also one without data, so its name must not carry over
+                currentEvent = null;
                 return;
             }
             if (line.startsWith("event:")) {
