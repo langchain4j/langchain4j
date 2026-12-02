@@ -6,6 +6,7 @@ import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.mcp.client.task.McpTaskSnapshot;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import java.util.List;
 import java.util.Map;
@@ -73,6 +74,68 @@ public interface McpClient extends AutoCloseable {
     default CompletableFuture<ToolExecutionResult> executeToolAsync(
             ToolExecutionRequest executionRequest, InvocationContext invocationContext) {
         return AsyncNotSupported.failedFuture(getClass(), "executeToolAsync");
+    }
+
+    /**
+     * Retrieves the latest state of an MCP task.
+     *
+     * @throws UnsupportedOperationException if Tasks support is not enabled or was not negotiated
+     */
+    @Experimental
+    default CompletableFuture<McpTaskSnapshot> getTask(String taskId) {
+        return getTask(taskId, null);
+    }
+
+    /**
+     * Retrieves the latest state of an MCP task.
+     *
+     * @throws UnsupportedOperationException if Tasks support is not enabled or was not negotiated
+     */
+    @Experimental
+    default CompletableFuture<McpTaskSnapshot> getTask(
+            String taskId, @Nullable InvocationContext invocationContext) {
+        return AsyncNotSupported.failedFuture(getClass(), "getTask");
+    }
+
+    /**
+     * Supplies responses to outstanding task input requests.
+     *
+     * <p>The acknowledgement is eventually consistent. Callers should continue with
+     * {@link #getTask(String)} after this future completes.
+     */
+    @Experimental
+    default CompletableFuture<Void> updateTask(
+            String taskId, Map<String, Object> inputResponses) {
+        return updateTask(taskId, inputResponses, null);
+    }
+
+    /**
+     * Supplies responses to outstanding task input requests.
+     */
+    @Experimental
+    default CompletableFuture<Void> updateTask(
+            String taskId, Map<String, Object> inputResponses, @Nullable InvocationContext invocationContext) {
+        return AsyncNotSupported.failedFuture(getClass(), "updateTask");
+    }
+
+    /**
+     * Requests cooperative cancellation of an MCP task.
+     *
+     * <p>Completion only acknowledges receipt; it does not guarantee that the server
+     * transitioned the task to {@code cancelled}.
+     */
+    @Experimental
+    default CompletableFuture<Void> cancelTask(String taskId) {
+        return cancelTask(taskId, null);
+    }
+
+    /**
+     * Requests cooperative cancellation of an MCP task.
+     */
+    @Experimental
+    default CompletableFuture<Void> cancelTask(
+            String taskId, @Nullable InvocationContext invocationContext) {
+        return AsyncNotSupported.failedFuture(getClass(), "cancelTask");
     }
 
     /**

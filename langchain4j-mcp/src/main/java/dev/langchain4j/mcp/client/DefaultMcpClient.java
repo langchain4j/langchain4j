@@ -18,12 +18,16 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.mcp.client.logging.DefaultMcpLogMessageHandler;
 import dev.langchain4j.mcp.client.logging.McpLogMessageHandler;
 import dev.langchain4j.mcp.client.progress.McpProgressHandler;
+import dev.langchain4j.mcp.client.task.McpTaskError;
+import dev.langchain4j.mcp.client.task.McpTaskSnapshot;
+import dev.langchain4j.mcp.client.task.McpTaskStatus;
 import dev.langchain4j.mcp.client.transport.McpHeaderEncoding;
 import dev.langchain4j.mcp.client.transport.McpJson;
 import dev.langchain4j.mcp.client.transport.McpOperationHandler;
 import dev.langchain4j.mcp.client.transport.McpTransport;
 import dev.langchain4j.mcp.protocol.McpCallToolParams;
 import dev.langchain4j.mcp.protocol.McpCallToolRequest;
+import dev.langchain4j.mcp.protocol.McpCancelTaskRequest;
 import dev.langchain4j.mcp.protocol.McpCancellationNotification;
 import dev.langchain4j.mcp.protocol.McpClientMessage;
 import dev.langchain4j.mcp.protocol.McpClientNotification;
@@ -32,6 +36,7 @@ import dev.langchain4j.mcp.protocol.McpClientRequest;
 import dev.langchain4j.mcp.protocol.McpErrorResponse;
 import dev.langchain4j.mcp.protocol.McpGetPromptParams;
 import dev.langchain4j.mcp.protocol.McpGetPromptRequest;
+import dev.langchain4j.mcp.protocol.McpGetTaskRequest;
 import dev.langchain4j.mcp.protocol.McpImplementation;
 import dev.langchain4j.mcp.protocol.McpInitializeParams;
 import dev.langchain4j.mcp.protocol.McpInitializeRequest;
@@ -51,11 +56,14 @@ import dev.langchain4j.mcp.protocol.McpServerDiscoverResponse;
 import dev.langchain4j.mcp.protocol.McpSubscribeResourceRequest;
 import dev.langchain4j.mcp.protocol.McpSubscriptionsListenParams;
 import dev.langchain4j.mcp.protocol.McpSubscriptionsListenRequest;
+import dev.langchain4j.mcp.protocol.McpTaskResponse;
 import dev.langchain4j.mcp.protocol.McpUnsubscribeResourceRequest;
+import dev.langchain4j.mcp.protocol.McpUpdateTaskRequest;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.spi.CapturedContext;
 import dev.langchain4j.spi.ExecutorProvider;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -117,6 +125,7 @@ public class DefaultMcpClient implements McpClient {
     private final Duration promptsTimeout;
     private final Duration pingTimeout;
     private static final String MCP_SERVER_INFO_META_KEY = "io.modelcontextprotocol/serverInfo";
+    private static final String MCP_TASKS_EXTENSION = "io.modelcontextprotocol/tasks";
 
     private final String toolExecutionTimeoutErrorMessage;
     private final Map<Long, CompletableFuture<String>> pendingOperations = new ConcurrentHashMap<>();
@@ -163,6 +172,8 @@ public class DefaultMcpClient implements McpClient {
     private final AtomicInteger listChangeRetryAttempt = new AtomicInteger();
     private final Executor listChangeResubscribeExecutor;
     private volatile CapturedContext listChangeSubscribeContext = CapturedContext.NONE;
+    private final boolean tasksEnabled;
+    private volatile Map<String, Object> discoveredCapabilities = Map.of();
 
     public DefaultMcpClient(Builder builder) {
         transport = ensureNotNull(builder.transport, "transport");
@@ -212,6 +223,7 @@ public class DefaultMcpClient implements McpClient {
             subscribeToToolListChanges = getOrDefault(builder.subscribeToToolListChanges, Boolean.TRUE);
             subscribeToPromptListChanges = getOrDefault(builder.subscribeToPromptListChanges, Boolean.TRUE);
             subscribeToResourceListChanges = getOrDefault(builder.subscribeToResourceListChanges, Boolean.TRUE);
+            tasksEnabled = getOrDefault(builder.tasksEnabled, Boolean.FALSE);
             messageHandler = new McpOperationHandler(
                     pendingOperations,
                     mcpRoots::get,
@@ -407,6 +419,7 @@ public class DefaultMcpClient implements McpClient {
             log.debug("MCP server capabilities: {}", capabilities);
             initializeResult = toInitializeResult(capabilities);
             modernProtocol = false;
+            discoveredCapabilities = Map.of();
             notifyListeners(l -> l.afterInitialize(context));
         } catch (Exception e) {
             notifyListeners(l -> l.onInitializeError(context, e));
@@ -493,6 +506,9 @@ public class DefaultMcpClient implements McpClient {
                     .getResult();
             initializeResult = toInitializeResultFromDiscover(response, discovered);
             modernProtocol = true;
+            discoveredCapabilities = discovered == null || discovered.getCapabilities() == null
+                    ? Map.of()
+                    : Map.copyOf(discovered.getCapabilities());
             McpDiscoverResult discoverResult = toDiscoverResult(discovered);
             notifyListeners(l -> l.afterServerDiscover(context, discoverResult));
             // Auto-start list-change subscriptions if enabled
@@ -551,7 +567,10 @@ public class DefaultMcpClient implements McpClient {
         clientInfoMap.put("name", clientName);
         clientInfoMap.put("version", clientVersion);
         meta.put("io.modelcontextprotocol/clientInfo", clientInfoMap);
-        meta.put("io.modelcontextprotocol/clientCapabilities", Map.of());
+        Map<String, Object> clientCapabilities = tasksEnabled
+                ? Map.of("extensions", Map.of(MCP_TASKS_EXTENSION, Map.of()))
+                : Map.of();
+        meta.put("io.modelcontextprotocol/clientCapabilities", clientCapabilities);
         params.setMeta(meta);
     }
 
@@ -1057,6 +1076,181 @@ public class DefaultMcpClient implements McpClient {
             }
         });
         return handledFuture;
+    }
+
+    @Override
+    public CompletableFuture<McpTaskSnapshot> getTask(final String taskId, @Nullable final InvocationContext invocationContext) {
+        assertTasksAvailable();
+        String requiredTaskId = ensureNotNull(taskId, "taskId");
+        long operationId = idGenerator.getAndIncrement();
+        McpGetTaskRequest request = new McpGetTaskRequest(operationId, requiredTaskId);
+        return McpJson.map(
+                executeTaskRequest(request, invocationContext),
+                this::parseTaskSnapshot
+        );
+    }
+
+    @Override
+    public CompletableFuture<Void> updateTask(final String taskId, final Map<String, Object> inputResponses, @Nullable final InvocationContext invocationContext) {
+        assertTasksAvailable();
+        String requiredTaskId = ensureNotNull(taskId, "taskId");
+        Map<String, Object> requiredResponses = Map.copyOf(ensureNotNull(inputResponses, "inputResponses"));
+        long operationId = idGenerator.getAndIncrement();
+        McpUpdateTaskRequest request = new McpUpdateTaskRequest(operationId, requiredTaskId, requiredResponses);
+        return McpJson.map(
+                executeTaskRequest(request, invocationContext),
+                response -> {
+                    validateTaskAcknowledgement(response, "tasks/update");
+                    return null;
+                }
+        );
+    }
+
+    @Override
+    public CompletableFuture<Void> cancelTask(final String taskId, @Nullable final InvocationContext invocationContext) {
+        assertTasksAvailable();
+        String requiredTaskId = ensureNotNull(taskId,"taskId");
+        long operationId = idGenerator.getAndIncrement();
+        McpCancelTaskRequest request = new McpCancelTaskRequest(operationId, requiredTaskId);
+        return McpJson.map(
+                executeTaskRequest(request, invocationContext),
+                response -> {
+                    validateTaskAcknowledgement(response, "tasks/cancel");
+                    return null;
+                }
+        );
+    }
+
+    private CompletableFuture<String> executeTaskRequest(
+            McpClientRequest request, @Nullable InvocationContext invocationContext) {
+        McpCallContext context = new McpCallContext(invocationContext, request);
+        applyMeta(request, context);
+
+        CompletableFuture<String> transportFuture;
+        try {
+            transportFuture = executeViaTransport(context);
+        } catch (RuntimeException e) {
+            pendingOperations.remove(request.getId());
+            return CompletableFuture.failedFuture(e);
+        }
+
+        CompletableFuture<String> result = toolExecutionTimeout.isZero()
+                ? transportFuture
+                : transportFuture.orTimeout(
+                        toolExecutionTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        result.whenComplete((ignored, error) -> {
+            pendingOperations.remove(request.getId());
+            if (unwrapCompletionException(error) instanceof TimeoutException) {
+                transportFuture.cancel(true);
+            }
+        });
+        return result;
+    }
+
+    private McpTaskSnapshot parseTaskSnapshot(String response) {
+        McpErrorHelper.checkForErrors(response);
+        McpTaskResponse taskResponse =
+                McpJson.deserialize(response, McpTaskResponse.class);
+        McpTaskResponse.Result result = taskResponse.getResult();
+        if (result == null) {
+            throw new McpException(-32603, "MCP task response has no result");
+        }
+        if (!"complete".equals(result.getResultType())) {
+            throw new McpException(
+                    -32603,
+                    "tasks/get returned unexpected resultType: " + result.getResultType());
+        }
+
+        String taskId = ensureNotNull(result.getTaskId(), "task result.taskId");
+        McpTaskStatus status = McpTaskStatus.fromWireValue(
+                ensureNotNull(result.getStatus(), "task result.status"));
+        Instant createdAt = Instant.parse(
+                ensureNotNull(result.getCreatedAt(), "task result.createdAt"));
+        Instant lastUpdatedAt = Instant.parse(
+                ensureNotNull(result.getLastUpdatedAt(), "task result.lastUpdatedAt"));
+
+        McpTaskError error = toTaskError(result.getError());
+        validateTaskPayload(status, result.getInputRequests(), result.getResult(), error);
+
+        return new McpTaskSnapshot(
+                taskId,
+                status,
+                result.getStatusMessage(),
+                createdAt,
+                lastUpdatedAt,
+                result.getTtlMs(),
+                result.getPollIntervalMs(),
+                result.getInputRequests(),
+                result.getResult(),
+                error,
+                result.getMeta());
+    }
+
+    private static @Nullable McpTaskError toTaskError(
+            @Nullable Map<String, Object> rawError) {
+        if (rawError == null) {
+            return null;
+        }
+        Object rawCode = rawError.get("code");
+        Object rawMessage = rawError.get("message");
+        if (!(rawCode instanceof Number code) || !(rawMessage instanceof String message)) {
+            throw new McpException(-32603, "Failed task contains an invalid JSON-RPC error");
+        }
+        return new McpTaskError(code.intValue(), message, rawError.get("data"));
+    }
+
+    private static void validateTaskPayload(
+            McpTaskStatus status,
+            @Nullable Map<String, Object> inputRequests,
+            @Nullable Map<String, Object> result,
+            @Nullable McpTaskError error) {
+        if (status == McpTaskStatus.INPUT_REQUIRED && inputRequests == null) {
+            throw new McpException(-32603, "input_required task has no inputRequests");
+        }
+        if (status == McpTaskStatus.COMPLETED && result == null) {
+            throw new McpException(-32603, "completed task has no result");
+        }
+        if (status == McpTaskStatus.FAILED && error == null) {
+            throw new McpException(-32603, "failed task has no error");
+        }
+    }
+
+    private static void validateTaskAcknowledgement(
+            String response, String operationName) {
+        McpErrorHelper.checkForErrors(response);
+        Map<String, Object> envelope = McpJson.toMap(response);
+        Object rawResult = envelope.get("result");
+        if (!(rawResult instanceof Map<?, ?> result)) {
+            throw new McpException(-32603, operationName + " response has no result");
+        }
+        Object resultType = result.get("resultType");
+        if (!"complete".equals(resultType)) {
+            throw new McpException(
+                    -32603,
+                    operationName + " returned unexpected resultType: " + resultType);
+        }
+    }
+
+    private void assertTasksAvailable() {
+        assertNotClosed();
+        if (!tasksEnabled) {
+            throw new UnsupportedOperationException(
+                    "MCP Tasks support is disabled; enable it with Builder.tasksEnabled(true)");
+        }
+        if (!modernProtocol) {
+            throw new UnsupportedOperationException(
+                    "MCP Tasks requires protocol version 2026-07-28 or later");
+        }
+        if (!serverSupportsTasks()) {
+            throw new UnsupportedOperationException(
+                    "The MCP server did not advertise io.modelcontextprotocol/tasks");
+        }
+    }
+
+    private boolean serverSupportsTasks() {
+        Object extensions = discoveredCapabilities.get("extensions");
+        return extensions instanceof Map<?,?> map
+                && map.containsKey(MCP_TASKS_EXTENSION);
     }
 
     private static Map<String, Object> parseToolArguments(ToolExecutionRequest executionRequest) {
@@ -2068,6 +2262,19 @@ public class DefaultMcpClient implements McpClient {
         private Boolean subscribeToToolListChanges;
         private Boolean subscribeToPromptListChanges;
         private Boolean subscribeToResourceListChanges;
+        private Boolean tasksEnabled;
+
+        /**
+         * Enables the MCP Tasks extension for protocol version 2026-07-28 and later.
+         *
+         * <p>When enabled, every modern-protocol request declares
+         * {@code io.modelcontextprotocol/tasks} in the per-request client capabilities.
+         * Disabled by default.
+         */
+        public Builder tasksEnabled(boolean tasksEnabled) {
+            this.tasksEnabled = tasksEnabled;
+            return this;
+        }
 
         /**
          * Sets the transport protocol to use for communicating with the

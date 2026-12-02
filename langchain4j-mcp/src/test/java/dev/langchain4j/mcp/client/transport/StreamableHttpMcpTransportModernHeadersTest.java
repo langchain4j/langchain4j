@@ -5,10 +5,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import dev.langchain4j.mcp.client.transport.http.StreamableHttpMcpTransport;
+import dev.langchain4j.mcp.protocol.McpCancelTaskRequest;
 import dev.langchain4j.mcp.protocol.McpClientMessage;
 import dev.langchain4j.mcp.protocol.McpGetPromptRequest;
+import dev.langchain4j.mcp.protocol.McpGetTaskRequest;
 import dev.langchain4j.mcp.protocol.McpPingRequest;
 import dev.langchain4j.mcp.protocol.McpReadResourceRequest;
+import dev.langchain4j.mcp.protocol.McpUpdateTaskRequest;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -23,7 +26,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * In the modern protocol, the transport sends the JSON-RPC method as {@code Mcp-Method} and, for
- * {@code prompts/get}, {@code tools/call} and {@code resources/read}, the name or URI as {@code Mcp-Name}.
+ * {@code prompts/get}, {@code tools/call}, {@code resources/read} and {@code tasks/*}, the name, URI or task id
+ * as {@code Mcp-Name}.
  */
 class StreamableHttpMcpTransportModernHeadersTest {
 
@@ -90,6 +94,54 @@ class StreamableHttpMcpTransportModernHeadersTest {
         send(new McpPingRequest(1L));
 
         assertThat(headers).containsEntry("mcp-method", "ping").doesNotContainKey("mcp-name");
+    }
+
+    @Test
+    void task_requests_send_the_method_and_task_id() throws Exception {
+        send(new McpGetTaskRequest(1L, "task id/1"));
+        assertThat(headers)
+                .containsEntry("mcp-protocol-version", "2026-07-28")
+                .containsEntry("mcp-method", "tasks/get")
+                .containsEntry("mcp-name", "task id/1");
+
+        send(new McpUpdateTaskRequest(2L, "task id/1", Map.of("key", Map.of())));
+        assertThat(headers).containsEntry("mcp-method", "tasks/update").containsEntry("mcp-name", "task id/1");
+
+        send(new McpCancelTaskRequest(3L, "task id/1"));
+        assertThat(headers).containsEntry("mcp-method", "tasks/cancel").containsEntry("mcp-name", "task id/1");
+    }
+
+    @Test
+    void task_headers_keep_custom_business_headers() throws Exception {
+        try (StreamableHttpMcpTransport customTransport = StreamableHttpMcpTransport.builder()
+                .url("http://localhost:" + server.getAddress().getPort() + "/mcp")
+                .setHttpVersion1_1()
+                .customHeaders(Map.of("X-Business-Id", "biz-1"))
+                .build()) {
+            customTransport.start(new McpOperationHandler(
+                    new ConcurrentHashMap<>(),
+                    Collections::emptyList,
+                    customTransport,
+                    null,
+                    () -> {},
+                    null,
+                    () -> {},
+                    null,
+                    null,
+                    null,
+                    null,
+                    null));
+            customTransport.setModernProtocol(true);
+            customTransport.setProtocolVersion("2026-07-28");
+            customTransport
+                    .sendRequest(new McpGetTaskRequest(1L, "task id/1"))
+                    .get(5, TimeUnit.SECONDS);
+        }
+
+        assertThat(headers)
+                .containsEntry("mcp-method", "tasks/get")
+                .containsEntry("mcp-name", "task id/1")
+                .containsEntry("x-business-id", "biz-1");
     }
 
     private void send(McpClientMessage message) throws Exception {
