@@ -165,7 +165,7 @@ public class ToolSpecifications {
 
     private static String getDescription(Tool tool, String toolName) {
         String value = String.join("\n", tool.value());
-        String description = String.join("\n", tool.description());
+        String description = tool.description();
         if (isNotNullOrBlank(value) && isNotNullOrBlank(description)) {
             throw new IllegalArgumentException(String.format(
                     "Tool '%s' has both 'value' and 'description' set in @Tool. Use one or the other, but not both.",

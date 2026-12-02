@@ -533,19 +533,6 @@ class ToolSpecificationsTest implements WithAssertions {
     }
 
     @Test
-    void should_join_lines_of_description_in_Tool() throws NoSuchMethodException {
-        class Tools {
-            @Tool(description = {"Returns the balance.", "Amounts are in EUR."})
-            public void tool() {}
-        }
-        Method method = Tools.class.getMethod("tool");
-
-        ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
-
-        assertThat(ts.description()).isEqualTo("Returns the balance.\nAmounts are in EUR.");
-    }
-
-    @Test
     void should_use_value_when_only_value_is_set_in_Tool() throws NoSuchMethodException {
         class Tools {
             @Tool(name = "get_weather", value = "Returns the weather forecast for a city")

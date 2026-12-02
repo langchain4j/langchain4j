@@ -756,7 +756,7 @@ In between those interactions, the `squareRoot` method is called automatically.
 
 The `@Tool` annotation has these fields:
 - `name`: the tool's name. If this is not provided, the method's name will serve as the tool's name.
-- `description`: the tool's description. Several strings are joined with line breaks.
+- `description`: the tool's description.
 - `value`: alias of `description`, convenient for the shorthand form `@Tool("...")`.
   Use one or the other, but not both: setting both causes an `IllegalArgumentException` at AI Service creation time.
 - `returnBehavior`: see [this](/tutorials/tools#returning-immediately-the-result-of-a-tool-execution-request) for more details

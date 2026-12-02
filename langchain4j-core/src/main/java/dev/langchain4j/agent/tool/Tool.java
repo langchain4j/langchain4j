@@ -49,8 +49,7 @@ public @interface Tool {
     /**
      * Description of the tool.
      * It should be clear and descriptive to allow the language model to understand the tool's purpose
-     * and its intended use.
-     * Several elements are joined with line breaks.
+     * and its intended use. For a description over several lines, use a text block.
      * <p>
      * This is an alias for {@link #value()}. Use either {@code value} or {@code description}, but not both:
      * setting both causes an {@link IllegalArgumentException} when the {@link ToolSpecification} is created.
@@ -60,7 +59,7 @@ public @interface Tool {
      * @return description of the tool.
      * @since 1.25.0
      */
-    String[] description() default "";
+    String description() default "";
 
     /**
      * Return behavior of the tool.
