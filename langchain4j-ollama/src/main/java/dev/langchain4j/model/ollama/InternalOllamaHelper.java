@@ -153,6 +153,17 @@ class InternalOllamaHelper {
                 .build();
     }
 
+    /**
+     * Ollama's {@code think} field takes either a boolean or a thinking level string.
+     * {@code false} always wins, so thinking can be disabled per request even when a default level is set.
+     */
+    static Object toOllamaThink(Boolean think, String thinkingLevel) {
+        if (Boolean.FALSE.equals(think) || thinkingLevel == null) {
+            return think;
+        }
+        return thinkingLevel;
+    }
+
     static ChatResponseMetadata chatResponseMetadataFrom(OllamaChatResponse ollamaChatResponse) {
         return chatResponseMetadataFrom(
                 ollamaChatResponse.getModel(),
@@ -192,7 +203,7 @@ class InternalOllamaHelper {
                 .stream(stream)
                 .tools(toOllamaTools(chatRequest.toolSpecifications()))
                 .keepAlive(requestParameters.keepAlive())
-                .think(requestParameters.think())
+                .think(toOllamaThink(requestParameters.think(), requestParameters.thinkingLevel()))
                 .truncate(requestParameters.truncate())
                 .build();
     }

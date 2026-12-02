@@ -23,6 +23,7 @@ public class OllamaChatRequestParameters extends DefaultChatRequestParameters {
     private final Double minP;
     private final Integer keepAlive;
     private final Boolean think;
+    private final String thinkingLevel;
     private final Boolean truncate;
     private final Integer numKeep;
     private final Double typicalP;
@@ -44,6 +45,7 @@ public class OllamaChatRequestParameters extends DefaultChatRequestParameters {
         this.minP = builder.minP;
         this.keepAlive = builder.keepAlive;
         this.think = builder.think;
+        this.thinkingLevel = builder.thinkingLevel;
         this.truncate = builder.truncate;
         this.numKeep = builder.numKeep;
         this.typicalP = builder.typicalP;
@@ -121,6 +123,10 @@ public class OllamaChatRequestParameters extends DefaultChatRequestParameters {
         return think;
     }
 
+    public String thinkingLevel() {
+        return thinkingLevel;
+    }
+
     public Boolean truncate() {
         return truncate;
     }
@@ -147,6 +153,7 @@ public class OllamaChatRequestParameters extends DefaultChatRequestParameters {
                 && Objects.equals(minP, that.minP)
                 && Objects.equals(keepAlive, that.keepAlive)
                 && Objects.equals(think, that.think)
+                && Objects.equals(thinkingLevel, that.thinkingLevel)
                 && Objects.equals(truncate, that.truncate);
     }
 
@@ -171,6 +178,7 @@ public class OllamaChatRequestParameters extends DefaultChatRequestParameters {
                 minP,
                 keepAlive,
                 think,
+                thinkingLevel,
                 truncate);
     }
 
@@ -205,6 +213,7 @@ public class OllamaChatRequestParameters extends DefaultChatRequestParameters {
                 + ", minP=" + minP
                 + ", keepAlive=" + keepAlive
                 + ", think=" + think
+                + ", thinkingLevel=" + quoted(thinkingLevel)
                 + ", truncate=" + truncate
                 + '}';
     }
@@ -242,6 +251,7 @@ public class OllamaChatRequestParameters extends DefaultChatRequestParameters {
         private Double minP;
         private Integer keepAlive;
         private Boolean think;
+        private String thinkingLevel;
         private Boolean truncate;
         private Integer numKeep;
         private Double typicalP;
@@ -271,6 +281,7 @@ public class OllamaChatRequestParameters extends DefaultChatRequestParameters {
                 minP(getOrDefault(ollamaChatRequestParameters.minP, minP));
                 keepAlive(getOrDefault(ollamaChatRequestParameters.keepAlive, keepAlive));
                 think(getOrDefault(ollamaChatRequestParameters.think, think));
+                thinkingLevel(getOrDefault(ollamaChatRequestParameters.thinkingLevel, thinkingLevel));
                 truncate(getOrDefault(ollamaChatRequestParameters.truncate, truncate));
             }
             return this;
@@ -408,10 +419,26 @@ public class OllamaChatRequestParameters extends DefaultChatRequestParameters {
          * <code>null</code> (not set): reasoning LLMs (e.g., DeepSeek R1) will prepend thoughts, delimited by <code>&lt;think&gt;</code> and <code>&lt;/think&gt;</code>, to the actual response
          * </pre>
          *
+         * @see #thinkingLevel(String)
          * @see OllamaChatModel.Builder#returnThinking(Boolean)
          */
         public Builder think(Boolean think) {
             this.think = think;
+            return this;
+        }
+
+        /**
+         * Sets how much the LLM <a href="https://docs.ollama.com/api/chat">thinks</a>,
+         * for models that support thinking levels, e.g. {@code "low"}, {@code "medium"} or {@code "high"}.
+         * The supported levels depend on the model.
+         * <p>The level is sent in Ollama's {@code think} field instead of {@code true}.
+         * If {@link #think(Boolean)} is set to {@code false}, thinking stays disabled and the level is not sent.</p>
+         *
+         * @see #think(Boolean)
+         * @see OllamaChatModel.Builder#returnThinking(Boolean)
+         */
+        public Builder thinkingLevel(String thinkingLevel) {
+            this.thinkingLevel = thinkingLevel;
             return this;
         }
 

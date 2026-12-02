@@ -143,4 +143,103 @@ class InternalOllamaHelperTest {
 
         assertThat(json).doesNotContain("truncate");
     }
+
+    @Test
+    void toOllamaChatRequest_sendsThinkingLevelAsTheThinkValue() throws Exception {
+        ChatRequest chatRequest = ChatRequest.builder()
+                .messages(UserMessage.from("Hello"))
+                .parameters(OllamaChatRequestParameters.builder()
+                        .modelName("gpt-oss")
+                        .thinkingLevel("high")
+                        .build())
+                .build();
+
+        OllamaChatRequest result = InternalOllamaHelper.toOllamaChatRequest(chatRequest, false);
+        String json = OllamaJsonUtils.toJsonWithoutIdent(result);
+
+        assertThat(result.getThink()).isEqualTo("high");
+        assertThat(json).contains("\"think\":\"high\"");
+    }
+
+    @Test
+    void toOllamaChatRequest_thinkingLevelReplacesThinkTrue() {
+        ChatRequest chatRequest = ChatRequest.builder()
+                .messages(UserMessage.from("Hello"))
+                .parameters(OllamaChatRequestParameters.builder()
+                        .modelName("gpt-oss")
+                        .think(true)
+                        .thinkingLevel("low")
+                        .build())
+                .build();
+
+        OllamaChatRequest result = InternalOllamaHelper.toOllamaChatRequest(chatRequest, false);
+
+        assertThat(result.getThink()).isEqualTo("low");
+    }
+
+    @Test
+    void toOllamaChatRequest_thinkFalseWinsOverThinkingLevel() throws Exception {
+        ChatRequest chatRequest = ChatRequest.builder()
+                .messages(UserMessage.from("Hello"))
+                .parameters(OllamaChatRequestParameters.builder()
+                        .modelName("gpt-oss")
+                        .think(false)
+                        .thinkingLevel("high")
+                        .build())
+                .build();
+
+        String json =
+                OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaChatRequest(chatRequest, false));
+
+        assertThat(json).contains("\"think\":false");
+        assertThat(json).doesNotContain("high");
+    }
+
+    @Test
+    void toOllamaChatRequest_requestThinkFalseDisablesDefaultThinkingLevel() {
+        OllamaChatRequestParameters defaults = OllamaChatRequestParameters.builder()
+                .modelName("gpt-oss")
+                .thinkingLevel("high")
+                .build();
+        OllamaChatRequestParameters perRequest =
+                OllamaChatRequestParameters.builder().think(false).build();
+
+        ChatRequest chatRequest = ChatRequest.builder()
+                .messages(UserMessage.from("Hello"))
+                .parameters(defaults.overrideWith(perRequest))
+                .build();
+
+        OllamaChatRequest result = InternalOllamaHelper.toOllamaChatRequest(chatRequest, false);
+
+        assertThat(result.getThink()).isEqualTo(false);
+    }
+
+    @Test
+    void toOllamaChatRequest_keepsBooleanThinkWhenNoThinkingLevel() {
+        ChatRequest chatRequest = ChatRequest.builder()
+                .messages(UserMessage.from("Hello"))
+                .parameters(OllamaChatRequestParameters.builder()
+                        .modelName("qwen3")
+                        .think(true)
+                        .build())
+                .build();
+
+        OllamaChatRequest result = InternalOllamaHelper.toOllamaChatRequest(chatRequest, false);
+
+        assertThat(result.getThink()).isEqualTo(true);
+    }
+
+    @Test
+    void toOllamaChatRequest_omitsThinkWhenNeitherIsSet() throws Exception {
+        ChatRequest chatRequest = ChatRequest.builder()
+                .messages(UserMessage.from("Hello"))
+                .parameters(
+                        OllamaChatRequestParameters.builder().modelName("qwen3").build())
+                .build();
+
+        String json =
+                OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaChatRequest(chatRequest, false));
+
+        assertThat(json).doesNotContain("think");
+    }
 }
