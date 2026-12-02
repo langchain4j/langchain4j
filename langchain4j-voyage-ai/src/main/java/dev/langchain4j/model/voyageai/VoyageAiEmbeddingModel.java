@@ -3,6 +3,7 @@ package dev.langchain4j.model.voyageai;
 import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptions;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.voyageai.VoyageAiClient.DEFAULT_BASE_URL;
 import static java.time.Duration.ofSeconds;
@@ -67,7 +68,7 @@ public class VoyageAiEmbeddingModel extends DimensionAwareEmbeddingModel {
             Integer maxSegmentsPerBatch) {
         this.maxRetries = getOrDefault(maxRetries, 2);
         this.modelName = ensureNotBlank(modelName, "modelName");
-        this.maxSegmentsPerBatch = getOrDefault(maxSegmentsPerBatch, 128);
+        this.maxSegmentsPerBatch = ensureGreaterThanZero(getOrDefault(maxSegmentsPerBatch, 128), "maxSegmentsPerBatch");
         this.truncation = truncation;
         this.inputType = inputType;
         this.encodingFormat = encodingFormat;
@@ -88,7 +89,8 @@ public class VoyageAiEmbeddingModel extends DimensionAwareEmbeddingModel {
     public VoyageAiEmbeddingModel(Builder builder) {
         this.maxRetries = getOrDefault(builder.maxRetries, 2);
         this.modelName = ensureNotBlank(builder.modelName, "modelName");
-        this.maxSegmentsPerBatch = getOrDefault(builder.maxSegmentsPerBatch, 128);
+        this.maxSegmentsPerBatch =
+                ensureGreaterThanZero(getOrDefault(builder.maxSegmentsPerBatch, 128), "maxSegmentsPerBatch");
         this.truncation = builder.truncation;
         this.inputType = builder.inputType;
         this.encodingFormat = builder.encodingFormat;
