@@ -1,0 +1,118 @@
+package dev.langchain4j.service.tool.policy;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.HashMap;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class ToolCallPolicyDecisionTest {
+
+    @Test
+    void allow() {
+        ToolCallPolicyDecision decision = ToolCallPolicyDecision.allow();
+
+        assertThat(decision.isAllowed()).isTrue();
+        assertThat(decision.isDenied()).isFalse();
+        assertThat(decision.requiresApproval()).isFalse();
+        assertThat(decision.resultText()).isNull();
+        assertThat(decision.approvalReason()).isNull();
+        assertThat(decision).hasToString("ToolCallPolicyDecision.allow()");
+    }
+
+    @Test
+    void deny() {
+        ToolCallPolicyDecision decision = ToolCallPolicyDecision.deny("Not allowed for this user.");
+
+        assertThat(decision.isAllowed()).isFalse();
+        assertThat(decision.isDenied()).isTrue();
+        assertThat(decision.requiresApproval()).isFalse();
+        assertThat(decision.resultText()).isEqualTo("Not allowed for this user.");
+        assertThat(decision.approvalReason()).isNull();
+        assertThat(decision).hasToString("ToolCallPolicyDecision.deny(\"Not allowed for this user.\")");
+    }
+
+    @Test
+    void require_approval_without_reason() {
+        ToolCallPolicyDecision decision = ToolCallPolicyDecision.requireApproval();
+
+        assertThat(decision.isAllowed()).isFalse();
+        assertThat(decision.isDenied()).isFalse();
+        assertThat(decision.requiresApproval()).isTrue();
+        assertThat(decision.resultText()).isNull();
+        assertThat(decision.approvalReason()).isNull();
+        assertThat(decision).hasToString("ToolCallPolicyDecision.requireApproval()");
+    }
+
+    @Test
+    void require_approval_with_reason() {
+        ToolCallPolicyDecision decision = ToolCallPolicyDecision.requireApproval("Amount over 1000");
+
+        assertThat(decision.requiresApproval()).isTrue();
+        assertThat(decision.approvalReason()).isEqualTo("Amount over 1000");
+        assertThat(decision.resultText()).isNull();
+        assertThat(decision).hasToString("ToolCallPolicyDecision.requireApproval(\"Amount over 1000\")");
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "\n"})
+    void deny_needs_a_result_text(String resultText) {
+        assertThatThrownBy(() -> ToolCallPolicyDecision.deny(resultText))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("resultText cannot be null or blank");
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "\n"})
+    void require_approval_with_reason_needs_an_approval_reason(String approvalReason) {
+        assertThatThrownBy(() -> ToolCallPolicyDecision.requireApproval(approvalReason))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("approvalReason cannot be null or blank");
+    }
+
+    @Test
+    void equals_and_hash_code() {
+        assertThat(ToolCallPolicyDecision.deny("no"))
+                .isEqualTo(ToolCallPolicyDecision.deny("no"))
+                .hasSameHashCodeAs(ToolCallPolicyDecision.deny("no"))
+                .isNotEqualTo(ToolCallPolicyDecision.deny("never"));
+        assertThat(ToolCallPolicyDecision.requireApproval("why"))
+                .isEqualTo(ToolCallPolicyDecision.requireApproval("why"))
+                .isNotEqualTo(ToolCallPolicyDecision.requireApproval());
+        assertThat(ToolCallPolicyDecision.allow())
+                .isEqualTo(ToolCallPolicyDecision.allow())
+                .isNotEqualTo(ToolCallPolicyDecision.requireApproval());
+    }
+
+    @Test
+    void attributes_are_empty_by_default_and_replaced_by_withAttributes() {
+        Map<String, Object> attributes = new HashMap<>(Map.of("by", "alice"));
+        ToolCallPolicyDecision decision = ToolCallPolicyDecision.deny("No deletes.").withAttributes(attributes);
+        attributes.put("other", "value");
+
+        assertThat(ToolCallPolicyDecision.deny("No deletes.").attributes()).isEmpty();
+        assertThat(decision.attributes()).containsExactly(Map.entry("by", "alice"));
+        assertThat(decision.resultText()).isEqualTo(ToolCallPolicyDecision.deny("No deletes.").resultText());
+        assertThat(decision.withAttributes(null).attributes()).isEmpty();
+        assertThat(decision.withAttributes(Map.of("rule", "r")).attributes()).containsExactly(Map.entry("rule", "r"));
+        assertThatThrownBy(() -> decision.attributes().put("x", "y")).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void attributes_count_in_equals_and_show_in_toString() {
+        ToolCallPolicyDecision decision = ToolCallPolicyDecision.deny("No deletes.").withAttributes(Map.of("by", "alice"));
+
+        assertThat(decision)
+                .isEqualTo(ToolCallPolicyDecision.deny("No deletes.").withAttributes(Map.of("by", "alice")))
+                .hasSameHashCodeAs(ToolCallPolicyDecision.deny("No deletes.").withAttributes(Map.of("by", "alice")))
+                .isNotEqualTo(ToolCallPolicyDecision.deny("No deletes."));
+        assertThat(decision.toString()).endsWith(".withAttributes({by=alice})");
+        assertThat(ToolCallPolicyDecision.deny("No deletes.").toString()).doesNotContain("withAttributes");
+    }
+}

@@ -1,0 +1,258 @@
+package dev.langchain4j.service.tool.policy;
+
+import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+
+import dev.langchain4j.Experimental;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * One tool call of an LLM reply that paused an AI Service invocation, with what will happen to it when the invocation
+ * resumes. It is part of a {@link ToolApprovalRequest}.
+ * <p>
+ * A paused reply can contain calls that wait for approval next to calls that were already decided. None of them has
+ * run yet: they all run (or not) when the invocation resumes. Each call has an {@link #outcome()}:
+ * <ul>
+ *     <li>{@link Outcome#ALLOWED}: the tool call policy allowed the call (or did not decide about it, as for a call
+ *     of a tool search). It runs at resume.</li>
+ *     <li>{@link Outcome#APPROVED}: the tool call policy approved the call on behalf of a person. It runs at
+ *     resume.</li>
+ *     <li>{@link Outcome#DENIED}: the tool call policy denied the call. It does not run; the LLM gets
+ *     {@link #resultText()} as its result.</li>
+ *     <li>{@link Outcome#BLOCKED_BY_GUARDRAIL}: a tool input guardrail blocked the call. It does not run; the LLM gets
+ *     {@link #resultText()} as an error result.</li>
+ *     <li>{@link Outcome#APPROVAL_REQUIRED}: the call waits for your application's answer, see
+ *     {@link ToolApprovalRequest#toolCallsToApprove()}. {@link #approvalReason()} may say why.</li>
+ * </ul>
+ * <p>
+ * AI Services create it for you. Build one yourself with {@link #builder()}, for example to test the code that shows
+ * pending calls to a user.
+ *
+ * @since 1.25.0
+ */
+@Experimental
+public final class PendingToolCall {
+
+    private final ToolExecutionRequest toolExecutionRequest;
+    private final Outcome outcome;
+    private final @Nullable String resultText;
+    private final @Nullable String approvalReason;
+    private final @Nullable String toolSource;
+
+    private PendingToolCall(Builder builder) {
+        this.toolExecutionRequest = ensureNotNull(builder.toolExecutionRequest, "toolExecutionRequest");
+        this.outcome = ensureNotNull(builder.outcome, "outcome");
+        this.resultText = validateResultText(builder.resultText, outcome);
+        this.approvalReason = validateApprovalReason(builder.approvalReason, outcome);
+        this.toolSource = builder.toolSource;
+    }
+
+    /**
+     * Where the tool of the call came from when the invocation paused (see {@code ToolApprovalMarker.toolSourceId}),
+     * so that a resume runs the call with the tool that was approved; {@code null} when not known.
+     */
+    @Nullable
+    String toolSource() {
+        return toolSource;
+    }
+
+    private static @Nullable String validateResultText(@Nullable String resultText, Outcome outcome) {
+        return switch (outcome) {
+            case DENIED -> ensureNotBlank(resultText, "resultText cannot be null or blank when outcome is %s", outcome);
+            case BLOCKED_BY_GUARDRAIL ->
+                ensureNotNull(resultText, "resultText cannot be null when outcome is %s", outcome);
+            case ALLOWED, APPROVED, APPROVAL_REQUIRED -> {
+                if (resultText != null) {
+                    throw new IllegalArgumentException("resultText must be null when outcome is " + outcome);
+                }
+                yield null;
+            }
+        };
+    }
+
+    private static @Nullable String validateApprovalReason(@Nullable String approvalReason, Outcome outcome) {
+        if (approvalReason == null) {
+            return null;
+        }
+        if (outcome != Outcome.APPROVAL_REQUIRED) {
+            throw new IllegalArgumentException("approvalReason must be null when outcome is " + outcome);
+        }
+        return ensureNotBlank(approvalReason, "approvalReason");
+    }
+
+    /**
+     * Returns the tool call as it will run if it runs: the arguments are the ones the tool input guardrails left (a
+     * guardrail may have rewritten them).
+     */
+    public ToolExecutionRequest toolExecutionRequest() {
+        return toolExecutionRequest;
+    }
+
+    /**
+     * Returns what will happen to the call when the invocation resumes.
+     */
+    public Outcome outcome() {
+        return outcome;
+    }
+
+    /**
+     * Returns the text the LLM gets as the result of a call that does not run.
+     *
+     * @return for a {@link Outcome#DENIED} call, the tool call policy's text; for a
+     * {@link Outcome#BLOCKED_BY_GUARDRAIL} call, the guardrail's failure message; {@code null} for the other
+     * outcomes.
+     */
+    public @Nullable String resultText() {
+        return resultText;
+    }
+
+    /**
+     * Returns why the call must be approved, as given by the tool call policy. It is meant for whoever approves the
+     * call and is never sent to the LLM.
+     *
+     * @return the reason for an {@link Outcome#APPROVAL_REQUIRED} call; {@code null} if the policy gave none, or for
+     * the other outcomes.
+     */
+    public @Nullable String approvalReason() {
+        return approvalReason;
+    }
+
+    /**
+     * Creates a builder for a {@link PendingToolCall}.
+     */
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof PendingToolCall that)) return false;
+        return toolExecutionRequest.equals(that.toolExecutionRequest)
+                && outcome == that.outcome
+                && Objects.equals(resultText, that.resultText)
+                && Objects.equals(approvalReason, that.approvalReason)
+                && Objects.equals(toolSource, that.toolSource);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(toolExecutionRequest, outcome, resultText, approvalReason, toolSource);
+    }
+
+    @Override
+    public String toString() {
+        return "PendingToolCall{toolExecutionRequest=" + toolExecutionRequest
+                + ", outcome=" + outcome
+                + ", resultText=" + (resultText == null ? null : "\"" + resultText + "\"")
+                + ", approvalReason=" + (approvalReason == null ? null : "\"" + approvalReason + "\"")
+                + "}";
+    }
+
+    /**
+     * What will happen to a {@link PendingToolCall} when the paused invocation resumes.
+     *
+     * @since 1.25.0
+     */
+    @Experimental
+    public enum Outcome {
+
+        /**
+         * The tool call policy allowed the call, or did not decide about it (as for a call of a tool search): it runs
+         * when the invocation resumes.
+         */
+        ALLOWED,
+
+        /**
+         * The tool call policy approved the call on behalf of a person
+         * ({@link ToolCallPolicyDecision#approve()}): it runs when the invocation resumes.
+         */
+        APPROVED,
+
+        /**
+         * The tool call policy denied the call: it does not run, and the LLM gets the policy's
+         * {@link PendingToolCall#resultText() result text} as its result.
+         */
+        DENIED,
+
+        /**
+         * A tool input guardrail blocked the call: it does not run, and the LLM gets the guardrail's failure message
+         * ({@link PendingToolCall#resultText()}) as an error result.
+         */
+        BLOCKED_BY_GUARDRAIL,
+
+        /**
+         * The call must be approved: your application approves or rejects it when it resumes the invocation.
+         */
+        APPROVAL_REQUIRED
+    }
+
+    /**
+     * Builds a {@link PendingToolCall}.
+     *
+     * @since 1.25.0
+     */
+    @Experimental
+    public static final class Builder {
+
+        private ToolExecutionRequest toolExecutionRequest;
+        private Outcome outcome;
+        private String resultText;
+        private String approvalReason;
+        private String toolSource;
+
+        private Builder() {}
+
+        Builder toolSource(@Nullable String toolSource) {
+            this.toolSource = toolSource;
+            return this;
+        }
+
+        /**
+         * Sets the tool call. Required.
+         */
+        public Builder toolExecutionRequest(ToolExecutionRequest toolExecutionRequest) {
+            this.toolExecutionRequest = toolExecutionRequest;
+            return this;
+        }
+
+        /**
+         * Sets what will happen to the call. Required.
+         */
+        public Builder outcome(Outcome outcome) {
+            this.outcome = outcome;
+            return this;
+        }
+
+        /**
+         * Sets the text the LLM gets as the result of the call. Required (not blank) for {@link Outcome#DENIED},
+         * required (not {@code null}) for {@link Outcome#BLOCKED_BY_GUARDRAIL}, and must not be set for the other
+         * outcomes.
+         */
+        public Builder resultText(@Nullable String resultText) {
+            this.resultText = resultText;
+            return this;
+        }
+
+        /**
+         * Sets why the call must be approved. Optional for {@link Outcome#APPROVAL_REQUIRED} (not blank when set), and
+         * must not be set for the other outcomes.
+         */
+        public Builder approvalReason(@Nullable String approvalReason) {
+            this.approvalReason = approvalReason;
+            return this;
+        }
+
+        /**
+         * Builds the pending tool call.
+         *
+         * @throws IllegalArgumentException if {@code toolExecutionRequest} or {@code outcome} is not set, or if
+         *                                  {@code resultText} or {@code approvalReason} does not fit the outcome.
+         */
+        public PendingToolCall build() {
+            return new PendingToolCall(this);
+        }
+    }
+}

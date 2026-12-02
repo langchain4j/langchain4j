@@ -88,6 +88,7 @@ information the callback-based `TokenStream` gives you:
 | `ToolCompensatedEvent` | a completed tool was compensated (rolled back), because another tool call failed (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)) or a [tool guardrail](/tutorials/tool-guardrails#compensation) rejected a call or a result; `compensationError()` returns the error when the rollback failed. A rollback after a cancellation is not in the stream, because nothing is delivered after a cancel: register a `ToolCompensatedEventListener` for it (see [Observability](/tutorials/observability)) |
 | `RawEvent` | a provider-specific event LangChain4j does not map |
 | `FinalResponseEvent` | the final answer |
+| `ToolApprovalRequestedEvent` | the invocation paused, because tool calls wait for approval: it is the last event, instead of `FinalResponseEvent` (see [Tool Approval](/tutorials/tool-approval)) |
 
 ```java
 assistant.chatEvents("What is the weather in Munich?").subscribe(new Flow.Subscriber<>() {
@@ -409,7 +410,8 @@ Beyond chat models: OpenAI implements asynchronous embeddings (`embedAsync`), Co
 Ollama, TypeSafe, Google AI Gemini and Google GenAI implement asynchronous decisions (`decideAsync`).
 
 A provider that has not opted in is unaffected on the synchronous and `TokenStream` APIs — those keep working
-exactly as before.
+exactly as before. One exception: a `TokenStream` AI Service with a [tool call policy](/tutorials/tool-approval)
+decides about the tool calls without blocking (see below).
 
 ### The same applies to everything else in the call
 
@@ -424,6 +426,12 @@ interaction fails the call the same way. In practice that means:
 | Embedding store | `searchAsync` | `InMemoryEmbeddingStore` and `InfinispanEmbeddingStore` already do; for other stores, use the retriever's `offloadBlocking(true)` |
 | Custom `ToolExecutor` | `executeAsync` | `@Tool`-annotated methods are offloaded for you |
 | Chat model router ([`RoutingChatModel`](/tutorials/model-routing)) | `routeAsync` | `DecisionModelChatModelRouter` does, if its decision model supports `decideAsync` |
+| [Tool call policy](/tutorials/tool-approval) | `decideAsync` | the built-in policies do; `DecisionModelToolCallPolicy` and `DecisionModelToolCallApprover` if their decision model supports `decideAsync`, and `ChatModelToolCallApprover` if its chat model supports `chatAsync` |
+
+A `TokenStream` AI Service with a tool call policy decides about the tool calls of each response in the same way,
+without blocking the thread that streams the response of the model: its policy must implement `decideAsync`, and its
+tool input guardrails `validateAsync`, as in the table above. Its tools and its other guardrails run as usual for a
+`TokenStream`.
 
 A guardrail that does no blocking work can call `validate(...)` directly. Like every asynchronous method, it reports
 a failure through the returned future instead of throwing:

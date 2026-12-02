@@ -103,8 +103,8 @@ public interface ToolSource {
      * across multiple MCP clients. Duplicate keys are collapsed; the iteration order of
      * {@link Mcp#serverKeys()} follows the first occurrence of each key in the given collection.
      * <p>
-     * An empty collection gives a source for MCP servers whose keys are not known (their clients have no key): it is
-     * still an MCP source, but {@link Mcp#involves(String)} is {@code false} for every key.
+     * An empty collection gives a source for MCP servers whose keys are not known (their clients have no key, or only
+     * a generated one): it is still an MCP source, but {@link Mcp#involves(String)} is {@code false} for every key.
      *
      * @param serverKeys the keys identifying the MCP servers, must not be null or contain blank keys. May be empty.
      * @return the source.

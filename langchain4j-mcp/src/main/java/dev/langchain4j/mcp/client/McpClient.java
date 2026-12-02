@@ -23,11 +23,27 @@ public interface McpClient extends AutoCloseable {
     /**
      * Returns the unique key of this client.
      * <p>
-     * {@link McpToolProvider} stamps this key onto the {@link ToolSource}
-     * of every tool obtained from this client. Note that {@link DefaultMcpClient} defaults the key to a random UUID;
-     * configure an explicit key via {@link DefaultMcpClient.Builder#key(String)} if tool guardrails route on the server key.
+     * {@link McpToolProvider} stamps this key onto the {@link ToolSource} of every tool obtained from this client,
+     * when the key was set explicitly (see {@link #hasExplicitKey()}). Note that {@link DefaultMcpClient} defaults the
+     * key to a random UUID, which changes at every start and is not stamped; configure an explicit key via
+     * {@link DefaultMcpClient.Builder#key(String)} if tool guardrails route on the server key, or so that a tool
+     * approval that waits across a restart can tell this server from others.
      */
     String key();
+
+    /**
+     * Returns whether the {@link #key() key} of this client was chosen by the application, so that it stays the same
+     * across restarts and instances. {@link McpToolProvider} stamps only such a key onto the {@link ToolSource} of the
+     * tools of this client: the tools of a client with a generated key get an MCP source without server keys.
+     *
+     * @return {@code true} by default; {@link DefaultMcpClient} returns {@code false} when no key was set with
+     * {@link DefaultMcpClient.Builder#key(String)}.
+     * @since 1.25.0
+     */
+    @Experimental
+    default boolean hasExplicitKey() {
+        return true;
+    }
 
     /**
      * Returns the server instructions from the initialize result, or null if the server did not provide any.

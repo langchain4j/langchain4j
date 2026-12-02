@@ -1,0 +1,28 @@
+package dev.langchain4j.service.tool.policy;
+
+import dev.langchain4j.Experimental;
+import dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApprover;
+import dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallApprover;
+import dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallPolicy;
+
+/**
+ * What a tool call policy that asks a model ({@link DecisionModelToolCallPolicy},
+ * {@link DecisionModelToolCallApprover} or {@link ChatModelToolCallApprover}) does when the model fails, refuses to
+ * answer, or gives an answer that cannot be read.
+ *
+ * @since 1.25.0
+ */
+@Experimental
+public enum FallbackStrategy {
+
+    /**
+     * The calls the model was asked about wait for approval, and a warning is logged.
+     */
+    REQUIRE_APPROVAL,
+
+    /**
+     * The policy fails with the error of the model, so the AI Service invocation fails and no call of the LLM reply
+     * runs.
+     */
+    FAIL
+}

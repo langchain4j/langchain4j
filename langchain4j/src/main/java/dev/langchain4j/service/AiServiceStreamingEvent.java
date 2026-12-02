@@ -1,5 +1,9 @@
 package dev.langchain4j.service;
 
+import java.util.function.Consumer;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
@@ -313,7 +317,8 @@ public interface AiServiceStreamingEvent {
 
     /**
      * The final {@link ChatResponse} of the interaction — the answer. Exactly one is emitted, last, right
-     * before the stream completes. Corresponds to {@link TokenStream#onCompleteResponse}.
+     * before the stream completes, unless the invocation pauses because a tool call requires approval: then a
+     * {@link ToolApprovalRequestedEvent} is emitted last instead. Corresponds to {@link TokenStream#onCompleteResponse}.
      */
     final class FinalResponseEvent extends AbstractEvent {
 
@@ -326,6 +331,40 @@ public interface AiServiceStreamingEvent {
 
         public ChatResponse chatResponse() {
             return chatResponse;
+        }
+    }
+
+    /**
+     * The invocation paused because a tool call the LLM made requires approval (see
+     * {@link AiServices#toolCallPolicy(ToolCallPolicy)}): no tool call of that LLM response ran. It is emitted last,
+     * instead of a {@link FinalResponseEvent}, right before the stream completes. Let your application approve or reject
+     * the calls of {@link #toolApprovalRequest()}, then continue the conversation with the resume method of the AI
+     * Service, which takes the {@link ToolApprovalResponse}. Corresponds to
+     * {@link TokenStream#onToolApprovalRequested(Consumer)}.
+     *
+     * @since 1.25.0
+     */
+    @Experimental
+    final class ToolApprovalRequestedEvent extends AbstractEvent {
+
+        private final ToolApprovalRequest toolApprovalRequest;
+
+        /**
+         * @param toolApprovalRequest the tool calls that wait for approval; must not be {@code null}.
+         * @param invocationContext   the context of the invocation that paused.
+         */
+        public ToolApprovalRequestedEvent(ToolApprovalRequest toolApprovalRequest, InvocationContext invocationContext) {
+            super(invocationContext);
+            this.toolApprovalRequest = ensureNotNull(toolApprovalRequest, "toolApprovalRequest");
+        }
+
+        /**
+         * Returns the tool calls that wait for approval.
+         *
+         * @return the tool calls that wait for approval, never {@code null}.
+         */
+        public ToolApprovalRequest toolApprovalRequest() {
+            return toolApprovalRequest;
         }
     }
 }

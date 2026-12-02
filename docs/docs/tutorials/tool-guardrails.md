@@ -130,10 +130,11 @@ The rest of this page explains what a guardrail can do with the arguments of a c
 ([Declaring tool guardrails](#declaring-tool-guardrails)).
 
 :::tip
-The examples on this page implement `validate`, which is all that a blocking AI Service, or one that returns a
-`TokenStream`, needs. An AI Service that returns a `CompletableFuture` or a `Flow.Publisher` calls `validateAsync`
-instead, and a guardrail that does not implement it fails the invocation the first time it runs. See
-[Non-blocking and reactive modes](#non-blocking-and-reactive-modes).
+The examples on this page implement `validate`, which is all that a blocking AI Service needs. An AI Service that
+returns a `CompletableFuture` or a `Flow.Publisher` calls `validateAsync` instead, and a guardrail that does not
+implement it fails the invocation the first time it runs. One that returns a `TokenStream` calls `validate`, except
+for the input guardrails when it has a [tool call policy](/tutorials/tool-approval): it calls their `validateAsync`.
+See [Non-blocking and reactive modes](#non-blocking-and-reactive-modes).
 :::
 
 ## Tool Input Guardrails
@@ -788,11 +789,11 @@ public class ExternalContentOutputGuardrail implements ToolOutputGuardrail {
 }
 ```
 
-`serverKeys()` holds only the keys that are known: a client without a key adds none. So a trust decision must
-check that there is at least one key and that **all** of them are trusted. `involves("internal-docs")` alone is not
-enough: it is also `true` for a tool whose source spans a trusted and an untrusted server. A `DefaultMcpClient`
-built without `key(...)` gets a random key, which is never in your list, so its tools are checked (see
-[Guarding MCP tools](/tutorials/mcp#guarding-mcp-tools)).
+`serverKeys()` holds only the keys that are known: a client without a key that you set adds none. So a trust
+decision must check that there is at least one key and that **all** of them are trusted. `involves("internal-docs")`
+alone is not enough: it is also `true` for a tool whose source spans a trusted and an untrusted server. A
+`DefaultMcpClient` built without `key(...)` gets a random key that changes at every start, and its tools get no
+`serverKeys()`, so they are checked (see [Guarding MCP tools](/tutorials/mcp#guarding-mcp-tools)).
 
 The key is the only thing that tells the servers apart, and LangChain4j does not check that the keys of different
 clients differ. For a trust decision based on keys, give each server its own key, chosen by your application (never
@@ -881,6 +882,15 @@ Tool guardrails do not run for:
 - [MCP tool agents](/tutorials/agents#mcp-based-tool-agents) (`McpAgent`, `@McpClientAgent`): they call their MCP
   tool directly, without an LLM tool call. To check what such an agent returns, add an
   [input guardrail](/tutorials/guardrails#input-guardrails) to the AI agent that reads its output.
+
+## Tool approval
+
+With [tool approval](/tutorials/tool-approval), the tool input guardrails of the calls of one LLM response run first,
+once, before the tool call policy decides about the calls; the policy sees the arguments as the guardrails left them.
+A call that waits for approval runs with these arguments when the invocation resumes: its input guardrails do not run
+again. Its output guardrails run after it ran, as usual. The paused calls are stored, and shown to whoever approves
+them, with these arguments too, values a guardrail added included, also when the note about changed arguments is
+turned off.
 
 ## Compensation
 
@@ -1062,7 +1072,10 @@ wrapped in a fatal `ToolInputGuardrailException` or `ToolOutputGuardrailExceptio
 guardrail, so for an output guardrail this happens when the tool has already run, and in a round with several tool
 calls, other tools may already have started by the time a missing `validateAsync` of an input guardrail is found (the
 tools that ran successfully are [rolled back](#compensation) if compensation is enabled). A `TokenStream` uses the
-blocking `validate`.
+blocking `validate`, except for the input guardrails of an AI Service with a
+[tool call policy](/tutorials/tool-approval): they run with `validateAsync` before the policy decides about the calls,
+so that they do not block the thread that streams the response of the model, and a guardrail that does not implement
+it fails the invocation as described above.
 
 When the invocation is canceled (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)), the
 futures of the tool guardrails that are still running are canceled: those of the input guardrails at once, so that
@@ -1194,8 +1207,15 @@ ToolExecution toolExecution = ToolExecution.builder()
   A framework that must go on with its own thread or context moves back to it itself.
 - When the framework rolls the call back later and replaces its result with a text, it passes that text through
   `execution.resultContentsForLlm(List.of(TextContent.from(text)))` too.
-- A service that overrides `executeGuardrails(..)` to decorate the execution of the default implementation adjusts
-  it with `execution.toBuilder()`, which keeps the note.
+- `executeGuardrails(..)` runs two steps one after the other: `guardInput(key, request, requestParams)`,
+  which returns a `GuardedToolInput` (the call as the input guardrails left it, and whether it passed; an override
+  creates it with `GuardedToolInput.passed(request)` or `GuardedToolInput.rejected(execution)`), and, for a call that
+  passed, `executeToolAndOutputGuardrails(key, request, guardedRequest, requestParams, tool)`. A framework
+  that must do something between them, as AI Services do to let a [tool call policy](/tutorials/tool-approval) decide
+  about the calls, calls the steps itself; each has an `...Async(..)` counterpart.
+- AI Services always call the two steps, never `executeGuardrails(..)`. A service that changes how the tool
+  guardrails run overrides the steps; to decorate the execution of the default implementation, it adjusts it with
+  `execution.toBuilder()`, which keeps the note.
 
 ## Differences from the Quarkus tool guardrails
 

@@ -45,9 +45,11 @@ import dev.langchain4j.mcp.client.DefaultMcpClient;
  * A tool provider backed by one or more MCP clients.
  * <p>
  * Every tool emitted by this provider carries a {@link ToolSource.Mcp} source with the
- * {@link McpClient#key() key} of the client it belongs to. The source of a client whose key is {@code null} or blank
- * has no server keys, and a warning is logged once for that client. So has the source of clients that share a key: a
- * guardrail could not tell their servers apart, and a warning is logged once for that key.
+ * {@link McpClient#key() key} of the client it belongs to, when that key was set explicitly (see
+ * {@link McpClient#hasExplicitKey()}): the source of a client with a generated key has no server keys. The source of a
+ * client whose key is {@code null} or blank has no server keys either, and a warning is logged once for that client.
+ * So has the source of clients that share a key: a guardrail could not tell their servers apart, and a warning is
+ * logged once for that key.
  * <p>
  * When a {@link McpResourcesAsToolsPresenter} is configured, the provider also emits the synthetic
  * {@code list_resources} and {@code get_resource} tools. Their source holds the keys of all the clients the
@@ -56,7 +58,7 @@ import dev.langchain4j.mcp.client.DefaultMcpClient;
  * provides tools for every client of this provider. A subclass can pass a subset of the clients to one of the
  * protected {@code provideTools} overloads; if that subset is empty, the synthetic resource tools are not emitted.
  * <p>
- * Note that {@link DefaultMcpClient} defaults its key to a random UUID; set an
+ * Note that {@link DefaultMcpClient} defaults its key to a random UUID, which is not put into the source; set an
  * explicit key via {@link DefaultMcpClient.Builder#key(String)} if tool guardrails
  * inspect {@link ToolSource.Mcp#serverKeys()} or {@link ToolSource.Mcp#involves(String)}.
  */
@@ -317,6 +319,9 @@ public class McpToolProvider implements ToolProvider {
         Optional<String> key;
 
         try {
+            if (!mcpClient.hasExplicitKey()) {
+                return Optional.empty(); // a generated key changes at every start: it identifies no server
+            }
             key = Optional.ofNullable(mcpClient.key()).filter(it -> !isNullOrBlank(it));
         } catch (RuntimeException e) {
             key = Optional.empty();

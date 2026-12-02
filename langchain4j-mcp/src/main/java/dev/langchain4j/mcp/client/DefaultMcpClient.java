@@ -104,6 +104,7 @@ public class DefaultMcpClient implements McpClient {
     private final AtomicLong idGenerator = new AtomicLong(0);
     private final McpTransport transport;
     private final String key;
+    private final boolean hasExplicitKey;
     private final String clientName;
     private final String clientVersion;
     private final String protocolVersion;
@@ -165,6 +166,7 @@ public class DefaultMcpClient implements McpClient {
         transport = ensureNotNull(builder.transport, "transport");
         try {
             key = getOrDefault(builder.key, () -> UUID.randomUUID().toString());
+            hasExplicitKey = builder.key != null;
             clientName = getOrDefault(builder.clientName, "langchain4j");
             clientVersion = getOrDefault(builder.clientVersion, "1.0");
             protocolVersion = builder.protocolVersion;
@@ -879,6 +881,11 @@ public class DefaultMcpClient implements McpClient {
     @Override
     public String key() {
         return key;
+    }
+
+    @Override
+    public boolean hasExplicitKey() {
+        return hasExplicitKey;
     }
 
     @Override
@@ -2074,10 +2081,12 @@ public class DefaultMcpClient implements McpClient {
          * UUID will be automatically generated.
          * <p>
          * {@link McpToolProvider} uses this key for the
-         * {@link ToolSource} of tools obtained from this client, so set an
-         * explicit key if tool guardrails need to identify the server via
-         * {@link ToolSource.Mcp#serverKeys()} or
-         * {@link ToolSource.Mcp#involves(String)}.
+         * {@link ToolSource} of tools obtained from this client, but only
+         * when it was set here: a generated key changes at every start. So
+         * set an explicit key if tool guardrails need to identify the server
+         * via {@link ToolSource.Mcp#serverKeys()} or
+         * {@link ToolSource.Mcp#involves(String)}, or so that a tool approval
+         * that waits across a restart can tell this server from others.
          */
         public Builder key(String key) {
             this.key = key;

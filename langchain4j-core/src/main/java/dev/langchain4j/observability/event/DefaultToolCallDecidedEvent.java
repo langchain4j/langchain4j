@@ -1,0 +1,66 @@
+package dev.langchain4j.observability.event;
+
+import static dev.langchain4j.internal.Utils.copy;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+
+import dev.langchain4j.Experimental;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
+import java.util.Map;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Default implementation of {@link ToolCallDecidedEvent}.
+ *
+ * @since 1.25.0
+ */
+@Experimental
+public class DefaultToolCallDecidedEvent extends AbstractAiServiceEvent implements ToolCallDecidedEvent {
+
+    private final ToolExecutionRequest request;
+    private final Outcome outcome;
+    private final @Nullable String resultText;
+    private final @Nullable String approvalReason;
+    private final DecidedBy decidedBy;
+    private final Map<String, Object> attributes;
+
+    public DefaultToolCallDecidedEvent(ToolCallDecidedEventBuilder builder) {
+        super(builder);
+        this.request = ensureNotNull(builder.request(), "request");
+        this.outcome = ensureNotNull(builder.outcome(), "outcome");
+        this.resultText = builder.resultText();
+        this.approvalReason = builder.approvalReason();
+        this.decidedBy = ensureNotNull(builder.decidedBy(), "decidedBy");
+        this.attributes = copy(builder.attributes());
+    }
+
+    @Override
+    public ToolExecutionRequest request() {
+        return request;
+    }
+
+    @Override
+    public Outcome outcome() {
+        return outcome;
+    }
+
+    @Override
+    public @Nullable String resultText() {
+        return resultText;
+    }
+
+    @Override
+    public @Nullable String approvalReason() {
+        return approvalReason;
+    }
+
+    @Override
+    public DecidedBy decidedBy() {
+        return decidedBy;
+    }
+
+    @Override
+    public Map<String, Object> attributes() {
+        return attributes;
+    }
+}

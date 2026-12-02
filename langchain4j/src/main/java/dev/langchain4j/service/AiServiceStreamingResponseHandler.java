@@ -1,9 +1,17 @@
 package dev.langchain4j.service;
 
+import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Exceptions.runtime;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
 
+import java.util.Optional;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
+import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
@@ -86,6 +94,21 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     private final Consumer<ToolExecution> toolExecutionHandler;
     private final Consumer<ChatResponse> intermediateResponseHandler;
     private final Consumer<ChatResponse> completeResponseHandler;
+    private final Consumer<ToolApprovalRequest> toolApprovalRequestedHandler;
+    /**
+     * Whether a tool call policy decides about the calls of this round: then no tool starts before the response is
+     * complete, since the policy decides about all calls of the response at once.
+     */
+    private final boolean decidesToolCalls;
+    /**
+     * Whether the response processed is a paused reply that is resumed: it is in the chat memory already, and its
+     * calls were decided.
+     */
+    private volatile boolean resumed;
+
+    // the paused reply whose round this invocation resumes, once its pause is off: a failure stores the results of its
+    // calls that have none
+    private volatile @Nullable AiMessage resumedReply;
 
     private final Consumer<Throwable> errorHandler;
 
@@ -131,6 +154,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             Consumer<ToolExecution> toolExecutionHandler,
             Consumer<ChatResponse> intermediateResponseHandler,
             Consumer<ChatResponse> completeResponseHandler,
+            Consumer<ToolApprovalRequest> toolApprovalRequestedHandler,
             Consumer<Throwable> errorHandler,
             ChatMemory temporaryMemory,
             TokenUsage tokenUsage,
@@ -157,6 +181,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         this.partialToolCallWithContextHandler = partialToolCallWithContextHandler;
         this.intermediateResponseHandler = intermediateResponseHandler;
         this.completeResponseHandler = completeResponseHandler;
+        this.toolApprovalRequestedHandler = toolApprovalRequestedHandler;
         this.beforeToolExecutionHandler = beforeToolExecutionHandler;
         this.rawEventHandler = rawEventHandler;
         this.toolExecutionHandler = toolExecutionHandler;
@@ -169,6 +194,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         this.toolServiceContext = toolServiceContext;
         this.toolRound =
                 context.toolService.startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar);
+        this.decidesToolCalls = (toolServiceContext != null)
+                && context.toolService.toolCallPolicy(toolServiceContext).isPresent();
         this.toolArgumentsErrorHandler = ensureNotNull(toolArgumentsErrorHandler, "toolArgumentsErrorHandler");
         this.toolExecutionErrorHandler = ensureNotNull(toolExecutionErrorHandler, "toolExecutionErrorHandler");
         this.toolExecutor = toolExecutor;
@@ -248,26 +275,32 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
     @Override
     public void onCompleteToolCall(CompleteToolCall completeToolCall) {
-        if (toolExecutor != null) {
-            ToolExecutionRequest toolRequest = completeToolCall.toolExecutionRequest();
-            if (compensableExecutions == null) {
-                startedTools.add(new StartedTool(toolRequest, startTool(toolRequest)));
-            } else {
-                // registered before it starts, so that a cancellation waits for it, also when the executor runs it
-                // inline
-                CompletableFuture<Void> start = new CompletableFuture<>();
-                StartedTool startedTool =
-                        new StartedTool(toolRequest, start.thenCompose(ignored -> startTool(toolRequest)));
-                boolean registered;
-                synchronized (compensableExecutions) {
-                    registered = !cancelled;
-                    if (registered) {
-                        startedTools.add(startedTool);
-                    }
-                }
+        if ((toolExecutor != null) && !decidesToolCalls) {
+            startConcurrently(completeToolCall.toolExecutionRequest());
+        }
+    }
+
+    /**
+     * Starts a call on the tool executor, without waiting for it.
+     */
+    private void startConcurrently(ToolExecutionRequest toolRequest) {
+        if (compensableExecutions == null) {
+            startedTools.add(new StartedTool(toolRequest, startTool(toolRequest)));
+        } else {
+            // registered before it starts, so that a cancellation waits for it, also when the executor runs it
+            // inline
+            CompletableFuture<Void> start = new CompletableFuture<>();
+            StartedTool startedTool =
+                    new StartedTool(toolRequest, start.thenCompose(ignored -> startTool(toolRequest)));
+            boolean registered;
+            synchronized (compensableExecutions) {
+                registered = !cancelled;
                 if (registered) {
-                    start.complete(null);
+                    startedTools.add(startedTool);
                 }
+            }
+            if (registered) {
+                start.complete(null);
             }
         }
     }
@@ -368,6 +401,48 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         }
     }
 
+    /**
+     * Resumes a paused invocation: checks that the conversation still ends with the paused round the response answers
+     * (a stream started again finds it resumed already), runs the round as decided and approved, then continues as
+     * after a response of the model. A failure goes to the error handler.
+     */
+    void resume(ToolApprovalResponse response) {
+        AiMessage pausedAiMessage;
+        try {
+            ToolService.claimResume(response);
+            try {
+                List<ChatMessage> messages = getMemory().messages();
+                pausedAiMessage = ToolApprovalMarker.pausedReplyAnsweredBy(
+                        response, messages, invocationContext.chatMemoryId());
+                context.toolService.ensureResumable(response, toolServiceContext);
+                // the mark comes off before any call runs, so that the round can be resumed only once
+                getMemory().set(ToolApprovalMarker.withoutMark(messages));
+                resumedReply = pausedAiMessage;
+            } finally {
+                ToolService.releaseResume(response);
+            }
+            context.toolService.applyApprovals(
+                    toolRound,
+                    pausedAiMessage.toolExecutionRequests(),
+                    response,
+                    invocationContext,
+                    context.eventListenerRegistrar);
+        } catch (VirtualMachineError e) {
+            throw e;
+        } catch (Throwable t) {
+            onError(t);
+            return;
+        }
+        resumed = true;
+        try {
+            onCompleteResponse(ChatResponse.builder().aiMessage(pausedAiMessage).build());
+        } catch (VirtualMachineError e) {
+            throw e;
+        } catch (Throwable t) {
+            onError(t); // runs on the thread of start(), where no model reports the failure
+        }
+    }
+
     private void processCompleteResponse(ChatResponse chatResponse) {
         if (compensableExecutions != null) {
             synchronized (compensableExecutions) {
@@ -378,7 +453,9 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             }
         }
 
-        fireResponseReceivedEvent(chatResponse);
+        if (!resumed) {
+            fireResponseReceivedEvent(chatResponse);
+        }
         AiMessage aiMessage = chatResponse.aiMessage();
 
         if (aiMessage.hasToolExecutionRequests() && toolCallingRoundTripsLeft-- == 0) {
@@ -387,17 +464,101 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                     context.toolService.maxToolCallingRoundTrips());
         }
 
-        addToMemory(aiMessage);
+        boolean decided = resumed;
+        if (!resumed) {
+            Optional<ToolCallPolicy> policy = (decidesToolCalls && aiMessage.hasToolExecutionRequests())
+                    ? context.toolService.toolCallPolicy(toolServiceContext)
+                    : Optional.empty();
+            if (policy.isPresent()) {
+                // decided before the reply is stored, so that a paused reply is stored with its mark; without blocking,
+                // as in every non-blocking mode
+                CompletableFuture<List<PendingToolCall>> decision = context.toolService.decideRoundAsync(
+                        toolRound,
+                        policy.get(),
+                        aiMessage,
+                        getMemory().messages(),
+                        toolServiceContext,
+                        invocationContext,
+                        context.eventListenerRegistrar);
+                BiConsumer<List<PendingToolCall>, Throwable> continuation = (decidedCalls, error) -> {
+                    try {
+                        continueAfterDecision(chatResponse, aiMessage, decidedCalls, error);
+                    } catch (Throwable t) {
+                        onError(t);
+                    }
+                };
+                if (decision.isDone() || completeResponseProcessingExecutor == null) {
+                    decision.whenComplete(continuation);
+                } else {
+                    // the rest of the response is processed where it would have been without a policy
+                    decision.whenCompleteAsync(continuation, command -> {
+                        try {
+                            completeResponseProcessingExecutor.execute(command);
+                        } catch (RuntimeException e) {
+                            onError(e);
+                        }
+                    });
+                }
+                return;
+            }
+            addToMemory(aiMessage);
+        }
 
+        processToolCallsOrComplete(chatResponse, aiMessage, decided);
+    }
+
+    /**
+     * After the policy decided about the calls of the response: pauses, fails the round, or runs the calls.
+     */
+    private void continueAfterDecision(
+            ChatResponse chatResponse, AiMessage aiMessage, List<PendingToolCall> decidedCalls, Throwable error) {
+        if (terminated.get()) {
+            return; // cancelled while the policy decided: nobody gets a request any more, nothing may wait for approval
+        }
+        if (error != null) {
+            Throwable cause = unwrapCompletionException(error);
+            if (cause instanceof VirtualMachineError virtualMachineError) {
+                throw virtualMachineError;
+            }
+            RuntimeException failure =
+                    cause instanceof RuntimeException runtimeException ? runtimeException : new RuntimeException(cause);
+            // the undecided reply is not stored: its calls would have no results
+            failRoundBeforeRethrow(aiMessage.toolExecutionRequests(), failure);
+            throw failure;
+        }
+        Optional<ToolApprovalRequest> pause = ToolService.toolApprovalRequest(decidedCalls, toolServiceContext);
+        if (pause.isPresent()) {
+            AiMessage marked = ToolApprovalMarker.mark(aiMessage, pause.get());
+            addToMemory(marked);
+            if (intermediateResponseHandler != null) {
+                intermediateResponseHandler.accept(chatResponse);
+            }
+            // listeners get the paused response, with its mark and the token usage of the whole invocation
+            fireInvocationComplete(finalResponse(chatResponse, marked));
+            toolApprovalRequestedHandler.accept(pause.get());
+            return;
+        }
+        addToMemory(aiMessage);
+        processToolCallsOrComplete(chatResponse, aiMessage, true);
+    }
+
+    /**
+     * Runs the calls of the response and continues the loop, or completes with the response if it has no calls.
+     */
+    private void processToolCallsOrComplete(ChatResponse chatResponse, AiMessage aiMessage, boolean decided) {
         if (aiMessage.hasToolExecutionRequests()) {
 
-            if (intermediateResponseHandler != null) {
+            if ((intermediateResponseHandler != null) && !resumed) {
                 intermediateResponseHandler.accept(chatResponse);
             }
 
             // the calls as they were started: the final response can reformat their JSON arguments
             List<ToolExecutionRequest> calls = aiMessage.toolExecutionRequests();
             if (toolExecutor != null) {
+                if (decided) {
+                    // nothing was started while the response streamed: the calls had to be decided first
+                    calls.forEach(this::startConcurrently);
+                }
                 calls = new ArrayList<>();
                 // The round records the failure of every call (ToolExecutionRound#executeToolAsync), and reports each
                 // one with its own ToolExecutedEvent (ToolExecutionRound#failBeforeRethrow). Only the first failure, in
@@ -521,6 +682,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                     toolExecutionHandler,
                     intermediateResponseHandler,
                     completeResponseHandler,
+                    toolApprovalRequestedHandler,
                     errorHandler,
                     temporaryMemory,
                     TokenUsage.sum(tokenUsage, chatResponse.metadata().tokenUsage()),
@@ -731,6 +893,11 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
     @Override
     public void onError(Throwable error) {
+        AiMessage resumedAiMessage = resumedReply;
+        if (resumedAiMessage != null) {
+            // the pause is off: no call of the resumed reply may stay without a result
+            ToolApprovalMarker.storeMissingResults(getMemory(), resumedAiMessage, error);
+        }
         try {
             fireErrorReceived(error);
         } catch (Exception e) {

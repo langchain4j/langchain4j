@@ -1,0 +1,197 @@
+package dev.langchain4j.service.tool.policy;
+
+import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.ALLOWED;
+import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.APPROVAL_REQUIRED;
+import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL;
+import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.DENIED;
+import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.call;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class PendingToolCallTest {
+
+    private static final ToolExecutionRequest CALL = call("1", "transferMoney");
+
+    @Test
+    void allowed() {
+        PendingToolCall call = PendingToolCall.builder()
+                .toolExecutionRequest(CALL)
+                .outcome(ALLOWED)
+                .build();
+
+        assertThat(call.toolExecutionRequest()).isEqualTo(CALL);
+        assertThat(call.outcome()).isEqualTo(ALLOWED);
+        assertThat(call.resultText()).isNull();
+        assertThat(call.approvalReason()).isNull();
+    }
+
+    @Test
+    void denied() {
+        PendingToolCall call = PendingToolCall.builder()
+                .toolExecutionRequest(CALL)
+                .outcome(DENIED)
+                .resultText("Not allowed.")
+                .build();
+
+        assertThat(call.outcome()).isEqualTo(DENIED);
+        assertThat(call.resultText()).isEqualTo("Not allowed.");
+        assertThat(call.approvalReason()).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Blocked by a guardrail.", ""})
+    void blocked_by_guardrail(String failureMessage) {
+        PendingToolCall call = PendingToolCall.builder()
+                .toolExecutionRequest(CALL)
+                .outcome(BLOCKED_BY_GUARDRAIL)
+                .resultText(failureMessage)
+                .build();
+
+        assertThat(call.outcome()).isEqualTo(BLOCKED_BY_GUARDRAIL);
+        assertThat(call.resultText()).isEqualTo(failureMessage);
+        assertThat(call.approvalReason()).isNull();
+    }
+
+    @Test
+    void approval_required() {
+        PendingToolCall call = PendingToolCall.builder()
+                .toolExecutionRequest(CALL)
+                .outcome(APPROVAL_REQUIRED)
+                .build();
+
+        assertThat(call.outcome()).isEqualTo(APPROVAL_REQUIRED);
+        assertThat(call.resultText()).isNull();
+        assertThat(call.approvalReason()).isNull();
+    }
+
+    @Test
+    void approval_required_with_reason() {
+        PendingToolCall call = PendingToolCall.builder()
+                .toolExecutionRequest(CALL)
+                .outcome(APPROVAL_REQUIRED)
+                .approvalReason("Moves money.")
+                .build();
+
+        assertThat(call.approvalReason()).isEqualTo("Moves money.");
+        assertThat(call.resultText()).isNull();
+    }
+
+    @Test
+    void needs_a_tool_execution_request() {
+        assertThatThrownBy(() -> PendingToolCall.builder().outcome(ALLOWED).build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("toolExecutionRequest cannot be null");
+    }
+
+    @Test
+    void needs_an_outcome() {
+        assertThatThrownBy(() ->
+                        PendingToolCall.builder().toolExecutionRequest(CALL).build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("outcome cannot be null");
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "\t"})
+    void denied_needs_a_result_text(String resultText) {
+        assertThatThrownBy(() -> PendingToolCall.builder()
+                        .toolExecutionRequest(CALL)
+                        .outcome(DENIED)
+                        .resultText(resultText)
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("resultText cannot be null or blank when outcome is DENIED");
+    }
+
+    @Test
+    void blocked_by_guardrail_needs_a_result_text() {
+        assertThatThrownBy(() -> PendingToolCall.builder()
+                        .toolExecutionRequest(CALL)
+                        .outcome(BLOCKED_BY_GUARDRAIL)
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("resultText cannot be null when outcome is BLOCKED_BY_GUARDRAIL");
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = PendingToolCall.Outcome.class,
+            names = {"ALLOWED", "APPROVAL_REQUIRED"})
+    void result_text_only_for_calls_that_do_not_run(PendingToolCall.Outcome outcome) {
+        assertThatThrownBy(() -> PendingToolCall.builder()
+                        .toolExecutionRequest(CALL)
+                        .outcome(outcome)
+                        .resultText("text")
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("resultText must be null when outcome is " + outcome);
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = PendingToolCall.Outcome.class,
+            names = {"ALLOWED", "DENIED", "BLOCKED_BY_GUARDRAIL"})
+    void approval_reason_only_for_calls_that_must_be_approved(PendingToolCall.Outcome outcome) {
+        assertThatThrownBy(() -> PendingToolCall.builder()
+                        .toolExecutionRequest(CALL)
+                        .outcome(outcome)
+                        .resultText(outcome == ALLOWED ? null : "text")
+                        .approvalReason("reason")
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("approvalReason must be null when outcome is " + outcome);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " ", "\t"})
+    void approval_reason_cannot_be_blank(String approvalReason) {
+        assertThatThrownBy(() -> PendingToolCall.builder()
+                        .toolExecutionRequest(CALL)
+                        .outcome(APPROVAL_REQUIRED)
+                        .approvalReason(approvalReason)
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("approvalReason cannot be null or blank");
+    }
+
+    @Test
+    void equals_hash_code_and_to_string() {
+        PendingToolCall denied = PendingToolCall.builder()
+                .toolExecutionRequest(CALL)
+                .outcome(DENIED)
+                .resultText("no")
+                .build();
+        PendingToolCall sameDenied = PendingToolCall.builder()
+                .toolExecutionRequest(call("1", "transferMoney"))
+                .outcome(DENIED)
+                .resultText("no")
+                .build();
+        PendingToolCall otherText = PendingToolCall.builder()
+                .toolExecutionRequest(CALL)
+                .outcome(DENIED)
+                .resultText("never")
+                .build();
+        PendingToolCall blocked = PendingToolCall.builder()
+                .toolExecutionRequest(CALL)
+                .outcome(BLOCKED_BY_GUARDRAIL)
+                .resultText("no")
+                .build();
+
+        assertThat(denied)
+                .isEqualTo(sameDenied)
+                .hasSameHashCodeAs(sameDenied)
+                .isNotEqualTo(otherText)
+                .isNotEqualTo(blocked);
+        assertThat(denied)
+                .hasToString("PendingToolCall{toolExecutionRequest=" + CALL
+                        + ", outcome=DENIED, resultText=\"no\", approvalReason=null}");
+    }
+}

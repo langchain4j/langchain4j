@@ -5,6 +5,7 @@ import static dev.langchain4j.service.output.ServiceOutputParser.isReturnedAsIs;
 import static java.lang.reflect.Modifier.isStatic;
 import static java.util.stream.Collectors.joining;
 
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.invocation.LangChain4jManaged;
@@ -198,11 +199,17 @@ class AiServiceValidation {
 
         boolean invocationParametersExist = false;
         boolean chatRequestParametersExist = false;
+        boolean toolApprovalResponseExists = false;
 
         for (Parameter p : parameters) {
             if (checkParamTypeUniqueness(
                     InvocationParameters.class, p, serviceClass, method, invocationParametersExist)) {
                 invocationParametersExist = true;
+                continue;
+            }
+            if (checkParamTypeUniqueness(
+                    ToolApprovalResponse.class, p, serviceClass, method, toolApprovalResponseExists)) {
+                toolApprovalResponseExists = true;
                 continue;
             }
             if (checkParamTypeUniqueness(

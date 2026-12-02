@@ -1,0 +1,254 @@
+package dev.langchain4j.service.tool.policy;
+
+import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+
+import dev.langchain4j.Experimental;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.Objects;
+import java.util.function.Function;
+
+/**
+ * The tool calls that wait for approval when an AI Service invocation pauses.
+ * <p>
+ * When the LLM calls tools and at least one call must be approved (see {@link ToolCallPolicy} and
+ * {@code @Tool(requiresApproval = true)}), the AI Service does not run any call of that LLM reply. It pauses and
+ * returns this request instead of a final answer. Your application then decides about the calls that must be approved,
+ * for example by asking a person, and resumes the invocation with the answers:
+ * <pre>{@code
+ * ToolApprovalResponse response = request.decide(call -> userApproves(call)
+ *         ? ToolApprovalDecision.approve()
+ *         : ToolApprovalDecision.reject("The user declined this call."));
+ * }</pre>
+ * {@link #toolCalls()} lists every call of the paused LLM reply, so you can show the whole plan, and
+ * {@link #toolCallsToApprove()} lists only the calls that wait for an answer.
+ * <p>
+ * The answer can come much later, for example after a restart. Store the request as a string with {@link #toJson()},
+ * and read it back with {@link #fromJson(String)}:
+ * <pre>{@code
+ * String json = request.toJson();
+ *
+ * // later
+ * ToolApprovalRequest restored = ToolApprovalRequest.fromJson(json);
+ * }</pre>
+ *
+ * @since 1.25.0
+ */
+@Experimental
+public final class ToolApprovalRequest {
+
+    private final String pausedMethodKey;
+    private final String pauseId;
+    private final List<PendingToolCall> toolCalls;
+    private final List<PendingToolCall> toolCallsToApprove;
+
+    private ToolApprovalRequest(Builder builder) {
+        this.pausedMethodKey = ensureNotBlank(builder.pausedMethodKey, "pausedMethodKey");
+        // every pause is unique, so that the answers to one pause can never resume another one with the same calls
+        this.pauseId = builder.pauseId == null ? UUID.randomUUID().toString() : ensureNotBlank(builder.pauseId, "pauseId");
+        ensureNotEmpty(builder.toolCalls, "toolCalls");
+        for (int i = 0; i < builder.toolCalls.size(); i++) {
+            ensureNotNull(builder.toolCalls.get(i), "toolCalls[%s] cannot be null", i);
+        }
+        this.toolCalls = List.copyOf(builder.toolCalls);
+        this.toolCallsToApprove = toolCalls.stream()
+                .filter(call -> call.outcome() == PendingToolCall.Outcome.APPROVAL_REQUIRED)
+                .toList();
+        if (toolCallsToApprove.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "toolCalls must contain at least one call whose outcome is APPROVAL_REQUIRED");
+        }
+    }
+
+    /**
+     * Returns the key of the AI Service method whose invocation paused. The AI Service uses it when the invocation
+     * resumes; your application only needs to keep it, as part of this request.
+     */
+    public String pausedMethodKey() {
+        return pausedMethodKey;
+    }
+
+    /**
+     * Returns every tool call of the paused LLM reply, in the order the LLM made them, each with what will happen to
+     * it when the invocation resumes.
+     *
+     * @return the calls; the list cannot be modified.
+     */
+    public List<PendingToolCall> toolCalls() {
+        return toolCalls;
+    }
+
+    /**
+     * Returns the tool calls that wait for your application's answer: the calls of {@link #toolCalls()} whose outcome
+     * is {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}, in the same order.
+     *
+     * @return the calls, never empty; the list cannot be modified.
+     */
+    public List<PendingToolCall> toolCallsToApprove() {
+        return toolCallsToApprove;
+    }
+
+    /**
+     * Decides about every call that waits for an answer.
+     *
+     * @param decider called once for each call of {@link #toolCallsToApprove()}, in that order; returns
+     *                {@link ToolApprovalDecision#approve()} or {@link ToolApprovalDecision#reject(String)}.
+     * @return the answers, to resume the invocation with.
+     * @throws IllegalArgumentException if {@code decider} is {@code null}.
+     * @throws IllegalStateException    if {@code decider} returns {@code null}.
+     */
+    public ToolApprovalResponse decide(Function<? super PendingToolCall, ? extends ToolApprovalDecision> decider) {
+        ensureNotNull(decider, "decider");
+        List<ToolApprovalDecision> decisions = new ArrayList<>(toolCallsToApprove.size());
+        for (PendingToolCall call : toolCallsToApprove) {
+            ToolApprovalDecision decision = decider.apply(call);
+            if (decision == null) {
+                throw new IllegalStateException("The decider returned null for the call of the tool '"
+                        + call.toolExecutionRequest().name() + "' (id " + call.toolExecutionRequest().id()
+                        + "). Return ToolApprovalDecision.approve() or ToolApprovalDecision.reject(...) instead.");
+            }
+            decisions.add(decision);
+        }
+        return new ToolApprovalResponse(this, decisions);
+    }
+
+    /**
+     * Approves every call that waits for an answer.
+     *
+     * @return the answers, to resume the invocation with.
+     */
+    public ToolApprovalResponse approveAll() {
+        return decide(call -> ToolApprovalDecision.approve());
+    }
+
+    /**
+     * Rejects every call that waits for an answer. None of them runs, and the LLM gets {@code resultText} as the
+     * result of each.
+     *
+     * @param resultText the text the LLM gets as the result of each rejected call; must not be blank. Do not put
+     *                   anything in it that the LLM must not see.
+     * @return the answers, to resume the invocation with.
+     */
+    public ToolApprovalResponse rejectAll(String resultText) {
+        ToolApprovalDecision rejection = ToolApprovalDecision.reject(resultText);
+        return decide(call -> rejection);
+    }
+
+    /**
+     * Writes this request as a JSON string, so you can store it until the answers come.
+     * <p>
+     * The string contains the tool calls with their arguments, as the tool input guardrails left them. Pass values the
+     * LLM must not see (such as tokens) with {@code InvocationParameters} instead of tool arguments, so they are not
+     * stored here.
+     *
+     * @return the JSON string; read it back with {@link #fromJson(String)}.
+     */
+    public String toJson() {
+        return ToolApprovalRequestJson.toJson(this);
+    }
+
+    /**
+     * Reads a request written by {@link #toJson()}.
+     * <p>
+     * The string is checked strictly: a field this version of LangChain4j does not know, a value of the wrong type,
+     * or a request written by a newer LangChain4j version with a newer format fails. When the invocation resumes, the
+     * AI Service also checks the request against the paused conversation in the chat memory.
+     *
+     * @param json the JSON string.
+     * @return the request.
+     * @throws IllegalArgumentException if {@code json} is {@code null} or not a valid request.
+     */
+    public static ToolApprovalRequest fromJson(String json) {
+        return ToolApprovalRequestJson.fromJson(json);
+    }
+
+    /**
+     * Creates a builder for a {@link ToolApprovalRequest}.
+     */
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    /**
+     * The id of the pause, unique for every pause, written in the JSON with the request.
+     */
+    String pauseId() {
+        return pauseId;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof ToolApprovalRequest that)) return false;
+        return pausedMethodKey.equals(that.pausedMethodKey)
+                && pauseId.equals(that.pauseId)
+                && toolCalls.equals(that.toolCalls);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(pausedMethodKey, pauseId, toolCalls);
+    }
+
+    @Override
+    public String toString() {
+        return "ToolApprovalRequest{pausedMethodKey=" + pausedMethodKey + ", pauseId=" + pauseId + ", toolCalls="
+                + toolCalls + "}";
+    }
+
+    /**
+     * Builds a {@link ToolApprovalRequest}.
+     * <p>
+     * AI Services create requests for you. Build one yourself, for example to test the code that shows the pending
+     * calls to a user.
+     *
+     * @since 1.25.0
+     */
+    @Experimental
+    public static final class Builder {
+
+        private String pausedMethodKey;
+        private String pauseId;
+        private List<PendingToolCall> toolCalls;
+
+        private Builder() {}
+
+        /**
+         * Sets the id of the pause, as read back from JSON. Without it, the request gets a new random id.
+         */
+        Builder pauseId(String pauseId) {
+            this.pauseId = pauseId;
+            return this;
+        }
+
+        /**
+         * Sets the key of the AI Service method whose invocation paused. Required.
+         */
+        public Builder pausedMethodKey(String pausedMethodKey) {
+            this.pausedMethodKey = pausedMethodKey;
+            return this;
+        }
+
+        /**
+         * Sets every tool call of the paused LLM reply, in the order the LLM made them. Required; at least one call
+         * must have the outcome {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}.
+         */
+        public Builder toolCalls(List<PendingToolCall> toolCalls) {
+            this.toolCalls = toolCalls;
+            return this;
+        }
+
+        /**
+         * Builds the request.
+         *
+         * @throws IllegalArgumentException if {@code pausedMethodKey} is not set or blank, if {@code toolCalls} is not
+         *                                  set, is empty or contains {@code null}, or if no call must be approved.
+         */
+        public ToolApprovalRequest build() {
+            return new ToolApprovalRequest(this);
+        }
+    }
+}

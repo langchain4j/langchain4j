@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Objects;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.Internal;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import org.jspecify.annotations.Nullable;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.TokenUsage;
@@ -21,6 +23,7 @@ public class ToolServiceResult {
     private final boolean immediateToolReturn;
     private final List<ChatMessage> messages;
     private final ChatRequest lastChatRequest;
+    private final ToolApprovalRequest toolApprovalRequest;
 
     /**
      * @since 1.2.0
@@ -33,6 +36,7 @@ public class ToolServiceResult {
         this.immediateToolReturn = builder.immediateToolReturn;
         this.messages = copy(builder.messages);
         this.lastChatRequest = builder.lastChatRequest;
+        this.toolApprovalRequest = builder.toolApprovalRequest;
     }
 
     /**
@@ -48,6 +52,18 @@ public class ToolServiceResult {
         this.immediateToolReturn = false;
         this.messages = List.of();
         this.lastChatRequest = null;
+        this.toolApprovalRequest = null;
+    }
+
+    /**
+     * The paused round when the invocation paused because a tool call requires approval: then no call of the last
+     * LLM response ran, and {@link #finalResponse()} is the response with the calls.
+     *
+     * @return the paused round, or {@code null} when the invocation did not pause
+     * @since 1.25.0
+     */
+    public @Nullable ToolApprovalRequest toolApprovalRequest() {
+        return toolApprovalRequest;
     }
 
     /**
@@ -134,7 +150,8 @@ public class ToolServiceResult {
                 && Objects.equals(this.aggregateTokenUsage, that.aggregateTokenUsage)
                 && Objects.equals(this.immediateToolReturn, that.immediateToolReturn)
                 && Objects.equals(this.messages, that.messages)
-                && Objects.equals(this.lastChatRequest, that.lastChatRequest);
+                && Objects.equals(this.lastChatRequest, that.lastChatRequest)
+                && Objects.equals(this.toolApprovalRequest, that.toolApprovalRequest);
     }
 
     @Override
@@ -146,7 +163,8 @@ public class ToolServiceResult {
                 aggregateTokenUsage,
                 immediateToolReturn,
                 messages,
-                lastChatRequest);
+                lastChatRequest,
+                toolApprovalRequest);
     }
 
     @Override
@@ -159,6 +177,7 @@ public class ToolServiceResult {
                 ", immediateToolReturn=" + immediateToolReturn +
                 ", messages=" + messages +
                 ", lastChatRequest=" + lastChatRequest +
+                ", toolApprovalRequest=" + toolApprovalRequest +
                 '}';
     }
 
@@ -175,6 +194,7 @@ public class ToolServiceResult {
         private boolean immediateToolReturn;
         private List<ChatMessage> messages;
         private ChatRequest lastChatRequest;
+        private ToolApprovalRequest toolApprovalRequest;
 
         public Builder intermediateResponses(List<ChatResponse> intermediateResponses) {
             this.intermediateResponses = intermediateResponses;
@@ -214,6 +234,14 @@ public class ToolServiceResult {
          */
         public Builder lastChatRequest(ChatRequest lastChatRequest) {
             this.lastChatRequest = lastChatRequest;
+            return this;
+        }
+
+        /**
+         * @since 1.25.0
+         */
+        public Builder toolApprovalRequest(@Nullable ToolApprovalRequest toolApprovalRequest) {
+            this.toolApprovalRequest = toolApprovalRequest;
             return this;
         }
 

@@ -1,6 +1,10 @@
 package dev.langchain4j.service;
 
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.Experimental;
+import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.PartialResponse;
@@ -216,6 +220,30 @@ public interface TokenStream {
      * @see #onIntermediateResponse(Consumer)
      */
     TokenStream onCompleteResponse(Consumer<ChatResponse> completeResponseHandler);
+
+    /**
+     * The provided consumer will be invoked when the invocation pauses because a tool call the LLM made requires
+     * approval (see {@link Tool#requiresApproval()} and
+     * {@link AiServices#toolCallPolicy(ToolCallPolicy)}). It is invoked <i>instead of</i>
+     * {@link #onCompleteResponse(Consumer)}: no tool call of that LLM response ran. Let your application approve or
+     * reject the calls, then continue the conversation with the resume method of the AI Service, which takes the
+     * {@link ToolApprovalResponse}.
+     * <p>
+     * It must be set when an invocation can pause: when the AI Service has a tool call policy that can require approval
+     * (see {@link ToolCallPolicy#canRequireApproval()}) or a tool that requires approval. {@link #start()} throws an
+     * {@link IllegalConfigurationException} otherwise.
+     *
+     * @param toolApprovalRequestedHandler lambda that consumes the tool calls that wait for approval
+     * @return token stream instance used to configure or start stream processing
+     * @throws IllegalArgumentException if {@code toolApprovalRequestedHandler} is {@code null}.
+     * @since 1.25.0
+     * @implSpec The default implementation throws an {@link UnsupportedOperationException}.
+     */
+    @Experimental
+    default TokenStream onToolApprovalRequested(Consumer<ToolApprovalRequest> toolApprovalRequestedHandler) {
+        throw new UnsupportedOperationException(
+                getClass().getName() + " does not support tool approval: it does not implement onToolApprovalRequested");
+    }
 
     /**
      * The provided consumer will be invoked when an error occurs, before or during streaming. A failure of the model

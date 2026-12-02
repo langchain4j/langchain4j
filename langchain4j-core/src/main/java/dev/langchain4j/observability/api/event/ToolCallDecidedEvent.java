@@ -1,0 +1,269 @@
+package dev.langchain4j.observability.api.event;
+
+import dev.langchain4j.Experimental;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.observability.event.DefaultToolCallDecidedEvent;
+import java.util.Map;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Invoked when it is settled whether a tool call the LLM made runs: a tool call policy allowed or denied it, or your
+ * application approved or rejected a call that had to be approved.
+ * <p>
+ * A call that must be approved gets its event only once it is approved or rejected, when your application resumes
+ * the paused invocation. The pause itself ends the invocation with an {@link AiServiceCompletedEvent}, whose result is
+ * the paused result (a {@code Result} whose {@code toolApprovalRequest()} is set, or, for streaming, the LLM response
+ * with the calls); the resume is a new invocation, with its own {@link AiServiceStartedEvent}. A denied or rejected
+ * call does not run, so no {@link ToolExecutedEvent} follows for it.
+ * <p>
+ * The calls of a round that pauses which the policy allowed, approved or denied get their event in the paused
+ * invocation, when the policy decides; an allowed or approved call then runs in the resume (its
+ * {@link ToolExecutedEvent} comes there), or never, if the invocation is not resumed. If its tool changed in the
+ * meantime (it requires approval now, comes from another source, or is gone), it does not run: a second event, with
+ * {@link Outcome#DENIED} by {@link DecidedBy#POLICY}, reports that in the resume. An event means that the call was
+ * decided, not that it ran: {@link ToolExecutedEvent} reports the calls that ran.
+ * <p>
+ * For audits, it says who decided ({@link #decidedBy()}) and carries the {@link #attributes()} of the decision that
+ * settled the call: what your application or the policy put on it, for example who approved the call and when.
+ * <p>
+ * Like {@link ToolExecutedEvent}, it can be invoked multiple times within a single AI Service invocation.
+ *
+ * @since 1.25.0
+ */
+@Experimental
+public interface ToolCallDecidedEvent extends AiServiceEvent {
+
+    /**
+     * Gets the {@link ToolExecutionRequest} of the tool call that was decided, with its arguments as the tool input
+     * guardrails left them.
+     */
+    ToolExecutionRequest request();
+
+    /**
+     * Returns what was decided.
+     */
+    Outcome outcome();
+
+    /**
+     * Returns the text the LLM gets as the result of a call that does not run.
+     *
+     * @return the result text of a {@link Outcome#DENIED} or {@link Outcome#REJECTED} call, or {@code null} for the
+     * other outcomes.
+     */
+    @Nullable String resultText();
+
+    /**
+     * Returns why the call had to be approved, as given by the tool call policy. It went to whoever approved the call
+     * and was never sent to the LLM.
+     *
+     * @return the approval reason of an {@link Outcome#APPROVED} or {@link Outcome#REJECTED} call, or {@code null}
+     * when the policy gave none or the call did not need approval.
+     */
+    @Nullable String approvalReason();
+
+    /**
+     * Returns who decided: the tool call policy, or your application when it resumed the paused invocation.
+     */
+    DecidedBy decidedBy();
+
+    /**
+     * Returns the attributes of the decision that settled the call: those of the tool call policy's decision
+     * ({@code ToolCallPolicyDecision.withAttributes(...)}) for {@link DecidedBy#POLICY}, or of your application's
+     * decision ({@code ToolApprovalDecision.withAttributes(...)}) for {@link DecidedBy#APPLICATION}. The attributes a
+     * policy put on a decision that required approval are not kept while the invocation waits.
+     *
+     * @return the attributes; empty when the decision has none.
+     */
+    Map<String, Object> attributes();
+
+    /**
+     * Creates a new builder instance for constructing a {@link ToolCallDecidedEvent}.
+     */
+    static ToolCallDecidedEventBuilder builder() {
+        return new ToolCallDecidedEventBuilder();
+    }
+
+    @Override
+    default Class<ToolCallDecidedEvent> eventClass() {
+        return ToolCallDecidedEvent.class;
+    }
+
+    @Override
+    default ToolCallDecidedEventBuilder toBuilder() {
+        return new ToolCallDecidedEventBuilder(this);
+    }
+
+    /**
+     * What was decided about a tool call.
+     *
+     * @since 1.25.0
+     */
+    @Experimental
+    enum Outcome {
+
+        /**
+         * The tool call policy allowed the call: it runs without approval.
+         */
+        ALLOWED,
+
+        /**
+         * The tool call policy denied the call: it does not run, and the LLM gets the policy's result text as its
+         * result. Also reported in a resume for a call that the policy allowed or approved in the paused invocation,
+         * when its tool changed since: it does not run, and the LLM gets a text saying so.
+         */
+        DENIED,
+
+        /**
+         * The call was approved: it runs. Either your application approved it when the invocation resumed, or the tool
+         * call policy approved it on behalf of a person, without asking your application (for example a model-based
+         * approver).
+         */
+        APPROVED,
+
+        /**
+         * Your application rejected the call: it does not run, and the LLM gets the rejection's result text as its
+         * result.
+         */
+        REJECTED
+    }
+
+    /**
+     * Who decided about a tool call.
+     *
+     * @since 1.25.0
+     */
+    @Experimental
+    enum DecidedBy {
+
+        /**
+         * The tool call policy of the AI Service, during the invocation: it allowed, approved or denied the call. Also
+         * a call it allowed or approved that does not run in the resume, because its tool changed since.
+         */
+        POLICY,
+
+        /**
+         * Your application, when it resumed the paused invocation: it approved or rejected the call.
+         */
+        APPLICATION
+    }
+
+    /**
+     * Builds a {@link ToolCallDecidedEvent}.
+     *
+     * @since 1.25.0
+     */
+    @Experimental
+    class ToolCallDecidedEventBuilder extends Builder<ToolCallDecidedEvent> {
+
+        private ToolExecutionRequest request;
+        private Outcome outcome;
+        private @Nullable String resultText;
+        private @Nullable String approvalReason;
+        private DecidedBy decidedBy;
+        private @Nullable Map<String, Object> attributes;
+
+        protected ToolCallDecidedEventBuilder() {}
+
+        /**
+         * Creates a builder initialized from an existing {@link ToolCallDecidedEvent}.
+         */
+        protected ToolCallDecidedEventBuilder(ToolCallDecidedEvent src) {
+            super(src);
+            request(src.request());
+            outcome(src.outcome());
+            resultText(src.resultText());
+            approvalReason(src.approvalReason());
+            decidedBy(src.decidedBy());
+            attributes(src.attributes());
+        }
+
+        /**
+         * Sets the tool call that was decided. Required.
+         */
+        public ToolCallDecidedEventBuilder request(ToolExecutionRequest request) {
+            this.request = request;
+            return this;
+        }
+
+        /**
+         * Sets what was decided. Required.
+         */
+        public ToolCallDecidedEventBuilder outcome(Outcome outcome) {
+            this.outcome = outcome;
+            return this;
+        }
+
+        /**
+         * Sets the text the LLM gets as the result of a call that does not run, or {@code null} for a call that runs.
+         */
+        public ToolCallDecidedEventBuilder resultText(@Nullable String resultText) {
+            this.resultText = resultText;
+            return this;
+        }
+
+        /**
+         * Sets why the call had to be approved, or {@code null} when the policy gave none or the call did not need
+         * approval.
+         */
+        public ToolCallDecidedEventBuilder approvalReason(@Nullable String approvalReason) {
+            this.approvalReason = approvalReason;
+            return this;
+        }
+
+        /**
+         * Sets who decided. Required.
+         */
+        public ToolCallDecidedEventBuilder decidedBy(DecidedBy decidedBy) {
+            this.decidedBy = decidedBy;
+            return this;
+        }
+
+        /**
+         * Sets the attributes of the decision that settled the call; {@code null} means none.
+         */
+        public ToolCallDecidedEventBuilder attributes(@Nullable Map<String, Object> attributes) {
+            this.attributes = attributes;
+            return this;
+        }
+
+        public ToolExecutionRequest request() {
+            return request;
+        }
+
+        public Outcome outcome() {
+            return outcome;
+        }
+
+        public @Nullable String resultText() {
+            return resultText;
+        }
+
+        public @Nullable String approvalReason() {
+            return approvalReason;
+        }
+
+        public DecidedBy decidedBy() {
+            return decidedBy;
+        }
+
+        public @Nullable Map<String, Object> attributes() {
+            return attributes;
+        }
+
+        @Override
+        public ToolCallDecidedEventBuilder invocationContext(InvocationContext invocationContext) {
+            return (ToolCallDecidedEventBuilder) super.invocationContext(invocationContext);
+        }
+
+        /**
+         * Builds a {@link ToolCallDecidedEvent}.
+         *
+         * @throws IllegalArgumentException if {@code invocationContext}, {@code request}, {@code outcome} or
+         *                                  {@code decidedBy} is not set.
+         */
+        public ToolCallDecidedEvent build() {
+            return new DefaultToolCallDecidedEvent(this);
+        }
+    }
+}
