@@ -424,7 +424,7 @@ class Tools {
 
     record TemperatureRange(double min, double max) {}
 
-    @Tool(value = TOOL_DESCRIPTION, metadata = TOOL_METADATA)
+    @Tool(description = TOOL_DESCRIPTION, metadata = TOOL_METADATA)
     List<TemperatureRange> getDailyTemperatures(String city, int days) {
         if ("Munich".equals(city) && days == 5) {
             return List.of(
@@ -439,7 +439,7 @@ class Tools {
         throw new IllegalArgumentException("Unknown city: " + city + " or days: " + days);
     }
 
-    @Tool(value = "Calculates the average of the specified list of numbers", metadata = TOOL_METADATA)
+    @Tool(description = "Calculates the average of the specified list of numbers", metadata = TOOL_METADATA)
     Double average(List<Double> numbers) {
         return numbers.stream()
                 .mapToDouble(Double::doubleValue)
