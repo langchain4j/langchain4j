@@ -1,8 +1,9 @@
 package dev.langchain4j.skills;
 
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.DisabledOnOs;
-import org.junit.jupiter.api.io.TempDir;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.junit.jupiter.api.condition.OS.WINDOWS;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
@@ -10,11 +11,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
-
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.assertj.core.api.Assertions.tuple;
-import static org.junit.jupiter.api.condition.OS.WINDOWS;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.io.TempDir;
 
 class FileSystemSkillLoaderTest {
 
@@ -44,13 +43,13 @@ class FileSystemSkillLoaderTest {
 
         assertThat(skill.name()).isEqualTo("using-process-tool");
         assertThat(skill.description()).isEqualTo("Describes how to correctly use 'process' tool");
-        assertThat(skill.content()).contains(
-                "When user asks you to use the 'process' tool",
-                "call the 'generate' tool",
-                "call the 'process' tool with 3 arguments",
-                "references/17.md",
-                "references/25.md"
-        );
+        assertThat(skill.content())
+                .contains(
+                        "When user asks you to use the 'process' tool",
+                        "call the 'generate' tool",
+                        "call the 'process' tool with 3 arguments",
+                        "references/17.md",
+                        "references/25.md");
     }
 
     @Test
@@ -107,6 +106,26 @@ class FileSystemSkillLoaderTest {
     }
 
     @Test
+    void should_load_folded_description(@TempDir Path tempDir) throws IOException {
+        Path skillDirectory = tempDir.resolve("pdf");
+        writeFile(skillDirectory.resolve("SKILL.md"), """
+                ---
+                name: pdf
+                description: >
+                  Extracts text from PDFs.
+                  Use when the user mentions PDFs.
+                ---
+                Body
+                """);
+
+        Skill skill = FileSystemSkillLoader.loadSkill(skillDirectory);
+
+        assertThat(skill.name()).isEqualTo("pdf");
+        assertThat(skill.description()).isEqualTo("Extracts text from PDFs. Use when the user mentions PDFs.");
+        assertThat(skill.content()).isEqualTo("Body");
+    }
+
+    @Test
     void should_load_files_whose_names_start_with_scripts_outside_of_scripts_directory(@TempDir Path tempDir)
             throws IOException {
         Path skillDirectory = writeSkill(tempDir.resolve("my-skill"));
@@ -134,8 +153,8 @@ class FileSystemSkillLoaderTest {
 
     @Test
     @DisabledOnOs(value = WINDOWS, disabledReason = SYMBOLIC_LINKS_NEED_PRIVILEGES_ON_WINDOWS)
-    void should_fail_when_resource_is_relative_symbolic_link_pointing_outside_of_skill_directory(
-            @TempDir Path tempDir) throws IOException {
+    void should_fail_when_resource_is_relative_symbolic_link_pointing_outside_of_skill_directory(@TempDir Path tempDir)
+            throws IOException {
         writeFile(tempDir.resolve("outside.md"), "outside");
         Path skillDirectory = writeSkill(tempDir.resolve("my-skill"));
         Files.createSymbolicLink(skillDirectory.resolve("notes.md"), Path.of("../outside.md"));
@@ -149,8 +168,8 @@ class FileSystemSkillLoaderTest {
 
     @Test
     @DisabledOnOs(value = WINDOWS, disabledReason = SYMBOLIC_LINKS_NEED_PRIVILEGES_ON_WINDOWS)
-    void should_fail_when_resource_is_absolute_symbolic_link_pointing_outside_of_skill_directory(
-            @TempDir Path tempDir) throws IOException {
+    void should_fail_when_resource_is_absolute_symbolic_link_pointing_outside_of_skill_directory(@TempDir Path tempDir)
+            throws IOException {
         Path outside = writeFile(tempDir.resolve("outside.md"), "outside");
         Path skillDirectory = writeSkill(tempDir.resolve("my-skill"));
         Files.createDirectories(skillDirectory.resolve("references"));
@@ -248,7 +267,8 @@ class FileSystemSkillLoaderTest {
 
     private Path toPath(String resourcePath) {
         try {
-            return Paths.get(getClass().getClassLoader().getResource(resourcePath).toURI());
+            return Paths.get(
+                    getClass().getClassLoader().getResource(resourcePath).toURI());
         } catch (URISyntaxException e) {
             throw new RuntimeException(e);
         }
