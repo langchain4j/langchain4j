@@ -21,8 +21,8 @@ import org.jspecify.annotations.Nullable;
  * {@link ToolCallPolicy Tool call policies} for tools that come from MCP servers, such as the tools of a
  * {@link McpToolProvider}.
  * <p>
- * Set one on an AI Service, next to the tool provider. A call that must be approved pauses the invocation, which
- * needs a chat memory and methods that can return a pause, such as {@code Result<String>}:
+ * Set one on an AI Service, next to the tool provider. A call that must be approved suspends the invocation, which
+ * needs a chat memory and methods that can return a suspension, such as {@code Result<String>}:
  * <pre>{@code
  * McpToolProvider mcpToolProvider = McpToolProvider.builder()
  *         .mcpClients(mcpClient)

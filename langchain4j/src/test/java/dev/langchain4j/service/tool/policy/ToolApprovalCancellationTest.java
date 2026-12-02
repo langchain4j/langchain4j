@@ -152,8 +152,8 @@ class ToolApprovalCancellationTest {
 
         assertThat(invocation).isCancelled();
         assertThat(bank.calls).isEmpty();
-        // nobody got the request of this pause, so the conversation must not wait for an answer to it
-        assertThat(ToolApprovalMarker.pausedRound(store.getMessages("default"))).isEmpty();
+        // nobody got the request of this suspension, so the conversation must not wait for an answer to it
+        assertThat(ToolApprovalMarker.suspendedRound(store.getMessages("default"))).isEmpty();
     }
 
     @Test
@@ -187,7 +187,7 @@ class ToolApprovalCancellationTest {
         policy.requireApprovalForAll();
 
         assertThat(bank.calls).isEmpty();
-        assertThat(ToolApprovalMarker.pausedRound(store.getMessages("default"))).isEmpty();
+        assertThat(ToolApprovalMarker.suspendedRound(store.getMessages("default"))).isEmpty();
     }
 
     @Test
@@ -247,7 +247,7 @@ class ToolApprovalCancellationTest {
     }
 
     @Test
-    void an_async_resume_cancelled_while_it_holds_the_pause_lets_a_later_resume_run_the_calls() throws Exception {
+    void an_async_resume_cancelled_while_it_holds_the_suspension_lets_a_later_resume_run_the_calls() throws Exception {
         MockChatModel model = MockChatModel.thatResponds(
                 AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))), AiMessage.from("Done."));
         AsyncAssistant assistant = assistant(AsyncAssistant.class, model, null);
@@ -275,7 +275,7 @@ class ToolApprovalCancellationTest {
     }
 
     @Test
-    void a_reactive_resume_cancelled_while_it_holds_the_pause_lets_a_later_resume_run_the_calls() throws Exception {
+    void a_reactive_resume_cancelled_while_it_holds_the_suspension_lets_a_later_resume_run_the_calls() throws Exception {
         MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
                 AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))), AiMessage.from("Done."));
         ReactiveAssistant assistant = assistant(ReactiveAssistant.class, model, null);
@@ -284,7 +284,7 @@ class ToolApprovalCancellationTest {
                 .toolApprovalRequest()
                 .approveAll();
         bank.transferMayEnd.countDown();
-        // the first read checks the pause before the stream starts, the second one is the resume's
+        // the first read checks the suspension before the stream starts, the second one is the resume's
         CompletableFuture<Void> release = store.holdRead(1);
 
         AtomicReference<Flow.Subscription> subscription = new AtomicReference<>();
@@ -321,7 +321,7 @@ class ToolApprovalCancellationTest {
     }
 
     /**
-     * Subscribes to a reactive invocation; the future completes with its last event, which must be a pause.
+     * Subscribes to a reactive invocation; the future completes with its last event, which must be a suspension.
      */
     private static CompletableFuture<ToolApprovalRequestedEvent> lastEvent(
             Flow.Publisher<AiServiceStreamingEvent> publisher, AtomicReference<Flow.Subscription> subscription) {
@@ -350,10 +350,10 @@ class ToolApprovalCancellationTest {
 
             @Override
             public void onComplete() {
-                if (last instanceof ToolApprovalRequestedEvent paused) {
-                    end.complete(paused);
+                if (last instanceof ToolApprovalRequestedEvent suspended) {
+                    end.complete(suspended);
                 } else {
-                    end.completeExceptionally(new IllegalStateException("not paused: " + last));
+                    end.completeExceptionally(new IllegalStateException("not suspended: " + last));
                 }
             }
         });

@@ -36,7 +36,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * A {@link ToolCallPolicy} that lets a {@link DecisionModel} approve tool calls on behalf of a person: a call that
- * would wait for approval runs without a pause when the decision model is confident that the user asked for exactly
+ * would wait for approval runs without a suspension when the decision model is confident that the user asked for exactly
  * this call. The other calls still wait for a person.
  * <p>
  * It judges the calls that would otherwise wait for a person: the calls the wrapped policy requires approval for (see

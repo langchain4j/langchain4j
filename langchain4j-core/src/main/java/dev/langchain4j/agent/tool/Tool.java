@@ -85,7 +85,7 @@ public @interface Tool {
      * Whether a call of this tool must be approved before it runs.
      * <p>
      * When {@code true}, an AI Service does not run this tool when the LLM calls it, unless the call is approved:
-     * it pauses the invocation and hands the pending call to your application, which approves or rejects it (for
+     * it suspends the invocation and hands the pending call to your application, which approves or rejects it (for
      * example after asking a person). The tool runs only after it was approved. A rejected call does not run, and the
      * LLM gets the rejection's result text as the tool's result.
      * <p>

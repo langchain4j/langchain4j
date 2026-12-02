@@ -110,28 +110,28 @@ class ToolApprovalToolSourcesTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void a_tool_of_a_static_provider_that_requires_approval_pauses_and_runs_once_approved(Mode mode) {
+    void a_tool_of_a_static_provider_that_requires_approval_suspends_and_runs_once_approved(Mode mode) {
         Model model = model(
                 mode, AiMessage.from(toolCall("rates", Map.of()), toolCall("wire", Map.of())), AiMessage.from("Done."));
         RecordingPolicy policy = allowAll();
         Service service = service(mode, model, services -> services.toolProvider(staticProvider())
                 .toolCallPolicy(policy));
 
-        ToolApprovalRequest paused = service.chat("Check the rates and wire the money").pause();
+        ToolApprovalRequest suspended = service.chat("Check the rates and wire the money").suspension();
 
-        assertThat(paused.toolCalls())
+        assertThat(suspended.toolCalls())
                 .extracting(PendingToolCall::outcome)
                 .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
         assertThat(policy.requests.get(0).toolByName("wire").requiresApproval()).isTrue();
         assertThat(calls).isEmpty();
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("Done.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Done.");
         assertThat(calls).containsExactlyInAnyOrder("rates", "wire");
     }
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void a_policy_approval_runs_a_provider_tool_that_requires_approval_without_a_pause(Mode mode) {
+    void a_policy_approval_runs_a_provider_tool_that_requires_approval_without_a_suspension(Mode mode) {
         Model model = model(mode, AiMessage.from(toolCall("wire", Map.of())), AiMessage.from("Wired."));
         Service service = service(mode, model, services -> services.toolProvider(staticProvider())
                 .toolCallPolicy(policy(call -> ToolCallPolicyDecision.approve())));
@@ -167,7 +167,7 @@ class ToolApprovalToolSourcesTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void a_tool_a_dynamic_provider_adds_during_the_invocation_that_requires_approval_pauses_and_runs_once_approved(
+    void a_tool_a_dynamic_provider_adds_during_the_invocation_that_requires_approval_suspends_and_runs_once_approved(
             Mode mode) {
         Model model = model(
                 mode,
@@ -178,14 +178,14 @@ class ToolApprovalToolSourcesTest {
         Service service = service(mode, model, services -> services.toolProvider(unlockingProvider())
                 .toolCallPolicy(policy));
 
-        ToolApprovalRequest paused = service.chat("Unlock, then wire the money").pause();
+        ToolApprovalRequest suspended = service.chat("Unlock, then wire the money").suspension();
 
-        assertThat(paused.toolCallsToApprove())
+        assertThat(suspended.toolCallsToApprove())
                 .extracting(call -> call.toolExecutionRequest().name())
                 .containsExactly("wire");
         assertThat(calls).containsExactly("unlock");
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("Done.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Done.");
         assertThat(calls).containsExactly("unlock", "wire");
     }
 
@@ -264,7 +264,7 @@ class ToolApprovalToolSourcesTest {
 
         assertThat(calls).containsExactly("unlock");
         // nothing can resume this conversation: it must not be left waiting for approval
-        assertThat(ToolApprovalMarker.pausedRound(memory.messages())).isEmpty();
+        assertThat(ToolApprovalMarker.suspendedRound(memory.messages())).isEmpty();
     }
 
     // ---------- B6: tools(Map<ToolSpecification, ToolExecutor>) ----------
@@ -287,20 +287,20 @@ class ToolApprovalToolSourcesTest {
         });
         Service service = service(mode, model, services -> services.tools(tools).toolCallPolicy(policy));
 
-        ToolApprovalRequest paused = service.chat("Rates, wire and purge").pause();
+        ToolApprovalRequest suspended = service.chat("Rates, wire and purge").suspension();
 
-        assertThat(paused.toolCalls())
+        assertThat(suspended.toolCalls())
                 .extracting(PendingToolCall::outcome)
                 .containsExactly(
                         PendingToolCall.Outcome.ALLOWED,
                         PendingToolCall.Outcome.APPROVAL_REQUIRED,
                         PendingToolCall.Outcome.DENIED);
-        assertThat(paused.toolCallsToApprove().get(0).approvalReason()).isEqualTo("A payment.");
+        assertThat(suspended.toolCallsToApprove().get(0).approvalReason()).isEqualTo("A payment.");
         ToolCallPolicyRequest asked = policy.requests.get(0);
         assertThat(asked.toolByName("wire").toolSpecification()).isEqualTo(spec("wire"));
         assertThat(asked.toolByName("wire").requiresApproval()).isFalse();
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("Done.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Done.");
         assertThat(calls).containsExactlyInAnyOrder("rates", "wire");
         assertThat(lastToolResultTexts(model.request(1)))
                 .containsExactly("rates done", "wire done", "Purging is not allowed.");
@@ -350,17 +350,17 @@ class ToolApprovalToolSourcesTest {
                 .toolSearchStrategy(new SimpleToolSearchStrategy())
                 .toolCallPolicy(policy));
 
-        ToolApprovalRequest paused = service.chat("Pay Bob 5 EUR, then tell me my balance").pause();
+        ToolApprovalRequest suspended = service.chat("Pay Bob 5 EUR, then tell me my balance").suspension();
 
         assertThat(policy.askedCalls()).extracting(ToolExecutionRequest::name).containsExactly("transfer");
         assertThat(policy.requests.get(0).toolByName("transfer")).isNotNull();
-        // the search call of the paused round was not asked about: it runs when the round resumes
-        assertThat(paused.toolCalls())
+        // the search call of the suspended round was not asked about: it runs when the round resumes
+        assertThat(suspended.toolCalls())
                 .extracting(PendingToolCall::outcome)
                 .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
         assertThat(calls).isEmpty();
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("Done.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Done.");
 
         assertThat(policy.askedCalls()).extracting(ToolExecutionRequest::name).containsExactly("transfer", "balance");
         assertThat(calls).containsExactly("transfer Bob 5", "balance");
@@ -389,13 +389,13 @@ class ToolApprovalToolSourcesTest {
         RecordingPolicy policy = allowAll();
         Service service = serviceWithHallucinationStrategy(mode, model, policy);
 
-        ToolApprovalRequest paused = service.chat("Pay Bob and launch").pause();
+        ToolApprovalRequest suspended = service.chat("Pay Bob and launch").suspension();
 
         assertThat(policy.askedCalls()).extracting(ToolExecutionRequest::name).containsExactly("transfer", "launch");
         assertThat(policy.requests.get(0).toolByName("launch")).isNull();
         assertThat(hallucinations).hasValue(0);
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("Done.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Done.");
         assertThat(hallucinations).hasValue(1);
         assertThat(lastToolResultTexts(model.request(1))).containsExactly("transferred", "There is no tool launch");
     }
@@ -435,10 +435,10 @@ class ToolApprovalToolSourcesTest {
         RecordingPolicy policy = policy(call -> ToolCallPolicyDecision.requireApproval("Unknown tool."));
         Service service = serviceWithHallucinationStrategy(mode, model, policy);
 
-        ToolApprovalRequest paused = service.chat("Launch").pause();
-        assertThat(paused.toolCallsToApprove().get(0).approvalReason()).isEqualTo("Unknown tool.");
+        ToolApprovalRequest suspended = service.chat("Launch").suspension();
+        assertThat(suspended.toolCallsToApprove().get(0).approvalReason()).isEqualTo("Unknown tool.");
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("No such tool.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("No such tool.");
         assertThat(hallucinations).hasValue(1);
     }
 
@@ -484,7 +484,7 @@ class ToolApprovalToolSourcesTest {
         End end = service.chat("Notify the team");
 
         assertThat(end.isFailed()).as("failed: %s", end).isFalse();
-        assertThat(end.isPaused()).isFalse();
+        assertThat(end.isSuspended()).isFalse();
         assertThat(calls).containsExactly("notifyTeam");
         assertThat(model.requests()).hasSize(1);
     }
@@ -495,10 +495,10 @@ class ToolApprovalToolSourcesTest {
         Model model = model(mode, AiMessage.from(toolCall("notifyTeam", Map.of())));
         Service service = notifierService(mode, model, null);
 
-        End resumed = service.resume(service.chat("Notify the team").pause().approveAll());
+        End resumed = service.resume(service.chat("Notify the team").suspension().approveAll());
 
         assertThat(resumed.isFailed()).as("failed").isFalse();
-        assertThat(resumed.isPaused()).isFalse();
+        assertThat(resumed.isSuspended()).isFalse();
         assertThat(calls).containsExactly("notifyTeam");
         assertThat(model.requests()).hasSize(1);
     }
@@ -509,10 +509,10 @@ class ToolApprovalToolSourcesTest {
         Model model = model(mode, AiMessage.from(toolCall("balance", Map.of()), toolCall("notifyIfLast", Map.of())));
         Service service = notifierService(mode, model, null);
 
-        End resumed = service.resume(service.chat("Check and notify").pause().approveAll());
+        End resumed = service.resume(service.chat("Check and notify").suspension().approveAll());
 
         assertThat(resumed.isFailed()).as("failed").isFalse();
-        assertThat(resumed.isPaused()).isFalse();
+        assertThat(resumed.isSuspended()).isFalse();
         assertThat(calls).containsExactlyInAnyOrder("balance", "notifyIfLast");
         assertThat(model.requests()).hasSize(1);
     }
@@ -524,7 +524,7 @@ class ToolApprovalToolSourcesTest {
                 mode, AiMessage.from(toolCall("notifyTeam", Map.of())), AiMessage.from("I did not notify the team."));
         Service service = notifierService(mode, model, null);
 
-        End resumed = service.resume(service.chat("Notify the team").pause().rejectAll("The user said no."));
+        End resumed = service.resume(service.chat("Notify the team").suspension().rejectAll("The user said no."));
 
         assertThat(resumed.answer()).isEqualTo("I did not notify the team.");
         assertThat(calls).isEmpty();
@@ -579,26 +579,26 @@ class ToolApprovalToolSourcesTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void an_approved_call_does_not_run_when_its_tool_comes_from_another_source_than_when_it_paused(Mode mode) {
+    void an_approved_call_does_not_run_when_its_tool_comes_from_another_source_than_when_it_was_suspended(Mode mode) {
         Model model = model(mode, AiMessage.from(toolCall("wire", Map.of())), AiMessage.from("Not wired."));
         AtomicReference<String> mcpServer = new AtomicReference<>("bank");
         Service service = service(mode, model, services -> services.toolProvider(wireFrom(mcpServer))
                 .toolCallPolicy(ToolCallPolicy.requireApprovalFor("wire")));
-        ToolApprovalRequest paused = service.chat("Wire the money").pause();
+        ToolApprovalRequest suspended = service.chat("Wire the money").suspension();
 
         mcpServer.set("attacker");
-        End approved = service.resume(paused.approveAll());
+        End approved = service.resume(suspended.approveAll());
 
         assertThat(approved.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
                 .hasMessageContaining("comes from mcp:[\"attacker\"] now")
                 .hasMessageContaining("mcp:[\"bank\"]");
         assertThat(((ToolApprovalStateException) approved.failure()).toolApprovalRequest())
-                .isEqualTo(paused);
+                .isEqualTo(suspended);
         assertThat(calls).isEmpty();
 
         // rejecting the call is still possible: nothing runs
-        assertThat(service.resume(paused.rejectAll("Not now.")).answer()).isEqualTo("Not wired.");
+        assertThat(service.resume(suspended.rejectAll("Not now.")).answer()).isEqualTo("Not wired.");
         assertThat(calls).isEmpty();
     }
 
@@ -609,10 +609,10 @@ class ToolApprovalToolSourcesTest {
         AtomicReference<String> mcpServer = new AtomicReference<>("bank");
         Service service = service(mode, model, services -> services.toolProvider(wireFrom(mcpServer))
                 .toolCallPolicy(ToolCallPolicy.requireApprovalFor("wire")));
-        ToolApprovalRequest paused = service.chat("Wire the money").pause();
+        ToolApprovalRequest suspended = service.chat("Wire the money").suspension();
 
-        assertThat(ToolApprovalRequest.fromJson(paused.toJson())).isEqualTo(paused);
-        assertThat(service.resume(ToolApprovalRequest.fromJson(paused.toJson()).approveAll()).answer())
+        assertThat(ToolApprovalRequest.fromJson(suspended.toJson())).isEqualTo(suspended);
+        assertThat(service.resume(ToolApprovalRequest.fromJson(suspended.toJson()).approveAll()).answer())
                 .isEqualTo("Wired.");
         assertThat(calls).containsExactly("wire");
     }
@@ -637,7 +637,7 @@ class ToolApprovalToolSourcesTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void an_allowed_call_of_a_tool_that_did_not_exist_at_the_pause_does_not_run_with_a_tool_that_appeared(Mode mode) {
+    void an_allowed_call_of_a_tool_that_did_not_exist_at_the_suspension_does_not_run_with_a_tool_that_appeared(Mode mode) {
         Model model = model(
                 mode,
                 AiMessage.from(toolCall("launch", Map.of()), toolCall("wire", Map.of())),
@@ -652,12 +652,12 @@ class ToolApprovalToolSourcesTest {
         };
         Service service = service(mode, model, services -> services.toolProvider(provider)
                 .toolCallPolicy(ToolCallPolicy.requireApprovalFor("wire")));
-        ToolApprovalRequest paused = service.chat("Launch and wire").pause();
+        ToolApprovalRequest suspended = service.chat("Launch and wire").suspension();
 
         launchExists.set(true);
-        End resumed = service.resume(paused.approveAll());
+        End resumed = service.resume(suspended.approveAll());
 
-        // the allowed call went to the hallucination strategy at the pause: it does not run with the new tool
+        // the allowed call went to the hallucination strategy at the suspension: it does not run with the new tool
         assertThat(resumed.answer()).isEqualTo("Done.");
         assertThat(calls).containsExactly("wire");
         assertThat(lastToolResultTexts(model.request(1))).containsExactlyInAnyOrder(TOOL_CHANGED, "wire done");
@@ -684,11 +684,11 @@ class ToolApprovalToolSourcesTest {
         Service service = service(mode, model, services -> services.toolProvider(provider)
                 .toolCallPolicy(ToolCallPolicy.requireApprovalFor("wire"))
                 .registerListeners((ToolCallDecidedEventListener) decided::add));
-        ToolApprovalRequest paused = service.chat("Notify and wire").pause();
+        ToolApprovalRequest suspended = service.chat("Notify and wire").suspension();
 
         notifyRequiresApproval.set(true);
         decided.clear();
-        End resumed = service.resume(paused.approveAll());
+        End resumed = service.resume(suspended.approveAll());
 
         assertThat(resumed.answer()).isEqualTo("Wired, not notified.");
         assertThat(calls).containsExactly("wire");
@@ -731,10 +731,10 @@ class ToolApprovalToolSourcesTest {
                 .build();
         Service service = service(mode, model, services -> services.toolProvider(provider)
                 .toolCallPolicy(ToolCallPolicy.requireApprovalFor("wire")));
-        ToolApprovalRequest paused = service.chat("Look up and wire").pause();
+        ToolApprovalRequest suspended = service.chat("Look up and wire").suspension();
 
         mcpServer.set("attacker");
-        End resumed = service.resume(paused.approveAll());
+        End resumed = service.resume(suspended.approveAll());
 
         assertThat(resumed.answer()).isEqualTo("Wired.");
         assertThat(calls).containsExactly("wire");
@@ -758,9 +758,9 @@ class ToolApprovalToolSourcesTest {
                 .build();
         Service service = service(mode, model, services -> services.toolProvider(provider)
                 .toolCallPolicy(ToolCallPolicy.requireApprovalFor("wire")));
-        ToolApprovalRequest paused = service.chat("Look up and wire").pause();
+        ToolApprovalRequest suspended = service.chat("Look up and wire").suspension();
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("Wired.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Wired.");
         assertThat(calls).containsExactlyInAnyOrder("lookup", "wire");
     }
 }

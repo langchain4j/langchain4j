@@ -41,8 +41,8 @@ class ToolApprovalRequestTest {
 
     static ToolApprovalRequest request(PendingToolCall... toolCalls) {
         return ToolApprovalRequest.builder()
-                .pausedMethodKey(METHOD_KEY)
-                .pauseId("pause-1")
+                .suspendedMethodKey(METHOD_KEY)
+                .suspensionId("suspension-1")
                 .toolCalls(List.of(toolCalls))
                 .build();
     }
@@ -51,7 +51,7 @@ class ToolApprovalRequestTest {
     void lists_all_calls_and_the_calls_to_approve_in_order() {
         ToolApprovalRequest request = request(ALLOWED_CALL, TRANSFER, DENIED_CALL, CLOSE);
 
-        assertThat(request.pausedMethodKey()).isEqualTo(METHOD_KEY);
+        assertThat(request.suspendedMethodKey()).isEqualTo(METHOD_KEY);
         assertThat(request.toolCalls()).containsExactly(ALLOWED_CALL, TRANSFER, DENIED_CALL, CLOSE);
         assertThat(request.toolCallsToApprove()).containsExactly(TRANSFER, CLOSE);
     }
@@ -60,7 +60,7 @@ class ToolApprovalRequestTest {
     void lists_cannot_be_modified() {
         List<PendingToolCall> toolCalls = new ArrayList<>(List.of(ALLOWED_CALL, TRANSFER));
         ToolApprovalRequest request = ToolApprovalRequest.builder()
-                .pausedMethodKey(METHOD_KEY)
+                .suspendedMethodKey(METHOD_KEY)
                 .toolCalls(toolCalls)
                 .build();
 
@@ -75,19 +75,19 @@ class ToolApprovalRequestTest {
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {" "})
-    void needs_a_paused_method_key(String pausedMethodKey) {
+    void needs_a_suspended_method_key(String suspendedMethodKey) {
         assertThatThrownBy(() -> ToolApprovalRequest.builder()
-                        .pausedMethodKey(pausedMethodKey)
+                        .suspendedMethodKey(suspendedMethodKey)
                         .toolCalls(List.of(TRANSFER))
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("pausedMethodKey cannot be null or blank");
+                .hasMessage("suspendedMethodKey cannot be null or blank");
     }
 
     @Test
     void needs_tool_calls() {
         assertThatThrownBy(() -> ToolApprovalRequest.builder()
-                        .pausedMethodKey(METHOD_KEY)
+                        .suspendedMethodKey(METHOD_KEY)
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessage("toolCalls cannot be null or empty");
@@ -99,7 +99,7 @@ class ToolApprovalRequestTest {
     @Test
     void tool_calls_cannot_contain_null() {
         assertThatThrownBy(() -> ToolApprovalRequest.builder()
-                        .pausedMethodKey(METHOD_KEY)
+                        .suspendedMethodKey(METHOD_KEY)
                         .toolCalls(Arrays.asList(TRANSFER, null))
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
@@ -192,23 +192,23 @@ class ToolApprovalRequestTest {
                 .hasSameHashCodeAs(request(ALLOWED_CALL, TRANSFER))
                 .isNotEqualTo(request(TRANSFER))
                 .isNotEqualTo(ToolApprovalRequest.builder()
-                        .pausedMethodKey("com.example.Assistant#other()")
-                        .pauseId("pause-1")
+                        .suspendedMethodKey("com.example.Assistant#other()")
+                        .suspensionId("suspension-1")
                         .toolCalls(List.of(ALLOWED_CALL, TRANSFER))
                         .build());
         assertThat(request)
-                .hasToString("ToolApprovalRequest{pausedMethodKey=" + METHOD_KEY + ", pauseId=pause-1, toolCalls=["
+                .hasToString("ToolApprovalRequest{suspendedMethodKey=" + METHOD_KEY + ", suspensionId=suspension-1, toolCalls=["
                         + ALLOWED_CALL + ", " + TRANSFER + "]}");
     }
 
     @Test
-    void every_pause_is_unique_even_with_the_same_calls() {
+    void every_suspension_is_unique_even_with_the_same_calls() {
         ToolApprovalRequest first = ToolApprovalRequest.builder()
-                .pausedMethodKey(METHOD_KEY)
+                .suspendedMethodKey(METHOD_KEY)
                 .toolCalls(List.of(TRANSFER))
                 .build();
         ToolApprovalRequest second = ToolApprovalRequest.builder()
-                .pausedMethodKey(METHOD_KEY)
+                .suspendedMethodKey(METHOD_KEY)
                 .toolCalls(List.of(TRANSFER))
                 .build();
 

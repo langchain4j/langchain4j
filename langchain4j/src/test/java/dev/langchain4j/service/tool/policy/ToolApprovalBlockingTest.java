@@ -81,22 +81,22 @@ class ToolApprovalBlockingTest {
     }
 
     @Test
-    void pauses_without_running_any_call_of_the_round_then_resumes_with_the_approved_calls() {
+    void suspends_without_running_any_call_of_the_round_then_resumes_with_the_approved_calls() {
         MockChatModel model = balanceAndTransferThen("Done: 5 EUR sent to Bob.");
         Assistant assistant = assistant(model, null);
 
-        Result<String> paused = assistant.chat("Pay Bob 5 EUR if I have enough money");
+        Result<String> suspended = assistant.chat("Pay Bob 5 EUR if I have enough money");
 
-        assertThat(paused.content()).isNull();
-        assertThat(paused.finalResponse()).isNull();
-        assertThat(paused.finishReason()).isEqualTo(TOOL_EXECUTION);
-        assertThat(paused.toolExecutions()).isEmpty();
-        assertThat(paused.intermediateResponses())
+        assertThat(suspended.content()).isNull();
+        assertThat(suspended.finalResponse()).isNull();
+        assertThat(suspended.finishReason()).isEqualTo(TOOL_EXECUTION);
+        assertThat(suspended.toolExecutions()).isEmpty();
+        assertThat(suspended.intermediateResponses())
                 .singleElement()
                 .satisfies(response ->
                         assertThat(response.aiMessage().toolExecutionRequests()).hasSize(2));
-        ToolApprovalRequest request = paused.toolApprovalRequest();
-        assertThat(request.pausedMethodKey())
+        ToolApprovalRequest request = suspended.toolApprovalRequest();
+        assertThat(request.suspendedMethodKey())
                 .isEqualTo(Assistant.class.getName() + "#chat(java.lang.String)");
         assertThat(request.toolCalls())
                 .extracting(PendingToolCall::outcome)
@@ -105,13 +105,13 @@ class ToolApprovalBlockingTest {
                 .extracting(call -> call.toolExecutionRequest().name())
                 .containsExactly("transfer");
         assertThat(bank.calls).isEmpty();
-        assertThat(ToolApprovalMarker.pausedRound(memory.messages())).contains(request);
+        assertThat(ToolApprovalMarker.suspendedRound(memory.messages())).contains(request);
 
         Result<String> resumed = assistant.resume(request.approveAll());
 
         assertThat(resumed.content()).isEqualTo("Done: 5 EUR sent to Bob.");
         assertThat(resumed.toolApprovalRequest()).isNull();
-        // the paused invocation reported the paused response: the resume reports only what it received
+        // the suspended invocation reported the suspended response: the resume reports only what it received
         assertThat(resumed.intermediateResponses()).isEmpty();
         assertThat(resumed.finalResponse().aiMessage().text()).isEqualTo("Done: 5 EUR sent to Bob.");
         assertThat(bank.calls).containsExactly("balance", "transfer Bob 5");
@@ -122,7 +122,7 @@ class ToolApprovalBlockingTest {
         assertThat(sent.subList(sent.size() - 2, sent.size()))
                 .extracting(message -> ((ToolExecutionResultMessage) message).text())
                 .containsExactly("100 EUR", "transferred");
-        assertThat(ToolApprovalMarker.pausedRound(memory.messages())).isEmpty();
+        assertThat(ToolApprovalMarker.suspendedRound(memory.messages())).isEmpty();
         assertThat(decidedEvents)
                 .extracting(ToolCallDecidedEvent::outcome)
                 .containsExactly(ToolCallDecidedEvent.Outcome.ALLOWED, ToolCallDecidedEvent.Outcome.APPROVED);
@@ -133,8 +133,8 @@ class ToolApprovalBlockingTest {
         MockChatModel model = balanceAndTransferThen("I did not send the money.");
         Assistant assistant = assistant(model, null);
 
-        Result<String> paused = assistant.chat("Pay Bob 5 EUR");
-        Result<String> resumed = assistant.resume(paused.toolApprovalRequest().rejectAll("The user said no."));
+        Result<String> suspended = assistant.chat("Pay Bob 5 EUR");
+        Result<String> resumed = assistant.resume(suspended.toolApprovalRequest().rejectAll("The user said no."));
 
         assertThat(resumed.content()).isEqualTo("I did not send the money.");
         assertThat(bank.calls).containsExactly("balance");
@@ -153,7 +153,7 @@ class ToolApprovalBlockingTest {
     }
 
     @Test
-    void a_policy_that_denies_a_call_lets_the_others_run_without_a_pause() {
+    void a_policy_that_denies_a_call_lets_the_others_run_without_a_suspension() {
         MockChatModel model = MockChatModel.thatResponds(
                         AiMessage.from(toolCall("balance", Map.of()), toolCall("deleteAccount", Map.of())))
                 .thenResponds("I can't delete your account.");
@@ -206,12 +206,12 @@ class ToolApprovalBlockingTest {
     }
 
     @Test
-    void a_changed_pause_record_fails_fast() {
+    void a_changed_suspension_record_fails_fast() {
         MockChatModel model = balanceAndTransferThen("unused");
         Assistant assistant = assistant(model, null);
-        ToolApprovalRequest paused = assistant.chat("Pay Bob 5 EUR").toolApprovalRequest();
-        String forged = paused.toJson().replace("\\\"amount\\\":5", "\\\"amount\\\":5000");
-        assertThat(forged).isNotEqualTo(paused.toJson());
+        ToolApprovalRequest suspended = assistant.chat("Pay Bob 5 EUR").toolApprovalRequest();
+        String forged = suspended.toJson().replace("\\\"amount\\\":5", "\\\"amount\\\":5000");
+        assertThat(forged).isNotEqualTo(suspended.toJson());
 
         assertThatThrownBy(() -> assistant.resume(ToolApprovalRequest.fromJson(forged).approveAll()))
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
@@ -240,8 +240,8 @@ class ToolApprovalBlockingTest {
                 .tools(notifier)
                 .build();
 
-        Result<String> paused = assistant.chat("Notify the team");
-        Result<String> resumed = assistant.resume(paused.toolApprovalRequest().approveAll());
+        Result<String> suspended = assistant.chat("Notify the team");
+        Result<String> resumed = assistant.resume(suspended.toolApprovalRequest().approveAll());
 
         assertThat(notifier.sent).containsExactly("notified");
         assertThat(model.requests()).hasSize(1);
@@ -255,7 +255,7 @@ class ToolApprovalBlockingTest {
     }
 
     @Test
-    void a_resume_can_pause_again() {
+    void a_resume_can_suspend_again() {
         MockChatModel model = MockChatModel.thatResponds(AiMessage.from(toolCall("transfer", Map.of("to", "Bob", "amount", 5))))
                 .thenResponds(AiMessage.from(toolCall("transfer", Map.of("to", "Ann", "amount", 7))))
                 .thenResponds("Both sent.");
@@ -265,8 +265,8 @@ class ToolApprovalBlockingTest {
         Result<String> second = assistant.resume(first.toolApprovalRequest().approveAll());
 
         assertThat(second.content()).isNull();
-        assertThat(second.toolApprovalRequest().pausedMethodKey())
-                .isEqualTo(first.toolApprovalRequest().pausedMethodKey());
+        assertThat(second.toolApprovalRequest().suspendedMethodKey())
+                .isEqualTo(first.toolApprovalRequest().suspendedMethodKey());
         assertThat(bank.calls).containsExactly("transfer Bob 5");
 
         Result<String> third = assistant.resume(second.toolApprovalRequest().approveAll());

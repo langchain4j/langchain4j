@@ -22,8 +22,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * {@link InvocationParameters} in an invocation that pauses for approval: the approved calls run with the parameters of
- * the resume (for example a fresh access token), not with those of the invocation that paused, and the policy decides
+ * {@link InvocationParameters} in an invocation that suspends for approval: the approved calls run with the parameters of
+ * the resume (for example a fresh access token), not with those of the invocation that suspended, and the policy decides
  * each round with the parameters of its own invocation. Every scenario runs in the 4 modes of an AI Service.
  */
 class ToolApprovalInvocationParametersTest {
@@ -56,11 +56,11 @@ class ToolApprovalInvocationParametersTest {
                 AiMessage.from("Done."));
         Service service = ToolApprovalHarness.service(mode, model, services -> services.tools(bank));
 
-        ToolApprovalRequest paused = service.chat(
+        ToolApprovalRequest suspended = service.chat(
                         DEFAULT_MEMORY_ID, "Pay Bob", InvocationParameters.from("token", "expired token"))
-                .pause();
+                .suspension();
         String resumed = service.resume(
-                        DEFAULT_MEMORY_ID, paused.approveAll(), InvocationParameters.from("token", "fresh token"))
+                        DEFAULT_MEMORY_ID, suspended.approveAll(), InvocationParameters.from("token", "fresh token"))
                 .answer();
 
         assertThat(resumed).isEqualTo("Done.");
@@ -95,9 +95,9 @@ class ToolApprovalInvocationParametersTest {
                     }
                 }));
 
-        ToolApprovalRequest paused = service.chat(DEFAULT_MEMORY_ID, "Pay Bob", InvocationParameters.from("role", "user"))
-                .pause();
-        String resumed = service.resume(DEFAULT_MEMORY_ID, paused.approveAll(), InvocationParameters.from("role", "admin"))
+        ToolApprovalRequest suspended = service.chat(DEFAULT_MEMORY_ID, "Pay Bob", InvocationParameters.from("role", "user"))
+                .suspension();
+        String resumed = service.resume(DEFAULT_MEMORY_ID, suspended.approveAll(), InvocationParameters.from("role", "admin"))
                 .answer();
 
         assertThat(resumed).isEqualTo("Done.");

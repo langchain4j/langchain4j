@@ -27,7 +27,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * {@link ChatRequestParameters} given to a resume method reach the requests to the LLM after the resume, in the 4 modes
- * of an AI Service; the parameters of the paused invocation are not kept with the pause.
+ * of an AI Service; the parameters of the suspended invocation are not kept with the suspension.
  */
 class ToolApprovalChatRequestParametersTest {
 
@@ -74,7 +74,7 @@ class ToolApprovalChatRequestParametersTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void the_parameters_given_to_the_resume_reach_the_llm_and_those_of_the_paused_invocation_do_not(Mode mode) {
+    void the_parameters_given_to_the_resume_reach_the_llm_and_those_of_the_suspended_invocation_do_not(Mode mode) {
         List<AiMessage> steps = List.of(AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))), AiMessage.from("Done."));
         MockChatModel chatModel = mode.isStreaming() ? null : MockChatModel.thatResponds(steps);
         MockStreamingChatModel streamingModel = mode.isStreaming() ? MockStreamingChatModel.thatResponds(steps) : null;
@@ -84,8 +84,8 @@ class ToolApprovalChatRequestParametersTest {
         ChatRequestParameters resumeParameters =
                 ChatRequestParameters.builder().maxOutputTokens(50).build();
 
-        ToolApprovalRequest paused = chat(mode, assistant, "Pay Bob", chatParameters).pause();
-        End resumed = resume(mode, assistant, paused.approveAll(), resumeParameters);
+        ToolApprovalRequest suspended = chat(mode, assistant, "Pay Bob", chatParameters).suspension();
+        End resumed = resume(mode, assistant, suspended.approveAll(), resumeParameters);
 
         assertThat(resumed.answer()).isEqualTo("Done.");
         assertThat(bank.calls).containsExactly("transfer Bob");

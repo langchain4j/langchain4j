@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Return types that adapters turn into a future or a publisher (for example Reactor's {@code Mono} and {@code Flux},
- * or Mutiny's {@code Uni} and {@code Multi}) can pause and resume like {@code CompletableFuture} and
+ * or Mutiny's {@code Uni} and {@code Multi}) can suspend and resume like {@code CompletableFuture} and
  * {@code Flow.Publisher}. {@link FutureBox} and {@link ReactiveBox} stand for them, with the adapters of the tests.
  */
 class ToolApprovalAdaptedTypesTest {
@@ -58,7 +58,7 @@ class ToolApprovalAdaptedTypesTest {
     final Bank bank = new Bank();
 
     @Test
-    void a_single_value_adapted_type_pauses_and_resumes() throws Exception {
+    void a_single_value_adapted_type_suspends_and_resumes() throws Exception {
         FutureBoxAssistant assistant = AiServices.builder(FutureBoxAssistant.class)
                 .chatModel(MockChatModel.thatResponds(AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))))
                         .thenResponds("Sent."))
@@ -66,10 +66,10 @@ class ToolApprovalAdaptedTypesTest {
                 .tools(bank)
                 .build();
 
-        ToolApprovalRequest paused =
+        ToolApprovalRequest suspended =
                 assistant.chat("Pay Bob").future().get(5, SECONDS).toolApprovalRequest();
         CompletableFuture<Result<String>> newMessage = assistant.chat("Hello?").future();
-        Result<String> resumed = assistant.resume(paused.approveAll()).future().get(5, SECONDS);
+        Result<String> resumed = assistant.resume(suspended.approveAll()).future().get(5, SECONDS);
 
         assertThat(newMessage)
                 .failsWithin(5, SECONDS)
@@ -80,7 +80,7 @@ class ToolApprovalAdaptedTypesTest {
     }
 
     @Test
-    void a_publisher_adapted_type_pauses_and_resumes() throws Exception {
+    void a_publisher_adapted_type_suspends_and_resumes() throws Exception {
         ReactiveBoxAssistant assistant = AiServices.builder(ReactiveBoxAssistant.class)
                 .streamingChatModel(MockStreamingChatModel.thatResponds(
                                 AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))))
@@ -89,9 +89,9 @@ class ToolApprovalAdaptedTypesTest {
                 .tools(bank)
                 .build();
 
-        List<AiServiceStreamingEvent> paused = collect(assistant.chat("Pay Bob").publisher()).get(5, SECONDS);
+        List<AiServiceStreamingEvent> suspended = collect(assistant.chat("Pay Bob").publisher()).get(5, SECONDS);
         ToolApprovalRequest request =
-                ((AiServiceStreamingEvent.ToolApprovalRequestedEvent) paused.get(paused.size() - 1))
+                ((AiServiceStreamingEvent.ToolApprovalRequestedEvent) suspended.get(suspended.size() - 1))
                         .toolApprovalRequest();
         CompletableFuture<List<AiServiceStreamingEvent>> newMessage = collect(assistant.chat("Hello?").publisher());
         List<AiServiceStreamingEvent> resumed =

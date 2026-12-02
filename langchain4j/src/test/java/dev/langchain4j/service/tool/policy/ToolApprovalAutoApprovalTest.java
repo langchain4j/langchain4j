@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * A policy can approve calls on behalf of a person with {@link ToolCallPolicyDecision#approve()}: such calls run without
- * a pause, also calls of tools that require approval, while a plain {@link ToolCallPolicyDecision#allow()} never lets
+ * a suspension, also calls of tools that require approval, while a plain {@link ToolCallPolicyDecision#allow()} never lets
  * those run.
  */
 class ToolApprovalAutoApprovalTest {
@@ -98,7 +98,7 @@ class ToolApprovalAutoApprovalTest {
     }
 
     @Test
-    void an_approval_by_the_policy_runs_a_tool_that_requires_approval_without_a_pause() {
+    void an_approval_by_the_policy_runs_a_tool_that_requires_approval_without_a_suspension() {
         MockChatModel model = transferThen("Sent.");
         Assistant assistant = assistant(model, everyCall(name -> ToolCallPolicyDecision.approve()));
 
@@ -139,7 +139,7 @@ class ToolApprovalAutoApprovalTest {
     }
 
     @Test
-    void approval_of_some_calls_and_a_pause_for_the_others() {
+    void approval_of_some_calls_and_a_suspension_for_the_others() {
         MockChatModel model = MockChatModel.thatResponds(AiMessage.from(
                         toolCall("transfer", Map.of("to", "Bob", "amount", 5)),
                         toolCall("transfer", Map.of("to", "Eve", "amount", 5000))))
@@ -158,17 +158,17 @@ class ToolApprovalAutoApprovalTest {
         };
         Assistant assistant = assistant(model, smallTransfersApproved);
 
-        Result<String> paused = assistant.chat("Pay Bob 5 and Eve 5000");
+        Result<String> suspended = assistant.chat("Pay Bob 5 and Eve 5000");
 
         assertThat(bank.calls).isEmpty();
-        assertThat(paused.toolApprovalRequest().toolCalls())
+        assertThat(suspended.toolApprovalRequest().toolCalls())
                 .extracting(PendingToolCall::outcome)
                 .containsExactly(PendingToolCall.Outcome.APPROVED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
-        assertThat(paused.toolApprovalRequest().toolCallsToApprove())
+        assertThat(suspended.toolApprovalRequest().toolCallsToApprove())
                 .extracting(PendingToolCall::approvalReason)
                 .containsExactly("More than 50 EUR");
 
-        Result<String> resumed = assistant.resume(paused.toolApprovalRequest().rejectAll("Not approved."));
+        Result<String> resumed = assistant.resume(suspended.toolApprovalRequest().rejectAll("Not approved."));
 
         assertThat(resumed.content()).isEqualTo("Bob paid, Eve rejected.");
         assertThat(bank.calls).containsExactly("transfer Bob 5");

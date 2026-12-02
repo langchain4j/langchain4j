@@ -18,9 +18,9 @@ class ToolApprovalStateExceptionTest {
     }
 
     @Test
-    void carries_the_paused_calls() {
-        ToolApprovalRequest paused = ToolApprovalRequest.builder()
-                .pausedMethodKey("com.example.Assistant#chat(java.lang.String)")
+    void carries_the_suspended_calls() {
+        ToolApprovalRequest suspended = ToolApprovalRequest.builder()
+                .suspendedMethodKey("com.example.Assistant#chat(java.lang.String)")
                 .toolCalls(List.of(PendingToolCall.builder()
                         .toolExecutionRequest(ToolExecutionRequest.builder()
                                 .id("1")
@@ -31,8 +31,8 @@ class ToolApprovalStateExceptionTest {
                         .build()))
                 .build();
 
-        ToolApprovalStateException exception = new ToolApprovalStateException("Calls wait for approval", paused);
+        ToolApprovalStateException exception = new ToolApprovalStateException("Calls wait for approval", suspended);
 
-        assertThat(exception.toolApprovalRequest()).isSameAs(paused);
+        assertThat(exception.toolApprovalRequest()).isSameAs(suspended);
     }
 }

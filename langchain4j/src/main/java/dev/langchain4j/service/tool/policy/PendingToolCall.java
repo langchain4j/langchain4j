@@ -9,10 +9,10 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One tool call of an LLM reply that paused an AI Service invocation, with what will happen to it when the invocation
+ * One tool call of an LLM reply that suspended an AI Service invocation, with what will happen to it when the invocation
  * resumes. It is part of a {@link ToolApprovalRequest}.
  * <p>
- * A paused reply can contain calls that wait for approval next to calls that were already decided. None of them has
+ * A suspended reply can contain calls that wait for approval next to calls that were already decided. None of them has
  * run yet: they all run (or not) when the invocation resumes. Each call has an {@link #outcome()}:
  * <ul>
  *     <li>{@link Outcome#ALLOWED}: the tool call policy allowed the call (or did not decide about it, as for a call
@@ -50,7 +50,7 @@ public final class PendingToolCall {
     }
 
     /**
-     * Where the tool of the call came from when the invocation paused (see {@code ToolApprovalMarker.toolSourceId}),
+     * Where the tool of the call came from when the invocation was suspended (see {@code ToolApprovalMarker.toolSourceId}),
      * so that a resume runs the call with the tool that was approved; {@code null} when not known.
      */
     @Nullable
@@ -152,7 +152,7 @@ public final class PendingToolCall {
     }
 
     /**
-     * What will happen to a {@link PendingToolCall} when the paused invocation resumes.
+     * What will happen to a {@link PendingToolCall} when the suspended invocation resumes.
      *
      * @since 1.25.0
      */

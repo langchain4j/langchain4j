@@ -80,7 +80,7 @@ public class Result<T> {
 
     /**
      * Returns the answer of the AI Service, as the method's return type asks for it. {@code null} when the invocation
-     * paused because tool calls wait for approval (see {@link #toolApprovalRequest()}).
+     * was suspended because tool calls wait for approval (see {@link #toolApprovalRequest()}).
      */
     public T content() {
         return content;
@@ -102,7 +102,7 @@ public class Result<T> {
 
     /**
      * Returns finish reason of the final {@link ChatModel} response (taken from {@link #finalResponse()}). When the
-     * invocation paused because tool calls wait for approval, it is {@link FinishReason#TOOL_EXECUTION}.
+     * invocation suspended because tool calls wait for approval, it is {@link FinishReason#TOOL_EXECUTION}.
      */
     public FinishReason finishReason() {
         return finishReason;
@@ -129,7 +129,7 @@ public class Result<T> {
      * Returns final chat response returned by the {@link ChatModel}.
      * This response does not contain {@link ToolExecutionRequest}s.
      * <p>
-     * It is {@code null} when the invocation paused because a tool call requires approval (see
+     * It is {@code null} when the invocation was suspended because a tool call requires approval (see
      * {@link #toolApprovalRequest()}): there is no final answer yet, and the response with the tool calls is the last
      * of the {@link #intermediateResponses()}.
      *
@@ -140,7 +140,7 @@ public class Result<T> {
     }
 
     /**
-     * Returns the tool calls that wait for approval when the invocation paused.
+     * Returns the tool calls that wait for approval when the invocation was suspended.
      * <p>
      * When the LLM calls a tool that requires approval (see {@link Tool#requiresApproval()} and
      * {@link AiServices#toolCallPolicy(ToolCallPolicy)}), the AI Service does not run the calls of that LLM response.
@@ -150,7 +150,7 @@ public class Result<T> {
      * your application approve or reject them, then continue the conversation with the resume method of the AI
      * Service, which takes the {@link ToolApprovalResponse}.
      *
-     * @return the calls that wait for approval, or {@code null} when the invocation did not pause.
+     * @return the calls that wait for approval, or {@code null} when the invocation did not suspend.
      * @since 1.25.0
      */
     @Experimental
@@ -215,7 +215,7 @@ public class Result<T> {
         /**
          * Sets the tool calls that wait for approval (see {@link Result#toolApprovalRequest()}).
          *
-         * @param toolApprovalRequest the calls that wait for approval; {@code null} when the invocation did not pause.
+         * @param toolApprovalRequest the calls that wait for approval; {@code null} when the invocation did not suspend.
          * @return this builder
          * @since 1.25.0
          */

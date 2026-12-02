@@ -32,9 +32,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * Output guardrails and structured output in an invocation that pauses for approval: the guardrails check the final
- * answer of the resume, not the pause; a reprompt after a resume works; a reprompt in which the LLM calls a tool that
- * requires approval fails, since a reprompt cannot pause; and a resume parses the answer as the paused method returns
+ * Output guardrails and structured output in an invocation that suspends for approval: the guardrails check the final
+ * answer of the resume, not the suspension; a reprompt after a resume works; a reprompt in which the LLM calls a tool that
+ * requires approval fails, since a reprompt cannot suspend; and a resume parses the answer as the suspended method returns
  * it.
  */
 class ToolApprovalOutputGuardrailsTest {
@@ -85,14 +85,14 @@ class ToolApprovalOutputGuardrailsTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void output_guardrails_check_the_final_answer_of_the_resume_and_not_the_pause(Mode mode) {
+    void output_guardrails_check_the_final_answer_of_the_resume_and_not_the_suspension(Mode mode) {
         Model model = model(mode, AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))), AiMessage.from("Sent."));
         Service service = service(mode, model);
 
-        ToolApprovalRequest paused = service.chat("Pay Bob").pause();
+        ToolApprovalRequest suspended = service.chat("Pay Bob").suspension();
         assertThat(guardrail.checked).isEmpty();
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("Sent.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Sent.");
         assertThat(guardrail.checked).containsExactly("Sent.");
     }
 
@@ -106,7 +106,7 @@ class ToolApprovalOutputGuardrailsTest {
                 AiMessage.from("Sent."));
         Service service = service(mode, model);
 
-        End resumed = service.resume(service.chat("Pay Bob").pause().approveAll());
+        End resumed = service.resume(service.chat("Pay Bob").suspension().approveAll());
 
         assertThat(resumed.answer()).isEqualTo("Sent.");
         assertThat(guardrail.checked).containsExactly("A draft: sent.", "Sent.");
@@ -126,7 +126,7 @@ class ToolApprovalOutputGuardrailsTest {
         assertThat(end.failedOnCall()).isEqualTo(mode.isBlocking());
         assertThat(bank.calls).isEmpty();
         // the reprompt is not part of the conversation: nothing waits for approval
-        assertThat(ToolApprovalMarker.pausedRound(service.memory())).isEmpty();
+        assertThat(ToolApprovalMarker.suspendedRound(service.memory())).isEmpty();
     }
 
     record Order(String item, int quantity) {}
@@ -146,7 +146,7 @@ class ToolApprovalOutputGuardrailsTest {
     }
 
     @Test
-    void a_resume_asks_for_and_parses_the_structured_output_of_the_paused_method() {
+    void a_resume_asks_for_and_parses_the_structured_output_of_the_suspended_method() {
         MockChatModel model = MockChatModel.thatResponds(
                         AiMessage.from(toolCall("transfer", Map.of("to", "Shop"))),
                         AiMessage.from("{\"item\":\"book\",\"quantity\":2}"))
@@ -157,8 +157,8 @@ class ToolApprovalOutputGuardrailsTest {
                 .tools(bank)
                 .build();
 
-        Result<Order> paused = assistant.order("Order 2 books and pay the shop");
-        Result<Order> resumed = assistant.resume(paused.toolApprovalRequest().approveAll());
+        Result<Order> suspended = assistant.order("Order 2 books and pay the shop");
+        Result<Order> resumed = assistant.resume(suspended.toolApprovalRequest().approveAll());
 
         assertThat(resumed.content()).isEqualTo(new Order("book", 2));
         assertThat(model.requests().get(0).responseFormat().type()).isEqualTo(ResponseFormatType.JSON);
@@ -166,7 +166,7 @@ class ToolApprovalOutputGuardrailsTest {
     }
 
     @Test
-    void an_async_resume_parses_the_structured_output_of_the_paused_method() throws Exception {
+    void an_async_resume_parses_the_structured_output_of_the_suspended_method() throws Exception {
         MockChatModel model = MockChatModel.thatResponds(
                 AiMessage.from(toolCall("transfer", Map.of("to", "Shop"))),
                 AiMessage.from("{\"item\":\"book\",\"quantity\":2}"));
@@ -176,8 +176,8 @@ class ToolApprovalOutputGuardrailsTest {
                 .tools(bank)
                 .build();
 
-        Result<Order> paused = assistant.order("Order 2 books and pay the shop").get(TIMEOUT.toMillis(), MILLISECONDS);
-        Result<Order> resumed = assistant.resume(paused.toolApprovalRequest().approveAll())
+        Result<Order> suspended = assistant.order("Order 2 books and pay the shop").get(TIMEOUT.toMillis(), MILLISECONDS);
+        Result<Order> resumed = assistant.resume(suspended.toolApprovalRequest().approveAll())
                 .get(TIMEOUT.toMillis(), MILLISECONDS);
 
         assertThat(resumed.content()).isEqualTo(new Order("book", 2));

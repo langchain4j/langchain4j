@@ -44,7 +44,7 @@ import org.jspecify.annotations.Nullable;
  * asynchronous ({@code CompletableFuture<Result<String>>}), {@link TokenStream} and reactive
  * ({@code Flow.Publisher<AiServiceStreamingEvent>}). A test scripts the LLM once with {@link #model(Mode, AiMessage...)},
  * builds the AI Service with {@link #service(Mode, Model, Consumer)}, and reads how each invocation ended from an
- * {@link End}: paused, answered or failed.
+ * {@link End}: suspended, answered or failed.
  */
 final class ToolApprovalHarness {
 
@@ -244,11 +244,11 @@ final class ToolApprovalHarness {
     }
 
     /**
-     * How an invocation ended: it paused, it answered, or it failed.
+     * How an invocation ended: it suspended, it answered, or it failed.
      */
     static final class End {
 
-        private final @Nullable ToolApprovalRequest pause;
+        private final @Nullable ToolApprovalRequest suspension;
         private final @Nullable ChatResponse finalResponse;
         private final @Nullable Result<String> result;
         private final @Nullable Throwable failure;
@@ -256,13 +256,13 @@ final class ToolApprovalHarness {
         private final List<AiServiceStreamingEvent> events;
 
         private End(
-                @Nullable ToolApprovalRequest pause,
+                @Nullable ToolApprovalRequest suspension,
                 @Nullable ChatResponse finalResponse,
                 @Nullable Result<String> result,
                 @Nullable Throwable failure,
                 boolean failedOnCall,
                 List<AiServiceStreamingEvent> events) {
-            this.pause = pause;
+            this.suspension = suspension;
             this.finalResponse = finalResponse;
             this.result = result;
             this.failure = failure;
@@ -278,8 +278,8 @@ final class ToolApprovalHarness {
             return new End(null, null, null, failure, failedOnCall, events);
         }
 
-        boolean isPaused() {
-            return pause != null;
+        boolean isSuspended() {
+            return suspension != null;
         }
 
         boolean isFailed() {
@@ -287,12 +287,12 @@ final class ToolApprovalHarness {
         }
 
         /**
-         * The pause; fails the test when the invocation did not pause.
+         * The suspension; fails the test when the invocation did not suspend.
          */
-        ToolApprovalRequest pause() {
+        ToolApprovalRequest suspension() {
             assertThat(failure).as("failure").isNull();
-            assertThat(pause).as("the invocation paused").isNotNull();
-            return pause;
+            assertThat(suspension).as("the invocation suspended").isNotNull();
+            return suspension;
         }
 
         /**
@@ -300,7 +300,7 @@ final class ToolApprovalHarness {
          */
         String answer() {
             assertThat(failure).as("failure").isNull();
-            assertThat(pause).as("pause").isNull();
+            assertThat(suspension).as("suspension").isNull();
             // the content of a Result is the answer after the output guardrails; its final response is the one of the
             // tool loop, before a reprompt
             if (result != null) {
@@ -314,7 +314,7 @@ final class ToolApprovalHarness {
          */
         ChatResponse finalResponse() {
             assertThat(failure).as("failure").isNull();
-            assertThat(pause).as("pause").isNull();
+            assertThat(suspension).as("suspension").isNull();
             return finalResponse;
         }
 
@@ -423,8 +423,8 @@ final class ToolApprovalHarness {
             @Override
             public void onComplete() {
                 AiServiceStreamingEvent last = events.isEmpty() ? null : events.get(events.size() - 1);
-                if (last instanceof ToolApprovalRequestedEvent paused) {
-                    end.complete(new End(paused.toolApprovalRequest(), null, null, null, false, List.copyOf(events)));
+                if (last instanceof ToolApprovalRequestedEvent suspended) {
+                    end.complete(new End(suspended.toolApprovalRequest(), null, null, null, false, List.copyOf(events)));
                 } else if (last instanceof FinalResponseEvent answered) {
                     end.complete(new End(null, answered.chatResponse(), null, null, false, List.copyOf(events)));
                 } else {

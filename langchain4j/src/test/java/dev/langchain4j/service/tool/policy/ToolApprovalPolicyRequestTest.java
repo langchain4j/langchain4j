@@ -56,8 +56,8 @@ class ToolApprovalPolicyRequestTest {
                 .systemMessage("You are a bank assistant.")
                 .toolCallPolicy(policy));
 
-        ToolApprovalRequest paused = service.chat("alice", "Check, then pay Bob").pause();
-        service.resume("alice", paused.approveAll()).answer();
+        ToolApprovalRequest suspended = service.chat("alice", "Check, then pay Bob").suspension();
+        service.resume("alice", suspended.approveAll()).answer();
 
         assertThat(policy.requests).hasSize(3);
         assertThat(policy.requests.get(0).messages())
@@ -87,8 +87,8 @@ class ToolApprovalPolicyRequestTest {
         Service service = ToolApprovalHarness.service(
                 mode, model, services -> services.tools(new Bank()).toolCallPolicy(policy));
 
-        ToolApprovalRequest paused = service.chat("alice", "Pay Bob, then check").pause();
-        service.resume("alice", paused.approveAll()).answer();
+        ToolApprovalRequest suspended = service.chat("alice", "Pay Bob, then check").suspension();
+        service.resume("alice", suspended.approveAll()).answer();
 
         assertThat(policy.requests)
                 .extracting(request -> request.invocationContext().chatMemoryId())

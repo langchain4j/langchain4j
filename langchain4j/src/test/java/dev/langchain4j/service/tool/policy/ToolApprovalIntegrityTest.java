@@ -41,8 +41,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
- * What protects a paused invocation, in the 4 modes of an AI Service: a new message while calls wait for approval, a
- * resume that does not answer the paused round (resumed already, edited, of another conversation, of another method)
+ * What protects a suspended invocation, in the 4 modes of an AI Service: a new message while calls wait for approval, a
+ * resume that does not answer the suspended round (resumed already, edited, of another conversation, of another method)
  * and a tool call policy that fails or answers wrongly. In each case, no tool call runs.
  */
 class ToolApprovalIntegrityTest {
@@ -93,7 +93,7 @@ class ToolApprovalIntegrityTest {
     void a_new_message_while_calls_wait_for_approval_fails_before_anything_is_stored_or_sent(Mode mode) {
         Model model = balanceAndTransferThen(mode, "unused");
         Service service = service(mode, model, null);
-        service.chat("Pay Bob 5 EUR").pause();
+        service.chat("Pay Bob 5 EUR").suspension();
         List<ChatMessage> before = service.memory();
 
         End end = service.chat("Hello?");
@@ -109,10 +109,10 @@ class ToolApprovalIntegrityTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void the_failure_of_a_new_message_carries_the_paused_calls_so_that_the_pause_can_be_dropped(Mode mode) {
+    void the_failure_of_a_new_message_carries_the_suspended_calls_so_that_the_suspension_can_be_dropped(Mode mode) {
         Model model = balanceAndTransferThen(mode, "I did not pay Bob.");
         Service service = service(mode, model, null);
-        service.chat("Pay Bob 5 EUR").pause();
+        service.chat("Pay Bob 5 EUR").suspension();
 
         ToolApprovalStateException failure =
                 (ToolApprovalStateException) service.chat("Hello?").failure();
@@ -120,7 +120,7 @@ class ToolApprovalIntegrityTest {
         assertThat(failure.toolApprovalRequest()).isNotNull();
         End resumed = service.resume(failure.toolApprovalRequest().rejectAll("The user sent a new message instead."));
         assertThat(resumed.answer()).isEqualTo("I did not pay Bob.");
-        assertThat(ToolApprovalMarker.pausedRound(service.memory())).isEmpty();
+        assertThat(ToolApprovalMarker.suspendedRound(service.memory())).isEmpty();
         assertThat(bank.calls).containsExactly("balance");
     }
 
@@ -144,7 +144,7 @@ class ToolApprovalIntegrityTest {
         };
         Service service = ToolApprovalHarness.service(
                 mode, model, services -> services.tools(bank).contentRetriever(retriever));
-        service.chat("Pay Bob 5 EUR").pause();
+        service.chat("Pay Bob 5 EUR").suspension();
         assertThat(retrievals).hasValue(1);
 
         End end = service.chat("Hello?");
@@ -154,7 +154,7 @@ class ToolApprovalIntegrityTest {
         assertThat(retrievals).hasValue(1);
     }
 
-    // ---------- D2: a resume that does not answer the paused round ----------
+    // ---------- D2: a resume that does not answer the suspended round ----------
 
     /**
      * A store whose next write, once armed, waits until it is released.
@@ -182,12 +182,12 @@ class ToolApprovalIntegrityTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void a_second_resume_while_the_first_one_takes_off_the_pause_fails_and_the_calls_run_once(Mode mode)
+    void a_second_resume_while_the_first_one_takes_off_the_suspension_fails_and_the_calls_run_once(Mode mode)
             throws Exception {
         Model model = balanceAndTransferThen(mode, "Done.");
         WriteHoldingStore store = new WriteHoldingStore();
         Service service = ToolApprovalHarness.service(mode, model, store, services -> services.tools(bank));
-        ToolApprovalResponse approval = service.chat("Pay Bob 5 EUR").pause().approveAll();
+        ToolApprovalResponse approval = service.chat("Pay Bob 5 EUR").suspension().approveAll();
         store.armed = true;
 
         CompletableFuture<End> first = CompletableFuture.supplyAsync(() -> service.resume(approval));
@@ -208,7 +208,7 @@ class ToolApprovalIntegrityTest {
     void a_second_resume_with_the_same_response_fails_and_runs_nothing_again(Mode mode) {
         Model model = balanceAndTransferThen(mode, "Done.");
         Service service = service(mode, model, null);
-        ToolApprovalResponse approval = service.chat("Pay Bob 5 EUR").pause().approveAll();
+        ToolApprovalResponse approval = service.chat("Pay Bob 5 EUR").suspension().approveAll();
         assertThat(service.resume(approval).answer()).isEqualTo("Done.");
 
         End second = service.resume(approval);
@@ -226,9 +226,9 @@ class ToolApprovalIntegrityTest {
     void a_response_to_a_request_with_edited_arguments_fails_and_runs_nothing(Mode mode) {
         Model model = balanceAndTransferThen(mode, "unused");
         Service service = service(mode, model, null);
-        ToolApprovalRequest paused = service.chat("Pay Bob 5 EUR").pause();
-        String forged = paused.toJson().replace("\\\"amount\\\":5", "\\\"amount\\\":5000");
-        assertThat(forged).isNotEqualTo(paused.toJson());
+        ToolApprovalRequest suspended = service.chat("Pay Bob 5 EUR").suspension();
+        String forged = suspended.toJson().replace("\\\"amount\\\":5", "\\\"amount\\\":5000");
+        assertThat(forged).isNotEqualTo(suspended.toJson());
 
         End end = service.resume(ToolApprovalRequest.fromJson(forged).approveAll());
 
@@ -237,7 +237,7 @@ class ToolApprovalIntegrityTest {
                 .hasMessageContaining("does not answer");
         assertThat(bank.calls).isEmpty();
         // the conversation still waits for the real answer
-        assertThat(ToolApprovalMarker.pausedRound(service.memory())).contains(paused);
+        assertThat(ToolApprovalMarker.suspendedRound(service.memory())).contains(suspended);
     }
 
     @ParameterizedTest
@@ -245,9 +245,9 @@ class ToolApprovalIntegrityTest {
     void a_response_to_a_request_with_an_edited_or_removed_tool_source_fails_and_runs_nothing(Mode mode) {
         Model model = balanceAndTransferThen(mode, "Done.");
         Service service = service(mode, model, null);
-        ToolApprovalRequest paused = service.chat("Pay Bob 5 EUR").pause();
-        String json = paused.toJson();
-        String source = ToolApprovalMarker.toolSourceOf(paused.toolCalls().get(1));
+        ToolApprovalRequest suspended = service.chat("Pay Bob 5 EUR").suspension();
+        String json = suspended.toJson();
+        String source = ToolApprovalMarker.toolSourceOf(suspended.toolCalls().get(1));
         assertThat(source).startsWith("local:");
         String edited = json.replace("\"toolSource\":\"" + source + "\"", "\"toolSource\":\"programmatic\"");
         String removed = json.replace(",\"toolSource\":\"" + source + "\"", "");
@@ -264,9 +264,9 @@ class ToolApprovalIntegrityTest {
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
                 .hasMessageContaining("does not answer");
         assertThat(bank.calls).isEmpty();
-        assertThat(ToolApprovalMarker.pausedRound(service.memory())).contains(paused);
+        assertThat(ToolApprovalMarker.suspendedRound(service.memory())).contains(suspended);
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("Done.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Done.");
         assertThat(bank.calls).containsExactlyInAnyOrder("balance", "transfer Bob 5");
     }
 
@@ -281,18 +281,18 @@ class ToolApprovalIntegrityTest {
                 ? ToolCallPolicyDecision.deny("Not allowed.")
                 : ToolCallPolicyDecision.allow());
         Service service = service(mode, model, denyDeletes);
-        ToolApprovalRequest paused = service.chat("Delete my account and pay Bob").pause();
-        assertThat(paused.toolCalls())
+        ToolApprovalRequest suspended = service.chat("Delete my account and pay Bob").suspension();
+        assertThat(suspended.toolCalls())
                 .extracting(PendingToolCall::outcome)
                 .containsExactly(PendingToolCall.Outcome.DENIED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
         ToolApprovalRequest forged = ToolApprovalRequest.builder()
-                .pausedMethodKey(paused.pausedMethodKey())
+                .suspendedMethodKey(suspended.suspendedMethodKey())
                 .toolCalls(List.of(
                         PendingToolCall.builder()
-                                .toolExecutionRequest(paused.toolCalls().get(0).toolExecutionRequest())
+                                .toolExecutionRequest(suspended.toolCalls().get(0).toolExecutionRequest())
                                 .outcome(PendingToolCall.Outcome.ALLOWED)
                                 .build(),
-                        paused.toolCalls().get(1)))
+                        suspended.toolCalls().get(1)))
                 .build();
 
         End end = service.resume(forged.approveAll());
@@ -311,16 +311,16 @@ class ToolApprovalIntegrityTest {
                 AiMessage.from("Alice paid Bob."),
                 AiMessage.from("Carl paid Ann."));
         Service service = service(mode, model, null);
-        ToolApprovalRequest alice = service.chat("alice", "Pay Bob 5").pause();
-        ToolApprovalRequest carl = service.chat("carl", "Pay Ann 7").pause();
+        ToolApprovalRequest alice = service.chat("alice", "Pay Bob 5").suspension();
+        ToolApprovalRequest carl = service.chat("carl", "Pay Ann 7").suspension();
 
         End wrongConversation = service.resume("carl", alice.approveAll());
-        End nothingPaused = service.resume("dave", alice.approveAll());
+        End nothingSuspended = service.resume("dave", alice.approveAll());
 
         assertThat(wrongConversation.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
                 .hasMessageContaining("does not answer");
-        assertThat(nothingPaused.failure())
+        assertThat(nothingSuspended.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
                 .hasMessageContaining("Nothing to resume");
         assertThat(bank.calls).isEmpty();
@@ -333,13 +333,13 @@ class ToolApprovalIntegrityTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void a_response_to_a_changed_request_fails_runs_nothing_and_carries_the_paused_calls(Mode mode) {
+    void a_response_to_a_changed_request_fails_runs_nothing_and_carries_the_suspended_calls(Mode mode) {
         Model model = balanceAndTransferThen(mode, "unused");
         Service service = service(mode, model, null);
-        ToolApprovalRequest paused = service.chat("Pay Bob 5 EUR").pause();
+        ToolApprovalRequest suspended = service.chat("Pay Bob 5 EUR").suspension();
         ToolApprovalRequest otherMethod = ToolApprovalRequest.builder()
-                .pausedMethodKey("com.example.OtherAssistant#chat(java.lang.String)")
-                .toolCalls(paused.toolCalls())
+                .suspendedMethodKey("com.example.OtherAssistant#chat(java.lang.String)")
+                .toolCalls(suspended.toolCalls())
                 .build();
 
         End end = service.resume(otherMethod.approveAll());
@@ -347,7 +347,7 @@ class ToolApprovalIntegrityTest {
         assertThat(end.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
                 .hasMessageContaining("does not answer");
-        assertThat(((ToolApprovalStateException) end.failure()).toolApprovalRequest()).isEqualTo(paused);
+        assertThat(((ToolApprovalStateException) end.failure()).toolApprovalRequest()).isEqualTo(suspended);
         assertThat(end.failedOnCall()).isEqualTo(mode.isBlocking());
         assertThat(bank.calls).isEmpty();
     }
@@ -357,7 +357,7 @@ class ToolApprovalIntegrityTest {
     void a_null_response_fails_without_running_anything(Mode mode) {
         Model model = balanceAndTransferThen(mode, "unused");
         Service service = service(mode, model, null);
-        service.chat("Pay Bob 5 EUR").pause();
+        service.chat("Pay Bob 5 EUR").suspension();
 
         End end = service.resume(null);
 
@@ -444,7 +444,7 @@ class ToolApprovalIntegrityTest {
         assertThat(end.failedOnCall()).isEqualTo(mode.isBlocking());
         assertThat(bank.calls).isEmpty();
         assertThat(model.requests()).hasSize(1);
-        assertThat(ToolApprovalMarker.pausedRound(service.memory())).isEmpty();
+        assertThat(ToolApprovalMarker.suspendedRound(service.memory())).isEmpty();
     }
 
     // ---------- D4 in the streaming modes: decideAsync ----------
@@ -503,7 +503,7 @@ class ToolApprovalIntegrityTest {
     }
 
     @Test
-    void two_memory_ids_of_one_shared_chat_memory_cannot_both_resume_a_pause_at_the_same_time() throws Exception {
+    void two_memory_ids_of_one_shared_chat_memory_cannot_both_resume_a_suspension_at_the_same_time() throws Exception {
         WriteHoldingStore store = new WriteHoldingStore();
         SharedMemoryAssistant assistant = AiServices.builder(SharedMemoryAssistant.class)
                 .chatModel(MockChatModel.thatResponds(AiMessage.from(

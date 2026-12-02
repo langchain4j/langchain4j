@@ -56,10 +56,10 @@ public class ToolServiceResult {
     }
 
     /**
-     * The paused round when the invocation paused because a tool call requires approval: then no call of the last
+     * The suspended round when the invocation was suspended because a tool call requires approval: then no call of the last
      * LLM response ran, and {@link #finalResponse()} is the response with the calls.
      *
-     * @return the paused round, or {@code null} when the invocation did not pause
+     * @return the suspended round, or {@code null} when the invocation did not suspend
      * @since 1.25.0
      */
     public @Nullable ToolApprovalRequest toolApprovalRequest() {

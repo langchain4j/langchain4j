@@ -317,7 +317,7 @@ public interface AiServiceStreamingEvent {
 
     /**
      * The final {@link ChatResponse} of the interaction — the answer. Exactly one is emitted, last, right
-     * before the stream completes, unless the invocation pauses because a tool call requires approval: then a
+     * before the stream completes, unless the invocation suspends because a tool call requires approval: then a
      * {@link ToolApprovalRequestedEvent} is emitted last instead. Corresponds to {@link TokenStream#onCompleteResponse}.
      */
     final class FinalResponseEvent extends AbstractEvent {
@@ -335,7 +335,7 @@ public interface AiServiceStreamingEvent {
     }
 
     /**
-     * The invocation paused because a tool call the LLM made requires approval (see
+     * The invocation suspended because a tool call the LLM made requires approval (see
      * {@link AiServices#toolCallPolicy(ToolCallPolicy)}): no tool call of that LLM response ran. It is emitted last,
      * instead of a {@link FinalResponseEvent}, right before the stream completes. Let your application approve or reject
      * the calls of {@link #toolApprovalRequest()}, then continue the conversation with the resume method of the AI
@@ -351,7 +351,7 @@ public interface AiServiceStreamingEvent {
 
         /**
          * @param toolApprovalRequest the tool calls that wait for approval; must not be {@code null}.
-         * @param invocationContext   the context of the invocation that paused.
+         * @param invocationContext   the context of the invocation that suspended.
          */
         public ToolApprovalRequestedEvent(ToolApprovalRequest toolApprovalRequest, InvocationContext invocationContext) {
             super(invocationContext);

@@ -6,7 +6,7 @@ import java.util.function.Function;
 
 /**
  * Your application's answers to a {@link ToolApprovalRequest}: one {@link ToolApprovalDecision} per call that must be
- * approved. Pass it to the AI Service to resume the paused invocation.
+ * approved. Pass it to the AI Service to resume the suspended invocation.
  * <p>
  * Create it from the request with {@link ToolApprovalRequest#decide(Function)},
  * {@link ToolApprovalRequest#approveAll()} or {@link ToolApprovalRequest#rejectAll(String)}.

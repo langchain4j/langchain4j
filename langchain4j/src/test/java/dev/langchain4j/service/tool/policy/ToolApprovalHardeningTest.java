@@ -108,9 +108,9 @@ class ToolApprovalHardeningTest {
                 .tools(tools)
                 .build();
 
-        Result<String> paused = assistant.chat("Pay Bob 5 EUR");
+        Result<String> suspended = assistant.chat("Pay Bob 5 EUR");
 
-        assertThat(paused.toolApprovalRequest()).isNotNull();
+        assertThat(suspended.toolApprovalRequest()).isNotNull();
         assertThat(bank.calls).isEmpty();
     }
 
@@ -129,7 +129,7 @@ class ToolApprovalHardeningTest {
     }
 
     @Test
-    void the_answers_to_a_pause_cannot_resume_a_later_pause_with_the_same_calls() {
+    void the_answers_to_a_suspension_cannot_resume_a_later_suspension_with_the_same_calls() {
         MockChatModel model = MockChatModel.thatResponds(AiMessage.from(transferWithoutId("Bob", 5)))
                 .thenResponds("Sent.")
                 .thenResponds(AiMessage.from(transferWithoutId("Bob", 5)));
@@ -143,15 +143,15 @@ class ToolApprovalHardeningTest {
         assistant.resume(firstAnswers);
         assertThat(bank.calls).containsExactly("transfer Bob 5");
 
-        Result<String> secondPause = assistant.chat("Pay Bob 5 EUR again");
+        Result<String> secondSuspension = assistant.chat("Pay Bob 5 EUR again");
 
         assertThatThrownBy(() -> assistant.resume(firstAnswers)).isExactlyInstanceOf(ToolApprovalStateException.class);
         assertThat(bank.calls).containsExactly("transfer Bob 5");
-        assertThat(secondPause.toolApprovalRequest()).isNotEqualTo(firstAnswers.toolApprovalRequest());
+        assertThat(secondSuspension.toolApprovalRequest()).isNotEqualTo(firstAnswers.toolApprovalRequest());
     }
 
     @Test
-    void the_answers_to_a_pause_cannot_resume_another_conversation_with_the_same_calls() {
+    void the_answers_to_a_suspension_cannot_resume_another_conversation_with_the_same_calls() {
         MockChatModel model = MockChatModel.thatResponds(AiMessage.from(transferWithoutId("Bob", 5)))
                 .thenResponds(AiMessage.from(transferWithoutId("Bob", 5)));
         Map<Object, ChatMemory> memories = new ConcurrentHashMap<>();
@@ -171,7 +171,7 @@ class ToolApprovalHardeningTest {
     }
 
     @Test
-    void a_call_allowed_at_the_pause_of_a_tool_that_requires_approval_at_the_resume_does_not_run() {
+    void a_call_allowed_at_the_suspension_of_a_tool_that_requires_approval_at_the_resume_does_not_run() {
         AtomicBoolean requiresApprovalNow = new AtomicBoolean(false);
         List<String> calls = new CopyOnWriteArrayList<>();
         ToolProvider provider = request -> ToolProviderResult.builder()
@@ -204,7 +204,7 @@ class ToolApprovalHardeningTest {
         assertThat(result.content()).isEqualTo("Done.");
         assertThat(calls).isEmpty();
         assertThat(bank.calls).containsExactly("transfer Bob 5");
-        assertThat(ToolApprovalMarker.pausedRound(memory.messages())).isEmpty();
+        assertThat(ToolApprovalMarker.suspendedRound(memory.messages())).isEmpty();
         assertThat(model.requests().get(1).messages())
                 .filteredOn(ToolExecutionResultMessage.class::isInstance)
                 .extracting(message -> ((ToolExecutionResultMessage) message).text())
@@ -212,7 +212,7 @@ class ToolApprovalHardeningTest {
     }
 
     @Test
-    void a_changed_paused_round_in_the_chat_memory_fails_the_resume() {
+    void a_changed_suspended_round_in_the_chat_memory_fails_the_resume() {
         MockChatModel model = MockChatModel.thatResponds(
                 AiMessage.from(toolCall("transfer", Map.of("to", "Bob", "amount", 5))));
         ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
@@ -223,23 +223,23 @@ class ToolApprovalHardeningTest {
                 .build();
         ToolApprovalRequest request = assistant.chat("Pay Bob 5 EUR").toolApprovalRequest();
         List<ChatMessage> messages = new ArrayList<>(memory.messages());
-        AiMessage paused = (AiMessage) messages.get(messages.size() - 1);
-        // the reply now holds another call than the one in the pause
+        AiMessage suspended = (AiMessage) messages.get(messages.size() - 1);
+        // the reply now holds another call than the one in the suspension
         messages.set(
                 messages.size() - 1,
-                paused.toBuilder()
+                suspended.toBuilder()
                         .toolExecutionRequests(List.of(toolCall("balance", Map.of())))
                         .build());
         memory.set(messages);
 
         assertThatThrownBy(() -> assistant.resume(request.approveAll()))
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("not the calls of the paused LLM reply");
+                .hasMessageContaining("not the calls of the suspended LLM reply");
         assertThat(bank.calls).isEmpty();
     }
 
     @Test
-    void a_pause_that_cannot_be_read_fails_new_messages_with_guidance() {
+    void a_suspension_that_cannot_be_read_fails_new_messages_with_guidance() {
         ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
         memory.add(AiMessage.builder()
                 .toolExecutionRequests(List.of(toolCall("transfer", Map.of("to", "Bob", "amount", 5))))
@@ -284,7 +284,7 @@ class ToolApprovalHardeningTest {
     }
 
     @Test
-    void a_paused_stream_reports_the_paused_response_with_its_mark_to_listeners() throws Exception {
+    void a_suspended_stream_reports_the_suspended_response_with_its_mark_to_listeners() throws Exception {
         MockStreamingChatModel streamingModel = MockStreamingChatModel.thatResponds(
                 AiMessage.from(toolCall("transfer", Map.of("to", "Bob", "amount", 5))));
         List<Object> results = new CopyOnWriteArrayList<>();
@@ -307,7 +307,7 @@ class ToolApprovalHardeningTest {
 
         assertThat(results).hasSize(1);
         AiMessage reported = ((ChatResponse) results.get(0)).aiMessage();
-        assertThat(ToolApprovalMarker.pausedRound(reported)).isPresent();
+        assertThat(ToolApprovalMarker.suspendedRound(reported)).isPresent();
     }
 
     @Test

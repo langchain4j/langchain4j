@@ -103,12 +103,12 @@ class ToolApprovalReactiveTest {
         MockStreamingChatModel model = balanceAndTransferThen("Done.");
         Assistant assistant = assistant(model);
 
-        List<AiServiceStreamingEvent> paused = events(assistant.chat("Pay Bob 5 EUR"));
+        List<AiServiceStreamingEvent> suspended = events(assistant.chat("Pay Bob 5 EUR"));
 
-        assertThat(paused).last().isInstanceOf(ToolApprovalRequestedEvent.class);
-        assertThat(paused).noneMatch(FinalResponseEvent.class::isInstance);
+        assertThat(suspended).last().isInstanceOf(ToolApprovalRequestedEvent.class);
+        assertThat(suspended).noneMatch(FinalResponseEvent.class::isInstance);
         assertThat(bank.calls).isEmpty();
-        ToolApprovalRequest request = ((ToolApprovalRequestedEvent) paused.get(paused.size() - 1)).toolApprovalRequest();
+        ToolApprovalRequest request = ((ToolApprovalRequestedEvent) suspended.get(suspended.size() - 1)).toolApprovalRequest();
 
         List<AiServiceStreamingEvent> resumed = events(assistant.resume(request.approveAll()));
 
@@ -124,8 +124,8 @@ class ToolApprovalReactiveTest {
     @Test
     void a_rejected_call_does_not_run() throws Exception {
         Assistant assistant = assistant(balanceAndTransferThen("Not sent."));
-        List<AiServiceStreamingEvent> paused = events(assistant.chat("Pay Bob 5 EUR"));
-        ToolApprovalRequest request = ((ToolApprovalRequestedEvent) paused.get(paused.size() - 1)).toolApprovalRequest();
+        List<AiServiceStreamingEvent> suspended = events(assistant.chat("Pay Bob 5 EUR"));
+        ToolApprovalRequest request = ((ToolApprovalRequestedEvent) suspended.get(suspended.size() - 1)).toolApprovalRequest();
 
         List<AiServiceStreamingEvent> resumed = events(assistant.resume(request.rejectAll("No.")));
 

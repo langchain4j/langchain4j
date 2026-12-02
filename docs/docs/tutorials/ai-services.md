@@ -404,7 +404,7 @@ the LLM (e.g., because tools were executed), it will sum token usages of all cal
 - `FinishReason` of the final chat response
 - All intermediate `ChatResponse`s
 - The final `ChatResponse`
-- The tool calls that wait for approval, when the invocation paused for [tool approval](/tutorials/tool-approval)
+- The tool calls that wait for approval, when the invocation was suspended for [tool approval](/tutorials/tool-approval)
 
 An example:
 ```java

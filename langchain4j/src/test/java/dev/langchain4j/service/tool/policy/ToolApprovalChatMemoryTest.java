@@ -26,8 +26,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * The chat memory of an invocation that pauses for approval: a store that keeps the conversation as JSON, as a
- * persistent store does, lets another AI Service instance (for example after a restart) resume the pause, and a pause
+ * The chat memory of an invocation that suspends for approval: a store that keeps the conversation as JSON, as a
+ * persistent store does, lets another AI Service instance (for example after a restart) resume the suspension, and a suspension
  * in one conversation does not block another. Every scenario runs in the 4 modes of an AI Service.
  */
 class ToolApprovalChatMemoryTest {
@@ -94,19 +94,19 @@ class ToolApprovalChatMemoryTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void a_pause_kept_in_a_persistent_store_resumes_in_a_new_ai_service_instance(Mode mode) {
+    void a_suspension_kept_in_a_persistent_store_resumes_in_a_new_ai_service_instance(Mode mode) {
         JsonChatMemoryStore store = new JsonChatMemoryStore();
         Model firstModel = model(
                 mode,
                 AiMessage.from(toolCall("balance", Map.of()), toolCall("transfer", Map.of("to", "Bob", "amount", 5))));
         Service first = ToolApprovalHarness.service(mode, firstModel, store, services -> services.tools(bank));
         // the application keeps the request as a string until a person answers, for example after a restart
-        String storedRequest = first.chat("Pay Bob 5 EUR").pause().toJson();
+        String storedRequest = first.chat("Pay Bob 5 EUR").suspension().toJson();
 
         Model secondModel = model(mode, AiMessage.from("Done."));
         Service second = ToolApprovalHarness.service(mode, secondModel, store, services -> services.tools(bank));
 
-        // the pause is still in the conversation: a new message fails
+        // the suspension is still in the conversation: a new message fails
         assertThat(second.chat("Hello?").failure()).isExactlyInstanceOf(ToolApprovalStateException.class);
         assertThat(secondModel.requests()).isEmpty();
 
@@ -117,20 +117,20 @@ class ToolApprovalChatMemoryTest {
         List<ChatMessage> sent = secondModel.request(0).messages();
         assertThat(sent.get(0)).isEqualTo(UserMessage.from("Pay Bob 5 EUR"));
         assertThat(lastToolResultTexts(secondModel.request(0))).containsExactly("100 EUR", "transferred");
-        assertThat(ToolApprovalMarker.pausedRound(store.getMessages(ToolApprovalHarness.DEFAULT_MEMORY_ID)))
+        assertThat(ToolApprovalMarker.suspendedRound(store.getMessages(ToolApprovalHarness.DEFAULT_MEMORY_ID)))
                 .isEmpty();
     }
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void a_pause_in_one_conversation_does_not_block_another_conversation(Mode mode) {
+    void a_suspension_in_one_conversation_does_not_block_another_conversation(Mode mode) {
         Model model = model(
                 mode,
                 AiMessage.from(toolCall("transfer", Map.of("to", "Bob", "amount", 5))),
                 AiMessage.from("Hello Carl."),
                 AiMessage.from("Alice paid Bob."));
         Service service = ToolApprovalHarness.service(mode, model, services -> services.tools(bank));
-        ToolApprovalRequest alice = service.chat("alice", "Pay Bob 5 EUR").pause();
+        ToolApprovalRequest alice = service.chat("alice", "Pay Bob 5 EUR").suspension();
 
         assertThat(service.chat("carl", "Hello").answer()).isEqualTo("Hello Carl.");
         assertThat(service.memory("carl")).hasSize(2);

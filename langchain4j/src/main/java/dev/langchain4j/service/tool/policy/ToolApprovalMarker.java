@@ -25,12 +25,12 @@ import java.util.concurrent.CompletableFuture;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The mark of a paused round in the chat memory: when a tool call requires approval, the AI Service stores the LLM
+ * The mark of a suspended round in the chat memory: when a tool call requires approval, the AI Service stores the LLM
  * reply with an attribute that holds its {@link ToolApprovalRequest}. The chat memory then ends with that reply, whose
  * tool calls have no results yet, until the application resumes the invocation.
  * <p>
- * The mark lets the AI Service tell a paused round from any other reply, fail fast when the application sends a new
- * message instead of resuming, and check that a {@link ToolApprovalResponse} answers the round that is paused, with
+ * The mark lets the AI Service tell a suspended round from any other reply, fail fast when the application sends a new
+ * message instead of resuming, and check that a {@link ToolApprovalResponse} answers the round that is suspended, with
  * the calls as they were decided. The attribute is never sent to the LLM.
  *
  * @since 1.25.0
@@ -39,7 +39,7 @@ import org.jspecify.annotations.Nullable;
 public final class ToolApprovalMarker {
 
     /**
-     * The name of the attribute of the paused reply ({@link AiMessage#attributes()}): the JSON of its
+     * The name of the attribute of the suspended reply ({@link AiMessage#attributes()}): the JSON of its
      * {@link ToolApprovalRequest}, a string, so that every chat memory store keeps it as it is.
      */
     public static final String ATTRIBUTE = "langchain4j.toolApprovalRequest";
@@ -47,7 +47,7 @@ public final class ToolApprovalMarker {
     private ToolApprovalMarker() {}
 
     /**
-     * Marks a reply as the paused round of {@code toolApprovalRequest}.
+     * Marks a reply as the suspended round of {@code toolApprovalRequest}.
      *
      * @return a copy of {@code aiMessage} with the mark
      */
@@ -58,26 +58,26 @@ public final class ToolApprovalMarker {
     }
 
     /**
-     * The round that is paused in a conversation: the one of its last message, when that is a marked reply.
+     * The round that is suspended in a conversation: the one of its last message, when that is a marked reply.
      *
      * @param messages the messages of the conversation, in order
-     * @return the paused round, or empty when the conversation does not end with a paused round
+     * @return the suspended round, or empty when the conversation does not end with a suspended round
      * @throws IllegalArgumentException if the mark cannot be read
      */
-    public static Optional<ToolApprovalRequest> pausedRound(List<ChatMessage> messages) {
+    public static Optional<ToolApprovalRequest> suspendedRound(List<ChatMessage> messages) {
         if (messages == null || messages.isEmpty()) {
             return Optional.empty();
         }
-        return pausedRound(messages.get(messages.size() - 1));
+        return suspendedRound(messages.get(messages.size() - 1));
     }
 
     /**
-     * The round a message pauses, when it is a marked reply.
+     * The round a message suspends, when it is a marked reply.
      *
-     * @return the paused round, or empty when the message is not a marked reply
+     * @return the suspended round, or empty when the message is not a marked reply
      * @throws IllegalArgumentException if the mark cannot be read
      */
-    public static Optional<ToolApprovalRequest> pausedRound(ChatMessage message) {
+    public static Optional<ToolApprovalRequest> suspendedRound(ChatMessage message) {
         if (message instanceof AiMessage aiMessage && aiMessage.attributes().get(ATTRIBUTE) instanceof String json) {
             return Optional.of(ToolApprovalRequest.fromJson(json));
         }
@@ -85,67 +85,67 @@ public final class ToolApprovalMarker {
     }
 
     /**
-     * The messages of a conversation that ends with a paused round, with the mark taken off that round. A resume stores
+     * The messages of a conversation that ends with a suspended round, with the mark taken off that round. A resume stores
      * them before any call of the round runs, so that the round can be resumed only once: a second resume, also after
      * a failure, a cancellation or a crash while the calls run, finds nothing to resume, and no call runs twice.
      *
-     * @param messages the messages of the conversation, in order, ending with the paused round
+     * @param messages the messages of the conversation, in order, ending with the suspended round
      * @return a copy of the messages, the last one without the mark
      */
     public static List<ChatMessage> withoutMark(List<ChatMessage> messages) {
         List<ChatMessage> result = new ArrayList<>(messages);
-        AiMessage paused = (AiMessage) result.get(result.size() - 1);
-        Map<String, Object> attributes = new LinkedHashMap<>(paused.attributes());
+        AiMessage suspended = (AiMessage) result.get(result.size() - 1);
+        Map<String, Object> attributes = new LinkedHashMap<>(suspended.attributes());
         attributes.remove(ATTRIBUTE);
-        result.set(result.size() - 1, paused.toBuilder().attributes(attributes).build());
+        result.set(result.size() - 1, suspended.toBuilder().attributes(attributes).build());
         return result;
     }
 
     /**
-     * Fails when tool calls of the conversation wait for approval: a new message cannot be sent before the paused
+     * Fails when tool calls of the conversation wait for approval: a new message cannot be sent before the suspended
      * invocation is resumed.
      *
-     * @throws ToolApprovalStateException if the conversation ends with a paused round, or with a mark that cannot be
+     * @throws ToolApprovalStateException if the conversation ends with a suspended round, or with a mark that cannot be
      *                                    read
      */
-    public static void ensureNoPausedRound(List<ChatMessage> messages, Object memoryId) {
-        readablePausedRound(messages, memoryId).ifPresent(paused -> {
+    public static void ensureNoSuspendedRound(List<ChatMessage> messages, Object memoryId) {
+        readableSuspendedRound(messages, memoryId).ifPresent(suspended -> {
             throw new ToolApprovalStateException(
-                    ("%s tool call(s) of the conversation '%s' wait for approval. Resume the paused invocation with"
+                    ("%s tool call(s) of the conversation '%s' wait for approval. Resume the suspended invocation with"
                                     + " the AI Service method that takes a ToolApprovalResponse before sending a new"
-                                    + " message; to drop the pause, resume it with ToolApprovalRequest.rejectAll(...)."
-                                    + " The paused calls are in toolApprovalRequest() of this exception")
-                            .formatted(paused.toolCallsToApprove().size(), memoryId),
-                    paused);
+                                    + " message; to drop the suspension, resume it with ToolApprovalRequest.rejectAll(...)."
+                                    + " The suspended calls are in toolApprovalRequest() of this exception")
+                            .formatted(suspended.toolCallsToApprove().size(), memoryId),
+                    suspended);
         });
     }
 
     /**
-     * The paused reply of a conversation, after checking that the conversation ends with a paused round, that
-     * {@code response} answers exactly that round, and that the paused calls are the calls of the reply.
+     * The suspended reply of a conversation, after checking that the conversation ends with a suspended round, that
+     * {@code response} answers exactly that round, and that the suspended calls are the calls of the reply.
      *
      * @throws ToolApprovalStateException if there is nothing to resume, if the response answers another round, or if
-     *                                    the paused round cannot be read or does not match its reply
+     *                                    the suspended round cannot be read or does not match its reply
      */
-    public static AiMessage pausedReplyAnsweredBy(
+    public static AiMessage suspendedReplyAnsweredBy(
             ToolApprovalResponse response, List<ChatMessage> messages, Object memoryId) {
-        ToolApprovalRequest paused = readablePausedRound(messages, memoryId)
+        ToolApprovalRequest suspended = readableSuspendedRound(messages, memoryId)
                 .orElseThrow(() -> new ToolApprovalStateException(("Nothing to resume in the conversation '%s': it"
                                 + " does not end with tool calls that wait for approval (it may have been resumed"
-                                + " already, or the resume uses another memory id than the paused invocation)")
+                                + " already, or the resume uses another memory id than the suspended invocation)")
                         .formatted(memoryId)));
-        if (!paused.equals(response.toolApprovalRequest())) {
+        if (!suspended.equals(response.toolApprovalRequest())) {
             throw new ToolApprovalStateException(
                     ("The ToolApprovalResponse does not answer the tool calls that wait for approval in the"
-                                    + " conversation '%s': resume with the ToolApprovalRequest of the paused"
-                                    + " invocation, unchanged. The paused calls are in toolApprovalRequest() of this"
+                                    + " conversation '%s': resume with the ToolApprovalRequest of the suspended"
+                                    + " invocation, unchanged. The suspended calls are in toolApprovalRequest() of this"
                                     + " exception")
                             .formatted(memoryId),
-                    paused);
+                    suspended);
         }
         AiMessage reply = (AiMessage) messages.get(messages.size() - 1);
         List<ToolExecutionRequest> calls = reply.toolExecutionRequests();
-        List<PendingToolCall> pendingCalls = paused.toolCalls();
+        List<PendingToolCall> pendingCalls = suspended.toolCalls();
         boolean matches = calls.size() == pendingCalls.size();
         for (int i = 0; matches && i < calls.size(); i++) {
             ToolExecutionRequest pending = pendingCalls.get(i).toolExecutionRequest();
@@ -154,21 +154,21 @@ public final class ToolApprovalMarker {
         }
         if (!matches) {
             throw new ToolApprovalStateException(("The tool calls that wait for approval in the conversation '%s' are"
-                            + " not the calls of the paused LLM reply: the chat memory was changed")
+                            + " not the calls of the suspended LLM reply: the chat memory was changed")
                     .formatted(memoryId));
         }
         return reply;
     }
 
     /**
-     * The unique id of a pause, which a resume claims (see {@code ToolService.claimResume}).
+     * The unique id of a suspension, which a resume claims (see {@code ToolService.claimResume}).
      */
-    public static String pauseIdOf(ToolApprovalRequest request) {
-        return request.pauseId();
+    public static String suspensionIdOf(ToolApprovalRequest request) {
+        return request.suspensionId();
     }
 
     /**
-     * The identity of a tool's source that a pause keeps for each call, so that a resume runs a call only with a tool
+     * The identity of a tool's source that a suspension keeps for each call, so that a resume runs a call only with a tool
      * from the same source: the method of a local tool, the keys of the MCP servers of an MCP tool, and only the kind
      * of the source for a programmatic tool and for kinds of sources an application defines.
      */
@@ -190,7 +190,7 @@ public final class ToolApprovalMarker {
     }
 
     /**
-     * The identity a pause keeps for a call of a tool that did not exist when the invocation paused: such a call never
+     * The identity a suspension keeps for a call of a tool that did not exist when the invocation was suspended: such a call never
      * runs with a tool that appeared since.
      */
     public static final String NO_TOOL = "none";
@@ -203,7 +203,7 @@ public final class ToolApprovalMarker {
     }
 
     /**
-     * The identity of the source of the call's tool when the invocation paused, or {@code null} when not known.
+     * The identity of the source of the call's tool when the invocation was suspended, or {@code null} when not known.
      */
     public static @Nullable String toolSourceOf(PendingToolCall call) {
         return call.toolSource();
@@ -213,7 +213,7 @@ public final class ToolApprovalMarker {
             "The call was not completed: the invocation failed or was cancelled";
 
     /**
-     * Stores a result for each call of a resumed reply that has none, after a resume that failed once the pause was
+     * Stores a result for each call of a resumed reply that has none, after a resume that failed once the suspension was
      * taken off ({@link #withoutMark(List)}): the LLM gets a text saying that the call was not completed, so that the
      * conversation can go on. Nothing is stored when every call has a result, or when the chat memory does not end
      * with the reply and its results (for example when the conversation went on, or the reply was evicted). A failure
@@ -298,9 +298,9 @@ public final class ToolApprovalMarker {
         return missing;
     }
 
-    private static Optional<ToolApprovalRequest> readablePausedRound(List<ChatMessage> messages, Object memoryId) {
+    private static Optional<ToolApprovalRequest> readableSuspendedRound(List<ChatMessage> messages, Object memoryId) {
         try {
-            return pausedRound(messages);
+            return suspendedRound(messages);
         } catch (IllegalArgumentException e) {
             ToolApprovalStateException failure = new ToolApprovalStateException(("The conversation '%s' ends with tool"
                             + " calls that wait for approval, but they cannot be read, for example because another"

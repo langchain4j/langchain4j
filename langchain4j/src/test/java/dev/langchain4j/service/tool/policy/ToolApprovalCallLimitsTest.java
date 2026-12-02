@@ -28,7 +28,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * {@link ToolCallPolicy#limitCalls(String, int)} in AI Services: calls over the limit do not run, across rounds, across a
- * pause for approval and together with other policies.
+ * suspension for approval and together with other policies.
  */
 class ToolApprovalCallLimitsTest {
 
@@ -174,18 +174,18 @@ class ToolApprovalCallLimitsTest {
     }
 
     @Test
-    void calls_before_a_pause_count_after_the_resume() {
+    void calls_before_a_suspension_count_after_the_resume() {
         MockChatModel model = MockChatModel.thatResponds(AiMessage.from(
                         toolCall("search", Map.of("query", "a")), toolCall("sendEmail", Map.of("to", "Bob"))))
                 .thenResponds(search("b", "c"))
                 .thenResponds("Done.");
         Assistant assistant = assistant(model, ToolCallPolicy.limitCalls("search", 2));
 
-        Result<String> paused = assistant.chat("Search and email Bob");
-        assertThat(paused.toolApprovalRequest()).isNotNull();
+        Result<String> suspended = assistant.chat("Search and email Bob");
+        assertThat(suspended.toolApprovalRequest()).isNotNull();
         assertThat(tools.calls).isEmpty();
 
-        Result<String> resumed = assistant.resume(paused.toolApprovalRequest().approveAll());
+        Result<String> resumed = assistant.resume(suspended.toolApprovalRequest().approveAll());
 
         assertThat(resumed.content()).isEqualTo("Done.");
         assertThat(tools.calls).containsExactly("search a", "sendEmail Bob", "search b");
@@ -193,19 +193,19 @@ class ToolApprovalCallLimitsTest {
     }
 
     @Test
-    void a_call_over_the_limit_of_a_tool_that_requires_approval_is_denied_without_a_pause() {
+    void a_call_over_the_limit_of_a_tool_that_requires_approval_is_denied_without_a_suspension() {
         MockChatModel model = MockChatModel.thatResponds(AiMessage.from(
                         toolCall("sendEmail", Map.of("to", "Bob")), toolCall("sendEmail", Map.of("to", "Eve"))))
                 .thenResponds("Done.");
         Assistant assistant = assistant(model, ToolCallPolicy.limitCalls("sendEmail", 1));
 
-        Result<String> paused = assistant.chat("Email Bob and Eve");
+        Result<String> suspended = assistant.chat("Email Bob and Eve");
 
-        assertThat(paused.toolApprovalRequest().toolCalls())
+        assertThat(suspended.toolApprovalRequest().toolCalls())
                 .extracting(PendingToolCall::outcome)
                 .containsExactly(PendingToolCall.Outcome.APPROVAL_REQUIRED, PendingToolCall.Outcome.DENIED);
 
-        Result<String> resumed = assistant.resume(paused.toolApprovalRequest().approveAll());
+        Result<String> resumed = assistant.resume(suspended.toolApprovalRequest().approveAll());
 
         assertThat(resumed.content()).isEqualTo("Done.");
         assertThat(tools.calls).containsExactly("sendEmail Bob");
@@ -288,7 +288,7 @@ class ToolApprovalCallLimitsTest {
     }
 
     @Test
-    void a_call_limit_alone_cannot_pause_so_the_ai_service_needs_no_resume_method() {
+    void a_call_limit_alone_cannot_suspend_so_the_ai_service_needs_no_resume_method() {
         SearchTools searchTools = new SearchTools();
         MockChatModel model = MockChatModel.thatResponds(search("a", "b", "c")).thenResponds("Done.");
         AssistantWithoutResume assistant = AiServices.builder(AssistantWithoutResume.class)
@@ -306,7 +306,7 @@ class ToolApprovalCallLimitsTest {
     }
 
     @Test
-    void a_call_limit_alone_cannot_pause_so_a_token_stream_needs_no_onToolApprovalRequested() throws Exception {
+    void a_call_limit_alone_cannot_suspend_so_a_token_stream_needs_no_onToolApprovalRequested() throws Exception {
         SearchTools searchTools = new SearchTools();
         MockStreamingChatModel model =
                 MockStreamingChatModel.thatResponds(search("a", "b", "c")).thenResponds("Done.");
@@ -329,7 +329,7 @@ class ToolApprovalCallLimitsTest {
     }
 
     @Test
-    void a_call_limit_with_a_policy_that_can_pause_can_pause() {
+    void a_call_limit_with_a_policy_that_can_suspend_can_suspend() {
         assertThat(ToolCallPolicy.limitCalls("search", 2).canRequireApproval()).isFalse();
         assertThat(ToolCallPolicy.strictest(ToolCallPolicy.limitCalls("search", 2)).canRequireApproval())
                 .isFalse();
@@ -386,7 +386,7 @@ class ToolApprovalCallLimitsTest {
     }
 
     @Test
-    void after_a_resume_the_calls_before_the_pause_still_count_when_the_memory_window_drops_them() {
+    void after_a_resume_the_calls_before_the_suspension_still_count_when_the_memory_window_drops_them() {
         MockChatModel model = MockChatModel.thatResponds(search("a"))
                 .thenResponds(AiMessage.from(toolCall("sendEmail", Map.of("to", "bob"))))
                 .thenResponds(search("b"))
@@ -400,8 +400,8 @@ class ToolApprovalCallLimitsTest {
                 .toolCallPolicy(ToolCallPolicy.limitCalls("search", 2))
                 .build();
 
-        ToolApprovalRequest paused = assistant.chat("Research this and email Bob").toolApprovalRequest();
-        assertThat(assistant.resume(paused.approveAll()).content()).isEqualTo("Done.");
+        ToolApprovalRequest suspended = assistant.chat("Research this and email Bob").toolApprovalRequest();
+        assertThat(assistant.resume(suspended.approveAll()).content()).isEqualTo("Done.");
 
         assertThat(tools.calls).containsExactly("search a", "sendEmail bob", "search b");
     }

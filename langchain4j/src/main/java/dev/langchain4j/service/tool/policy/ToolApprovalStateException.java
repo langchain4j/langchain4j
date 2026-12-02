@@ -6,12 +6,12 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Thrown when an AI Service invocation does not fit the state of tool calls that wait for approval: a normal call of
- * the AI Service while an earlier invocation is paused and waits for approval in the same chat memory, or a resume
- * with nothing waiting or with decisions that do not match the paused calls.
+ * the AI Service while an earlier invocation is suspended and waits for approval in the same chat memory, or a resume
+ * with nothing waiting or with decisions that do not match the suspended calls.
  * <p>
- * When the conversation waits for approval, {@link #toolApprovalRequest()} returns the paused calls, so that your
+ * When the conversation waits for approval, {@link #toolApprovalRequest()} returns the suspended calls, so that your
  * application can answer them even if it lost the original request, for example to reject them when the user sent a
- * new message instead (the calls of the paused round that need no approval still run), and then send the message:
+ * new message instead (the calls of the suspended round that need no approval still run), and then send the message:
  * <pre>{@code
  * try {
  *     return assistant.chat(memoryId, userMessage);
@@ -23,8 +23,8 @@ import org.jspecify.annotations.Nullable;
  *     return rejected.toolApprovalRequest() == null ? assistant.chat(memoryId, userMessage) : rejected;
  * }
  * }</pre>
- * When {@link #toolApprovalRequest()} is {@code null}, the paused calls cannot be resumed (for example because a call
- * the policy allowed would now run another tool): remove the paused LLM response, the last message, from the chat
+ * When {@link #toolApprovalRequest()} is {@code null}, the suspended calls cannot be resumed (for example because a call
+ * the policy allowed would now run another tool): remove the suspended LLM response, the last message, from the chat
  * memory to go on with the conversation.
  *
  * @since 1.25.0
@@ -52,9 +52,9 @@ public class ToolApprovalStateException extends LangChain4jException {
 
     /**
      * Returns the tool calls of the conversation that wait for approval, so that your application can resume them, for
-     * example with {@link ToolApprovalRequest#rejectAll(String)} to drop the pause.
+     * example with {@link ToolApprovalRequest#rejectAll(String)} to drop the suspension.
      *
-     * @return the paused calls, or {@code null} when nothing waits for approval or the paused calls cannot be resumed
+     * @return the suspended calls, or {@code null} when nothing waits for approval or the suspended calls cannot be resumed
      * (for example because the chat memory was changed).
      */
     public @Nullable ToolApprovalRequest toolApprovalRequest() {

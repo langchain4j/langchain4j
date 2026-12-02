@@ -270,7 +270,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         private final AtomicReference<CompletableFuture<?>> guardrailsFuture = new AtomicReference<>();
         private final AtomicReference<CompletableFuture<?>> toolResultsPersistence = new AtomicReference<>();
 
-        // the paused reply whose round this invocation resumes, once its pause is off: a failure or a cancellation
+        // the suspended reply whose round this invocation resumes, once its suspension is off: a failure or a cancellation
         // stores the results of its calls that have none, once
         private volatile @Nullable AiMessage resumedReply;
         private final AtomicBoolean missingResultsStored = new AtomicBoolean();
@@ -362,7 +362,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                         .build();
 
                 if (toolApprovalResponse != null) {
-                    // a resumed invocation starts with the paused tool calls, not with a model call
+                    // a resumed invocation starts with the suspended tool calls, not with a model call
                     resume(chatRequest, toolServiceContext, parameters);
                     return;
                 }
@@ -528,7 +528,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
 
         /**
          * Decides about the calls of a response with a tool call policy before the response is stored, so that a
-         * paused response is stored with its mark: then the stream ends with a {@link ToolApprovalRequestedEvent};
+         * suspended response is stored with its mark: then the stream ends with a {@link ToolApprovalRequestedEvent};
          * otherwise the round runs as decided. A failure fails the stream without storing the response, since its
          * calls would have no results.
          */
@@ -582,10 +582,10 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 fail(decisionError);
                 return;
             }
-            Optional<ToolApprovalRequest> pause =
+            Optional<ToolApprovalRequest> suspension =
                     ToolService.toolApprovalRequest(decidedCalls, currentToolContext);
             AiMessage stored =
-                    pause.map(paused -> ToolApprovalMarker.mark(aiMessage, paused)).orElse(aiMessage);
+                    suspension.map(suspended -> ToolApprovalMarker.mark(aiMessage, suspended)).orElse(aiMessage);
             getMemory().addAsync(List.of(stored)).whenComplete((ignored, storeError) -> {
                 if (storeError != null) {
                     fail(storeError);
@@ -595,10 +595,10 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                     return;
                 }
                 try {
-                    if (pause.isPresent()) {
+                    if (suspension.isPresent()) {
                         tube.send(new IntermediateResponseEvent(chatResponse, invocationContext));
                         completeWithToolApprovalRequested(
-                                buildFinalResponse(chatResponse, stored), pause.get());
+                                buildFinalResponse(chatResponse, stored), suspension.get());
                     } else {
                         afterAiMessageAdded(
                                 currentToolContext, parameters, chatResponse, aiMessage, startedRound);
@@ -610,13 +610,13 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         }
 
         /**
-         * Resumes a paused invocation: checks that the conversation still ends with the round the response answers,
+         * Resumes a suspended invocation: checks that the conversation still ends with the round the response answers,
          * then runs it as decided and approved, and continues as after a response of the model.
          */
         private void resume(
                 ChatRequest chatRequest, ToolServiceContext currentToolContext, ChatRequestParameters parameters) {
             AtomicBoolean claimed = new AtomicBoolean();
-            // the claim ends once the pause is off, or when the resume failed before
+            // the claim ends once the suspension is off, or when the resume failed before
             Runnable release = () -> {
                 if (claimed.compareAndSet(true, false)) {
                     ToolService.releaseResume(toolApprovalResponse);
@@ -648,7 +648,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                     return;
                 }
                 try {
-                    AiMessage pausedAiMessage = ToolApprovalMarker.pausedReplyAnsweredBy(
+                    AiMessage suspendedAiMessage = ToolApprovalMarker.suspendedReplyAnsweredBy(
                             toolApprovalResponse, history, invocationContext.chatMemoryId());
                     context.toolService.ensureResumable(toolApprovalResponse, currentToolContext);
                     // the mark comes off before any call runs, so that the round can be resumed only once
@@ -660,7 +660,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                                     fail(writeError);
                                     return;
                                 }
-                                resumedReply = pausedAiMessage;
+                                resumedReply = suspendedAiMessage;
                                 if (tube.cancelled()) {
                                     storeMissingResultsAfterCancel();
                                     return;
@@ -676,18 +676,18 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                                     });
                                     context.toolService.applyApprovals(
                                             startedRound.round(),
-                                            pausedAiMessage.toolExecutionRequests(),
+                                            suspendedAiMessage.toolExecutionRequests(),
                                             toolApprovalResponse,
                                             invocationContext,
                                             context.eventListenerRegistrar);
                                     lastChatRequest = chatRequest;
                                     roundTripsLeft--;
-                                    resumingPausedResponse = true;
+                                    resumingSuspendedResponse = true;
                                     afterAiMessageAdded(
                                             currentToolContext,
                                             parameters,
-                                            ChatResponse.builder().aiMessage(pausedAiMessage).build(),
-                                            pausedAiMessage,
+                                            ChatResponse.builder().aiMessage(suspendedAiMessage).build(),
+                                            suspendedAiMessage,
                                             startedRound);
                                 } catch (Throwable t) {
                                     fail(t);
@@ -700,8 +700,8 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
             });
         }
 
-        // the paused response that is resumed was reported by the paused invocation: no IntermediateResponseEvent
-        private volatile boolean resumingPausedResponse;
+        // the suspended response that is resumed was reported by the suspended invocation: no IntermediateResponseEvent
+        private volatile boolean resumingSuspendedResponse;
 
         private void afterAiMessageAdded(
                 ToolServiceContext currentToolContext,
@@ -715,8 +715,8 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 return;
             }
 
-            if (resumingPausedResponse) {
-                resumingPausedResponse = false;
+            if (resumingSuspendedResponse) {
+                resumingSuspendedResponse = false;
             } else {
                 tube.send(new IntermediateResponseEvent(chatResponse, invocationContext));
             }
@@ -1046,11 +1046,11 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         }
 
         /**
-         * Ends a paused stream. Listeners get the paused response, with its mark and the token usage of the whole
+         * Ends a suspended stream. Listeners get the suspended response, with its mark and the token usage of the whole
          * invocation, as the result of the invocation.
          */
-        private void completeWithToolApprovalRequested(ChatResponse pausedResponse, ToolApprovalRequest request) {
-            fireInvocationComplete(pausedResponse);
+        private void completeWithToolApprovalRequested(ChatResponse suspendedResponse, ToolApprovalRequest request) {
+            fireInvocationComplete(suspendedResponse);
             tube.send(new ToolApprovalRequestedEvent(request, invocationContext));
             tube.complete();
         }
@@ -1072,7 +1072,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 tube.fail(cause);
                 return;
             }
-            // the pause is off: no call of the resumed reply may stay without a result
+            // the suspension is off: no call of the resumed reply may stay without a result
             CompletableFuture<Void> stored;
             try {
                 stored = ToolApprovalMarker.storeMissingResultsAsync(getMemory(), resumedAiMessage);

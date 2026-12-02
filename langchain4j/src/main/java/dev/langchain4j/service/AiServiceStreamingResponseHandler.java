@@ -101,12 +101,12 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
      */
     private final boolean decidesToolCalls;
     /**
-     * Whether the response processed is a paused reply that is resumed: it is in the chat memory already, and its
+     * Whether the response processed is a suspended reply that is resumed: it is in the chat memory already, and its
      * calls were decided.
      */
     private volatile boolean resumed;
 
-    // the paused reply whose round this invocation resumes, once its pause is off: a failure stores the results of its
+    // the suspended reply whose round this invocation resumes, once its suspension is off: a failure stores the results of its
     // calls that have none
     private volatile @Nullable AiMessage resumedReply;
 
@@ -402,28 +402,28 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     }
 
     /**
-     * Resumes a paused invocation: checks that the conversation still ends with the paused round the response answers
+     * Resumes a suspended invocation: checks that the conversation still ends with the suspended round the response answers
      * (a stream started again finds it resumed already), runs the round as decided and approved, then continues as
      * after a response of the model. A failure goes to the error handler.
      */
     void resume(ToolApprovalResponse response) {
-        AiMessage pausedAiMessage;
+        AiMessage suspendedAiMessage;
         try {
             ToolService.claimResume(response);
             try {
                 List<ChatMessage> messages = getMemory().messages();
-                pausedAiMessage = ToolApprovalMarker.pausedReplyAnsweredBy(
+                suspendedAiMessage = ToolApprovalMarker.suspendedReplyAnsweredBy(
                         response, messages, invocationContext.chatMemoryId());
                 context.toolService.ensureResumable(response, toolServiceContext);
                 // the mark comes off before any call runs, so that the round can be resumed only once
                 getMemory().set(ToolApprovalMarker.withoutMark(messages));
-                resumedReply = pausedAiMessage;
+                resumedReply = suspendedAiMessage;
             } finally {
                 ToolService.releaseResume(response);
             }
             context.toolService.applyApprovals(
                     toolRound,
-                    pausedAiMessage.toolExecutionRequests(),
+                    suspendedAiMessage.toolExecutionRequests(),
                     response,
                     invocationContext,
                     context.eventListenerRegistrar);
@@ -435,7 +435,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         }
         resumed = true;
         try {
-            onCompleteResponse(ChatResponse.builder().aiMessage(pausedAiMessage).build());
+            onCompleteResponse(ChatResponse.builder().aiMessage(suspendedAiMessage).build());
         } catch (VirtualMachineError e) {
             throw e;
         } catch (Throwable t) {
@@ -470,7 +470,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                     ? context.toolService.toolCallPolicy(toolServiceContext)
                     : Optional.empty();
             if (policy.isPresent()) {
-                // decided before the reply is stored, so that a paused reply is stored with its mark; without blocking,
+                // decided before the reply is stored, so that a suspended reply is stored with its mark; without blocking,
                 // as in every non-blocking mode
                 CompletableFuture<List<PendingToolCall>> decision = context.toolService.decideRoundAsync(
                         toolRound,
@@ -508,7 +508,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     }
 
     /**
-     * After the policy decided about the calls of the response: pauses, fails the round, or runs the calls.
+     * After the policy decided about the calls of the response: suspends, fails the round, or runs the calls.
      */
     private void continueAfterDecision(
             ChatResponse chatResponse, AiMessage aiMessage, List<PendingToolCall> decidedCalls, Throwable error) {
@@ -526,16 +526,16 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             failRoundBeforeRethrow(aiMessage.toolExecutionRequests(), failure);
             throw failure;
         }
-        Optional<ToolApprovalRequest> pause = ToolService.toolApprovalRequest(decidedCalls, toolServiceContext);
-        if (pause.isPresent()) {
-            AiMessage marked = ToolApprovalMarker.mark(aiMessage, pause.get());
+        Optional<ToolApprovalRequest> suspension = ToolService.toolApprovalRequest(decidedCalls, toolServiceContext);
+        if (suspension.isPresent()) {
+            AiMessage marked = ToolApprovalMarker.mark(aiMessage, suspension.get());
             addToMemory(marked);
             if (intermediateResponseHandler != null) {
                 intermediateResponseHandler.accept(chatResponse);
             }
-            // listeners get the paused response, with its mark and the token usage of the whole invocation
+            // listeners get the suspended response, with its mark and the token usage of the whole invocation
             fireInvocationComplete(finalResponse(chatResponse, marked));
-            toolApprovalRequestedHandler.accept(pause.get());
+            toolApprovalRequestedHandler.accept(suspension.get());
             return;
         }
         addToMemory(aiMessage);
@@ -895,7 +895,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     public void onError(Throwable error) {
         AiMessage resumedAiMessage = resumedReply;
         if (resumedAiMessage != null) {
-            // the pause is off: no call of the resumed reply may stay without a result
+            // the suspension is off: no call of the resumed reply may stay without a result
             ToolApprovalMarker.storeMissingResults(getMemory(), resumedAiMessage, error);
         }
         try {

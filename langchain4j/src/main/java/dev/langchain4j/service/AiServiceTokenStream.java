@@ -241,8 +241,8 @@ public class AiServiceTokenStream implements TokenStream {
             }
             validateConfiguration();
             if (startedAgain && toolApprovalResponse == null && context.toolService.isToolApprovalEnabled()) {
-                // the earlier run can have paused in the same chat memory
-                ToolApprovalMarker.ensureNoPausedRound(
+                // the earlier run can have suspended in the same chat memory
+                ToolApprovalMarker.ensureNoSuspendedRound(
                         context.chatMemoryService
                                 .getOrCreateInvocationChatMemory(runContext)
                                 .messages(),
@@ -256,7 +256,7 @@ public class AiServiceTokenStream implements TokenStream {
             if (errorHandler == null) {
                 throw e;
             }
-            errorHandler.accept(e); // like the pause checks of a new stream
+            errorHandler.accept(e); // like the suspension checks of a new stream
         } catch (Throwable t) {
             TerminalEvents.fireError(context.eventListenerRegistrar, runContext, t);
             throw t;
@@ -313,7 +313,7 @@ public class AiServiceTokenStream implements TokenStream {
                 context.toolService.newCompensableExecutionsAccumulator());
 
         if (toolApprovalResponse != null) {
-            // a resumed invocation starts with the paused tool calls, not with a model call
+            // a resumed invocation starts with the suspended tool calls, not with a model call
             CurrentInvocation.runWith(runContext, () -> handler.resume(toolApprovalResponse));
             return;
         }
@@ -403,7 +403,7 @@ public class AiServiceTokenStream implements TokenStream {
         }
         if (toolApprovalRequestedHandler == null && context.toolService.isToolApprovalEnabled()) {
             throw new IllegalConfigurationException("The AI Service has a tool call policy or a tool that requires"
-                    + " approval, so the invocation can pause: set onToolApprovalRequested on the TokenStream");
+                    + " approval, so the invocation can suspend: set onToolApprovalRequested on the TokenStream");
         }
         if (onPartialResponseInvoked + onPartialResponseWithContextInvoked > 1) {
             throw new IllegalConfigurationException("One of [onPartialResponse, onPartialResponseWithContext] "

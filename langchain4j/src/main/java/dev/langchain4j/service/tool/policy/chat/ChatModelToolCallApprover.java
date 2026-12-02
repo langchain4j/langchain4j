@@ -3,35 +3,17 @@ package dev.langchain4j.service.tool.policy.chat;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
-import static dev.langchain4j.internal.Utils.isNullOrBlank;
-import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
-import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
-import static dev.langchain4j.model.chat.Capability.RESPONSE_FORMAT_JSON_SCHEMA;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.ensureValid;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.waitsForApproval;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.Tool;
-import dev.langchain4j.agent.tool.ToolExecutionRequest;
-import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
-import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.internal.CurrentInvocation;
-import dev.langchain4j.internal.DecisionModelInputUtils;
-import dev.langchain4j.internal.Json;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
-import dev.langchain4j.model.chat.request.ResponseFormat;
-import dev.langchain4j.model.chat.request.ResponseFormatType;
-import dev.langchain4j.model.chat.request.json.JsonArraySchema;
-import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
-import dev.langchain4j.model.chat.request.json.JsonSchema;
-import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.input.PromptTemplate;
-import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
@@ -40,10 +22,8 @@ import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallApprover;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
@@ -53,7 +33,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * A {@link ToolCallPolicy} in which a second LLM reviews the tool calls of the LLM of the AI Service, on behalf of a
- * person: for each call it approves the call (it runs without a pause), or leaves it to a person (the AI Service pauses
+ * person: for each call it approves the call (it runs without a suspension), or leaves it to a person (the AI Service suspends
  * for approval, with the reviewer's reason as the {@link ToolCallPolicyDecision#approvalReason() approval reason}).
  * When it is not sure, a person decides. Only when you allow it ({@link Builder#denyCalls(Boolean)}) can it also deny
  * a call on its own: the call does not run, and the LLM of the AI Service gets the reviewer's reason instead of a
@@ -140,8 +120,7 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
      * The default template of the text the LLM of the AI Service gets instead of the result of a denied call. It can
      * use the {@code {{reason}}} variable: the reason the reviewer gave.
      */
-    public static final PromptTemplate DEFAULT_DENY_RESULT_TEMPLATE =
-            PromptTemplate.from("The tool was not called, because a reviewer denied the call: {{reason}}");
+    public static final PromptTemplate DEFAULT_DENY_RESULT_TEMPLATE = ToolCallReviewer.DEFAULT_DENY_RESULT_TEMPLATE;
 
     /**
      * The default template of the line that shows one call to review, in the {@code {{toolCalls}}} variable of the
@@ -149,8 +128,7 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
      * reviewer answers; {@code {{name}}}, the name of the tool; {@code {{description}}}, what the tool does; and
      * {@code {{arguments}}}, the arguments of the call as JSON.
      */
-    public static final PromptTemplate DEFAULT_TOOL_CALL_TEMPLATE = PromptTemplate.from(
-            "Call {{number}}: tool '{{name}}' (what the tool does: {{description}}), arguments: {{arguments}}");
+    public static final PromptTemplate DEFAULT_TOOL_CALL_TEMPLATE = ToolCallReviewer.DEFAULT_TOOL_CALL_TEMPLATE;
 
     /**
      * The default text of the user message that the reviewer gets in a turn with retrieved content (RAG), see
@@ -159,59 +137,26 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
     public static final PromptTemplate DEFAULT_RETRIEVED_CONTENT_TEMPLATE =
             ToolCallPolicyUtils.DEFAULT_RETRIEVED_CONTENT_TEMPLATE;
 
-    private static final List<String> TOOL_CALL_VARIABLES = List.of("number", "name", "description", "arguments");
-
     /**
      * The attribute of each decision about a reviewed call (see {@link ToolCallPolicyDecision#attributes()}) with the
      * reason the reviewer gave, as a {@code String}. The decision also keeps the attributes of the wrapped policy's
      * decision.
      */
-    public static final String REVIEWER_REASON_ATTRIBUTE = "reviewerReason";
+    public static final String REVIEWER_REASON_ATTRIBUTE = ToolCallReviewer.REVIEWER_REASON_ATTRIBUTE;
 
-    static final int DEFAULT_MAX_MESSAGES = 30;
-    static final int DEFAULT_MAX_MESSAGE_LENGTH = 2000;
-
-    private static final ResponseFormat RESPONSE_FORMAT = ResponseFormat.builder()
-            .type(ResponseFormatType.JSON)
-            .jsonSchema(JsonSchema.builder()
-                    .name("ToolCallReviews")
-                    .rootElement(JsonObjectSchema.builder()
-                            .addProperty(
-                                    "reviews",
-                                    JsonArraySchema.builder()
-                                            .items(JsonObjectSchema.builder()
-                                                    .addIntegerProperty("call")
-                                                    .addEnumProperty("verdict", List.of("APPROVE", "DENY", "ESCALATE"))
-                                                    .addStringProperty("reason")
-                                                    .required("call", "verdict", "reason")
-                                                    .additionalProperties(false)
-                                                    .build())
-                                            .build())
-                            .required("reviews")
-                            .additionalProperties(false)
-                            .build())
-                    .build())
-            .build();
-
-    private record Review(String verdict, String reason) {}
+    static final int DEFAULT_MAX_MESSAGES = ToolCallReviewer.DEFAULT_MAX_MESSAGES;
+    static final int DEFAULT_MAX_MESSAGE_LENGTH = ToolCallReviewer.DEFAULT_MAX_MESSAGE_LENGTH;
 
     /**
      * The verdicts, from the least to the most strict.
      */
     private static final List<String> VERDICTS = List.of("APPROVE", "ESCALATE", "DENY");
 
-    private final ChatModel chatModel;
+    private final ToolCallReviewer reviewer;
     private final @Nullable ToolCallPolicy policy;
-    private final String instructions;
-    private final PromptTemplate userMessageTemplate;
     private final PromptTemplate denyResultTemplate;
-    private final PromptTemplate toolCallTemplate;
-    private final @Nullable PromptTemplate retrievedContentTemplate;
     private final FallbackStrategy fallbackStrategy;
     private final boolean denyCalls;
-    private final int maxMessages;
-    private final int maxMessageLength;
-    private final Predicate<? super ChatMessage> messageFilter;
 
     /**
      * Creates an approver with the default settings and without a wrapped policy: it reviews the calls of tools that
@@ -224,35 +169,25 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
     }
 
     protected ChatModelToolCallApprover(Builder builder) {
-        this.chatModel = ensureNotNull(builder.chatModel, "chatModel");
-        this.policy = builder.policy;
-        this.instructions = ensureNotBlank(getOrDefault(builder.instructions, DEFAULT_INSTRUCTIONS), "instructions");
-        this.userMessageTemplate = ensureVariables(
+        this.reviewer = new ToolCallReviewer(
+                builder.chatModel,
+                getOrDefault(builder.instructions, DEFAULT_INSTRUCTIONS),
                 getOrDefault(builder.userMessageTemplate, DEFAULT_USER_MESSAGE_TEMPLATE),
-                "userMessageTemplate",
-                "conversation",
-                "toolCalls");
-        this.denyResultTemplate = ensureVariables(
-                getOrDefault(builder.denyResultTemplate, DEFAULT_DENY_RESULT_TEMPLATE), "denyResultTemplate");
-        this.toolCallTemplate = ensureOnlyToolCallVariables(ensureVariables(
-                getOrDefault(builder.toolCallTemplate, DEFAULT_TOOL_CALL_TEMPLATE),
-                "toolCallTemplate",
-                "number",
-                "name",
-                "arguments"));
-        this.retrievedContentTemplate = ToolCallPolicyUtils.retrievedContentTemplate(
-                builder.retrievedContentTemplateSet, builder.retrievedContentTemplate);
+                builder.toolCallTemplate,
+                builder.retrievedContentTemplateSet,
+                builder.retrievedContentTemplate,
+                builder.maxMessages,
+                builder.maxMessageLength,
+                builder.messageFilter,
+                VERDICTS);
+        this.policy = builder.policy;
+        this.denyResultTemplate = getOrDefault(builder.denyResultTemplate, DEFAULT_DENY_RESULT_TEMPLATE);
         this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.REQUIRE_APPROVAL);
         this.denyCalls = getOrDefault(builder.denyCalls, false);
         if (!denyCalls && builder.denyResultTemplate != null) {
             throw new IllegalArgumentException(
                     "denyResultTemplate is only used when the reviewer may deny calls: set denyCalls(true)");
         }
-        this.maxMessages = ensureGreaterThanZero(getOrDefault(builder.maxMessages, DEFAULT_MAX_MESSAGES), "maxMessages");
-        this.maxMessageLength = ensureGreaterThanZero(
-                getOrDefault(builder.maxMessageLength, DEFAULT_MAX_MESSAGE_LENGTH), "maxMessageLength");
-        this.messageFilter =
-                builder.messageFilter != null ? builder.messageFilter : ToolCallPolicyUtils::isNotToolResult;
     }
 
     @Override
@@ -266,8 +201,7 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
             return ToolCallPolicyResult.from(decisions);
         }
         try {
-            ChatResponse response = chatModel.chat(chatRequest(request, reviewed));
-            return result(decisions, reviewed, reviews(response, request, reviewed));
+            return result(decisions, reviewed, reviewer.review(request, reviewed));
         } catch (RuntimeException e) {
             return fallback(decisions, reviewed, e);
         }
@@ -287,11 +221,7 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
                 if (reviewed.isEmpty()) {
                     return CompletableFuture.completedFuture(ToolCallPolicyResult.from(decisions));
                 }
-                // possibly on the thread of the wrapped policy: the listeners of the chat model see this invocation
-                return failOnThrow(() -> CurrentInvocation.callWith(
-                                request.invocationContext(),
-                                () -> chatModel.chatAsync(chatRequest(request, reviewed))))
-                        .thenApply(response -> reviews(response, request, reviewed))
+                return reviewer.reviewAsync(request, reviewed)
                         .handle((reviews, failure) -> failure == null
                                 ? result(decisions, reviewed, reviews)
                                 : fallback(decisions, reviewed, failure));
@@ -315,105 +245,12 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
         return reviewed;
     }
 
-    private ChatRequest chatRequest(ToolCallPolicyRequest request, List<Integer> reviewed) {
-        List<ChatMessage> conversation = ToolCallPolicyUtils.conversationForReview(
-                request, messageFilter, maxMessages, maxMessageLength, retrievedContentTemplate);
-        AiMessage llmReply = (AiMessage) conversation.get(conversation.size() - 1);
-        Map<String, Object> variables = new HashMap<>();
-        variables.put("conversation", Json.toJson(DecisionModelInputUtils.transcript(conversation, "The reviewer")
-                .messages()));
-        variables.put("toolCalls", toolCalls(request, reviewed, llmReply));
-        ChatRequest.Builder chatRequest = ChatRequest.builder()
-                .messages(
-                        SystemMessage.from(instructions),
-                        UserMessage.from(userMessageTemplate.apply(variables).text()));
-        if (chatModel.supportedCapabilities().contains(RESPONSE_FORMAT_JSON_SCHEMA)) {
-            chatRequest.responseFormat(RESPONSE_FORMAT);
-        }
-        return chatRequest.build();
-    }
-
-    /**
-     * One line per reviewed call: its number in the LLM reply, the tool, what the tool does, and the arguments.
-     */
-    private String toolCalls(ToolCallPolicyRequest request, List<Integer> reviewed, AiMessage llmReply) {
-        List<String> lines = new ArrayList<>();
-        for (int position : reviewed) {
-            int number = ToolCallPolicyUtils.positionInLlmReply(request, position);
-            ToolExecutionRequest call = llmReply.toolExecutionRequests().get(number - 1);
-            AiServiceTool tool = request.toolByName(call.name());
-            String description = (tool == null || isNullOrBlank(tool.toolSpecification().description()))
-                    ? "no description"
-                    : tool.toolSpecification().description();
-            Map<String, Object> variables = new HashMap<>();
-            variables.put("number", number);
-            variables.put("name", call.name());
-            variables.put("description", description);
-            variables.put("arguments", call.arguments() == null ? "" : call.arguments());
-            lines.add(toolCallTemplate.apply(variables).text());
-        }
-        return String.join("\n", lines);
-    }
-
-    /**
-     * The review of each reviewed call, in the same order.
-     *
-     * @throws IllegalStateException if the answer cannot be read or a call has no valid review.
-     */
-    private static List<Review> reviews(ChatResponse response, ToolCallPolicyRequest request, List<Integer> reviewed) {
-        String text = response == null || response.aiMessage() == null ? null : response.aiMessage().text();
-        Map<Integer, Review> byNumber = parse(text);
-        List<Review> reviews = new ArrayList<>();
-        for (int position : reviewed) {
-            int number = ToolCallPolicyUtils.positionInLlmReply(request, position);
-            Review review = byNumber.get(number);
-            if (review == null) {
-                throw new IllegalStateException("The reviewer gave no valid review of call " + number + " in its answer"
-                        + " of " + text.length() + " characters");
-            }
-            reviews.add(review);
-        }
-        return reviews;
-    }
-
-    /**
-     * The reviews of the answer, by call number. The answer is untrusted: when it reviews a call more than once, the
-     * strictest verdict counts, and a call number that is not a whole number counts for no call.
-     */
-    private static Map<Integer, Review> parse(@Nullable String text) {
-        if (isNullOrBlank(text) || text.indexOf('{') < 0 || text.lastIndexOf('}') < text.indexOf('{')) {
-            throw new IllegalStateException("The answer of the reviewer is not JSON ("
-                    + (text == null ? "no text" : text.length() + " characters") + ")");
-        }
-        Map<?, ?> answer = Json.fromJson(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1), Map.class);
-        if (!(answer.get("reviews") instanceof List<?> reviews)) {
-            throw new IllegalStateException(
-                    "The answer of the reviewer has no reviews (" + text.length() + " characters)");
-        }
-        Map<Integer, Review> byNumber = new HashMap<>();
-        for (Object item : reviews) {
-            Integer number = (item instanceof Map<?, ?> map) ? callNumber(map.get("call")) : null;
-            if (number != null
-                    && item instanceof Map<?, ?> review
-                    && review.get("verdict") instanceof String verdictText
-                    && VERDICTS.contains(verdictText.strip().toUpperCase(Locale.ROOT))) {
-                Object reason = review.get("reason");
-                Review parsed = new Review(
-                        verdictText.strip().toUpperCase(Locale.ROOT),
-                        reason == null ? "" : reason.toString().strip());
-                byNumber.merge(number.intValue(), parsed, (first, second) ->
-                        VERDICTS.indexOf(second.verdict()) > VERDICTS.indexOf(first.verdict()) ? second : first);
-            }
-        }
-        return byNumber;
-    }
-
     private ToolCallPolicyResult result(
-            List<ToolCallPolicyDecision> decisions, List<Integer> reviewed, List<Review> reviews) {
+            List<ToolCallPolicyDecision> decisions, List<Integer> reviewed, List<ToolCallReviewer.Review> reviews) {
         List<ToolCallPolicyDecision> result = new ArrayList<>(decisions);
         for (int i = 0; i < reviewed.size(); i++) {
             int position = reviewed.get(i);
-            Review review = reviews.get(i);
+            ToolCallReviewer.Review review = reviews.get(i);
             String reason = review.reason().isEmpty() ? "no reason given" : review.reason();
             ToolCallPolicyDecision wrapped = decisions.get(position);
             ToolCallPolicyDecision decision;
@@ -430,22 +267,6 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
             result.set(position, decision.withAttributes(attributes));
         }
         return ToolCallPolicyResult.from(result);
-    }
-
-    /**
-     * The call number of a review: a whole number, also when the reviewer sent it as a string ({@code "1"}), as models
-     * without JSON schema support often do; {@code null} otherwise.
-     */
-    private static @Nullable Integer callNumber(@Nullable Object call) {
-        double value;
-        if (call instanceof Number number) {
-            value = number.doubleValue();
-        } else if (call instanceof String text && text.strip().matches("-?\\d{1,9}")) {
-            value = Integer.parseInt(text.strip());
-        } else {
-            return null;
-        }
-        return (value == Math.rint(value) && Math.abs(value) < Integer.MAX_VALUE) ? (int) value : null;
     }
 
     /**
@@ -470,30 +291,6 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
             result.set(position, decision.requiresApproval() ? decision : ToolCallPolicyDecision.requireApproval());
         }
         return ToolCallPolicyResult.from(result);
-    }
-
-    private static PromptTemplate ensureOnlyToolCallVariables(PromptTemplate template) {
-        Map<String, Object> variables = new HashMap<>();
-        TOOL_CALL_VARIABLES.forEach(variable -> variables.put(variable, variable));
-        try {
-            template.apply(variables);
-        } catch (RuntimeException e) {
-            throw new IllegalArgumentException(
-                    "The toolCallTemplate can only use the variables " + TOOL_CALL_VARIABLES + ", but was: "
-                            + template.template(),
-                    e);
-        }
-        return template;
-    }
-
-    private static PromptTemplate ensureVariables(PromptTemplate template, String name, String... required) {
-        for (String variable : required) {
-            if (!template.template().contains("{{" + variable + "}}")) {
-                throw new IllegalArgumentException("The " + name + " must contain {{" + variable + "}}, but was: "
-                        + template.template());
-            }
-        }
-        return template;
     }
 
     @Override

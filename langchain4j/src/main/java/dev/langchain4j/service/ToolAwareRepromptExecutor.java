@@ -85,20 +85,20 @@ final class ToolAwareRepromptExecutor {
                         invocationContext,
                         toolServiceContext,
                         chatModelInvoker);
-                return toolLoopExchange(initial, ensureNotPaused(result));
+                return toolLoopExchange(initial, ensureNotSuspended(result));
             }
         };
     }
 
     /**
-     * A tool call the LLM makes while an output guardrail reprompts it cannot pause the invocation: the reprompt
+     * A tool call the LLM makes while an output guardrail reprompts it cannot suspend the invocation: the reprompt
      * conversation is not stored, and the guardrail needs a final answer. Running the call without approval is not an
      * option either, so the invocation fails.
      */
-    private static ToolServiceResult ensureNotPaused(ToolServiceResult result) {
+    private static ToolServiceResult ensureNotSuspended(ToolServiceResult result) {
         if (result.toolApprovalRequest() != null) {
             throw new UnsupportedFeatureException("The LLM called a tool that requires approval while an output"
-                    + " guardrail reprompted it. A reprompt cannot pause the invocation, so the invocation fails"
+                    + " guardrail reprompted it. A reprompt cannot suspend the invocation, so the invocation fails"
                     + " instead of running the call without approval");
         }
         return result;
@@ -157,7 +157,7 @@ final class ToolAwareRepromptExecutor {
                                     toolServiceContext,
                                     null,
                                     asyncChatModelInvoker)
-                            .thenApply(result -> toolLoopExchange(initial, ensureNotPaused(result)));
+                            .thenApply(result -> toolLoopExchange(initial, ensureNotSuspended(result)));
                 });
                 propagateCancellation(exchange, initialExchange);
                 return exchange;

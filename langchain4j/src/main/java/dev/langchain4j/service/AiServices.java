@@ -928,7 +928,7 @@ public abstract class AiServices<T> {
      * must be approved first, for example by a person.
      * <p>
      * The policy decides about all calls of one LLM response at once, after the tool input guardrails ran and before
-     * any of the calls runs. When a call must be approved, no call of that response runs: the invocation pauses and
+     * any of the calls runs. When a call must be approved, no call of that response runs: the invocation suspends and
      * ends with a {@link Result} whose {@link Result#toolApprovalRequest()} holds the pending calls. Your application
      * approves or rejects them and continues the conversation with a resume method of the AI Service: a method with a
      * {@link ToolApprovalResponse} parameter. A denied or rejected call does not run, and the LLM gets its result text
@@ -939,8 +939,8 @@ public abstract class AiServices<T> {
      * (allowing them is not enough).
      * <p>
      * With a policy that can require approval (see {@link ToolCallPolicy#canRequireApproval()}; a call limit cannot),
-     * or with a tool that requires approval, an invocation can pause. The AI Service then needs a {@link ChatMemory},
-     * which keeps the paused LLM response until it is resumed, every method must return a type that can carry a pause
+     * or with a tool that requires approval, an invocation can suspend. The AI Service then needs a {@link ChatMemory},
+     * which keeps the suspended LLM response until it is resumed, every method must return a type that can carry a suspension
      * ({@code Result<T>}, {@code CompletableFuture<Result<T>>}, {@link TokenStream}, or a publisher of
      * {@link AiServiceStreamingEvent}s), and it needs a resume method: a method that takes a
      * {@code ToolApprovalResponse}. Building the AI Service fails otherwise.

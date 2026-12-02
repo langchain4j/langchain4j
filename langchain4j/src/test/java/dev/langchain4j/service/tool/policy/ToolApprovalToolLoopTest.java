@@ -22,7 +22,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * The tool loop of an AI Service that pauses for approval: tools that run concurrently
+ * The tool loop of an AI Service that suspends for approval: tools that run concurrently
  * ({@code executeToolsConcurrently()}) and the limit of {@code maxToolCallingRoundTrips}. Every scenario runs in the 4
  * modes of an AI Service.
  */
@@ -85,10 +85,10 @@ class ToolApprovalToolLoopTest {
         Service service = ToolApprovalHarness.service(
                 mode, model, services -> services.tools(tools).executeToolsConcurrently());
 
-        ToolApprovalRequest paused = service.chat("Meet Ann and Bob").pause();
+        ToolApprovalRequest suspended = service.chat("Meet Ann and Bob").suspension();
         assertThat(tools.calls).isEmpty();
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("Done.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Done.");
         assertThat(lastToolResultTexts(model.request(1)))
                 .containsExactly("Ann met at the same time", "Bob met at the same time");
     }
@@ -133,12 +133,12 @@ class ToolApprovalToolLoopTest {
     // ---------- C5: maxToolCallingRoundTrips ----------
 
     /**
-     * Each invocation, the one that paused and each resume, has its own limit: approving a call starts a new
+     * Each invocation, the one that suspended and each resume, has its own limit: approving a call starts a new
      * invocation.
      */
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void the_rounds_before_a_pause_do_not_count_against_the_limit_of_the_resume(Mode mode) {
+    void the_rounds_before_a_suspension_do_not_count_against_the_limit_of_the_resume(Mode mode) {
         Model model = model(
                 mode,
                 AiMessage.from(toolCall("balance", Map.of())),
@@ -147,8 +147,8 @@ class ToolApprovalToolLoopTest {
         Service service = ToolApprovalHarness.service(
                 mode, model, services -> services.tools(tools).maxToolCallingRoundTrips(2));
 
-        ToolApprovalRequest paused = service.chat("Check, then pay Bob").pause();
-        End resumed = service.resume(paused.approveAll());
+        ToolApprovalRequest suspended = service.chat("Check, then pay Bob").suspension();
+        End resumed = service.resume(suspended.approveAll());
 
         assertThat(resumed.answer()).isEqualTo("Done.");
         assertThat(tools.calls).containsExactly("balance", "transfer Bob");
@@ -165,9 +165,9 @@ class ToolApprovalToolLoopTest {
                 AiMessage.from("unused"));
         Service service = ToolApprovalHarness.service(
                 mode, model, services -> services.tools(tools).maxToolCallingRoundTrips(2));
-        ToolApprovalRequest paused = service.chat("Pay Bob, then check again and again").pause();
+        ToolApprovalRequest suspended = service.chat("Pay Bob, then check again and again").suspension();
 
-        End resumed = service.resume(paused.approveAll());
+        End resumed = service.resume(suspended.approveAll());
 
         assertThat(resumed.failure()).hasMessageContaining("exceeded 2 tool calling round trips");
         assertThat(resumed.failedOnCall()).isEqualTo(mode.isBlocking());

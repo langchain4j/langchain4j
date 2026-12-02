@@ -38,7 +38,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * Tool input guardrails in a round that a tool call policy decides: they run once, before the policy, for every call of
- * the round; the policy sees, the pause shows and the tool runs with the arguments as they left them; a call they
+ * the round; the policy sees, the suspension shows and the tool runs with the arguments as they left them; a call they
  * block is not asked about; a fatal failure fails the invocation before any call runs. Also the arguments errors of
  * such a round. Every scenario runs in the 4 modes of an AI Service.
  */
@@ -133,13 +133,13 @@ class ToolApprovalInputGuardrailsTest {
                 AiMessage.from("Done."));
         Service service = service(mode, model, loggingAllowAll(), loggingGuardrail());
 
-        ToolApprovalRequest paused = service.chat("Pay Bob 5 EUR").pause();
+        ToolApprovalRequest suspended = service.chat("Pay Bob 5 EUR").suspension();
 
         // the guardrails of the calls may run at the same time in a non-blocking mode, but all before the policy
         assertThat(log.subList(0, 2)).containsExactlyInAnyOrder("guardrail balance", "guardrail transfer");
         assertThat(log.subList(2, log.size())).containsExactly("policy balance", "policy transfer");
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("Done.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Done.");
 
         assertThat(log).filteredOn(entry -> entry.startsWith("guardrail")).hasSize(2);
         assertThat(log.subList(4, log.size())).containsExactlyInAnyOrder("tool balance", "tool transfer Bob 5");
@@ -147,7 +147,7 @@ class ToolApprovalInputGuardrailsTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void the_policy_sees_the_pause_shows_and_the_tool_runs_with_the_arguments_as_a_guardrail_rewrote_them(Mode mode) {
+    void the_policy_sees_the_suspension_shows_and_the_tool_runs_with_the_arguments_as_a_guardrail_rewrote_them(Mode mode) {
         Model model = model(
                 mode, calls(toolCall("transfer", Map.of("to", "Bob", "amount", 5000))), AiMessage.from("Sent 50."));
         ToolInputGuardrail capAmount = inputGuardrail(request -> {
@@ -158,7 +158,7 @@ class ToolApprovalInputGuardrailsTest {
         RecordingPolicy policy = loggingAllowAll();
         Service service = service(mode, model, policy, capAmount);
 
-        ToolApprovalRequest paused = service.chat("Pay Bob 5000 EUR").pause();
+        ToolApprovalRequest suspended = service.chat("Pay Bob 5000 EUR").suspension();
 
         ToolCallPolicyRequest asked = policy.requests.get(0);
         assertThat(asked.toolExecutionRequests())
@@ -167,7 +167,7 @@ class ToolApprovalInputGuardrailsTest {
         assertThat(asked.aiMessage().toolExecutionRequests())
                 .singleElement()
                 .satisfies(call -> assertThat(call.arguments()).contains("5000"));
-        assertThat(paused.toolCallsToApprove())
+        assertThat(suspended.toolCallsToApprove())
                 .singleElement()
                 .satisfies(call -> assertThat(call.toolExecutionRequest().arguments())
                         .contains("\"amount\":50")
@@ -176,7 +176,7 @@ class ToolApprovalInputGuardrailsTest {
         AiMessage stored = (AiMessage) service.memory().get(service.memory().size() - 1);
         assertThat(stored.toolExecutionRequests().get(0).arguments()).contains("5000");
 
-        End resumed = service.resume(paused.approveAll());
+        End resumed = service.resume(suspended.approveAll());
 
         assertThat(resumed.answer()).isEqualTo("Sent 50.");
         assertThat(toolCalls()).containsExactly("tool transfer Bob 50");
@@ -207,15 +207,15 @@ class ToolApprovalInputGuardrailsTest {
         RecordingPolicy policy = loggingAllowAll();
         Service service = service(mode, model, policy, noDeletes);
 
-        ToolApprovalRequest paused = service.chat("Delete my account and pay Bob 5 EUR").pause();
+        ToolApprovalRequest suspended = service.chat("Delete my account and pay Bob 5 EUR").suspension();
 
         assertThat(policy.askedCalls()).extracting(ToolExecutionRequest::name).containsExactly("transfer");
-        assertThat(paused.toolCalls())
+        assertThat(suspended.toolCalls())
                 .extracting(PendingToolCall::outcome)
                 .containsExactly(PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL, PendingToolCall.Outcome.APPROVAL_REQUIRED);
-        assertThat(paused.toolCalls().get(0).resultText()).isEqualTo("Deleting accounts is not possible here.");
+        assertThat(suspended.toolCalls().get(0).resultText()).isEqualTo("Deleting accounts is not possible here.");
 
-        End resumed = service.resume(paused.approveAll());
+        End resumed = service.resume(suspended.approveAll());
 
         assertThat(resumed.answer()).isEqualTo("I sent the money, but could not delete the account.");
         assertThat(toolCalls()).containsExactly("tool transfer Bob 5");
@@ -231,7 +231,7 @@ class ToolApprovalInputGuardrailsTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void when_the_guardrails_block_every_call_the_policy_is_not_asked_and_the_invocation_does_not_pause(Mode mode) {
+    void when_the_guardrails_block_every_call_the_policy_is_not_asked_and_the_invocation_does_not_suspend(Mode mode) {
         Model model = model(
                 mode,
                 calls(toolCall("transfer", Map.of("to", "Bob", "amount", 5))),
@@ -251,7 +251,7 @@ class ToolApprovalInputGuardrailsTest {
                     assertThat(result.text()).isEqualTo("Transfers are blocked.");
                     assertThat(result.isError()).isTrue();
                 });
-        assertThat(ToolApprovalMarker.pausedRound(service.memory())).isEmpty();
+        assertThat(ToolApprovalMarker.suspendedRound(service.memory())).isEmpty();
     }
 
     @ParameterizedTest
@@ -271,8 +271,8 @@ class ToolApprovalInputGuardrailsTest {
         assertThat(policy.requests).isEmpty();
         assertThat(toolCalls()).isEmpty();
         assertThat(model.requests()).hasSize(1);
-        // the invocation did not pause: nothing waits for approval
-        assertThat(ToolApprovalMarker.pausedRound(service.memory())).isEmpty();
+        // the invocation did not suspend: nothing waits for approval
+        assertThat(ToolApprovalMarker.suspendedRound(service.memory())).isEmpty();
     }
 
     @ParameterizedTest
@@ -290,16 +290,16 @@ class ToolApprovalInputGuardrailsTest {
         Service service =
                 service(mode, model, policy, ToolArgumentsErrorHandler.sendExceptionMessageToLlm(), parsing);
 
-        ToolApprovalRequest paused = service.chat("Pay Eve and Bob").pause();
+        ToolApprovalRequest suspended = service.chat("Pay Eve and Bob").suspension();
 
         assertThat(policy.askedCalls())
                 .singleElement()
                 .satisfies(call -> assertThat(call.arguments()).contains("\"to\":\"Bob\""));
-        assertThat(paused.toolCalls())
+        assertThat(suspended.toolCalls())
                 .extracting(PendingToolCall::outcome)
                 .containsExactly(PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL, PendingToolCall.Outcome.APPROVAL_REQUIRED);
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("Bob is paid.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Bob is paid.");
 
         assertThat(toolCalls()).containsExactly("tool transfer Bob 5");
         List<ToolExecutionResultMessage> results = lastToolResults(model.request(1));
@@ -325,7 +325,7 @@ class ToolApprovalInputGuardrailsTest {
         assertThat(end.failedOnCall()).isEqualTo(mode.isBlocking());
         assertThat(policy.requests).isEmpty();
         assertThat(toolCalls()).isEmpty();
-        assertThat(ToolApprovalMarker.pausedRound(service.memory())).isEmpty();
+        assertThat(ToolApprovalMarker.suspendedRound(service.memory())).isEmpty();
     }
 
     @ParameterizedTest
@@ -337,8 +337,8 @@ class ToolApprovalInputGuardrailsTest {
                 AiMessage.from("The amount was not valid."));
         Service service = service(mode, model, null, ToolArgumentsErrorHandler.sendExceptionMessageToLlm());
 
-        ToolApprovalRequest paused = service.chat("Pay Bob a lot").pause();
-        End resumed = service.resume(paused.approveAll());
+        ToolApprovalRequest suspended = service.chat("Pay Bob a lot").suspension();
+        End resumed = service.resume(suspended.approveAll());
 
         assertThat(resumed.answer()).isEqualTo("The amount was not valid.");
         assertThat(toolCalls()).isEmpty();
@@ -355,7 +355,7 @@ class ToolApprovalInputGuardrailsTest {
                 calls(toolCall("balance", Map.of()), toolCall("transfer", Map.of("to", "Bob", "amount", "a lot"))),
                 AiMessage.from("unused"));
         Service service = service(mode, model, null, ToolArgumentsErrorHandler.failInvocation());
-        ToolApprovalResponse approval = service.chat("Pay Bob a lot").pause().approveAll();
+        ToolApprovalResponse approval = service.chat("Pay Bob a lot").suspension().approveAll();
 
         End first = service.resume(approval);
 
@@ -371,7 +371,7 @@ class ToolApprovalInputGuardrailsTest {
 
     /**
      * A sanity check of the counting in the other tests: the guardrails of a round run once per call, also when a
-     * resumed round pauses again in a later round.
+     * resumed round suspends again in a later round.
      */
     @ParameterizedTest
     @EnumSource(Mode.class)
@@ -388,14 +388,14 @@ class ToolApprovalInputGuardrailsTest {
         });
         Service service = service(mode, model, null, counting);
 
-        ToolApprovalRequest first = service.chat("Pay Bob, then Ann").pause();
-        ToolApprovalRequest second = service.resume(first.approveAll()).pause();
+        ToolApprovalRequest first = service.chat("Pay Bob, then Ann").suspension();
+        ToolApprovalRequest second = service.resume(first.approveAll()).suspension();
         assertThat(service.resume(second.approveAll()).answer()).isEqualTo("Both sent.");
 
         assertThat(guardrailRuns).hasValue(2);
         assertThat(toolCalls()).containsExactly("tool transfer Bob 5", "tool transfer Ann 7");
         List<ChatMessage> memory = service.memory();
-        assertThat(ToolApprovalMarker.pausedRound(memory)).isEmpty();
+        assertThat(ToolApprovalMarker.suspendedRound(memory)).isEmpty();
     }
 
     @ParameterizedTest
@@ -416,9 +416,9 @@ class ToolApprovalInputGuardrailsTest {
                 DecisionModelToolCallApprover.builder().decisionModel(approverModel).build(),
                 resolveRecipient);
 
-        ToolApprovalRequest paused = service.chat("Pay Bob 5 EUR").pause();
+        ToolApprovalRequest suspended = service.chat("Pay Bob 5 EUR").suspension();
 
-        assertThat(paused.toolCallsToApprove())
+        assertThat(suspended.toolCallsToApprove())
                 .singleElement()
                 .satisfies(call -> assertThat(call.toolExecutionRequest().arguments()).contains("tok_9f"));
         assertThat(approverModel.requests()).isEmpty();

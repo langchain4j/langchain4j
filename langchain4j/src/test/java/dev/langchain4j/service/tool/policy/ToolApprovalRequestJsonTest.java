@@ -18,8 +18,8 @@ class ToolApprovalRequestJsonTest {
     private static final String METHOD_KEY = "com.example.Assistant#chat(java.lang.String,java.lang.String)";
 
     private static final ToolApprovalRequest REQUEST = ToolApprovalRequest.builder()
-            .pausedMethodKey(METHOD_KEY)
-            .pauseId("pause-1")
+            .suspendedMethodKey(METHOD_KEY)
+            .suspensionId("suspension-1")
             .toolCalls(List.of(
                     PendingToolCall.builder()
                             .toolExecutionRequest(ToolExecutionRequest.builder()
@@ -68,8 +68,8 @@ class ToolApprovalRequestJsonTest {
     void writes_version_1_format() {
         assertThat(REQUEST.toJson())
                 .isEqualTo("{\"version\":1,"
-                        + "\"pausedMethodKey\":\"" + METHOD_KEY + "\","
-                        + "\"pauseId\":\"pause-1\","
+                        + "\"suspendedMethodKey\":\"" + METHOD_KEY + "\","
+                        + "\"suspensionId\":\"suspension-1\","
                         + "\"toolCalls\":["
                         + "{\"id\":\"call_1\",\"name\":\"balance\",\"arguments\":\"{}\",\"outcome\":\"ALLOWED\"},"
                         + "{\"id\":\"call_2\",\"name\":\"transferMoney\","
@@ -100,8 +100,8 @@ class ToolApprovalRequestJsonTest {
                   "toolCalls": [
                     { "outcome": "APPROVAL_REQUIRED", "arguments": "{}", "name": "transferMoney", "id": "call_2" }
                   ],
-                  "pausedMethodKey": "com.example.Assistant#chat()",
-                  "pauseId": "p-1",
+                  "suspendedMethodKey": "com.example.Assistant#chat()",
+                  "suspensionId": "p-1",
                   "version": 1
                 }
                 """;
@@ -110,8 +110,8 @@ class ToolApprovalRequestJsonTest {
 
         assertThat(request)
                 .isEqualTo(ToolApprovalRequest.builder()
-                        .pausedMethodKey("com.example.Assistant#chat()")
-                        .pauseId("p-1")
+                        .suspendedMethodKey("com.example.Assistant#chat()")
+                        .suspensionId("p-1")
                         .toolCalls(List.of(PendingToolCall.builder()
                                 .toolExecutionRequest(ToolExecutionRequest.builder()
                                         .id("call_2")
@@ -148,53 +148,53 @@ class ToolApprovalRequestJsonTest {
                         + "|the request must be a JSON object, but was a JSON array",
                 "null"
                         + "|the request must be a JSON object, but was null",
-                "{'pausedMethodKey':'k','pauseId':'p','toolCalls':[]}"
+                "{'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[]}"
                         + "|\"version\" is missing",
-                "{'version':'1','pausedMethodKey':'k','pauseId':'p','toolCalls':[]}"
+                "{'version':'1','suspendedMethodKey':'k','suspensionId':'p','toolCalls':[]}"
                         + "|\"version\" must be an integer, but was a string",
-                "{'version':1.5,'pausedMethodKey':'k','pauseId':'p','toolCalls':[]}"
+                "{'version':1.5,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[]}"
                         + "|\"version\" must be an integer, but was 1.5",
-                "{'version':1,'pausedMethodKey':'k','toolCalls':[]}"
-                        + "|\"pauseId\" is missing in the request",
-                "{'version':2,'pausedMethodKey':'k','pauseId':'p','toolCalls':[],'newField':true}"
+                "{'version':1,'suspendedMethodKey':'k','toolCalls':[]}"
+                        + "|\"suspensionId\" is missing in the request",
+                "{'version':2,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[],'newField':true}"
                         + "|version 2 is not supported; this version of LangChain4j reads version 1."
                         + " A newer LangChain4j version probably wrote it.",
-                "{'version':1,'pausedMethodKey':'k','pauseId':'p','toolCalls':[],'newField':true}"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[],'newField':true}"
                         + "|unknown field \"newField\" in the request",
                 "{'version':1,'toolCalls':[]}"
-                        + "|\"pausedMethodKey\" is missing in the request",
-                "{'version':1,'pausedMethodKey':7,'pauseId':'p','toolCalls':[]}"
-                        + "|\"pausedMethodKey\" in the request must be a string, but was a number",
-                "{'version':1,'pausedMethodKey':'k','pauseId':'p'}"
+                        + "|\"suspendedMethodKey\" is missing in the request",
+                "{'version':1,'suspendedMethodKey':7,'suspensionId':'p','toolCalls':[]}"
+                        + "|\"suspendedMethodKey\" in the request must be a string, but was a number",
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p'}"
                         + "|\"toolCalls\" is missing in the request",
-                "{'version':1,'pausedMethodKey':'k','pauseId':'p','toolCalls':{}}"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':{}}"
                         + "|\"toolCalls\" in the request must be a JSON array, but was a JSON object",
-                "{'version':1,'pausedMethodKey':'k','pauseId':'p','toolCalls':[]}"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[]}"
                         + "|toolCalls cannot be null or empty",
-                "{'version':1,'pausedMethodKey':' ','pauseId':'p','toolCalls':[{'name':'t','outcome':'APPROVAL_REQUIRED'}]}"
-                        + "|pausedMethodKey cannot be null or blank",
-                "{'version':1,'pausedMethodKey':'k','pauseId':'p','toolCalls':[{'name':'t','outcome':'ALLOWED'}]}"
+                "{'version':1,'suspendedMethodKey':' ','suspensionId':'p','toolCalls':[{'name':'t','outcome':'APPROVAL_REQUIRED'}]}"
+                        + "|suspendedMethodKey cannot be null or blank",
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','outcome':'ALLOWED'}]}"
                         + "|toolCalls must contain at least one call whose outcome is APPROVAL_REQUIRED",
                 // a tool call
-                "{'version':1,'pausedMethodKey':'k','pauseId':'p','toolCalls':['call']}"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':['call']}"
                         + "|toolCalls[0] must be a JSON object, but was a string",
-                "{'version':1,'pausedMethodKey':'k','pauseId':'p','toolCalls':[{'name':'t','outcome':'APPROVAL_REQUIRED','x':1}]}"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','outcome':'APPROVAL_REQUIRED','x':1}]}"
                         + "|unknown field \"x\" in toolCalls[0]",
-                "{'version':1,'pausedMethodKey':'k','pauseId':'p','toolCalls':[{'name':'t'}]}"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t'}]}"
                         + "|\"outcome\" is missing in toolCalls[0]",
-                "{'version':1,'pausedMethodKey':'k','pauseId':'p','toolCalls':[{'name':'t','outcome':'approval_required'}]}"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','outcome':'approval_required'}]}"
                         + "|\"outcome\" in toolCalls[0] must be one of"
                         + " [ALLOWED, APPROVED, DENIED, BLOCKED_BY_GUARDRAIL, APPROVAL_REQUIRED], but was: approval_required",
-                "{'version':1,'pausedMethodKey':'k','pauseId':'p','toolCalls':[{'name':'t','arguments':{},'outcome':'ALLOWED'}]}"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','arguments':{},'outcome':'ALLOWED'}]}"
                         + "|\"arguments\" in toolCalls[0] must be a string, but was a JSON object",
-                "{'version':1,'pausedMethodKey':'k','pauseId':'p','toolCalls':[{'id':1,'name':'t','outcome':'ALLOWED'}]}"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'id':1,'name':'t','outcome':'ALLOWED'}]}"
                         + "|\"id\" in toolCalls[0] must be a string, but was a number",
-                "{'version':1,'pausedMethodKey':'k','pauseId':'p','toolCalls':[{'name':true,'outcome':'ALLOWED'}]}"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':true,'outcome':'ALLOWED'}]}"
                         + "|\"name\" in toolCalls[0] must be a string, but was a boolean",
-                "{'version':1,'pausedMethodKey':'k','pauseId':'p','toolCalls':[{'name':'t','outcome':'APPROVAL_REQUIRED'},"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','outcome':'APPROVAL_REQUIRED'},"
                         + "{'name':'t','outcome':'DENIED'}]}"
                         + "|toolCalls[1]: resultText cannot be null or blank when outcome is DENIED",
-                "{'version':1,'pausedMethodKey':'k','pauseId':'p','toolCalls':[{'name':'t','outcome':'ALLOWED',"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','outcome':'ALLOWED',"
                         + "'approvalReason':'r'}]}"
                         + "|toolCalls[0]: approvalReason must be null when outcome is ALLOWED",
             })

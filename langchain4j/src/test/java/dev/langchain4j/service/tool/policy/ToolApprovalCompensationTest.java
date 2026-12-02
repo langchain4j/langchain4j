@@ -24,7 +24,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * Compensation on tool errors ({@code compensateOnToolErrors(true)}) in invocations that pause for approval: a denied
+ * Compensation on tool errors ({@code compensateOnToolErrors(true)}) in invocations that suspend for approval: a denied
  * or rejected call never ran, so it is never compensated; the calls that ran when the round resumed are rolled back
  * when a later call fails. Every scenario runs in the 4 modes of an AI Service.
  */
@@ -92,15 +92,15 @@ class ToolApprovalCompensationTest {
                 AiMessage.from(toolCall("withdraw", Map.of())),
                 AiMessage.from("Something failed."));
         Service service = service(mode, model, denyLargeCredits());
-        ToolApprovalRequest paused = service.chat("Credit, transfer, withdraw").pause();
-        assertThat(paused.toolCalls())
+        ToolApprovalRequest suspended = service.chat("Credit, transfer, withdraw").suspension();
+        assertThat(suspended.toolCalls())
                 .extracting(PendingToolCall::outcome)
                 .containsExactly(
                         PendingToolCall.Outcome.ALLOWED,
                         PendingToolCall.Outcome.DENIED,
                         PendingToolCall.Outcome.APPROVAL_REQUIRED);
 
-        assertThat(service.resume(paused.rejectAll("No transfer.")).answer()).isEqualTo("Something failed.");
+        assertThat(service.resume(suspended.rejectAll("No transfer.")).answer()).isEqualTo("Something failed.");
 
         assertThat(bank.log).containsExactly("credit 10", "withdraw", "uncredit {\"amount\":10}");
         assertThat(compensatedEvents)
@@ -117,9 +117,9 @@ class ToolApprovalCompensationTest {
                 AiMessage.from(toolCall("withdraw", Map.of())),
                 AiMessage.from("Something failed."));
         Service service = service(mode, model, null);
-        ToolApprovalRequest paused = service.chat("Credit, transfer, withdraw").pause();
+        ToolApprovalRequest suspended = service.chat("Credit, transfer, withdraw").suspension();
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("Something failed.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Something failed.");
 
         assertThat(bank.log.subList(0, 2)).containsExactlyInAnyOrder("credit 10", "transfer Bob");
         assertThat(bank.log.get(2)).isEqualTo("withdraw");
@@ -138,9 +138,9 @@ class ToolApprovalCompensationTest {
                         toolCall("withdraw", Map.of())),
                 AiMessage.from("Something failed."));
         Service service = service(mode, model, null);
-        ToolApprovalRequest paused = service.chat("Credit, transfer, withdraw").pause();
+        ToolApprovalRequest suspended = service.chat("Credit, transfer, withdraw").suspension();
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("Something failed.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Something failed.");
 
         assertThat(bank.log)
                 .containsExactlyInAnyOrder(
@@ -153,12 +153,12 @@ class ToolApprovalCompensationTest {
     }
 
     /**
-     * A resume is an invocation of its own: what it rolls back are the calls it ran. The calls that ran in the paused
-     * invocation, before the round that paused, were reported as successful by that invocation.
+     * A resume is an invocation of its own: what it rolls back are the calls it ran. The calls that ran in the suspended
+     * invocation, before the round that suspended, were reported as successful by that invocation.
      */
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void a_failure_after_the_resume_does_not_roll_back_the_calls_of_the_paused_invocation(Mode mode) {
+    void a_failure_after_the_resume_does_not_roll_back_the_calls_of_the_suspended_invocation(Mode mode) {
         Model model = model(
                 mode,
                 AiMessage.from(toolCall("credit", Map.of("amount", 10))),
@@ -166,10 +166,10 @@ class ToolApprovalCompensationTest {
                 AiMessage.from(toolCall("withdraw", Map.of())),
                 AiMessage.from("Something failed."));
         Service service = service(mode, model, null);
-        ToolApprovalRequest paused = service.chat("Credit, then transfer, then withdraw").pause();
+        ToolApprovalRequest suspended = service.chat("Credit, then transfer, then withdraw").suspension();
         assertThat(bank.log).containsExactly("credit 10");
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("Something failed.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Something failed.");
 
         assertThat(bank.log).containsExactly("credit 10", "transfer Bob", "withdraw", "untransfer");
     }

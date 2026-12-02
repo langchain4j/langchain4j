@@ -73,7 +73,7 @@ class ToolApprovalTokenStreamTest {
     }
 
     /**
-     * Starts a stream and waits for its single terminal callback: the pause, the complete response, or the error.
+     * Starts a stream and waits for its single terminal callback: the suspension, the complete response, or the error.
      */
     static Object run(TokenStream stream) throws Exception {
         CompletableFuture<Object> end = new CompletableFuture<>();
@@ -90,10 +90,10 @@ class ToolApprovalTokenStreamTest {
         MockStreamingChatModel model = balanceAndTransferThen("Done.");
         Assistant assistant = assistant(model);
 
-        Object paused = run(assistant.chat("Pay Bob 5 EUR"));
+        Object suspended = run(assistant.chat("Pay Bob 5 EUR"));
 
-        assertThat(paused).isInstanceOf(ToolApprovalRequest.class);
-        ToolApprovalRequest request = (ToolApprovalRequest) paused;
+        assertThat(suspended).isInstanceOf(ToolApprovalRequest.class);
+        ToolApprovalRequest request = (ToolApprovalRequest) suspended;
         assertThat(request.toolCallsToApprove())
                 .extracting(call -> call.toolExecutionRequest().name())
                 .containsExactly("transfer");

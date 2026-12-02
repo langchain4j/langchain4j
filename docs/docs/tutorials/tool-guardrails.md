@@ -888,7 +888,7 @@ Tool guardrails do not run for:
 With [tool approval](/tutorials/tool-approval), the tool input guardrails of the calls of one LLM response run first,
 once, before the tool call policy decides about the calls; the policy sees the arguments as the guardrails left them.
 A call that waits for approval runs with these arguments when the invocation resumes: its input guardrails do not run
-again. Its output guardrails run after it ran, as usual. The paused calls are stored, and shown to whoever approves
+again. Its output guardrails run after it ran, as usual. The suspended calls are stored, and shown to whoever approves
 them, with these arguments too, values a guardrail added included, also when the note about changed arguments is
 turned off.
 

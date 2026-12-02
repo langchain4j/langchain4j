@@ -18,8 +18,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
 
 /**
- * A pause stays answerable after the AI Service changed, for example after a deploy that renamed the method that
- * paused.
+ * A suspension stays answerable after the AI Service changed, for example after a deploy that renamed the method that
+ * suspended.
  */
 class ToolApprovalRecoveryTest {
 
@@ -66,7 +66,7 @@ class ToolApprovalRecoveryTest {
     final MockChatModel model = MockChatModel.thatResponds(AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))))
             .thenResponds("Sent.");
 
-    String pausedBeforeTheDeploy() {
+    String suspendedBeforeTheDeploy() {
         AssistantBeforeTheDeploy before = AiServices.builder(AssistantBeforeTheDeploy.class)
                 .chatModel(model)
                 .chatMemory(memory)
@@ -76,8 +76,8 @@ class ToolApprovalRecoveryTest {
     }
 
     @Test
-    void a_pause_of_a_method_that_was_renamed_is_resumed_by_the_resume_method() {
-        String json = pausedBeforeTheDeploy();
+    void a_suspension_of_a_method_that_was_renamed_is_resumed_by_the_resume_method() {
+        String json = suspendedBeforeTheDeploy();
         AssistantAfterTheDeploy after = AiServices.builder(AssistantAfterTheDeploy.class)
                 .chatModel(model)
                 .chatMemory(memory)
@@ -88,12 +88,12 @@ class ToolApprovalRecoveryTest {
 
         assertThat(result.content()).isEqualTo("Sent.");
         assertThat(bank.calls).containsExactly("transfer Bob");
-        assertThat(ToolApprovalMarker.pausedRound(memory.messages())).isEmpty();
+        assertThat(ToolApprovalMarker.suspendedRound(memory.messages())).isEmpty();
     }
 
     @Test
-    void a_pause_of_a_method_that_was_renamed_is_resumed_by_an_asynchronous_resume_method() {
-        String json = pausedBeforeTheDeploy();
+    void a_suspension_of_a_method_that_was_renamed_is_resumed_by_an_asynchronous_resume_method() {
+        String json = suspendedBeforeTheDeploy();
         AsyncAssistantAfterTheDeploy after = AiServices.builder(AsyncAssistantAfterTheDeploy.class)
                 .chatModel(model)
                 .chatMemory(memory)
@@ -108,7 +108,7 @@ class ToolApprovalRecoveryTest {
     }
 
     @Test
-    void a_pause_is_resumed_when_the_memory_window_no_longer_holds_the_user_message() {
+    void a_suspension_is_resumed_when_the_memory_window_no_longer_holds_the_user_message() {
         MessageWindowChatMemory smallMemory = MessageWindowChatMemory.withMaxMessages(3);
         Bank searching = new Bank();
         AssistantBeforeTheDeploy assistant = AiServices.builder(AssistantBeforeTheDeploy.class)
@@ -119,10 +119,10 @@ class ToolApprovalRecoveryTest {
                 .tools(searching)
                 .build();
 
-        Result<String> paused = assistant.chat("Check my balance, then pay Bob");
+        Result<String> suspended = assistant.chat("Check my balance, then pay Bob");
         assertThat(smallMemory.messages()).noneMatch(UserMessage.class::isInstance);
 
-        assertThat(assistant.resume(paused.toolApprovalRequest().approveAll()).content()).isEqualTo("Sent.");
+        assertThat(assistant.resume(suspended.toolApprovalRequest().approveAll()).content()).isEqualTo("Sent.");
         assertThat(searching.calls).containsExactly("balance", "transfer Bob");
     }
 }

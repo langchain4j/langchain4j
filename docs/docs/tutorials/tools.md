@@ -1170,7 +1170,7 @@ class WebTools {
 
 [Tool approval](/tutorials/tool-approval) lets your application decide, before a tool call runs, whether it may run,
 must not run, or must first be approved, for example by the user. Mark a tool with `@Tool(requiresApproval = true)`,
-or configure a `ToolCallPolicy`. When a call must be approved, the AI Service pauses and returns the calls to approve,
+or configure a `ToolCallPolicy`. When a call must be approved, the AI Service suspends and returns the calls to approve,
 and your application resumes it with the answers.
 
 ### Specifying Tools Programmatically

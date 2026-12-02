@@ -88,7 +88,7 @@ information the callback-based `TokenStream` gives you:
 | `ToolCompensatedEvent` | a completed tool was compensated (rolled back), because another tool call failed (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)) or a [tool guardrail](/tutorials/tool-guardrails#compensation) rejected a call or a result; `compensationError()` returns the error when the rollback failed. A rollback after a cancellation is not in the stream, because nothing is delivered after a cancel: register a `ToolCompensatedEventListener` for it (see [Observability](/tutorials/observability)) |
 | `RawEvent` | a provider-specific event LangChain4j does not map |
 | `FinalResponseEvent` | the final answer |
-| `ToolApprovalRequestedEvent` | the invocation paused, because tool calls wait for approval: it is the last event, instead of `FinalResponseEvent` (see [Tool Approval](/tutorials/tool-approval)) |
+| `ToolApprovalRequestedEvent` | the invocation suspended, because tool calls wait for approval: it is the last event, instead of `FinalResponseEvent` (see [Tool Approval](/tutorials/tool-approval)) |
 
 ```java
 assistant.chatEvents("What is the weather in Munich?").subscribe(new Flow.Subscriber<>() {

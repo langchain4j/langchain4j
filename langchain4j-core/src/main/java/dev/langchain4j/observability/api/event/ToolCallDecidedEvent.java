@@ -12,12 +12,12 @@ import org.jspecify.annotations.Nullable;
  * application approved or rejected a call that had to be approved.
  * <p>
  * A call that must be approved gets its event only once it is approved or rejected, when your application resumes
- * the paused invocation. The pause itself ends the invocation with an {@link AiServiceCompletedEvent}, whose result is
- * the paused result (a {@code Result} whose {@code toolApprovalRequest()} is set, or, for streaming, the LLM response
+ * the suspended invocation. The suspension itself ends the invocation with an {@link AiServiceCompletedEvent}, whose result is
+ * the suspended result (a {@code Result} whose {@code toolApprovalRequest()} is set, or, for streaming, the LLM response
  * with the calls); the resume is a new invocation, with its own {@link AiServiceStartedEvent}. A denied or rejected
  * call does not run, so no {@link ToolExecutedEvent} follows for it.
  * <p>
- * The calls of a round that pauses which the policy allowed, approved or denied get their event in the paused
+ * The calls of a round that suspends which the policy allowed, approved or denied get their event in the suspended
  * invocation, when the policy decides; an allowed or approved call then runs in the resume (its
  * {@link ToolExecutedEvent} comes there), or never, if the invocation is not resumed. If its tool changed in the
  * meantime (it requires approval now, comes from another source, or is gone), it does not run: a second event, with
@@ -63,7 +63,7 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
     @Nullable String approvalReason();
 
     /**
-     * Returns who decided: the tool call policy, or your application when it resumed the paused invocation.
+     * Returns who decided: the tool call policy, or your application when it resumed the suspended invocation.
      */
     DecidedBy decidedBy();
 
@@ -109,7 +109,7 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
 
         /**
          * The tool call policy denied the call: it does not run, and the LLM gets the policy's result text as its
-         * result. Also reported in a resume for a call that the policy allowed or approved in the paused invocation,
+         * result. Also reported in a resume for a call that the policy allowed or approved in the suspended invocation,
          * when its tool changed since: it does not run, and the LLM gets a text saying so.
          */
         DENIED,
@@ -143,7 +143,7 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
         POLICY,
 
         /**
-         * Your application, when it resumed the paused invocation: it approved or rejected the call.
+         * Your application, when it resumed the suspended invocation: it approved or rejected the call.
          */
         APPLICATION
     }

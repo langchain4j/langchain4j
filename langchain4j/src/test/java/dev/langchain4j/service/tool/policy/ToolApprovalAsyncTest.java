@@ -76,23 +76,23 @@ class ToolApprovalAsyncTest {
     }
 
     @Test
-    void pauses_then_resumes_without_blocking() {
+    void suspends_then_resumes_without_blocking() {
         MockChatModel model = balanceAndTransferThen("Done: 5 EUR sent to Bob.");
         Assistant assistant = assistant(model, null);
 
-        Result<String> paused = assistant.chat("Pay Bob 5 EUR").join();
+        Result<String> suspended = assistant.chat("Pay Bob 5 EUR").join();
 
-        assertThat(paused.content()).isNull();
-        assertThat(paused.finalResponse()).isNull();
-        assertThat(paused.intermediateResponses()).hasSize(1);
-        assertThat(paused.finishReason()).isEqualTo(TOOL_EXECUTION);
-        assertThat(paused.toolApprovalRequest().toolCallsToApprove())
+        assertThat(suspended.content()).isNull();
+        assertThat(suspended.finalResponse()).isNull();
+        assertThat(suspended.intermediateResponses()).hasSize(1);
+        assertThat(suspended.finishReason()).isEqualTo(TOOL_EXECUTION);
+        assertThat(suspended.toolApprovalRequest().toolCallsToApprove())
                 .extracting(call -> call.toolExecutionRequest().name())
                 .containsExactly("transfer");
         assertThat(bank.calls).isEmpty();
 
         Result<String> resumed =
-                assistant.resume(paused.toolApprovalRequest().approveAll()).join();
+                assistant.resume(suspended.toolApprovalRequest().approveAll()).join();
 
         assertThat(resumed.content()).isEqualTo("Done: 5 EUR sent to Bob.");
         assertThat(resumed.intermediateResponses()).isEmpty();
@@ -124,9 +124,9 @@ class ToolApprovalAsyncTest {
                 .tools(notifier)
                 .build();
 
-        Result<String> paused = assistant.chat("Notify the team").join();
+        Result<String> suspended = assistant.chat("Notify the team").join();
         Result<String> resumed =
-                assistant.resume(paused.toolApprovalRequest().approveAll()).join();
+                assistant.resume(suspended.toolApprovalRequest().approveAll()).join();
 
         assertThat(notifier.sent).containsExactly("notified");
         assertThat(model.requests()).hasSize(1);
@@ -142,8 +142,8 @@ class ToolApprovalAsyncTest {
         MockChatModel model = balanceAndTransferThen("I did not send the money.");
         Assistant assistant = assistant(model, null);
 
-        Result<String> paused = assistant.chat("Pay Bob 5 EUR").join();
-        Result<String> resumed = assistant.resume(paused.toolApprovalRequest().rejectAll("No."))
+        Result<String> suspended = assistant.chat("Pay Bob 5 EUR").join();
+        Result<String> resumed = assistant.resume(suspended.toolApprovalRequest().rejectAll("No."))
                 .join();
 
         assertThat(resumed.content()).isEqualTo("I did not send the money.");

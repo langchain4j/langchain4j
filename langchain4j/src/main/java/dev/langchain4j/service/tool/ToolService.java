@@ -433,7 +433,7 @@ public class ToolService {
     }
 
     /**
-     * Whether tool approval is on for this AI service, so that an invocation can pause: it has a tool call policy that
+     * Whether tool approval is on for this AI service, so that an invocation can suspend: it has a tool call policy that
      * can require approval, or one of its tools requires approval ({@link AiServiceTool#requiresApproval()}).
      *
      * @since 1.25.0
@@ -445,7 +445,7 @@ public class ToolService {
     /**
      * Fails fast when a tool provider gives a tool that requires approval to an AI service that was not built for
      * tool approval (no tool call policy, and none of its own tools requires approval): its methods were not checked
-     * for returning a paused invocation, so the invocation could not pause.
+     * for returning a suspended invocation, so the invocation could not suspend.
      */
     private void ensureToolApprovalIsPossible(ToolServiceContext toolServiceContext) {
         if (isToolApprovalEnabled()) {
@@ -455,7 +455,7 @@ public class ToolService {
                 .filter(AiServiceTool::requiresApproval)
                 .findFirst()
                 .ifPresent(tool -> {
-                    throw cannotPauseFor(tool.name());
+                    throw cannotSuspendFor(tool.name());
                 });
     }
 
@@ -475,10 +475,10 @@ public class ToolService {
         }
     }
 
-    private static RuntimeException cannotPauseFor(String toolName) {
+    private static RuntimeException cannotSuspendFor(String toolName) {
         return illegalConfiguration(
                 "The tool '%s' requires approval, but the AI Service has no tool call policy that can require"
-                        + " approval, so it was not built for paused invocations: set such a tool call policy on the AI"
+                        + " approval, so it was not built for suspended invocations: set such a tool call policy on the AI"
                         + " Service, for example ToolCallPolicy.requireApprovalFor(\"%s\")",
                 toolName,
                 toolName);
@@ -538,8 +538,8 @@ public class ToolService {
             return Optional.empty();
         }
         if (!isToolApprovalEnabled() && !toolsRequiringApproval.isEmpty()) {
-            // a dynamic tool provider added a tool that requires approval to an AI Service not built for pauses
-            return Optional.of(new FailingPolicy(cannotPauseFor(toolsRequiringApproval.iterator().next())));
+            // a dynamic tool provider added a tool that requires approval to an AI Service not built to suspend
+            return Optional.of(new FailingPolicy(cannotSuspendFor(toolsRequiringApproval.iterator().next())));
         }
         // strictest(...) also checks what the policy returns, for a single policy too
         ToolCallPolicy policy = (toolCallPolicy == null) ? null : ToolCallPolicy.strictest(toolCallPolicy);
@@ -612,7 +612,7 @@ public class ToolService {
      *
      * @param messages the conversation before the reply
      * @return every call of the reply, in the order of the LLM, with what was decided; when a call requires approval,
-     *         no call of the round may run in this invocation: the invocation pauses
+     *         no call of the round may run in this invocation: the invocation suspends
      * @since 1.25.0
      */
     public List<PendingToolCall> decideRound(
@@ -747,7 +747,7 @@ public class ToolService {
                     if (!isToolApprovalEnabled()) {
                         throw new IllegalStateException(("The tool call policy %s requires approval for a call of the"
                                         + " tool '%s', but its canRequireApproval() returns false, so the AI Service was"
-                                        + " not built for paused invocations")
+                                        + " not built for suspended invocations")
                                 .formatted(toolCallPolicy, call.name()));
                     }
                     pending.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED)
@@ -781,43 +781,43 @@ public class ToolService {
         return ToolApprovalMarker.NO_TOOL.equals(sourceId) ? "nowhere (no such tool)" : sourceId;
     }
 
-    // the pauses being resumed in this JVM, by their unique id, whatever AI Service, memory id or chat memory resumes them
-    private static final Set<String> RESUMING_PAUSES = ConcurrentHashMap.newKeySet();
+    // the suspensions being resumed in this JVM, by their unique id, whatever AI Service, memory id or chat memory resumes them
+    private static final Set<String> RESUMING_SUSPENSIONS = ConcurrentHashMap.newKeySet();
 
     /**
-     * Claims a paused invocation for a resume until {@link #releaseResume(ToolApprovalResponse)}: within this JVM, only
-     * one resume of a pause at a time reads, checks and takes off the pause, so that two resumes at the same time (for
+     * Claims a suspended invocation for a resume until {@link #releaseResume(ToolApprovalResponse)}: within this JVM, only
+     * one resume of a suspension at a time reads, checks and takes off the suspension, so that two resumes at the same time (for
      * example a double click) cannot both run the approved calls, also through two AI Services or two memory ids that
      * share a chat memory.
      *
-     * @throws ToolApprovalStateException if another resume of the pause holds it
+     * @throws ToolApprovalStateException if another resume of the suspension holds it
      * @since 1.25.0
      */
     public static void claimResume(ToolApprovalResponse response) {
-        if (!RESUMING_PAUSES.add(ToolApprovalMarker.pauseIdOf(response.toolApprovalRequest()))) {
-            throw new ToolApprovalStateException("Another resume of the paused invocation is running: the tool calls"
+        if (!RESUMING_SUSPENSIONS.add(ToolApprovalMarker.suspensionIdOf(response.toolApprovalRequest()))) {
+            throw new ToolApprovalStateException("Another resume of the suspended invocation is running: the tool calls"
                     + " that wait for approval can be resumed only once");
         }
     }
 
     /**
-     * Releases a paused invocation claimed with {@link #claimResume(ToolApprovalResponse)}.
+     * Releases a suspended invocation claimed with {@link #claimResume(ToolApprovalResponse)}.
      *
      * @since 1.25.0
      */
     public static void releaseResume(ToolApprovalResponse response) {
-        RESUMING_PAUSES.remove(ToolApprovalMarker.pauseIdOf(response.toolApprovalRequest()));
+        RESUMING_SUSPENSIONS.remove(ToolApprovalMarker.suspensionIdOf(response.toolApprovalRequest()));
     }
 
     /**
      * Fails a resume that would run a call that the application approved with a tool from another source than when
-     * the invocation paused (for example another MCP server under the same tool name, or a tool that did not exist
-     * then). Called before the pause is taken off, so that the paused invocation can still be resumed with that call
+     * the invocation was suspended (for example another MCP server under the same tool name, or a tool that did not exist
+     * then). Called before the suspension is taken off, so that the suspended invocation can still be resumed with that call
      * rejected. A call that the policy allowed or approved and that cannot run as decided does not fail the resume: it
      * does not run (see {@link #applyApprovals(ToolExecutionRound, List, ToolApprovalResponse, InvocationContext,
      * AiServiceListenerRegistrar)}).
      *
-     * @throws ToolApprovalStateException if such a call exists, with the paused round as its
+     * @throws ToolApprovalStateException if such a call exists, with the suspended round as its
      *                                    {@link ToolApprovalStateException#toolApprovalRequest()}
      * @since 1.25.0
      */
@@ -830,48 +830,48 @@ public class ToolService {
                 continue;
             }
             AiServiceTool tool = toolServiceContext.tools().get(call.toolExecutionRequest().name());
-            String pausedSource = ToolApprovalMarker.toolSourceOf(call);
+            String suspendedSource = ToolApprovalMarker.toolSourceOf(call);
             String currentSource = toolSourceId(tool);
-            if (pausedSource != null && !pausedSource.equals(currentSource)) {
+            if (suspendedSource != null && !suspendedSource.equals(currentSource)) {
                 throw new ToolApprovalStateException(
-                        ("The paused invocation cannot be resumed as answered: the tool '%s' comes from %s now, but"
-                                        + " it came from %s when the invocation paused, so the call would run another"
+                        ("The suspended invocation cannot be resumed as answered: the tool '%s' comes from %s now, but"
+                                        + " it came from %s when the invocation was suspended, so the call would run another"
                                         + " tool. Reject the call instead, for example with"
                                         + " ToolApprovalRequest.rejectAll(...)")
                                 .formatted(
                                         call.toolExecutionRequest().name(),
                                         describeSource(currentSource),
-                                        describeSource(pausedSource)),
+                                        describeSource(suspendedSource)),
                         request);
             }
         }
     }
 
     /**
-     * Whether a call that the policy allowed or approved in the paused invocation cannot run as it was decided: its
+     * Whether a call that the policy allowed or approved in the suspended invocation cannot run as it was decided: its
      * tool requires approval now although the call was allowed without approval, or its tool comes from another source
-     * than when the invocation paused, or is gone.
+     * than when the invocation was suspended, or is gone.
      */
     private static boolean changedSinceDecided(PendingToolCall call, @Nullable AiServiceTool tool) {
         if (call.outcome() == PendingToolCall.Outcome.ALLOWED && tool != null && tool.requiresApproval()) {
             return true;
         }
-        String pausedSource = ToolApprovalMarker.toolSourceOf(call);
-        return pausedSource != null && !pausedSource.equals(toolSourceId(tool));
+        String suspendedSource = ToolApprovalMarker.toolSourceOf(call);
+        return suspendedSource != null && !suspendedSource.equals(toolSourceId(tool));
     }
 
     /**
-     * Sets in {@code round} how each call of a paused round runs, now that the calls that required approval were
+     * Sets in {@code round} how each call of a suspended round runs, now that the calls that required approval were
      * approved or rejected, and fires a {@link ToolCallDecidedEvent} for each of them. The calls run with the
-     * arguments the input guardrails left them in the paused invocation: the guardrails do not run again.
+     * arguments the input guardrails left them in the suspended invocation: the guardrails do not run again.
      * <p>
      * A call that the policy allowed or approved does not run when its tool changed since (see
      * {@link #ensureResumable(ToolApprovalResponse, ToolServiceContext)}): the LLM gets a text saying so as its result,
      * and a {@link ToolCallDecidedEvent} with {@link ToolCallDecidedEvent.Outcome#DENIED} by
      * {@link ToolCallDecidedEvent.DecidedBy#POLICY} reports it.
      *
-     * @param calls     the calls of the paused reply, as the LLM made them, in its order
-     * @param response  the paused round and the decisions for its calls that required approval
+     * @param calls     the calls of the suspended reply, as the LLM made them, in its order
+     * @param response  the suspended round and the decisions for its calls that required approval
      * @since 1.25.0
      */
     public void applyApprovals(
@@ -969,7 +969,7 @@ public class ToolService {
     }
 
     /**
-     * The pause of a round whose calls were decided: present when a call requires approval.
+     * The suspension of a round whose calls were decided: present when a call requires approval.
      *
      * @since 1.25.0
      */
@@ -980,10 +980,10 @@ public class ToolService {
         }
         if (toolServiceContext.methodKey() == null) {
             throw new IllegalStateException("A tool call requires approval, but the tool service context has no method"
-                    + " key to pause the invocation with: create it with ToolServiceContext.Builder.methodKey(...)");
+                    + " key to suspend the invocation with: create it with ToolServiceContext.Builder.methodKey(...)");
         }
         return Optional.of(ToolApprovalRequest.builder()
-                .pausedMethodKey(toolServiceContext.methodKey())
+                .suspendedMethodKey(toolServiceContext.methodKey())
                 .toolCalls(decidedCalls)
                 .build());
     }
@@ -1002,7 +1002,7 @@ public class ToolService {
         return history;
     }
 
-    private static ToolServiceResult pausedToolServiceResult(
+    private static ToolServiceResult suspendedToolServiceResult(
             ChatResponse chatResponse,
             List<ChatResponse> intermediateResponses,
             List<ToolExecution> toolExecutions,
@@ -1444,21 +1444,21 @@ public class ToolService {
     }
 
     /**
-     * Resumes a paused invocation: runs the paused round as it was decided and approved, without its input guardrails
-     * (they ran when the round paused), then continues the tool loop as
+     * Resumes a suspended invocation: runs the suspended round as it was decided and approved, without its input guardrails
+     * (they ran when the round was suspended), then continues the tool loop as
      * {@link #executeInferenceAndToolsLoop(AiServiceContext, Object, ChatResponse, ChatRequestParameters, List,
-     * ChatMemory, InvocationContext, ToolServiceContext, Function)} does, until a final answer, or another pause. The
-     * paused reply is already in the history; the response that held it is reported as the first intermediate
+     * ChatMemory, InvocationContext, ToolServiceContext, Function)} does, until a final answer, or another suspension. The
+     * suspended reply is already in the history; the response that held it is reported as the first intermediate
      * response, without metadata.
      *
-     * @param pausedAiMessage the paused reply, as it is in the history
-     * @param response        the decisions for the calls of the paused reply that required approval
+     * @param suspendedAiMessage the suspended reply, as it is in the history
+     * @param response        the decisions for the calls of the suspended reply that required approval
      * @since 1.25.0
      */
     public ToolServiceResult resumeInferenceAndToolsLoop(
             AiServiceContext context,
             Object memoryId,
-            AiMessage pausedAiMessage,
+            AiMessage suspendedAiMessage,
             ToolApprovalResponse response,
             ChatRequestParameters parameters,
             List<ChatMessage> messages,
@@ -1469,14 +1469,14 @@ public class ToolService {
         ToolExecutionRound round = startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar);
         applyApprovals(
                 round,
-                pausedAiMessage.toolExecutionRequests(),
+                suspendedAiMessage.toolExecutionRequests(),
                 response,
                 invocationContext,
                 context.eventListenerRegistrar);
         return toolsLoop(
                 context,
                 memoryId,
-                ChatResponse.builder().aiMessage(pausedAiMessage).build(),
+                ChatResponse.builder().aiMessage(suspendedAiMessage).build(),
                 parameters,
                 messages,
                 chatMemory,
@@ -1515,9 +1515,9 @@ public class ToolService {
 
             AiMessage aiMessage = chatResponse.aiMessage();
 
-            // with a tool call policy, the calls are decided before the reply is stored, so that a paused reply is
+            // with a tool call policy, the calls are decided before the reply is stored, so that a suspended reply is
             // stored with its mark
-            // a resumed round was decided, and its reply is already in the history; the paused invocation reported
+            // a resumed round was decided, and its reply is already in the history; the suspended invocation reported
             // that response, so the resume does not report it again
             boolean resuming = roundToResume != null;
             ToolExecutionRound decidedRound = roundToResume;
@@ -1544,15 +1544,15 @@ public class ToolService {
                             aiMessage.toolExecutionRequests(), e, compensableExecutions, chatMemory, messages);
                     throw e;
                 }
-                Optional<ToolApprovalRequest> pause = toolApprovalRequest(decidedCalls, toolServiceContext);
-                if (pause.isPresent()) {
-                    messages = addToHistory(ToolApprovalMarker.mark(aiMessage, pause.get()), chatMemory, messages);
-                    return pausedToolServiceResult(
+                Optional<ToolApprovalRequest> suspension = toolApprovalRequest(decidedCalls, toolServiceContext);
+                if (suspension.isPresent()) {
+                    messages = addToHistory(ToolApprovalMarker.mark(aiMessage, suspension.get()), chatMemory, messages);
+                    return suspendedToolServiceResult(
                             chatResponse,
                             intermediateResponses,
                             toolExecutions,
                             aggregateTokenUsage,
-                            pause.get(),
+                            suspension.get(),
                             chatMemory == null ? messages : List.of(),
                             lastChatRequest);
                 }
@@ -1603,7 +1603,7 @@ public class ToolService {
 
             if (shouldReturnImmediately(outcome.anyToolErrored(), outcome.returnBehaviors())) {
                 if (resuming) {
-                    // the paused reply, rebuilt from the history, is the response the tools returned for
+                    // the suspended reply, rebuilt from the history, is the response the tools returned for
                     intermediateResponses.add(chatResponse);
                 }
                 return immediateToolServiceResult(
@@ -1721,7 +1721,7 @@ public class ToolService {
     public CompletableFuture<ToolServiceResult> resumeInferenceAndToolsLoopAsync(
             AiServiceContext context,
             Object memoryId,
-            AiMessage pausedAiMessage,
+            AiMessage suspendedAiMessage,
             ToolApprovalResponse response,
             ChatRequestParameters parameters,
             List<ChatMessage> messages,
@@ -1736,12 +1736,12 @@ public class ToolService {
                     startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar, cancellation);
             applyApprovals(
                     round,
-                    pausedAiMessage.toolExecutionRequests(),
+                    suspendedAiMessage.toolExecutionRequests(),
                     response,
                     invocationContext,
                     context.eventListenerRegistrar);
             return loop.withCancellationCompensation(loop.run(
-                    ChatResponse.builder().aiMessage(pausedAiMessage).build(),
+                    ChatResponse.builder().aiMessage(suspendedAiMessage).build(),
                     parameters,
                     messages,
                     toolServiceContext,
@@ -1835,7 +1835,7 @@ public class ToolService {
 
         private final AtomicReference<CompletableFuture<ChatResponse>> inFlightModelCall = new AtomicReference<>();
         private volatile ChatRequest lastChatRequest;
-        // the paused response a resume starts with, rebuilt from the history: reported only when its tools end the loop
+        // the suspended response a resume starts with, rebuilt from the history: reported only when its tools end the loop
         private volatile ChatResponse resumedResponse;
         // the requests of a round cancelled before its results were saved to the chat memory
         private volatile List<ToolExecutionRequest> unsavedRoundRequests;
@@ -1891,7 +1891,7 @@ public class ToolService {
             AiMessage aiMessage = chatResponse.aiMessage();
 
             if (resumedRound != null) {
-                // the paused reply is already in the history, and its calls were decided; the paused invocation
+                // the suspended reply is already in the history, and its calls were decided; the suspended invocation
                 // reported that response, so the resume does not report it again
                 resumedResponse = chatResponse;
                 return executeCalls(
@@ -1908,7 +1908,7 @@ public class ToolService {
                     ? toolCallPolicy(toolServiceContext)
                     : Optional.empty();
             if (policy.isPresent()) {
-                // the calls are decided before the reply is stored, so that a paused reply is stored with its mark
+                // the calls are decided before the reply is stored, so that a suspended reply is stored with its mark
                 ToolExecutionRound round =
                         startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar, cancellation);
                 return decideRoundAsync(
@@ -1926,16 +1926,16 @@ public class ToolService {
                                 // nobody gets a request any more: nothing may wait for approval
                                 return CompletableFuture.failedFuture(new CancellationException());
                             }
-                            Optional<ToolApprovalRequest> pause = toolApprovalRequest(decidedCalls, toolServiceContext);
+                            Optional<ToolApprovalRequest> suspension = toolApprovalRequest(decidedCalls, toolServiceContext);
                             AiMessage stored =
-                                    pause.map(paused -> ToolApprovalMarker.mark(aiMessage, paused)).orElse(aiMessage);
-                            return addToHistoryAsync(stored, messages).thenCompose(accumulator -> pause.isPresent()
-                                    ? CompletableFuture.completedFuture(pausedToolServiceResult(
+                                    suspension.map(suspended -> ToolApprovalMarker.mark(aiMessage, suspended)).orElse(aiMessage);
+                            return addToHistoryAsync(stored, messages).thenCompose(accumulator -> suspension.isPresent()
+                                    ? CompletableFuture.completedFuture(suspendedToolServiceResult(
                                             chatResponse,
                                             intermediateResponses,
                                             toolExecutions,
                                             aggregateTokenUsage,
-                                            pause.get(),
+                                            suspension.get(),
                                             chatMemory == null ? accumulator : List.of(),
                                             lastChatRequest))
                                     : executeCalls(
@@ -2143,7 +2143,7 @@ public class ToolService {
                                     }
                                     if (shouldReturnImmediately(outcome.anyToolErrored(), outcome.returnBehaviors())) {
                                         if (resumedRoundResponse != null) {
-                                            // the paused reply, rebuilt from the history, is the response the tools
+                                            // the suspended reply, rebuilt from the history, is the response the tools
                                             // returned for
                                             intermediateResponses.add(resumedRoundResponse);
                                         }

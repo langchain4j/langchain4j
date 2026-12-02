@@ -46,7 +46,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * The events of an invocation that pauses for approval and of its resume: a {@link ToolCallDecidedEvent} for each
+ * The events of an invocation that suspends for approval and of its resume: a {@link ToolCallDecidedEvent} for each
  * outcome, a {@link ToolExecutedEvent} only for the calls that ran, the start and the completion of each invocation,
  * and the events of a reactive stream. Every scenario runs in the 4 modes of an AI Service, unless it cannot differ by
  * mode.
@@ -112,7 +112,7 @@ class ToolApprovalEventsTest {
         });
         Service service = service(mode, model, policy);
 
-        ToolApprovalRequest paused = service.chat("Do it all").pause();
+        ToolApprovalRequest suspended = service.chat("Do it all").suspension();
 
         // the calls the policy settled are reported when it decides; the calls that wait, once they are answered
         assertThat(decided)
@@ -126,7 +126,7 @@ class ToolApprovalEventsTest {
                         tuple("deleteAccount", ToolCallDecidedEvent.Outcome.DENIED, "No deletes.", null));
         assertThat(executed).isEmpty();
 
-        ToolApprovalResponse response = paused.decide(call ->
+        ToolApprovalResponse response = suspended.decide(call ->
                 call.toolExecutionRequest().arguments().contains("Ann")
                         ? ToolApprovalDecision.approve()
                         : ToolApprovalDecision.reject("Not Bob."));
@@ -168,9 +168,9 @@ class ToolApprovalEventsTest {
                         : ToolCallPolicyDecision.requireApproval().withAttributes(Map.of("score", 0.9));
         });
         Service service = service(mode, model, policy);
-        ToolApprovalRequest paused = service.chat("Do it all").pause();
+        ToolApprovalRequest suspended = service.chat("Do it all").suspension();
 
-        service.resume(paused.decide(call -> ToolApprovalDecision.approve()
+        service.resume(suspended.decide(call -> ToolApprovalDecision.approve()
                         .withAttributes(Map.of("approvedBy", "alice", "approvedAt", "2026-12-02T10:00:00Z"))))
                 .answer();
 
@@ -206,11 +206,11 @@ class ToolApprovalEventsTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void the_paused_invocation_and_the_resume_each_report_their_start_and_completion(Mode mode) {
+    void the_suspended_invocation_and_the_resume_each_report_their_start_and_completion(Mode mode) {
         Model model = model(mode, AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))), AiMessage.from("Done."));
         Service service = service(mode, model, null);
 
-        ToolApprovalRequest paused = service.chat("Pay Bob").pause();
+        ToolApprovalRequest suspended = service.chat("Pay Bob").suspension();
 
         assertThat(started).hasSize(1);
         assertThat(completed).hasSize(1);
@@ -218,10 +218,10 @@ class ToolApprovalEventsTest {
         if (!mode.isStreaming()) {
             assertThat(completed.get(0).result())
                     .get()
-                    .satisfies(result -> assertThat(((Result<?>) result).toolApprovalRequest()).isEqualTo(paused));
+                    .satisfies(result -> assertThat(((Result<?>) result).toolApprovalRequest()).isEqualTo(suspended));
         }
 
-        service.resume(paused.approveAll()).answer();
+        service.resume(suspended.approveAll()).answer();
 
         assertThat(started).hasSize(2);
         assertThat(completed).hasSize(2);
@@ -239,7 +239,7 @@ class ToolApprovalEventsTest {
     void a_resume_that_finds_nothing_to_resume_reports_an_error_but_no_start_in_every_mode(Mode mode) {
         Model model = model(mode, AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))), AiMessage.from("Done."));
         Service service = service(mode, model, null);
-        ToolApprovalResponse approval = service.chat("Pay Bob").pause().approveAll();
+        ToolApprovalResponse approval = service.chat("Pay Bob").suspension().approveAll();
         service.resume(approval).answer();
 
         End second = service.resume(approval);
@@ -254,7 +254,7 @@ class ToolApprovalEventsTest {
     }
 
     @Test
-    void a_reactive_stream_reports_the_pause_last_and_its_resume_reports_only_the_calls_that_ran() {
+    void a_reactive_stream_reports_the_suspension_last_and_its_resume_reports_only_the_calls_that_ran() {
         Model model = model(
                 Mode.REACTIVE,
                 AiMessage.from(toolCall("deleteAccount", Map.of()), toolCall("transfer", Map.of("to", "Bob"))),
@@ -266,20 +266,20 @@ class ToolApprovalEventsTest {
                         ? ToolCallPolicyDecision.deny("No deletes.")
                         : ToolCallPolicyDecision.allow()));
 
-        End paused = service.chat("Delete and pay");
+        End suspended = service.chat("Delete and pay");
 
-        List<AiServiceStreamingEvent> pausedEvents = paused.events();
-        assertThat(pausedEvents.get(pausedEvents.size() - 1)).isInstanceOf(ToolApprovalRequestedEvent.class);
-        assertThat(pausedEvents.get(pausedEvents.size() - 2))
+        List<AiServiceStreamingEvent> suspendedEvents = suspended.events();
+        assertThat(suspendedEvents.get(suspendedEvents.size() - 1)).isInstanceOf(ToolApprovalRequestedEvent.class);
+        assertThat(suspendedEvents.get(suspendedEvents.size() - 2))
                 .isInstanceOfSatisfying(IntermediateResponseEvent.class, event -> assertThat(
                                 event.chatResponse().aiMessage().toolExecutionRequests())
                         .hasSize(2));
-        assertThat(pausedEvents)
+        assertThat(suspendedEvents)
                 .noneMatch(event -> event instanceof BeforeToolExecutionEvent
                         || event instanceof AfterToolExecutionEvent
                         || event instanceof FinalResponseEvent);
 
-        End resumed = service.resume(paused.pause().approveAll());
+        End resumed = service.resume(suspended.suspension().approveAll());
 
         List<AiServiceStreamingEvent> resumedEvents = resumed.events();
         assertThat(resumedEvents.get(resumedEvents.size() - 1)).isInstanceOf(FinalResponseEvent.class);
@@ -291,14 +291,14 @@ class ToolApprovalEventsTest {
                 .filteredOn(BeforeToolExecutionEvent.class::isInstance)
                 .extracting(event -> ((BeforeToolExecutionEvent) event).beforeToolExecution().request().name())
                 .containsExactly("transfer");
-        // the paused response was reported by the paused stream
+        // the suspended response was reported by the suspended stream
         assertThat(resumedEvents)
                 .filteredOn(IntermediateResponseEvent.class::isInstance)
                 .isEmpty();
     }
 
     @Test
-    void a_token_stream_reports_the_pause_last_and_its_resume_reports_only_the_calls_that_ran() throws Exception {
+    void a_token_stream_reports_the_suspension_last_and_its_resume_reports_only_the_calls_that_ran() throws Exception {
         MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
                 AiMessage.from(toolCall("deleteAccount", Map.of()), toolCall("transfer", Map.of("to", "Bob"))),
                 AiMessage.from("Done."));
@@ -311,12 +311,12 @@ class ToolApprovalEventsTest {
                         : ToolCallPolicyDecision.allow()))
                 .build();
 
-        List<String> paused = callbacks(assistant.chat("default", "Delete and pay", new InvocationParameters()));
+        List<String> suspended = callbacks(assistant.chat("default", "Delete and pay", new InvocationParameters()));
 
-        assertThat(paused).containsExactly("intermediate response with 2 calls", "approval requested for transfer");
+        assertThat(suspended).containsExactly("intermediate response with 2 calls", "approval requested for transfer");
 
         List<String> resumed =
-                callbacks(assistant.resume("default", pausedRequest.approveAll(), new InvocationParameters()));
+                callbacks(assistant.resume("default", suspendedRequest.approveAll(), new InvocationParameters()));
 
         assertThat(resumed.subList(0, 2)).containsExactly("before transfer", "executed transfer");
         assertThat(resumed.get(resumed.size() - 1)).isEqualTo("complete Done.");
@@ -328,10 +328,10 @@ class ToolApprovalEventsTest {
         assertThat(bank.calls).containsExactly("transfer Bob");
     }
 
-    private ToolApprovalRequest pausedRequest;
+    private ToolApprovalRequest suspendedRequest;
 
     /**
-     * Starts the stream and returns its callbacks, in order, once it paused, completed or failed.
+     * Starts the stream and returns its callbacks, in order, once it suspended, completed or failed.
      */
     private List<String> callbacks(TokenStream stream) throws Exception {
         List<String> callbacks = new CopyOnWriteArrayList<>();
@@ -342,7 +342,7 @@ class ToolApprovalEventsTest {
                 .beforeToolExecution(before -> callbacks.add("before " + before.request().name()))
                 .onToolExecuted(execution -> callbacks.add("executed " + execution.request().name()))
                 .onToolApprovalRequested(request -> {
-                    pausedRequest = request;
+                    suspendedRequest = request;
                     callbacks.add("approval requested for "
                             + String.join(",", request.toolCallsToApprove().stream()
                                     .map(call -> call.toolExecutionRequest().name())

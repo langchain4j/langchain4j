@@ -54,7 +54,7 @@ public class AiServiceTokenStreamParameters {
     }
 
     /**
-     * Returns the decisions to resume a paused invocation with, or {@code null} for a stream that starts a new
+     * Returns the decisions to resume a suspended invocation with, or {@code null} for a stream that starts a new
      * invocation.
      *
      * @since 1.25.0
@@ -413,7 +413,7 @@ public class AiServiceTokenStreamParameters {
         }
 
         /**
-         * Sets the decisions to resume a paused invocation with: the stream then runs the paused tool calls as
+         * Sets the decisions to resume a suspended invocation with: the stream then runs the suspended tool calls as
          * decided instead of starting with a model call.
          *
          * @param toolApprovalResponse the decisions; {@code null} for a stream that starts a new invocation

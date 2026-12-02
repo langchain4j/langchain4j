@@ -141,7 +141,7 @@ public class AiServiceTool {
 
     /**
      * Whether every call of this tool must be approved before it runs, as with
-     * {@link Tool#requiresApproval()}: the AI Service pauses the invocation instead of running the tool, and runs it
+     * {@link Tool#requiresApproval()}: the AI Service suspends the invocation instead of running the tool, and runs it
      * only after the application approved the call. A {@link ToolCallPolicy} can approve such a call on behalf of a
      * person only explicitly, with {@link ToolCallPolicyDecision#approve()}; when it merely allows it, the call still
      * waits for approval.

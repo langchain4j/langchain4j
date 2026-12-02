@@ -222,14 +222,14 @@ public interface TokenStream {
     TokenStream onCompleteResponse(Consumer<ChatResponse> completeResponseHandler);
 
     /**
-     * The provided consumer will be invoked when the invocation pauses because a tool call the LLM made requires
+     * The provided consumer will be invoked when the invocation suspends because a tool call the LLM made requires
      * approval (see {@link Tool#requiresApproval()} and
      * {@link AiServices#toolCallPolicy(ToolCallPolicy)}). It is invoked <i>instead of</i>
      * {@link #onCompleteResponse(Consumer)}: no tool call of that LLM response ran. Let your application approve or
      * reject the calls, then continue the conversation with the resume method of the AI Service, which takes the
      * {@link ToolApprovalResponse}.
      * <p>
-     * It must be set when an invocation can pause: when the AI Service has a tool call policy that can require approval
+     * It must be set when an invocation can suspend: when the AI Service has a tool call policy that can require approval
      * (see {@link ToolCallPolicy#canRequireApproval()}) or a tool that requires approval. {@link #start()} throws an
      * {@link IllegalConfigurationException} otherwise.
      *

@@ -12,7 +12,7 @@ import java.util.function.BiFunction;
 /**
  * Decides, for the tool calls of one LLM reply, which calls may run, which do not run, and which must be approved
  * first. It is called once per round, after the tool input guardrails and before any call of the round runs. If at
- * least one call must be approved, the AI Service pauses and hands those calls to your application.
+ * least one call must be approved, the AI Service suspends and hands those calls to your application.
  * <p>
  * The most common policy requires approval for some tools by name:
  * <pre>{@code
@@ -34,7 +34,7 @@ import java.util.function.BiFunction;
  * <p>
  * A policy decides about the tool calls the AI Service runs: {@code @Tool} methods, tools of tool providers (also MCP
  * tools) and programmatic tools. Tools that the model provider runs on its own servers (for example a web search
- * built into the provider's API) run before the AI Service gets the response, so no policy can pause them. The calls
+ * built into the provider's API) run before the AI Service gets the response, so no policy can suspend them. The calls
  * of a tool search strategy's own search tool are not decided either; the tools it finds are.
  *
  * @since 1.25.0
@@ -86,8 +86,8 @@ public interface ToolCallPolicy {
     /**
      * Whether this policy can ever decide that a call must be approved
      * ({@link ToolCallPolicyDecision#requireApproval()}). An AI Service needs a chat memory, return types that can carry
-     * a pause, a resume method (a method that takes a {@link ToolApprovalResponse}) and, for a {@code TokenStream}, an
-     * {@code onToolApprovalRequested} handler only when an invocation can pause: when its policy can require approval,
+     * a suspension, a resume method (a method that takes a {@link ToolApprovalResponse}) and, for a {@code TokenStream}, an
+     * {@code onToolApprovalRequested} handler only when an invocation can suspend: when its policy can require approval,
      * or when it has a tool that requires approval.
      * <p>
      * Returns {@code true} by default. Return {@code false} from a policy that only allows, approves or denies calls,
@@ -115,7 +115,7 @@ public interface ToolCallPolicy {
      * needs I/O, implement {@link #decideAsync(ToolCallPolicyRequest)} in your own policy.
      * <p>
      * It counts as a policy that can require approval ({@link #canRequireApproval()}), so the AI Service needs what a
-     * pause needs, such as a resume method, also when the function only allows or denies calls. For such a policy,
+     * suspension needs, such as a resume method, also when the function only allows or denies calls. For such a policy,
      * implement {@code ToolCallPolicy} and return {@code false} from {@link #canRequireApproval()}.
      *
      * @param decision the decision for a call; must not return {@code null}.
@@ -153,7 +153,7 @@ public interface ToolCallPolicy {
     /**
      * Creates a policy that lets the LLM call the given tool at most {@code maxCalls} times per user message, and
      * allows every other call. The calls are counted from the last {@link UserMessage} in
-     * the chat memory, across all rounds of the invocation, also across a pause for approval. Every call the LLM made
+     * the chat memory, across all rounds of the invocation, also across a suspension for approval. Every call the LLM made
      * counts, also a call that was denied or rejected. A call over the limit does not run: the LLM gets a result text
      * that names the tool and the limit, so it can answer without the tool.
      * <p>

@@ -12,10 +12,10 @@ import java.util.Objects;
 import java.util.function.Function;
 
 /**
- * The tool calls that wait for approval when an AI Service invocation pauses.
+ * The tool calls that wait for approval when an AI Service invocation suspends.
  * <p>
  * When the LLM calls tools and at least one call must be approved (see {@link ToolCallPolicy} and
- * {@code @Tool(requiresApproval = true)}), the AI Service does not run any call of that LLM reply. It pauses and
+ * {@code @Tool(requiresApproval = true)}), the AI Service does not run any call of that LLM reply. It suspends and
  * returns this request instead of a final answer. Your application then decides about the calls that must be approved,
  * for example by asking a person, and resumes the invocation with the answers:
  * <pre>{@code
@@ -23,7 +23,7 @@ import java.util.function.Function;
  *         ? ToolApprovalDecision.approve()
  *         : ToolApprovalDecision.reject("The user declined this call."));
  * }</pre>
- * {@link #toolCalls()} lists every call of the paused LLM reply, so you can show the whole plan, and
+ * {@link #toolCalls()} lists every call of the suspended LLM reply, so you can show the whole plan, and
  * {@link #toolCallsToApprove()} lists only the calls that wait for an answer.
  * <p>
  * The answer can come much later, for example after a restart. Store the request as a string with {@link #toJson()},
@@ -40,15 +40,15 @@ import java.util.function.Function;
 @Experimental
 public final class ToolApprovalRequest {
 
-    private final String pausedMethodKey;
-    private final String pauseId;
+    private final String suspendedMethodKey;
+    private final String suspensionId;
     private final List<PendingToolCall> toolCalls;
     private final List<PendingToolCall> toolCallsToApprove;
 
     private ToolApprovalRequest(Builder builder) {
-        this.pausedMethodKey = ensureNotBlank(builder.pausedMethodKey, "pausedMethodKey");
-        // every pause is unique, so that the answers to one pause can never resume another one with the same calls
-        this.pauseId = builder.pauseId == null ? UUID.randomUUID().toString() : ensureNotBlank(builder.pauseId, "pauseId");
+        this.suspendedMethodKey = ensureNotBlank(builder.suspendedMethodKey, "suspendedMethodKey");
+        // every suspension is unique, so that the answers to one suspension can never resume another one with the same calls
+        this.suspensionId = builder.suspensionId == null ? UUID.randomUUID().toString() : ensureNotBlank(builder.suspensionId, "suspensionId");
         ensureNotEmpty(builder.toolCalls, "toolCalls");
         for (int i = 0; i < builder.toolCalls.size(); i++) {
             ensureNotNull(builder.toolCalls.get(i), "toolCalls[%s] cannot be null", i);
@@ -64,15 +64,15 @@ public final class ToolApprovalRequest {
     }
 
     /**
-     * Returns the key of the AI Service method whose invocation paused. The AI Service uses it when the invocation
+     * Returns the key of the AI Service method whose invocation suspended. The AI Service uses it when the invocation
      * resumes; your application only needs to keep it, as part of this request.
      */
-    public String pausedMethodKey() {
-        return pausedMethodKey;
+    public String suspendedMethodKey() {
+        return suspendedMethodKey;
     }
 
     /**
-     * Returns every tool call of the paused LLM reply, in the order the LLM made them, each with what will happen to
+     * Returns every tool call of the suspended LLM reply, in the order the LLM made them, each with what will happen to
      * it when the invocation resumes.
      *
      * @return the calls; the list cannot be modified.
@@ -155,7 +155,7 @@ public final class ToolApprovalRequest {
      * <p>
      * The string is checked strictly: a field this version of LangChain4j does not know, a value of the wrong type,
      * or a request written by a newer LangChain4j version with a newer format fails. When the invocation resumes, the
-     * AI Service also checks the request against the paused conversation in the chat memory.
+     * AI Service also checks the request against the suspended conversation in the chat memory.
      *
      * @param json the JSON string.
      * @return the request.
@@ -173,29 +173,29 @@ public final class ToolApprovalRequest {
     }
 
     /**
-     * The id of the pause, unique for every pause, written in the JSON with the request.
+     * The id of the suspension, unique for every suspension, written in the JSON with the request.
      */
-    String pauseId() {
-        return pauseId;
+    String suspensionId() {
+        return suspensionId;
     }
 
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof ToolApprovalRequest that)) return false;
-        return pausedMethodKey.equals(that.pausedMethodKey)
-                && pauseId.equals(that.pauseId)
+        return suspendedMethodKey.equals(that.suspendedMethodKey)
+                && suspensionId.equals(that.suspensionId)
                 && toolCalls.equals(that.toolCalls);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(pausedMethodKey, pauseId, toolCalls);
+        return Objects.hash(suspendedMethodKey, suspensionId, toolCalls);
     }
 
     @Override
     public String toString() {
-        return "ToolApprovalRequest{pausedMethodKey=" + pausedMethodKey + ", pauseId=" + pauseId + ", toolCalls="
+        return "ToolApprovalRequest{suspendedMethodKey=" + suspendedMethodKey + ", suspensionId=" + suspensionId + ", toolCalls="
                 + toolCalls + "}";
     }
 
@@ -210,30 +210,30 @@ public final class ToolApprovalRequest {
     @Experimental
     public static final class Builder {
 
-        private String pausedMethodKey;
-        private String pauseId;
+        private String suspendedMethodKey;
+        private String suspensionId;
         private List<PendingToolCall> toolCalls;
 
         private Builder() {}
 
         /**
-         * Sets the id of the pause, as read back from JSON. Without it, the request gets a new random id.
+         * Sets the id of the suspension, as read back from JSON. Without it, the request gets a new random id.
          */
-        Builder pauseId(String pauseId) {
-            this.pauseId = pauseId;
+        Builder suspensionId(String suspensionId) {
+            this.suspensionId = suspensionId;
             return this;
         }
 
         /**
-         * Sets the key of the AI Service method whose invocation paused. Required.
+         * Sets the key of the AI Service method whose invocation suspended. Required.
          */
-        public Builder pausedMethodKey(String pausedMethodKey) {
-            this.pausedMethodKey = pausedMethodKey;
+        public Builder suspendedMethodKey(String suspendedMethodKey) {
+            this.suspendedMethodKey = suspendedMethodKey;
             return this;
         }
 
         /**
-         * Sets every tool call of the paused LLM reply, in the order the LLM made them. Required; at least one call
+         * Sets every tool call of the suspended LLM reply, in the order the LLM made them. Required; at least one call
          * must have the outcome {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}.
          */
         public Builder toolCalls(List<PendingToolCall> toolCalls) {
@@ -244,7 +244,7 @@ public final class ToolApprovalRequest {
         /**
          * Builds the request.
          *
-         * @throws IllegalArgumentException if {@code pausedMethodKey} is not set or blank, if {@code toolCalls} is not
+         * @throws IllegalArgumentException if {@code suspendedMethodKey} is not set or blank, if {@code toolCalls} is not
          *                                  set, is empty or contains {@code null}, or if no call must be approved.
          */
         public ToolApprovalRequest build() {

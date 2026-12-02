@@ -188,9 +188,9 @@ class DefaultAiServices<T> extends AiServices<T> {
     }
 
     /**
-     * With a tool call policy, or a tool that requires approval, an invocation can pause: the chat memory keeps the
-     * paused LLM response until it is resumed, a resumed invocation continues from what the chat memory holds, and
-     * every method must be able to return a pause.
+     * With a tool call policy, or a tool that requires approval, an invocation can suspend: the chat memory keeps the
+     * suspended LLM response until it is resumed, a resumed invocation continues from what the chat memory holds, and
+     * every method must be able to return a suspension.
      */
     private void validateToolApproval() {
         Class<?> serviceClass = context.aiServiceClass;
@@ -203,8 +203,8 @@ class DefaultAiServices<T> extends AiServices<T> {
                     .findFirst()
                     .ifPresent(method -> {
                         throw illegalConfiguration(
-                                "The AI Service method '%s' resumes a paused invocation, but no invocation of the AI"
-                                        + " Service '%s' can pause: it has neither a tool call policy nor a tool that"
+                                "The AI Service method '%s' resumes a suspended invocation, but no invocation of the AI"
+                                        + " Service '%s' can suspend: it has neither a tool call policy nor a tool that"
                                         + " requires approval",
                                 method.getName(),
                                 serviceClass.getName());
@@ -214,14 +214,14 @@ class DefaultAiServices<T> extends AiServices<T> {
         String cause = approvalCause();
         if (!context.hasChatMemory()) {
             throw illegalConfiguration(
-                    "The AI Service '%s' has %s, so an invocation can pause: configure a chat memory, which keeps the"
-                            + " paused invocation until it is resumed",
+                    "The AI Service '%s' has %s, so an invocation can suspend: configure a chat memory, which keeps the"
+                            + " suspended invocation until it is resumed",
                     serviceClass.getName(),
                     cause);
         }
         if (!context.storeRetrievedContentInChatMemory) {
             throw illegalConfiguration(
-                    "The AI Service '%s' has %s, so an invocation can pause, and a resumed invocation continues from"
+                    "The AI Service '%s' has %s, so an invocation can suspend, and a resumed invocation continues from"
                             + " the chat memory, which would then miss the retrieved content: remove"
                             + " storeRetrievedContentInChatMemory(false)",
                     serviceClass.getName(),
@@ -231,11 +231,11 @@ class DefaultAiServices<T> extends AiServices<T> {
                 .filter(AiServiceValidation::isImplementedByModel)
                 .toList();
         methods.stream()
-                .filter(method -> !canReturnPause(method.getGenericReturnType()))
+                .filter(method -> !canReturnSuspension(method.getGenericReturnType()))
                 .findFirst()
                 .ifPresent(method -> {
                     throw illegalConfiguration(
-                            "The AI Service method '%s' returns %s, which cannot return a paused invocation. The AI"
+                            "The AI Service method '%s' returns %s, which cannot return a suspended invocation. The AI"
                                     + " Service '%s' has %s, so every method must return Result<T>,"
                                     + " CompletableFuture<Result<T>>, TokenStream or a publisher of"
                                     + " AiServiceStreamingEvent",
@@ -244,50 +244,50 @@ class DefaultAiServices<T> extends AiServices<T> {
                             serviceClass.getName(),
                             cause);
                 });
-        List<Method> pausing = methods.stream().filter(method -> !isResumeMethod(method)).toList();
+        List<Method> suspending = methods.stream().filter(method -> !isResumeMethod(method)).toList();
         if (methods.stream().noneMatch(DefaultAiServices::isResumeMethod)) {
             throw illegalConfiguration(
-                    "The AI Service '%s' has %s, so an invocation can pause, but it has no method to resume a paused"
+                    "The AI Service '%s' has %s, so an invocation can suspend, but it has no method to resume a suspended"
                             + " invocation: add a method that takes a ToolApprovalResponse, for example"
                             + " Result<String> resume(ToolApprovalResponse response)",
                     serviceClass.getName(),
                     cause);
         }
-        boolean everyPausingMethodHasMemoryId = !pausing.isEmpty()
-                && pausing.stream().allMatch(DefaultAiServices::hasMemoryIdParameter);
+        boolean everySuspendingMethodHasMemoryId = !suspending.isEmpty()
+                && suspending.stream().allMatch(DefaultAiServices::hasMemoryIdParameter);
         for (Method resumeMethod : methods.stream().filter(DefaultAiServices::isResumeMethod).toList()) {
             ensureResumeParameters(resumeMethod);
-            Type content = pauseContentType(resumeMethod.getGenericReturnType());
-            if (pausing.stream().noneMatch(method -> pauseContentType(method.getGenericReturnType()).equals(content))) {
+            Type content = suspensionContentType(resumeMethod.getGenericReturnType());
+            if (suspending.stream().noneMatch(method -> suspensionContentType(method.getGenericReturnType()).equals(content))) {
                 throw illegalConfiguration(
-                        "The AI Service method '%s' resumes a paused invocation, but no method of the AI Service that"
-                                + " can pause returns %s: a resume method returns the same type as the method it"
+                        "The AI Service method '%s' resumes a suspended invocation, but no method of the AI Service that"
+                                + " can suspend returns %s: a resume method returns the same type as the method it"
                                 + " resumes, in any mode",
                         resumeMethod.getName(),
                         content.getTypeName());
             }
-            if (everyPausingMethodHasMemoryId && !hasMemoryIdParameter(resumeMethod)) {
+            if (everySuspendingMethodHasMemoryId && !hasMemoryIdParameter(resumeMethod)) {
                 throw illegalConfiguration(
-                        "The AI Service method '%s' resumes a paused invocation without a @MemoryId parameter, but"
-                                + " every method of the AI Service that can pause takes one: add a @MemoryId parameter,"
-                                + " so that the resume finds the paused conversation",
+                        "The AI Service method '%s' resumes a suspended invocation without a @MemoryId parameter, but"
+                                + " every method of the AI Service that can suspend takes one: add a @MemoryId parameter,"
+                                + " so that the resume finds the suspended conversation",
                         resumeMethod.getName());
             }
             ensureModelForResume(resumeMethod);
         }
         List<Method> resumeMethods = methods.stream().filter(DefaultAiServices::isResumeMethod).toList();
-        for (Method pausingMethod : pausing) {
-            Type content = pauseContentType(pausingMethod.getGenericReturnType());
-            boolean memoryId = hasMemoryIdParameter(pausingMethod);
+        for (Method suspendingMethod : suspending) {
+            Type content = suspensionContentType(suspendingMethod.getGenericReturnType());
+            boolean memoryId = hasMemoryIdParameter(suspendingMethod);
             boolean resumable = resumeMethods.stream()
-                    .anyMatch(resumeMethod -> pauseContentType(resumeMethod.getGenericReturnType()).equals(content)
+                    .anyMatch(resumeMethod -> suspensionContentType(resumeMethod.getGenericReturnType()).equals(content)
                             && (!memoryId || hasMemoryIdParameter(resumeMethod)));
             if (!resumable) {
                 throw illegalConfiguration(
-                        "The AI Service method '%s' can pause, but no method of the AI Service can resume it: add a"
+                        "The AI Service method '%s' can suspend, but no method of the AI Service can resume it: add a"
                                 + " method that takes a ToolApprovalResponse%s and returns %s, in any mode (for"
                                 + " example Result<%s>)",
-                        pausingMethod.getName(),
+                        suspendingMethod.getName(),
                         memoryId ? " and a @MemoryId" : "",
                         content.getTypeName(),
                         content.getTypeName());
@@ -296,7 +296,7 @@ class DefaultAiServices<T> extends AiServices<T> {
     }
 
     /**
-     * Fails a resume method whose mode needs a model the AI Service does not have: the resume would take off the pause
+     * Fails a resume method whose mode needs a model the AI Service does not have: the resume would take off the suspension
      * and then fail.
      */
     private void ensureModelForResume(Method resumeMethod) {
@@ -306,13 +306,13 @@ class DefaultAiServices<T> extends AiServices<T> {
                 || findPublisherAdapter(returnType) != null;
         if (streaming && context.streamingChatModel == null) {
             throw illegalConfiguration(
-                    "The AI Service method '%s' resumes a paused invocation in a streaming mode, which needs a"
+                    "The AI Service method '%s' resumes a suspended invocation in a streaming mode, which needs a"
                             + " streaming chat model: configure one with streamingChatModel(...)",
                     resumeMethod.getName());
         }
         if (!streaming && context.chatModel == null) {
             throw illegalConfiguration(
-                    "The AI Service method '%s' resumes a paused invocation in a blocking or asynchronous mode, which"
+                    "The AI Service method '%s' resumes a suspended invocation in a blocking or asynchronous mode, which"
                             + " needs a chat model: configure one with chatModel(...), or return a streaming type",
                     resumeMethod.getName());
         }
@@ -323,7 +323,7 @@ class DefaultAiServices<T> extends AiServices<T> {
     }
 
     /**
-     * Why invocations of the AI Service can pause, for error messages: its tool call policy, or its tools that require
+     * Why invocations of the AI Service can suspend, for error messages: its tool call policy, or its tools that require
      * approval, by name.
      */
     private String approvalCause() {
@@ -338,11 +338,11 @@ class DefaultAiServices<T> extends AiServices<T> {
     }
 
     /**
-     * Whether a method with this return type can return a paused invocation: {@code Result<T>},
+     * Whether a method with this return type can return a suspended invocation: {@code Result<T>},
      * {@code CompletableFuture<Result<T>>} (or {@code CompletionStage}), {@link TokenStream}, or a publisher of
      * {@link AiServiceStreamingEvent}s ({@code Flow.Publisher}, or a type a publisher adapter supports).
      */
-    private boolean canReturnPause(Type returnType) {
+    private boolean canReturnSuspension(Type returnType) {
         if (typeHasRawClass(returnType, Result.class) || returnType == TokenStream.class) {
             return true;
         }
@@ -617,7 +617,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 && !reactiveStreaming
                                 && (chatMemory != null)
                                 && context.toolService.isToolApprovalEnabled()) {
-                            ensureNoPausedRound(chatMemory.messages(), memoryId);
+                            ensureNoSuspendedRound(chatMemory.messages(), memoryId);
                         }
 
                         if (!reactiveStreaming) {
@@ -640,7 +640,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     fireCancelledEvent(baseInvocationContext);
                                 }
                             });
-                            CompletableFuture<AugmentationResult> augmentation = augmentAsyncAfterPauseCheck(
+                            CompletableFuture<AugmentationResult> augmentation = augmentAsyncAfterSuspensionCheck(
                                     chatMemory, asyncSystemMessage, originalUserMessage, baseInvocationContext);
                             propagateCancellation(result, augmentation);
                             augmentation.whenComplete((augmentationResult, augmentationError) -> {
@@ -789,7 +789,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     }
                                 });
 
-                                CompletableFuture<AugmentationResult> augmentation = augmentAsyncAfterPauseCheck(
+                                CompletableFuture<AugmentationResult> augmentation = augmentAsyncAfterSuspensionCheck(
                                         reactiveChatMemory, reactiveSystemMessage, originalUserMessage, subscriptionContext);
                                 subscription.setCancelAction(() -> augmentation.cancel(true));
 
@@ -1358,10 +1358,10 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                     /**
                      * Like {@link #augmentAsyncIfNeeded}, after failing fast when tool calls wait for approval: as in
-                     * the blocking mode, a new message while paused reaches neither the content retriever nor the
+                     * the blocking mode, a new message while suspended reaches neither the content retriever nor the
                      * input guardrails.
                      */
-                    private CompletableFuture<AugmentationResult> augmentAsyncAfterPauseCheck(
+                    private CompletableFuture<AugmentationResult> augmentAsyncAfterSuspensionCheck(
                             ChatMemory chatMemory,
                             Optional<SystemMessage> systemMessage,
                             UserMessage originalUserMessage,
@@ -1379,7 +1379,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 if (readError != null) {
                                     throw unwrapCompletionException(readError);
                                 }
-                                ensureNoPausedRound(history, chatMemory.id());
+                                ensureNoSuspendedRound(history, chatMemory.id());
                                 augmentation = augmentAsyncIfNeeded(
                                         chatMemory, systemMessage, originalUserMessage, invocationContext);
                             } catch (Throwable t) {
@@ -1481,7 +1481,7 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                         CompletableFuture<List<ChatMessage>> assembled;
                         try {
-                            // the pause was checked before the retrieval (augmentAsyncAfterPauseCheck)
+                            // the suspension was checked before the retrieval (augmentAsyncAfterSuspensionCheck)
                             CompletionStage<Void> addSystem = systemMessage.isPresent()
                                     ? chatMemory.addAsync(List.of(systemMessage.get()))
                                     : CompletableFuture.completedFuture(null);
@@ -1529,7 +1529,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                             GuardrailRequestParams commonGuardrailParam) {
 
                         if (toolServiceResult.toolApprovalRequest() != null) {
-                            return pausedResult(
+                            return suspendedResult(
                                     method, invocationContext, isReturnTypeResult, augmentationResult, toolServiceResult);
                         }
 
@@ -1599,7 +1599,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                             GuardrailRequestParams commonGuardrailParam) {
 
                         if (toolServiceResult.toolApprovalRequest() != null) {
-                            return CompletableFuture.completedFuture(pausedResult(
+                            return CompletableFuture.completedFuture(suspendedResult(
                                     method, invocationContext, isReturnTypeResult, augmentationResult, toolServiceResult));
                         }
 
@@ -1651,9 +1651,9 @@ class DefaultAiServices<T> extends AiServices<T> {
                     }
 
                     /**
-                     * Resumes a paused invocation with the decisions of a {@link ToolApprovalResponse}: runs the
-                     * paused round as decided, then continues the conversation like the paused method would have,
-                     * with its response format and its output guardrails, until a final answer or another pause. The
+                     * Resumes a suspended invocation with the decisions of a {@link ToolApprovalResponse}: runs the
+                     * suspended round as decided, then continues the conversation like the suspended method would have,
+                     * with its response format and its output guardrails, until a final answer or another suspension. The
                      * resume method only picks the mode (blocking, asynchronous, streaming or reactive).
                      */
                     private Object invokeResume(Method resumeMethod, Object[] args, InvocationContext invocationContext) {
@@ -1677,16 +1677,16 @@ class DefaultAiServices<T> extends AiServices<T> {
                         }
                         if (resumeReturnType == TokenStream.class) {
                             return resumeStreaming(
-                                    resumeMethod, args, pausedMethodOf(resumeMethod, args), invocationContext);
+                                    resumeMethod, args, suspendedMethodOf(resumeMethod, args), invocationContext);
                         }
                         if (!typeHasRawClass(resumeReturnType, Result.class)) {
                             throw illegalConfiguration(
-                                    "The AI Service method '%s' resumes a paused invocation, so it must return"
+                                    "The AI Service method '%s' resumes a suspended invocation, so it must return"
                                             + " Result<T>, CompletableFuture<Result<T>>, TokenStream or a publisher of"
                                             + " AiServiceStreamingEvent",
                                     resumeMethod.getName());
                         }
-                        Method pausedMethod = pausedMethodOf(resumeMethod, args);
+                        Method suspendedMethod = suspendedMethodOf(resumeMethod, args);
                         ChatMemory chatMemory =
                                 context.chatMemoryService.getOrCreateInvocationChatMemory(invocationContext);
                         ToolApprovalResponse resumedResponse = resumeArgument(resumeMethod, args);
@@ -1696,7 +1696,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                             setup = resumeSetup(
                                     resumeMethod,
                                     args,
-                                    pausedMethod,
+                                    suspendedMethod,
                                     invocationContext,
                                     chatMemory,
                                     chatMemory.messages());
@@ -1710,7 +1710,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                             toolServiceResult = context.toolService.resumeInferenceAndToolsLoop(
                                     context,
                                     setup.memoryId(),
-                                    setup.pausedAiMessage(),
+                                    setup.suspendedAiMessage(),
                                     setup.response(),
                                     setup.parameters(),
                                     setup.messages(),
@@ -1720,13 +1720,13 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     context.chatModel::chat);
                         } catch (Throwable failure) {
                             if (!(failure instanceof VirtualMachineError)) {
-                                // the pause is off: no call of the resumed reply may stay without a result
-                                ToolApprovalMarker.storeMissingResults(chatMemory, setup.pausedAiMessage(), failure);
+                                // the suspension is off: no call of the resumed reply may stay without a result
+                                ToolApprovalMarker.storeMissingResults(chatMemory, setup.suspendedAiMessage(), failure);
                             }
                             throw failure;
                         }
                         return processToolServiceResult(
-                                pausedMethod,
+                                suspendedMethod,
                                 setup.invocationContext(),
                                 setup.returnType(),
                                 setup.returnsImage(),
@@ -1742,14 +1742,14 @@ class DefaultAiServices<T> extends AiServices<T> {
                     }
 
                     /**
-                     * Claims the conversation, reads it, checks that the response answers its paused round and takes
-                     * the pause off, before any call runs. The claim ends once the pause is off, or when the resume
+                     * Claims the conversation, reads it, checks that the response answers its suspended round and takes
+                     * the suspension off, before any call runs. The claim ends once the suspension is off, or when the resume
                      * failed before.
                      */
                     private CompletableFuture<ResumeSetup> claimAndUnmarkAsync(
                             Method resumeMethod,
                             Object[] args,
-                            Method pausedMethod,
+                            Method suspendedMethod,
                             InvocationContext invocationContext,
                             ChatMemory chatMemory,
                             CompletableFuture<Object> result) {
@@ -1759,11 +1759,11 @@ class DefaultAiServices<T> extends AiServices<T> {
                         try {
                             unmarked = chatMemory.messagesAsync().thenCompose(messages -> {
                                 if (result.isCancelled()) {
-                                    // the pause stays: nothing ran, it can still be resumed
+                                    // the suspension stays: nothing ran, it can still be resumed
                                     return CompletableFuture.failedFuture(new CancellationException());
                                 }
                                 ResumeSetup setup = resumeSetup(
-                                        resumeMethod, args, pausedMethod, invocationContext, chatMemory, messages);
+                                        resumeMethod, args, suspendedMethod, invocationContext, chatMemory, messages);
                                 // the mark comes off before any call runs, so that the round can be resumed only once
                                 return chatMemory
                                         .setAsync(ToolApprovalMarker.withoutMark(setup.messages()))
@@ -1784,20 +1784,20 @@ class DefaultAiServices<T> extends AiServices<T> {
                             Method resumeMethod, Object[] args, InvocationContext invocationContext) {
                         CompletableFuture<Object> result = new CompletableFuture<>();
                         failOnThrow(() -> {
-                                    Method pausedMethod = pausedMethodOf(resumeMethod, args);
+                                    Method suspendedMethod = suspendedMethodOf(resumeMethod, args);
                                     ChatMemory chatMemory = context.chatMemoryService.getOrCreateInvocationChatMemory(
                                             invocationContext);
                                     CompletableFuture<ResumeSetup> unmarked =
-                                            claimAndUnmarkAsync(resumeMethod, args, pausedMethod, invocationContext,
+                                            claimAndUnmarkAsync(resumeMethod, args, suspendedMethod, invocationContext,
                                                     chatMemory, result);
                                     return unmarked.thenCompose(setup -> ToolApprovalMarker
                                                         .storeMissingResultsOnFailure(
                                                                 chatMemory,
-                                                                setup.pausedAiMessage(),
+                                                                setup.suspendedAiMessage(),
                                                                 context.toolService.resumeInferenceAndToolsLoopAsync(
                                                                         context,
                                                                         setup.memoryId(),
-                                                                        setup.pausedAiMessage(),
+                                                                        setup.suspendedAiMessage(),
                                                                         setup.response(),
                                                                         setup.parameters(),
                                                                         setup.messages(),
@@ -1807,7 +1807,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                                         result))
                                                         .thenCompose(toolServiceResult ->
                                                                 processToolServiceResultAsync(
-                                                                        pausedMethod,
+                                                                        suspendedMethod,
                                                                         setup.invocationContext(),
                                                                         setup.returnType(),
                                                                         setup.returnsImage(),
@@ -1841,47 +1841,47 @@ class DefaultAiServices<T> extends AiServices<T> {
                     }
 
                     /**
-                     * The method that paused, after checking what does not need the chat memory: the resume method
+                     * The method that suspended, after checking what does not need the chat memory: the resume method
                      * and its argument, that both return the same type, and that the AI Service has a chat memory.
-                     * When the AI Service no longer has the method that paused (for example after a rename), the
-                     * resume method takes its place, so that the paused calls can still be answered.
+                     * When the AI Service no longer has the method that suspended (for example after a rename), the
+                     * resume method takes its place, so that the suspended calls can still be answered.
                      */
-                    private Method pausedMethodOf(Method resumeMethod, Object[] args) {
+                    private Method suspendedMethodOf(Method resumeMethod, Object[] args) {
                         ToolApprovalResponse response = resumeArgument(resumeMethod, args);
-                        Method pausedMethod = pausedMethod(response.toolApprovalRequest().pausedMethodKey())
+                        Method suspendedMethod = suspendedMethod(response.toolApprovalRequest().suspendedMethodKey())
                                 .orElse(resumeMethod);
-                        ensureResumable(resumeMethod, pausedMethod);
+                        ensureResumable(resumeMethod, suspendedMethod);
                         if (!context.hasChatMemory()) {
                             throw illegalConfiguration(
-                                    "The AI Service method '%s' resumes a paused invocation, which needs a chat memory:"
+                                    "The AI Service method '%s' resumes a suspended invocation, which needs a chat memory:"
                                             + " configure one on the AI Service",
                                     resumeMethod.getName());
                         }
-                        return pausedMethod;
+                        return suspendedMethod;
                     }
 
                     /**
                      * What a resume needs, once the conversation is read: checks that it ends with the round the
-                     * response answers, and prepares the requests like the paused method would.
+                     * response answers, and prepares the requests like the suspended method would.
                      */
                     private ResumeSetup resumeSetup(
                             Method resumeMethod,
                             Object[] args,
-                            Method pausedMethod,
+                            Method suspendedMethod,
                             InvocationContext invocationContext,
                             ChatMemory chatMemory,
                             List<ChatMessage> messages) {
                         ToolApprovalResponse response = resumeArgument(resumeMethod, args);
                         Object memoryId = invocationContext.chatMemoryId();
-                        AiMessage pausedAiMessage =
-                                ToolApprovalMarker.pausedReplyAnsweredBy(response, messages, memoryId);
+                        AiMessage suspendedAiMessage =
+                                ToolApprovalMarker.suspendedReplyAnsweredBy(response, messages, memoryId);
                         UserMessage userMessage = UserMessage.findLast(messages).orElse(null);
                         InvocationContext resumeContext = invocationContext.toBuilder()
                                 .userMessage(userMessage)
                                 .originalUserMessage(userMessage)
                                 .build();
 
-                        Type returnType = pauseContentType(pausedMethod.getGenericReturnType());
+                        Type returnType = suspensionContentType(suspendedMethod.getGenericReturnType());
                         boolean returnsImage = isImage(returnType);
                         ResponseFormat responseFormat = null;
                         if (supportsJsonSchema() && !returnsImage) {
@@ -1914,7 +1914,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                         ToolServiceContext toolServiceContext = withMethodKey(
                                 context.toolService.createContext(
                                         resumeContext, userMessage, messages, commonGuardrailParam),
-                                pausedMethod);
+                                suspendedMethod);
                         context.toolService.ensureResumable(response, toolServiceContext);
                         ToolService.recordCallsOfTheTurn(
                                 toolServiceContext, ToolCallPolicyUtils.callsSinceTheUserMessage(messages));
@@ -1924,7 +1924,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 response,
                                 memoryId,
                                 resumeContext,
-                                pausedAiMessage,
+                                suspendedAiMessage,
                                 messages,
                                 returnType,
                                 returnsImage,
@@ -1949,7 +1949,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                     }
 
                     /**
-                     * Resumes a paused invocation as a publisher of {@link AiServiceStreamingEvent}s: nothing happens
+                     * Resumes a suspended invocation as a publisher of {@link AiServiceStreamingEvent}s: nothing happens
                      * before a subscriber subscribes, nothing blocks, and every failure goes to the subscriber.
                      */
                     private Flow.Publisher<AiServiceStreamingEvent> resumeReactive(
@@ -1959,15 +1959,15 @@ class DefaultAiServices<T> extends AiServices<T> {
                             if (!subscribed.compareAndSet(false, true)) {
                                 subscriber.onSubscribe(NOOP_SUBSCRIPTION);
                                 subscriber.onError(new IllegalStateException("This resumed AI Service reactive stream"
-                                        + " cannot be subscribed to more than once: the paused invocation is resumed"
+                                        + " cannot be subscribed to more than once: the suspended invocation is resumed"
                                         + " only once"));
                                 return;
                             }
                             CompletableFuture<List<ChatMessage>> messages;
-                            Method pausedMethod;
+                            Method suspendedMethod;
                             ChatMemory chatMemory;
                             try {
-                                pausedMethod = pausedMethodOf(resumeMethod, args);
+                                suspendedMethod = suspendedMethodOf(resumeMethod, args);
                                 chatMemory = context.chatMemoryService.getOrCreateInvocationChatMemory(
                                         invocationContext);
                                 messages = chatMemory.messagesAsync();
@@ -1982,7 +1982,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                         throw unwrapCompletionException(readError);
                                     }
                                     ResumeSetup setup = resumeSetup(
-                                            resumeMethod, args, pausedMethod, invocationContext, chatMemory, history);
+                                            resumeMethod, args, suspendedMethod, invocationContext, chatMemory, history);
                                     publisher = new AiServiceStreamingEventPublisher(
                                             AiServiceTokenStreamParameters.builder()
                                                     .messages(setup.messages())
@@ -1990,7 +1990,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                     .context(context)
                                                     .invocationContext(setup.invocationContext())
                                                     .commonGuardrailParams(setup.commonGuardrailParam())
-                                                    .methodKey(pausedMethod)
+                                                    .methodKey(suspendedMethod)
                                                     .toolApprovalResponse(setup.response())
                                                     .build(),
                                             context.streamingBufferSize);
@@ -2022,15 +2022,15 @@ class DefaultAiServices<T> extends AiServices<T> {
                     }
 
                     /**
-                     * Resumes a paused invocation as a {@link TokenStream}: the stream checks the paused round again
+                     * Resumes a suspended invocation as a {@link TokenStream}: the stream checks the suspended round again
                      * when it is started, then runs it as decided and continues with the streaming model.
                      */
                     private TokenStream resumeStreaming(
-                            Method resumeMethod, Object[] args, Method pausedMethod, InvocationContext invocationContext) {
+                            Method resumeMethod, Object[] args, Method suspendedMethod, InvocationContext invocationContext) {
                         ChatMemory chatMemory =
                                 context.chatMemoryService.getOrCreateInvocationChatMemory(invocationContext);
                         ResumeSetup setup = resumeSetup(
-                                resumeMethod, args, pausedMethod, invocationContext, chatMemory, chatMemory.messages());
+                                resumeMethod, args, suspendedMethod, invocationContext, chatMemory, chatMemory.messages());
                         return new AiServiceTokenStream(AiServiceTokenStreamParameters.builder()
                                 .messages(setup.messages())
                                 .toolServiceContext(setup.toolServiceContext())
@@ -2040,16 +2040,16 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 .context(context)
                                 .invocationContext(setup.invocationContext())
                                 .commonGuardrailParams(setup.commonGuardrailParam())
-                                .methodKey(pausedMethod)
+                                .methodKey(suspendedMethod)
                                 .toolApprovalResponse(setup.response())
                                 .build());
                     }
 
                     /**
-                     * The result of an invocation that paused because a tool call requires approval: the output
+                     * The result of an invocation that suspended because a tool call requires approval: the output
                      * guardrails do not run, since there is no final answer yet.
                      */
-                    private Object pausedResult(
+                    private Object suspendedResult(
                             Method method,
                             InvocationContext invocationContext,
                             boolean isReturnTypeResult,
@@ -2058,10 +2058,10 @@ class DefaultAiServices<T> extends AiServices<T> {
                         if (!isReturnTypeResult) {
                             throw illegalConfiguration(
                                     "A tool call requires approval, but the AI Service method '%s' cannot return a"
-                                            + " paused invocation: use %s as its return type",
+                                            + " suspended invocation: use %s as its return type",
                                     method.getName(), Result.class.getName());
                         }
-                        // a pause has no final answer, so no final response: the paused response, which holds
+                        // a suspension has no final answer, so no final response: the suspended response, which holds
                         // the tool calls, is the last intermediate response
                         List<ChatResponse> intermediateResponses =
                                 new ArrayList<>(toolServiceResult.intermediateResponses());
@@ -2331,7 +2331,7 @@ class DefaultAiServices<T> extends AiServices<T> {
             ToolApprovalResponse response,
             Object memoryId,
             InvocationContext invocationContext,
-            AiMessage pausedAiMessage,
+            AiMessage suspendedAiMessage,
             List<ChatMessage> messages,
             Type returnType,
             boolean returnsImage,
@@ -2344,12 +2344,12 @@ class DefaultAiServices<T> extends AiServices<T> {
      * Fails fast when the conversation ends with tool calls that wait for approval: a new message would leave them
      * without results, which is most likely a bug of the application.
      */
-    private static void ensureNoPausedRound(List<ChatMessage> messages, Object memoryId) {
-        ToolApprovalMarker.ensureNoPausedRound(messages, memoryId);
+    private static void ensureNoSuspendedRound(List<ChatMessage> messages, Object memoryId) {
+        ToolApprovalMarker.ensureNoSuspendedRound(messages, memoryId);
     }
 
     /**
-     * Whether an AI Service method resumes a paused invocation: it takes a {@link ToolApprovalResponse}.
+     * Whether an AI Service method resumes a suspended invocation: it takes a {@link ToolApprovalResponse}.
      */
     static boolean isResumeMethod(Method method) {
         return Arrays.stream(method.getParameterTypes()).anyMatch(ToolApprovalResponse.class::equals);
@@ -2385,7 +2385,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                     && !InvocationParameters.class.isAssignableFrom(parameter.getType())
                     && !ChatRequestParameters.class.isAssignableFrom(parameter.getType())) {
                 throw illegalConfiguration(
-                        "The AI Service method '%s' resumes a paused invocation, so besides its %s parameter it can"
+                        "The AI Service method '%s' resumes a suspended invocation, so besides its %s parameter it can"
                                 + " only take a @MemoryId, %s and %s: remove parameter %s (%s %s)",
                         method.getName(),
                         ToolApprovalResponse.class.getSimpleName(),
@@ -2404,37 +2404,37 @@ class DefaultAiServices<T> extends AiServices<T> {
     }
 
     /**
-     * The method of the AI Service that paused, by the key of its {@link ToolApprovalRequest}; empty when the AI
+     * The method of the AI Service that suspended, by the key of its {@link ToolApprovalRequest}; empty when the AI
      * Service no longer has it, for example after a rename.
      */
-    private Optional<Method> pausedMethod(String pausedMethodKey) {
+    private Optional<Method> suspendedMethod(String suspendedMethodKey) {
         return Arrays.stream(context.aiServiceClass.getMethods())
-                .filter(method -> methodKey(method).equals(pausedMethodKey))
+                .filter(method -> methodKey(method).equals(suspendedMethodKey))
                 .findFirst();
     }
 
     /**
-     * A resume method returns what the paused method returns, in its own mode: it picks blocking, asynchronous or
-     * streaming, while the content type, the response format and the output guardrails come from the paused method.
+     * A resume method returns what the suspended method returns, in its own mode: it picks blocking, asynchronous or
+     * streaming, while the content type, the response format and the output guardrails come from the suspended method.
      */
-    private static void ensureResumable(Method resumeMethod, Method pausedMethod) {
-        Type resumeContent = pauseContentType(resumeMethod.getGenericReturnType());
-        Type pausedContent = pauseContentType(pausedMethod.getGenericReturnType());
-        if (!resumeContent.equals(pausedContent)) {
+    private static void ensureResumable(Method resumeMethod, Method suspendedMethod) {
+        Type resumeContent = suspensionContentType(resumeMethod.getGenericReturnType());
+        Type suspendedContent = suspensionContentType(suspendedMethod.getGenericReturnType());
+        if (!resumeContent.equals(suspendedContent)) {
             throw illegalConfiguration(
                     "The AI Service method '%s' cannot resume an invocation of '%s': it returns %s, but '%s' returns"
                             + " %s. Return the same type, in any mode (Result<T>, CompletableFuture<Result<T>>,"
                             + " TokenStream or a publisher of AiServiceStreamingEvent)",
                     resumeMethod.getName(),
-                    pausedMethod.getName(),
+                    suspendedMethod.getName(),
                     resumeContent.getTypeName(),
-                    pausedMethod.getName(),
-                    pausedContent.getTypeName());
+                    suspendedMethod.getName(),
+                    suspendedContent.getTypeName());
         }
     }
 
     /**
-     * The type of what an invocation that can pause returns, without the mode around it: {@code T} of
+     * The type of what an invocation that can suspend returns, without the mode around it: {@code T} of
      * {@code Result<T>} and {@code CompletableFuture<Result<T>>}, and the streaming type of a streaming method.
      */
     private static Type resolveFirstGenericParameterTypeOrNull(Type type) {
@@ -2443,7 +2443,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                 : null;
     }
 
-    private static Type pauseContentType(Type returnType) {
+    private static Type suspensionContentType(Type returnType) {
         if (returnType == TokenStream.class
                 || resolveFirstGenericParameterTypeOrNull(returnType) == AiServiceStreamingEvent.class) {
             return String.class; // a stream of text
@@ -2460,7 +2460,7 @@ class DefaultAiServices<T> extends AiServices<T> {
     }
 
     /**
-     * The tool context of an invocation, with the key of its method, which a paused invocation reports.
+     * The tool context of an invocation, with the key of its method, which a suspended invocation reports.
      */
     private static ToolServiceContext withMethodKey(ToolServiceContext toolServiceContext, Method method) {
         return (toolServiceContext instanceof ToolServiceContext.Empty)
@@ -2509,8 +2509,8 @@ class DefaultAiServices<T> extends AiServices<T> {
     }
 
     /**
-     * The key of an AI Service method, as a paused invocation reports it in
-     * {@link ToolApprovalRequest#pausedMethodKey()}: the class that declares the method, its name and its parameter
+     * The key of an AI Service method, as a suspended invocation reports it in
+     * {@link ToolApprovalRequest#suspendedMethodKey()}: the class that declares the method, its name and its parameter
      * types, for example {@code com.example.Assistant#chat(java.lang.String,java.lang.String)}.
      */
     static String methodKey(Method method) {

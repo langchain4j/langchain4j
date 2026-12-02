@@ -21,8 +21,8 @@ final class ToolApprovalRequestJson {
     static final int VERSION = 1;
 
     private static final String VERSION_FIELD = "version";
-    private static final String PAUSED_METHOD_KEY = "pausedMethodKey";
-    private static final String PAUSE_ID = "pauseId";
+    private static final String SUSPENDED_METHOD_KEY = "suspendedMethodKey";
+    private static final String SUSPENSION_ID = "suspensionId";
     private static final String TOOL_CALLS = "toolCalls";
     private static final String ID = "id";
     private static final String NAME = "name";
@@ -32,7 +32,7 @@ final class ToolApprovalRequestJson {
     private static final String APPROVAL_REASON = "approvalReason";
     private static final String TOOL_SOURCE = "toolSource";
 
-    private static final Set<String> REQUEST_FIELDS = Set.of(VERSION_FIELD, PAUSED_METHOD_KEY, PAUSE_ID, TOOL_CALLS);
+    private static final Set<String> REQUEST_FIELDS = Set.of(VERSION_FIELD, SUSPENDED_METHOD_KEY, SUSPENSION_ID, TOOL_CALLS);
     private static final Set<String> TOOL_CALL_FIELDS =
             Set.of(ID, NAME, ARGUMENTS, OUTCOME, RESULT_TEXT, APPROVAL_REASON, TOOL_SOURCE);
 
@@ -41,8 +41,8 @@ final class ToolApprovalRequestJson {
     static String toJson(ToolApprovalRequest request) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put(VERSION_FIELD, VERSION);
-        map.put(PAUSED_METHOD_KEY, request.pausedMethodKey());
-        map.put(PAUSE_ID, request.pauseId());
+        map.put(SUSPENDED_METHOD_KEY, request.suspendedMethodKey());
+        map.put(SUSPENSION_ID, request.suspensionId());
         List<Map<String, Object>> toolCalls = new ArrayList<>();
         for (PendingToolCall toolCall : request.toolCalls()) {
             toolCalls.add(toMap(toolCall));
@@ -82,8 +82,8 @@ final class ToolApprovalRequestJson {
         checkVersion(map);
         checkFields(map, REQUEST_FIELDS, "the request");
 
-        String pausedMethodKey = requiredString(map, PAUSED_METHOD_KEY, "the request");
-        String pauseId = requiredString(map, PAUSE_ID, "the request");
+        String suspendedMethodKey = requiredString(map, SUSPENDED_METHOD_KEY, "the request");
+        String suspensionId = requiredString(map, SUSPENSION_ID, "the request");
         List<?> toolCallsJson = requiredList(map, TOOL_CALLS, "the request");
         List<PendingToolCall> toolCalls = new ArrayList<>(toolCallsJson.size());
         for (int i = 0; i < toolCallsJson.size(); i++) {
@@ -91,8 +91,8 @@ final class ToolApprovalRequestJson {
         }
         try {
             return ToolApprovalRequest.builder()
-                    .pausedMethodKey(pausedMethodKey)
-                    .pauseId(pauseId)
+                    .suspendedMethodKey(suspendedMethodKey)
+                    .suspensionId(suspensionId)
                     .toolCalls(toolCalls)
                     .build();
         } catch (IllegalArgumentException e) {

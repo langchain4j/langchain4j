@@ -125,14 +125,14 @@ class ToolApprovalDecisionModelTest {
                 .thenRepeats();
         Assistant assistant = assistant(model, new DecisionModelToolCallPolicy(decisionModel));
 
-        Result<String> paused = assistant.chat("Close my account");
+        Result<String> suspended = assistant.chat("Close my account");
 
         assertThat(bank.calls).isEmpty();
-        assertThat(paused.toolApprovalRequest().toolCallsToApprove())
+        assertThat(suspended.toolApprovalRequest().toolCallsToApprove())
                 .extracting(call -> call.toolExecutionRequest().name())
                 .containsExactly("closeAccount");
 
-        Result<String> resumed = assistant.resume(paused.toolApprovalRequest().approveAll());
+        Result<String> resumed = assistant.resume(suspended.toolApprovalRequest().approveAll());
 
         assertThat(resumed.content()).isEqualTo("Closed.");
         assertThat(bank.calls).containsExactly("balance", "closeAccount");
@@ -144,16 +144,16 @@ class ToolApprovalDecisionModelTest {
         MockChatModel model = MockChatModel.thatResponds(balanceAndTransfer()).thenResponds("unused");
         Assistant assistant = assistant(model, new DecisionModelToolCallPolicy(transferAt(0.1)));
 
-        Result<String> paused = assistant.chat("Pay Bob 5 EUR");
+        Result<String> suspended = assistant.chat("Pay Bob 5 EUR");
 
-        assertThat(paused.toolApprovalRequest().toolCallsToApprove())
+        assertThat(suspended.toolApprovalRequest().toolCallsToApprove())
                 .extracting(call -> call.toolExecutionRequest().name())
                 .containsExactly("transfer");
         assertThat(bank.calls).isEmpty();
     }
 
     @Test
-    void the_approver_runs_a_tool_that_requires_approval_without_a_pause() {
+    void the_approver_runs_a_tool_that_requires_approval_without_a_suspension() {
         MockChatModel model = MockChatModel.thatResponds(balanceAndTransfer()).thenResponds("Sent.");
         MockDecisionModel decisionModel = transferAt(0.9);
         Assistant assistant = assistant(
@@ -176,10 +176,10 @@ class ToolApprovalDecisionModelTest {
         Assistant assistant = assistant(
                 model, DecisionModelToolCallApprover.builder().decisionModel(transferAt(0.5)).build());
 
-        Result<String> paused = assistant.chat("Pay Bob 5 EUR");
+        Result<String> suspended = assistant.chat("Pay Bob 5 EUR");
 
         assertThat(bank.calls).isEmpty();
-        Result<String> resumed = assistant.resume(paused.toolApprovalRequest().approveAll());
+        Result<String> resumed = assistant.resume(suspended.toolApprovalRequest().approveAll());
         assertThat(resumed.content()).isEqualTo("Sent.");
         assertThat(bank.calls).containsExactly("balance", "transfer Bob 5");
     }
@@ -206,14 +206,14 @@ class ToolApprovalDecisionModelTest {
                 .build();
         Assistant assistant = assistant(model, policy);
 
-        Result<String> paused = assistant.chat("Pay Bob 5 EUR and close my account");
+        Result<String> suspended = assistant.chat("Pay Bob 5 EUR and close my account");
 
-        assertThat(paused.toolApprovalRequest().toolCallsToApprove())
+        assertThat(suspended.toolApprovalRequest().toolCallsToApprove())
                 .extracting(call -> call.toolExecutionRequest().name())
                 .containsExactly("closeAccount");
         assertThat(bank.calls).isEmpty();
 
-        assistant.resume(paused.toolApprovalRequest().rejectAll("The user said no."));
+        assistant.resume(suspended.toolApprovalRequest().rejectAll("The user said no."));
 
         assertThat(bank.calls).containsExactly("balance", "transfer Bob 5");
     }
@@ -273,8 +273,8 @@ class ToolApprovalDecisionModelTest {
                 .onError(end::complete)
                 .start();
 
-        Object paused = end.get(10, SECONDS);
-        assertThat(paused).isInstanceOf(ToolApprovalRequest.class);
+        Object suspended = end.get(10, SECONDS);
+        assertThat(suspended).isInstanceOf(ToolApprovalRequest.class);
         assertThat(bank.calls).isEmpty();
     }
 

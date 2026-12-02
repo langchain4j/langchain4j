@@ -539,12 +539,12 @@ class ChatModelToolCallApproverTest {
                 .toolCallPolicy(ChatModelToolCallApprover.builder().chatModel(reviewer).build())
                 .build();
 
-        Result<String> paused = assistant.chat("Pay Bob");
+        Result<String> suspended = assistant.chat("Pay Bob");
 
-        assertThat(paused.toolApprovalRequest().toolCallsToApprove())
+        assertThat(suspended.toolApprovalRequest().toolCallsToApprove())
                 .extracting(PendingToolCall::approvalReason)
                 .containsExactly("The user asked to pay Bob, but did not say how much.");
-        assistant.resume(paused.toolApprovalRequest().approveAll());
+        assistant.resume(suspended.toolApprovalRequest().approveAll());
         assertThat(bank.calls).containsExactly("transfer Bob 5000");
     }
 

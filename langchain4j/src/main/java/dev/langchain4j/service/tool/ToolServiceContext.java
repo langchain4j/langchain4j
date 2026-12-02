@@ -208,8 +208,8 @@ public class ToolServiceContext {
     }
 
     /**
-     * The key of the AI service method of the invocation, which a paused invocation reports as
-     * {@code ToolApprovalRequest.pausedMethodKey()}.
+     * The key of the AI service method of the invocation, which a suspended invocation reports as
+     * {@code ToolApprovalRequest.suspendedMethodKey()}.
      *
      * @return the key, or {@code null} when the context was not created for an AI service method
      * @since 1.25.0

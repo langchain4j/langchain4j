@@ -86,7 +86,7 @@ class ToolApprovalConfigurationTest {
     }
 
     @Test
-    void every_method_must_be_able_to_return_a_pause() {
+    void every_method_must_be_able_to_return_a_suspension() {
         assertThatThrownBy(() -> AiServices.builder(StringAssistant.class)
                         .chatModel(MockChatModel.thatResponds("unused"))
                         .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
@@ -168,7 +168,7 @@ class ToolApprovalConfigurationTest {
                         .tools(new Tools())
                         .build())
                 .isExactlyInstanceOf(IllegalConfigurationException.class)
-                .hasMessageContaining("no method of the AI Service that can pause returns java.lang.Integer");
+                .hasMessageContaining("no method of the AI Service that can suspend returns java.lang.Integer");
     }
 
     @Test
@@ -183,7 +183,7 @@ class ToolApprovalConfigurationTest {
     }
 
     @Test
-    void a_resume_method_without_the_memory_id_of_the_methods_that_pause_fails_the_build() {
+    void a_resume_method_without_the_memory_id_of_the_methods_that_suspend_fails_the_build() {
         assertThatThrownBy(() -> AiServices.builder(ResumeWithoutMemoryIdAssistant.class)
                         .chatModel(MockChatModel.thatResponds("unused"))
                         .chatMemoryProvider(memoryId -> MessageWindowChatMemory.withMaxMessages(10))
@@ -194,7 +194,7 @@ class ToolApprovalConfigurationTest {
     }
 
     @Test
-    void a_resume_method_on_an_ai_service_that_cannot_pause_fails_the_build() {
+    void a_resume_method_on_an_ai_service_that_cannot_suspend_fails_the_build() {
         assertThatThrownBy(() -> AiServices.builder(ResumeWithoutApprovalAssistant.class)
                         .chatModel(MockChatModel.thatResponds("unused"))
                         .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
@@ -202,7 +202,7 @@ class ToolApprovalConfigurationTest {
                         .build())
                 .isExactlyInstanceOf(IllegalConfigurationException.class)
                 .hasMessageContaining("no invocation of the AI Service")
-                .hasMessageContaining("can pause");
+                .hasMessageContaining("can suspend");
     }
 
     @Test
@@ -221,7 +221,7 @@ class ToolApprovalConfigurationTest {
     }
 
     @Test
-    void an_ai_service_that_can_pause_needs_a_resume_method() {
+    void an_ai_service_that_can_suspend_needs_a_resume_method() {
         assertThatThrownBy(() -> AiServices.builder(ResultAssistantWithoutResume.class)
                         .chatModel(MockChatModel.thatResponds("unused"))
                         .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
@@ -229,11 +229,11 @@ class ToolApprovalConfigurationTest {
                         .build())
                 .isExactlyInstanceOf(IllegalConfigurationException.class)
                 .hasMessageContaining("tools that require approval (transfer)")
-                .hasMessageContaining("no method to resume a paused invocation");
+                .hasMessageContaining("no method to resume a suspended invocation");
     }
 
     @Test
-    void an_ai_service_whose_policy_can_pause_needs_a_resume_method() {
+    void an_ai_service_whose_policy_can_suspend_needs_a_resume_method() {
         assertThatThrownBy(() -> AiServices.builder(ResultAssistantWithoutResume.class)
                         .chatModel(MockChatModel.thatResponds("unused"))
                         .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
@@ -241,7 +241,7 @@ class ToolApprovalConfigurationTest {
                         .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
                         .build())
                 .isExactlyInstanceOf(IllegalConfigurationException.class)
-                .hasMessageContaining("no method to resume a paused invocation");
+                .hasMessageContaining("no method to resume a suspended invocation");
     }
 
     interface TwoContentTypesAssistant {
@@ -254,14 +254,14 @@ class ToolApprovalConfigurationTest {
     }
 
     @Test
-    void every_method_that_can_pause_needs_a_resume_method_of_its_type() {
+    void every_method_that_can_suspend_needs_a_resume_method_of_its_type() {
         assertThatThrownBy(() -> AiServices.builder(TwoContentTypesAssistant.class)
                         .chatModel(MockChatModel.thatResponds("unused"))
                         .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
                         .tools(new Tools())
                         .build())
                 .isExactlyInstanceOf(IllegalConfigurationException.class)
-                .hasMessageContaining("'count' can pause, but no method of the AI Service can resume it")
+                .hasMessageContaining("'count' can suspend, but no method of the AI Service can resume it")
                 .hasMessageContaining("java.lang.Integer");
     }
 
@@ -280,7 +280,7 @@ class ToolApprovalConfigurationTest {
                         .tools(new Tools())
                         .build())
                 .isExactlyInstanceOf(IllegalConfigurationException.class)
-                .hasMessageContaining("'resume' resumes a paused invocation in a blocking or asynchronous mode")
+                .hasMessageContaining("'resume' resumes a suspended invocation in a blocking or asynchronous mode")
                 .hasMessageContaining("chatModel(...)");
     }
 }

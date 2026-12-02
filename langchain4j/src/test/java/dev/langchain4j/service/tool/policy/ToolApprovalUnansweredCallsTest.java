@@ -27,7 +27,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * No tool call stays in the chat memory without a result when an invocation fails: a reply whose calls a failing
- * policy could not decide is not stored, and a resume that fails once the pause is off stores a result for each call
+ * policy could not decide is not stored, and a resume that fails once the suspension is off stores a result for each call
  * of the resumed reply that has none, so that the conversation can go on.
  */
 class ToolApprovalUnansweredCallsTest {
@@ -112,14 +112,14 @@ class ToolApprovalUnansweredCallsTest {
                 .toolExecutionErrorHandler((error, context) -> {
                     throw new IllegalStateException("The tool failed", error);
                 }));
-        ToolApprovalRequest paused = service.chat("Pay Bob").pause();
+        ToolApprovalRequest suspended = service.chat("Pay Bob").suspension();
 
-        End failed = service.resume(paused.approveAll());
+        End failed = service.resume(suspended.approveAll());
 
         assertThat(failed.failure()).hasMessageContaining("The tool failed");
         assertThat(bank.calls).contains("transfer Bob");
         List<ChatMessage> memory = service.memory();
-        assertThat(ToolApprovalMarker.pausedRound(memory)).isEmpty();
+        assertThat(ToolApprovalMarker.suspendedRound(memory)).isEmpty();
         assertEveryCallHasAResult(memory);
         assertThat(memory)
                 .filteredOn(ToolExecutionResultMessage.class::isInstance)
@@ -140,9 +140,9 @@ class ToolApprovalUnansweredCallsTest {
                 AiMessage.from("You have 100 EUR."));
         Service service = service(mode, model, services -> services.tools(bank)
                 .toolCallPolicy(ToolCallPolicy.requireApprovalFor("balance")));
-        ToolApprovalRequest paused = service.chat("What is my balance?").pause();
+        ToolApprovalRequest suspended = service.chat("What is my balance?").suspension();
 
-        assertThat(service.resume(paused.approveAll()).answer()).isEqualTo("You have 100 EUR.");
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("You have 100 EUR.");
 
         assertThat(service.memory())
                 .filteredOn(ToolExecutionResultMessage.class::isInstance)

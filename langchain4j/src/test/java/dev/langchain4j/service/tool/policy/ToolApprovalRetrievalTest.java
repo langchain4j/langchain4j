@@ -28,7 +28,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * Retrieval augmentation (RAG) in an invocation that pauses for approval: the content retrieved for the user message
+ * Retrieval augmentation (RAG) in an invocation that suspends for approval: the content retrieved for the user message
  * stays in the conversation, so the resume continues with it, without retrieving again. Every scenario runs in the 4
  * modes of an AI Service.
  */
@@ -70,14 +70,14 @@ class ToolApprovalRetrievalTest {
         Service service = ToolApprovalHarness.service(
                 mode, model, services -> services.tools(bank).contentRetriever(retriever));
 
-        End paused = service.chat("Pay Bob");
+        End suspended = service.chat("Pay Bob");
 
         if (!mode.isStreaming()) {
-            assertThat(paused.result().sources())
+            assertThat(suspended.result().sources())
                     .extracting(content -> content.textSegment().text())
                     .containsExactly("Bob's IBAN is DE00 1234.");
         }
-        assertThat(service.resume(paused.pause().approveAll()).answer()).isEqualTo("Sent.");
+        assertThat(service.resume(suspended.suspension().approveAll()).answer()).isEqualTo("Sent.");
 
         assertThat(retrievals).hasValue(1);
         assertThat(bank.calls).containsExactly("transfer DE00 1234");
@@ -117,9 +117,9 @@ class ToolApprovalRetrievalTest {
         Service service = ToolApprovalHarness.service(
                 mode, model, services -> services.tools(bank).contentRetriever(retriever).toolCallPolicy(policy));
 
-        End paused = service.chat("Pay Bob");
+        End suspended = service.chat("Pay Bob");
 
-        assertThat(paused.pause()).isNotNull();
+        assertThat(suspended.suspension()).isNotNull();
         assertThat(policy.reviewed)
                 .singleElement()
                 .isEqualTo(ToolCallPolicyUtils.userMessageForReview(
@@ -150,7 +150,7 @@ class ToolApprovalRetrievalTest {
                 .inputGuardrails(masking)
                 .toolCallPolicy(policy));
 
-        service.chat("Pay Bob").pause();
+        service.chat("Pay Bob").suspension();
 
         // what the guardrail removed never reaches a reviewer
         assertThat(policy.reviewed).singleElement().satisfies(reviewed -> assertThat(reviewed.singleText())

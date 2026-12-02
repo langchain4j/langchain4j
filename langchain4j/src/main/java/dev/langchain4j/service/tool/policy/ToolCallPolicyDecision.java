@@ -13,7 +13,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * What a {@link ToolCallPolicy} decides about one tool call the LLM made: the call is allowed (it runs, it needs no
  * approval), approved (it runs, approved by the policy as a person would approve it), denied (it does not run, and the
- * LLM gets a text as its result), or it must be approved first (the AI Service pauses and your application approves or
+ * LLM gets a text as its result), or it must be approved first (the AI Service suspends and your application approves or
  * rejects it).
  * <p>
  * Create it with {@link #allow()}, {@link #approve()}, {@link #deny(String)}, {@link #requireApproval()} or
@@ -77,7 +77,7 @@ public final class ToolCallPolicyDecision {
     }
 
     /**
-     * The call is approved, as a person would approve it, and runs without pausing. Unlike {@link #allow()}, it also
+     * The call is approved, as a person would approve it, and runs without suspending. Unlike {@link #allow()}, it also
      * approves a call of a tool that requires approval ({@link Tool#requiresApproval()},
      * {@link AiServiceTool#requiresApproval()}). Return it from a policy that approves calls on behalf of a person, for
      * example one that asks a decision model, or a rule of your application such as "transfers up to 50 EUR are
@@ -99,14 +99,14 @@ public final class ToolCallPolicyDecision {
     }
 
     /**
-     * The call must be approved before it runs: the AI Service pauses and hands the call to your application.
+     * The call must be approved before it runs: the AI Service suspends and hands the call to your application.
      */
     public static ToolCallPolicyDecision requireApproval() {
         return REQUIRE_APPROVAL;
     }
 
     /**
-     * The call must be approved before it runs, for the given reason: the AI Service pauses and hands the call, with
+     * The call must be approved before it runs, for the given reason: the AI Service suspends and hands the call, with
      * this reason, to your application.
      *
      * @param approvalReason why the call must be approved; must not be blank. It goes to whoever approves the call
