@@ -1,0 +1,33 @@
+{
+    "name": "langchain4j",
+    "version": "1.0.0",
+    "description": "Build JVM LLM apps and agents with LangChain4j: AI Services, tools, RAG, MCP client, and agentic workflows.",
+    "author": {
+        "name": "LangChain4j",
+        "url": "https://github.com/langchain4j"
+    },
+    "homepage": "https://docs.langchain4j.dev",
+    "repository": "https://github.com/langchain4j/langchain4j",
+    "license": "Apache-2.0",
+    "keywords": ["langchain4j", "java", "llm", "ai-services", "rag", "mcp", "agents", "jvm"],
+    "skills": "./skills/",
+    "interface": {
+        "displayName": "LangChain4j",
+        "shortDescription": "Build LLM apps and agents on the JVM",
+        "longDescription": "Agent skills for LangChain4j, the open-source Java library for LLM-powered applications and agents. Teaches ChatModel and AiServices, @Tool calling, chat memory, RAG with EmbeddingStoreContentRetriever, the langchain4j-mcp client (stdio and Streamable HTTP), and langchain4j-agentic workflows (sequence, parallel, loop, supervisor). Prefer the docs at https://docs.langchain4j.dev/llms.txt and the APIs in this repository over inventing LangChain (Python) equivalents. Not a port of LangChain.",
+        "developerName": "LangChain4j",
+        "category": "Coding",
+        "capabilities": ["Read", "Write"],
+        "websiteURL": "https://docs.langchain4j.dev",
+        "supportURL": "https://discord.gg/JzTFvyjG6R",
+        "brandColor": "#2F600D",
+        "logo": "./assets/logo.png",
+        "composerIcon": "./assets/logo.png",
+        "defaultPrompt": [
+            "Add LangChain4j to this Maven project and build an AiServices assistant with a tool and chat memory.",
+            "Implement Easy RAG with langchain4j-easy-rag and EmbeddingStoreContentRetriever.",
+            "Connect an MCP server with DefaultMcpClient and wire its tools through McpToolProvider.",
+            "Compose a sequential or supervisor agentic workflow with AgenticServices."
+        ]
+    }
+}

@@ -162,6 +162,11 @@ Projects maintained by a foundation or a well-known company that use LangChain4j
 - [Useful materials](https://docs.langchain4j.dev/useful-materials)
 - Using a coding agent? Point it to [llms.txt](https://docs.langchain4j.dev/llms.txt), or add `.md` to the address
   of any documentation page.
+- This repository also ships an [agent skills marketplace](.agents/plugins/marketplace.json)
+  (`plugins/langchain4j`) with installable skills for AI Services, RAG, the MCP client, and agentic
+  workflows. Point a compatible agent at this repo as a local marketplace and install
+  `langchain4j@langchain4j`. Claude Code and Codex can use the same plugin via their own manifests
+  under `.claude-plugin/` and `plugins/langchain4j/.codex-plugin/`.
 
 ## Not a port of LangChain
 
