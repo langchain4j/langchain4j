@@ -515,7 +515,7 @@ class ChatModelToolCallApproverTest {
 
         final List<String> calls = new CopyOnWriteArrayList<>();
 
-        @Tool(value = "Transfers money to another account", requiresApproval = true)
+        @Tool(description = "Transfers money to another account", requiresApproval = true)
         String transfer(@P(name = "to") String to, @P(name = "amount") int amount) {
             calls.add("transfer " + to + " " + amount);
             return "transferred";

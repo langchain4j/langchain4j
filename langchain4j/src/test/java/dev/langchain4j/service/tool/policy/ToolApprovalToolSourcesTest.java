@@ -322,7 +322,7 @@ class ToolApprovalToolSourcesTest {
             return "100 EUR";
         }
 
-        @Tool(value = "Transfers money", requiresApproval = true)
+        @Tool(description = "Transfers money", requiresApproval = true)
         String transfer(@P(name = "to") String to, @P(name = "amount") int amount) {
             calls.add("transfer " + to + " " + amount);
             return "transferred";

@@ -42,7 +42,7 @@ class ToolApprovalChatModelPolicyTest {
             return "sent";
         }
 
-        @Tool(value = "Deletes every email", requiresApproval = true)
+        @Tool(description = "Deletes every email", requiresApproval = true)
         String deleteAll() {
             calls.add("delete all");
             return "deleted";
