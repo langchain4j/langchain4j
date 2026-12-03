@@ -19,8 +19,10 @@ class GoogleAiGeminiAiServiceWithToolsIT extends AbstractAiServiceWithToolsIT {
     protected List<ChatModel> models() {
         return Collections.singletonList(GoogleAiGeminiChatModel.builder()
                 .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-3.8-flash")
                 .temperature(0.0)
+                .returnThinking(true)
+                .sendThinking(true)
                 .logRequests(false)
                 .logResponses(true)
                 .build());
