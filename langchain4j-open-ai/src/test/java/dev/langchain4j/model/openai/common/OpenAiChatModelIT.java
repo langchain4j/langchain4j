@@ -27,7 +27,7 @@ import java.util.Set;
 
 import static dev.langchain4j.model.chat.Capability.RESPONSE_FORMAT_JSON_SCHEMA;
 import static dev.langchain4j.model.openai.OpenAiChatModelName.GPT_4_O_MINI;
-import static dev.langchain4j.model.openai.OpenAiChatModelName.GPT_5_MINI;
+import static dev.langchain4j.model.openai.OpenAiChatModelName.GPT_6_LUNA;
 import static dev.langchain4j.model.output.FinishReason.LENGTH;
 import static dev.langchain4j.model.output.FinishReason.STOP;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -47,7 +47,8 @@ class OpenAiChatModelIT extends AbstractChatModelIT {
                 .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName(GPT_5_MINI)
+                .modelName(GPT_6_LUNA)
+                .reasoningEffort("none") // gpt-6 models accept tools and temperature on Chat Completions only without reasoning
                 .logRequests(false) // images are huge in logs
                 .logResponses(true);
     }
@@ -78,7 +79,7 @@ class OpenAiChatModelIT extends AbstractChatModelIT {
                 .logRequests(true)
                 .logResponses(true);
         if (parameters.modelName() == null) {
-            openAiChatModelBuilder.modelName(GPT_5_MINI);
+            openAiChatModelBuilder.modelName(GPT_6_LUNA).reasoningEffort("none");
         }
         return openAiChatModelBuilder.build();
     }
@@ -117,7 +118,7 @@ class OpenAiChatModelIT extends AbstractChatModelIT {
 
     @Override
     protected String customModelName() {
-        return "gpt-5-nano-2025-08-07";
+        return "gpt-6.1-terra";
     }
 
     @Override
@@ -170,6 +171,7 @@ class OpenAiChatModelIT extends AbstractChatModelIT {
 
         ChatModel chatModel = defaultModelBuilder()
                 .modelName(GPT_4_O_MINI)
+                .reasoningEffort(null) // gpt-4o-mini is not a reasoning model
                 .maxTokens(20) // to save tokens
                 .build();
 
@@ -201,6 +203,7 @@ class OpenAiChatModelIT extends AbstractChatModelIT {
 
         ChatModel chatModel = defaultModelBuilder()
                 .modelName(GPT_4_O_MINI)
+                .reasoningEffort(null) // gpt-4o-mini is not a reasoning model
                 .build();
 
         // when parallelToolCalls = true
