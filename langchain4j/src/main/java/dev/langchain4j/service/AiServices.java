@@ -54,7 +54,7 @@ import dev.langchain4j.service.guardrail.OutputGuardrails;
 import dev.langchain4j.service.guardrail.ToolInputGuardrails;
 import dev.langchain4j.service.guardrail.ToolOutputGuardrails;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
-import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.BeforeToolExecution;
@@ -935,8 +935,8 @@ public abstract class AiServices<T> {
      * as the result of the call.
      * <p>
      * Tools annotated with {@code @Tool(requiresApproval = true)} always require approval: the policy can deny their
-     * calls, and can approve them on behalf of a person only explicitly, with {@link ToolCallPolicyDecision#approve()}
-     * (allowing them is not enough).
+     * calls, but allowing them is not enough. To approve calls on behalf of a person, without suspending, configure a
+     * {@link #toolCallApprover(ToolCallApprover)}.
      * <p>
      * With a policy that can require approval (see {@link ToolCallPolicy#canRequireApproval()}; a call limit cannot),
      * or with a tool that requires approval, an invocation can suspend. The AI Service then needs a {@link ChatMemory},
@@ -956,6 +956,26 @@ public abstract class AiServices<T> {
     @Experimental
     public AiServices<T> toolCallPolicy(@Nullable ToolCallPolicy toolCallPolicy) {
         context.toolService.toolCallPolicy(toolCallPolicy);
+        return this;
+    }
+
+    /**
+     * Configures a tool call approver, which approves or rejects, on behalf of a person, the tool calls that must be
+     * approved, before the invocation suspends for them. It gets only the calls that the
+     * {@link #toolCallPolicy(ToolCallPolicy) tool call policy} requires approval for, and the calls of tools that require
+     * approval ({@code @Tool(requiresApproval = true)}). The calls it escalates go to your application, as without an
+     * approver.
+     * <p>
+     * The order is always: tool input guardrails, then the tool call policy, then the approver, then your application.
+     *
+     * @param toolCallApprover the tool call approver; {@code null} for none
+     * @return builder
+     * @see ToolCallApprover#forEachCall(BiFunction)
+     * @since 1.25.0
+     */
+    @Experimental
+    public AiServices<T> toolCallApprover(@Nullable ToolCallApprover toolCallApprover) {
+        context.toolService.toolCallApprover(toolCallApprover);
         return this;
     }
 

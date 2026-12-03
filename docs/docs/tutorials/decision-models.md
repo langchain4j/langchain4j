@@ -447,9 +447,11 @@ ScoringModel scoringModel = DecisionScoringModel.builder()
         .build();
 ```
 
-The [tool call policies](/tutorials/tool-approval#letting-a-model-decide) take a whole `YesNoQuestion` whose texts can
-use variables such as `{{call}}`: `requireApprovalQuestion(...)`, `approveQuestion(...)` and `denyQuestion(...)`, with
-the defaults `DEFAULT_REQUIRE_APPROVAL_QUESTION`, `DEFAULT_APPROVE_QUESTION` and `DEFAULT_DENY_QUESTION`.
+The [tool call policy and approver](/tutorials/tool-approval#letting-a-model-decide) take a whole `YesNoQuestion` whose
+texts can use variables such as `{{call}}`: `requireApprovalQuestion(...)` and `denyQuestion(...)` of the
+`DecisionModelToolCallPolicy`, with the defaults `DEFAULT_REQUIRE_APPROVAL_QUESTION` and `DEFAULT_DENY_QUESTION`, and
+`approveQuestion(...)` and `rejectQuestion(...)` of the `DecisionModelToolCallApprover`, with the defaults
+`DecisionModelToolCallApprover.DEFAULT_APPROVE_QUESTION` and `DecisionModelToolCallPolicy.DEFAULT_DENY_QUESTION`.
 
 ### Guardrails
 

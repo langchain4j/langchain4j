@@ -12,27 +12,26 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * What a {@link ToolCallPolicy} decides about one tool call the LLM made: the call is allowed (it runs, it needs no
- * approval), approved (it runs, approved by the policy as a person would approve it), denied (it does not run, and the
- * LLM gets a text as its result), or it must be approved first (the AI Service suspends and your application approves or
- * rejects it).
+ * approval), denied (it does not run, and the LLM gets a text as its result), or it must be approved first (the
+ * {@link ToolCallApprover}, if any, and then your application approve or reject it).
  * <p>
- * Create it with {@link #allow()}, {@link #approve()}, {@link #deny(String)}, {@link #requireApproval()} or
+ * Create it with {@link #allow()}, {@link #deny(String)}, {@link #requireApproval()} or
  * {@link #requireApproval(String)}.
  * <p>
- * {@link #allow()} and {@link #approve()} both let the call run. They differ for a tool that requires approval
- * ({@link Tool#requiresApproval()}, {@link AiServiceTool#requiresApproval()}): its call runs only when a policy
- * approves it; when the policy only allows it, the call still waits for approval.
+ * {@link #allow()} is not enough for a tool that requires approval ({@link Tool#requiresApproval()},
+ * {@link AiServiceTool#requiresApproval()}): its call still must be approved. A policy cannot approve a call: approving
+ * is what a {@link ToolCallApprover} and your application do.
  * <p>
  * A decision can carry two different texts, for two different readers:
  * <ul>
  *     <li>{@link #resultText()}: for a denied call, the text the LLM gets as the tool's result;</li>
  *     <li>{@link #approvalReason()}: for a call that must be approved, why. It goes to whoever approves the call
- *     (your application, or a person it asks) and is never sent to the LLM.</li>
+ *     (the approver, your application, or a person it asks) and is never sent to the LLM.</li>
  * </ul>
  * <p>
  * For audits, a decision can also carry {@link #attributes()} (see {@link #withAttributes(Map)}), for example the
- * rule that decided or a model's probability. The {@code ToolCallDecidedEvent} of an allowed, approved or denied call
- * carries them.
+ * rule that decided or a model's probability. The {@code ToolCallDecidedEvent} of an allowed or denied call carries
+ * them.
  *
  * @since 1.25.0
  */
@@ -40,16 +39,16 @@ import org.jspecify.annotations.Nullable;
 public final class ToolCallPolicyDecision {
 
     private static final ToolCallPolicyDecision ALLOW = new ToolCallPolicyDecision(Kind.ALLOW, null, null, Map.of());
-    private static final ToolCallPolicyDecision APPROVE =
-            new ToolCallPolicyDecision(Kind.APPROVE, null, null, Map.of());
     private static final ToolCallPolicyDecision REQUIRE_APPROVAL =
             new ToolCallPolicyDecision(Kind.REQUIRE_APPROVAL, null, null, Map.of());
 
     private enum Kind {
         ALLOW,
-        APPROVE,
         DENY,
-        REQUIRE_APPROVAL
+        REQUIRE_APPROVAL,
+        // only set by the AI Service, for what the ToolCallApprover decided
+        APPROVED_BY_APPROVER,
+        REJECTED_BY_APPROVER
     }
 
     private final Kind kind;
@@ -70,21 +69,10 @@ public final class ToolCallPolicyDecision {
 
     /**
      * The call runs: it needs no approval. For a tool that requires approval ({@link Tool#requiresApproval()}), this
-     * is not enough: its call still waits for approval, unless a policy {@link #approve() approves} it.
+     * is not enough: its call still must be approved.
      */
     public static ToolCallPolicyDecision allow() {
         return ALLOW;
-    }
-
-    /**
-     * The call is approved, as a person would approve it, and runs without suspending. Unlike {@link #allow()}, it also
-     * approves a call of a tool that requires approval ({@link Tool#requiresApproval()},
-     * {@link AiServiceTool#requiresApproval()}). Return it from a policy that approves calls on behalf of a person, for
-     * example one that asks a decision model, or a rule of your application such as "transfers up to 50 EUR are
-     * approved".
-     */
-    public static ToolCallPolicyDecision approve() {
-        return APPROVE;
     }
 
     /**
@@ -99,15 +87,16 @@ public final class ToolCallPolicyDecision {
     }
 
     /**
-     * The call must be approved before it runs: the AI Service suspends and hands the call to your application.
+     * The call must be approved before it runs: the {@link ToolCallApprover}, if any, decides about it first; if it
+     * does not approve or reject the call, the AI Service suspends and hands the call to your application.
      */
     public static ToolCallPolicyDecision requireApproval() {
         return REQUIRE_APPROVAL;
     }
 
     /**
-     * The call must be approved before it runs, for the given reason: the AI Service suspends and hands the call, with
-     * this reason, to your application.
+     * The call must be approved before it runs, for the given reason: as {@link #requireApproval()}, and the reason
+     * goes with the call to the {@link ToolCallApprover} and to your application.
      *
      * @param approvalReason why the call must be approved; must not be blank. It goes to whoever approves the call
      *                       (for example, it can be shown to the person who approves) and is never sent to the LLM.
@@ -125,14 +114,26 @@ public final class ToolCallPolicyDecision {
     }
 
     /**
-     * @return {@code true} if the call is approved by the policy and runs (see {@link #approve()}).
+     * What the {@link ToolCallApprover} decided, as the AI Service records it.
      */
-    public boolean isApproved() {
-        return kind == Kind.APPROVE;
+    static ToolCallPolicyDecision approvedByApprover(Map<String, Object> attributes) {
+        return new ToolCallPolicyDecision(Kind.APPROVED_BY_APPROVER, null, null, attributes);
+    }
+
+    static ToolCallPolicyDecision rejectedByApprover(String resultText, Map<String, Object> attributes) {
+        return new ToolCallPolicyDecision(Kind.REJECTED_BY_APPROVER, resultText, null, attributes);
+    }
+
+    boolean isApprovedByApprover() {
+        return kind == Kind.APPROVED_BY_APPROVER;
+    }
+
+    boolean isRejectedByApprover() {
+        return kind == Kind.REJECTED_BY_APPROVER;
     }
 
     /**
-     * @return {@code true} if the call does not run.
+     * @return {@code true} if the policy denied the call: it does not run.
      */
     public boolean isDenied() {
         return kind == Kind.DENY;
@@ -170,10 +171,10 @@ public final class ToolCallPolicyDecision {
 
     /**
      * Returns the same decision with the given attributes instead of the current ones, for audits: for example the
-     * rule that decided or a model's probability. The {@code ToolCallDecidedEvent} of an allowed, approved or denied
-     * call carries them; the attributes of a decision that requires approval are not kept while the invocation waits.
+     * rule that decided or a model's probability. The {@code ToolCallDecidedEvent} of an allowed or denied call
+     * carries them; the attributes of a decision that requires approval are not kept while the invocation waits.
      * <pre>{@code
-     * return ToolCallPolicyDecision.approve().withAttributes(Map.of("rule", "transfers up to 50 EUR"));
+     * return ToolCallPolicyDecision.deny("Not allowed").withAttributes(Map.of("rule", "no admin accounts"));
      * }</pre>
      *
      * @param attributes the attributes; {@code null} means none. They are never sent to the LLM.
@@ -202,7 +203,8 @@ public final class ToolCallPolicyDecision {
     public String toString() {
         String decision = switch (kind) {
             case ALLOW -> "ToolCallPolicyDecision.allow()";
-            case APPROVE -> "ToolCallPolicyDecision.approve()";
+            case APPROVED_BY_APPROVER -> "approved by the ToolCallApprover";
+            case REJECTED_BY_APPROVER -> "rejected by the ToolCallApprover (\"" + resultText + "\")";
             case DENY -> "ToolCallPolicyDecision.deny(\"" + resultText + "\")";
             case REQUIRE_APPROVAL ->
                 approvalReason == null

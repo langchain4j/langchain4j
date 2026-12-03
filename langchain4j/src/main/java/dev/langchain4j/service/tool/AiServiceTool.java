@@ -12,8 +12,8 @@ import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.guardrail.ToolInputGuardrail;
 import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
-import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.List;
@@ -142,9 +142,8 @@ public class AiServiceTool {
     /**
      * Whether every call of this tool must be approved before it runs, as with
      * {@link Tool#requiresApproval()}: the AI Service suspends the invocation instead of running the tool, and runs it
-     * only after the application approved the call. A {@link ToolCallPolicy} can approve such a call on behalf of a
-     * person only explicitly, with {@link ToolCallPolicyDecision#approve()}; when it merely allows it, the call still
-     * waits for approval.
+     * only after the application approved the call. A {@link ToolCallApprover} can approve such a call on behalf of a
+     * person; when a {@link ToolCallPolicy} allows it, the call still must be approved.
      *
      * @return {@code true} if every call of this tool must be approved before it runs.
      * @since 1.25.0

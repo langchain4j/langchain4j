@@ -256,7 +256,7 @@ class ToolApprovalRequestJsonTest {
                         + "|\"outcome\" is missing in toolCalls[0]",
                 "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','outcome':'approval_required'}]}"
                         + "|\"outcome\" in toolCalls[0] must be one of"
-                        + " [ALLOWED, APPROVED, DENIED, BLOCKED_BY_GUARDRAIL, APPROVAL_REQUIRED], but was: approval_required",
+                        + " [ALLOWED, APPROVED, DENIED, REJECTED, BLOCKED_BY_GUARDRAIL, APPROVAL_REQUIRED], but was: approval_required",
                 "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','arguments':{},'outcome':'ALLOWED'}]}"
                         + "|\"arguments\" in toolCalls[0] must be a string, but was a JSON object",
                 "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'id':1,'name':'t','outcome':'ALLOWED'}]}"

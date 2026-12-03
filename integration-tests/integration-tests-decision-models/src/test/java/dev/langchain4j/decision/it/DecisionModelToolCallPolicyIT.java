@@ -12,6 +12,7 @@ import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallApprover;
 import dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallPolicy;
@@ -96,6 +97,15 @@ class DecisionModelToolCallPolicyIT {
                 .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
                 .tools(tools)
                 .toolCallPolicy(policy)
+                .build();
+    }
+
+    Assistant assistant(MockChatModel chatModel, ToolCallApprover approver) {
+        return AiServices.builder(Assistant.class)
+                .chatModel(chatModel)
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
+                .tools(tools)
+                .toolCallApprover(approver)
                 .build();
     }
 
@@ -191,15 +201,13 @@ class DecisionModelToolCallPolicyIT {
     }
 
     @Test
-    void the_approver_wrapping_the_triage_works_asynchronously() {
+    void the_approver_after_the_triage_works_asynchronously() {
         AsyncAssistant assistant = AiServices.builder(AsyncAssistant.class)
                 .chatModel(askedTransfer())
                 .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
                 .tools(tools)
-                .toolCallPolicy(DecisionModelToolCallApprover.builder()
-                        .decisionModel(decisionModel)
-                        .policy(new DecisionModelToolCallPolicy(decisionModel))
-                        .build())
+                .toolCallPolicy(new DecisionModelToolCallPolicy(decisionModel))
+                .toolCallApprover(new DecisionModelToolCallApprover(decisionModel))
                 .build();
 
         Result<String> result = assistant.chat(ASKED_TRANSFER).join();

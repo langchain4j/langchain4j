@@ -266,7 +266,7 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
     /**
      * Fails when deny settings are set without a deny threshold, which they would have no effect without.
      */
-    static void ensureDenySettingsAreUsed(
+    private static void ensureDenySettingsAreUsed(
             @Nullable Double denyThreshold, @Nullable YesNoQuestion denyQuestion, @Nullable String denyResultText) {
         if (denyThreshold == null && (denyQuestion != null || denyResultText != null)) {
             throw new IllegalArgumentException(

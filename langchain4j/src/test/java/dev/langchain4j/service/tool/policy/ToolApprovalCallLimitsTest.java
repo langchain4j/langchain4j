@@ -223,14 +223,16 @@ class ToolApprovalCallLimitsTest {
                         toolCall("sendEmail", Map.of("to", "Eve"))))
                 .thenResponds("Done.");
         ToolCallPolicy policy = ToolCallPolicy.strictest(
-                ToolCallPolicy.limitCalls("search", 1),
-                ToolCallPolicy.limitCalls("sendEmail", 1),
-                request -> ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
-                        .map(call -> call.name().equals("sendEmail")
-                                ? ToolCallPolicyDecision.approve()
-                                : ToolCallPolicyDecision.allow())
-                        .toList()));
-        Assistant assistant = assistant(model, policy);
+                ToolCallPolicy.limitCalls("search", 1), ToolCallPolicy.limitCalls("sendEmail", 1));
+        // sendEmail requires approval: an approver approves the calls the limits let through
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(model)
+                .chatMemory(memory)
+                .tools(tools)
+                .toolCallPolicy(policy)
+                .toolCallApprover(ToolCallApprover.forEachCall((call, request) -> ToolCallApproverDecision.approve()))
+                .registerListeners((ToolCallDecidedEventListener) events::add)
+                .build();
 
         Result<String> result = assistant.chat("Search and email");
 

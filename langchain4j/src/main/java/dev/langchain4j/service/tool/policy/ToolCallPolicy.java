@@ -11,8 +11,9 @@ import java.util.function.BiFunction;
 
 /**
  * Decides, for the tool calls of one LLM response, which calls may run, which do not run, and which must be approved
- * first. It is called once per round, after the tool input guardrails and before any call of the round runs. If at
- * least one call must be approved, the AI Service suspends and hands those calls to your application.
+ * first. It is called once per round, after the tool input guardrails and before any call of the round runs. The
+ * calls that must be approved go to the {@link ToolCallApprover}, if the AI Service has one, and then, if it does not
+ * approve or reject them, the AI Service suspends and hands them to your application.
  * <p>
  * The most common policy requires approval for some tools by name:
  * <pre>{@code
@@ -90,7 +91,7 @@ public interface ToolCallPolicy {
      * {@code onToolApprovalRequested} handler only when an invocation can suspend: when its policy can require approval,
      * or when it has a tool that requires approval.
      * <p>
-     * Returns {@code true} by default. Return {@code false} from a policy that only allows, approves or denies calls,
+     * Returns {@code true} by default. Return {@code false} from a policy that only allows or denies calls,
      * for example a call limit, so that it works with any AI Service. If such a policy still requires approval for a
      * call, the invocation fails.
      *
@@ -139,10 +140,10 @@ public interface ToolCallPolicy {
     }
 
     /**
-     * Creates a policy under which every call must be approved. On its own, it makes a person approve every call. It is
-     * also the policy to wrap in an approver that should judge every call, for example
-     * {@link DecisionModelToolCallApprover} or {@link ChatModelToolCallApprover}. It works with every kind of AI
-     * Service, including asynchronous, streaming and reactive ones.
+     * Creates a policy under which every call must be approved. On its own, it makes a person approve every call. With
+     * a {@link ToolCallApprover}, for example {@link DecisionModelToolCallApprover} or
+     * {@link ChatModelToolCallApprover}, the approver judges every call. It works with every kind of AI Service,
+     * including asynchronous, streaming and reactive ones.
      *
      * @return the policy.
      */
@@ -187,8 +188,7 @@ public interface ToolCallPolicy {
 
     /**
      * Combines policies: for each call, the strictest decision of all policies wins. A deny is stricter than a
-     * required approval, which is stricter than an approval, which is stricter than an allow (an approval says more
-     * than an allow: see {@link ToolCallPolicyDecision#approve()}). When several policies give the strictest decision for a
+     * required approval, which is stricter than an allow. When several policies give the strictest decision for a
      * call, the one from the first of them (in the order given here) is used, with its
      * {@link ToolCallPolicyDecision#resultText() result text} or
      * {@link ToolCallPolicyDecision#approvalReason() approval reason}.

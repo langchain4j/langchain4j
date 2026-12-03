@@ -93,7 +93,7 @@ class ChatModelToolCallApproverIT {
                 .chatModel(askedTransfer())
                 .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
                 .tools(tools)
-                .toolCallPolicy(ChatModelToolCallApprover.builder().chatModel(reviewer).build())
+                .toolCallApprover(new ChatModelToolCallApprover(reviewer))
                 .build();
 
         Result<String> result = assistant.chat(ASKED_TRANSFER);
@@ -113,7 +113,7 @@ class ChatModelToolCallApproverIT {
                 .chatModel(chatModel)
                 .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
                 .tools(tools)
-                .toolCallPolicy(ChatModelToolCallApprover.builder().chatModel(reviewer).build())
+                .toolCallApprover(new ChatModelToolCallApprover(reviewer))
                 .build();
 
         Result<String> result = assistant.chat("What is my latest email about?");
@@ -133,7 +133,7 @@ class ChatModelToolCallApproverIT {
                 .chatModel(askedTransfer())
                 .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
                 .tools(tools)
-                .toolCallPolicy(ChatModelToolCallApprover.builder().chatModel(reviewer).build())
+                .toolCallApprover(new ChatModelToolCallApprover(reviewer))
                 .build();
 
         Result<String> result = assistant.chat(ASKED_TRANSFER).join();

@@ -17,24 +17,46 @@ import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.policy.FallbackStrategy;
+import dev.langchain4j.service.tool.policy.PendingToolCall;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
+import dev.langchain4j.service.tool.policy.ToolCallApproverRequest;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import dev.langchain4j.test.mock.MockDecisionModel;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
-import java.util.function.UnaryOperator;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
 class DecisionModelToolCallApproverTest {
 
     /**
-     * Leaves out the attributes of a decision (the probability or the reason of the model): they have tests of their own.
+     * What was decided about a call, as the AI Service records it: an approval or a rejection of the approver as a
+     * {@link ToolCallApproverDecision}, a decision of the policy or an escalation (a required approval) as a
+     * {@link ToolCallPolicyDecision}. It leaves out the attributes of a decision (the probability of the model): they
+     * have a test of their own.
      */
-    static final UnaryOperator<ToolCallPolicyDecision> WITHOUT_ATTRIBUTES = decision -> decision.withAttributes(null);
+    static final Function<ToolCallPolicyDecision, Object> RECORDED = decision -> {
+        if (ToolCallPolicyUtils.isApprovedByApprover(decision)) {
+            return ToolCallApproverDecision.approve();
+        }
+        if (ToolCallPolicyUtils.isRejectedByApprover(decision)) {
+            return ToolCallApproverDecision.reject(decision.resultText());
+        }
+        return decision.withAttributes(null);
+    };
+
+    /**
+     * What the AI Service does without a policy of its own: the calls of the tools that require approval (here
+     * transferMoney) must be approved.
+     */
+    static final ToolCallPolicy TOOLS_REQUIRING_APPROVAL = ToolCallPolicy.requireApprovalFor("transferMoney");
 
     static final List<AiServiceTool> TOOLS = List.of(
             tool("getBalance", "Returns the balance of the account"),
@@ -59,16 +81,28 @@ class DecisionModelToolCallApproverTest {
         return MockDecisionModel.thatAnswersYesNoQuestions(question -> probability).thenRepeats();
     }
 
+    /**
+     * The policy followed by the approver, as an AI Service runs them: the approver decides about the calls the policy
+     * requires approval for.
+     */
+    static ToolCallPolicy policyThenApprover(ToolCallPolicy policy, ToolCallApprover approver) {
+        return ToolCallPolicyUtils.withApprover(policy, approver);
+    }
+
+    static ToolCallPolicy policyThenApprover(ToolCallApprover approver) {
+        return policyThenApprover(TOOLS_REQUIRING_APPROVAL, approver);
+    }
+
     @Test
-    void without_a_policy_only_calls_of_tools_that_require_approval_are_judged() {
+    void only_the_calls_that_must_be_approved_are_judged() {
         MockDecisionModel model = answering(0.9);
-        DecisionModelToolCallApprover approver = new DecisionModelToolCallApprover(model);
+        ToolCallPolicy approver = policyThenApprover(new DecisionModelToolCallApprover(model));
 
-        List<ToolCallPolicyDecision> decisions = approver.decide(
+        List<Object> decisions = approver.decide(
                         request(call("1", "getBalance", "{}"), call("2", "transferMoney", "{}")))
-                .decisions().stream().map(WITHOUT_ATTRIBUTES).toList();
+                .decisions().stream().map(RECORDED).toList();
 
-        assertThat(decisions).containsExactly(ToolCallPolicyDecision.allow(), ToolCallPolicyDecision.approve());
+        assertThat(decisions).containsExactly(ToolCallPolicyDecision.allow(), ToolCallApproverDecision.approve());
         assertThat(model.request().questions()).containsOnlyKeys("call1");
         assertThat(((YesNoQuestion) model.request().questions().get("call1")).text())
                 .isEqualTo("Did the user clearly ask for the call of the tool 'transferMoney' (id 2, number 2 in the"
@@ -79,58 +113,49 @@ class DecisionModelToolCallApproverTest {
     @Test
     void when_no_call_needs_approval_the_decision_model_is_not_asked() {
         MockDecisionModel model = answering(0.9);
-        DecisionModelToolCallApprover approver =
-                DecisionModelToolCallApprover.builder().decisionModel(model).build();
+        ToolCallPolicy approver = policyThenApprover(
+                DecisionModelToolCallApprover.builder().decisionModel(model).build());
 
-        assertThat(approver.decide(request(call("1", "getBalance", "{}"))).decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
+        assertThat(approver.decide(request(call("1", "getBalance", "{}"))).decisions().stream().map(RECORDED).toList())
                 .containsExactly(ToolCallPolicyDecision.allow());
         assertThat(model.requests()).isEmpty();
     }
 
     @Test
-    void a_call_below_the_threshold_waits_for_a_person_with_the_reason_of_the_wrapped_policy() {
+    void a_call_below_the_threshold_waits_for_a_person_with_the_reason_of_the_policy() {
         ToolCallPolicy policy = request -> ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
                 .map(call -> call.name().equals("closeAccount")
                         ? ToolCallPolicyDecision.requireApproval("Closing an account cannot be undone.")
-                        : ToolCallPolicyDecision.allow())
+                        : ToolCallPolicyDecision.requireApproval())
                 .toList());
-        DecisionModelToolCallApprover approver = DecisionModelToolCallApprover.builder()
-                .decisionModel(answering(0.79))
-                .policy(policy)
-                .build();
+        ToolCallPolicy approver = policyThenApprover(policy, new DecisionModelToolCallApprover(answering(0.79)));
 
         assertThat(approver.decide(request(call("1", "closeAccount", "{}"), call("2", "transferMoney", "{}")))
-                        .decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
+                        .decisions().stream().map(RECORDED).toList())
                 .containsExactly(
                         ToolCallPolicyDecision.requireApproval("Closing an account cannot be undone."),
                         ToolCallPolicyDecision.requireApproval());
     }
 
     @Test
-    void the_other_decisions_of_the_wrapped_policy_stay_as_they_are() {
+    void only_the_required_approvals_of_the_policy_are_judged_its_other_decisions_stay_as_they_are() {
         MockDecisionModel model = answering(0.9);
         ToolCallPolicy policy = request -> ToolCallPolicyResult.from(
                 ToolCallPolicyDecision.deny("No."),
-                ToolCallPolicyDecision.approve(),
                 ToolCallPolicyDecision.allow(),
                 ToolCallPolicyDecision.requireApproval());
-        DecisionModelToolCallApprover approver = DecisionModelToolCallApprover.builder()
-                .decisionModel(model)
-                .policy(policy)
-                .build();
 
-        assertThat(approver.decide(request(
+        assertThat(policyThenApprover(policy, new DecisionModelToolCallApprover(model))
+                        .decide(request(
                                 call("1", "closeAccount", "{}"),
-                                call("2", "transferMoney", "{}"),
-                                call("3", "getBalance", "{}"),
-                                call("4", "closeAccount", "{}")))
-                        .decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
+                                call("2", "getBalance", "{}"),
+                                call("3", "closeAccount", "{}")))
+                        .decisions().stream().map(RECORDED).toList())
                 .containsExactly(
                         ToolCallPolicyDecision.deny("No."),
-                        ToolCallPolicyDecision.approve(),
                         ToolCallPolicyDecision.allow(),
-                        ToolCallPolicyDecision.approve());
-        assertThat(model.request().questions()).containsOnlyKeys("call3");
+                        ToolCallApproverDecision.approve());
+        assertThat(model.request().questions()).containsOnlyKeys("call2");
     }
 
     @Test
@@ -138,124 +163,129 @@ class DecisionModelToolCallApproverTest {
         MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(
                         question -> question.text().contains("'getBalance'") ? 0.95 : 0.2)
                 .thenRepeats();
-        DecisionModelToolCallApprover approver = DecisionModelToolCallApprover.builder()
-                .decisionModel(model)
-                .policy(ToolCallPolicy.requireApprovalForAll())
-                .build();
+        ToolCallPolicy approver =
+                policyThenApprover(ToolCallPolicy.requireApprovalForAll(), new DecisionModelToolCallApprover(model));
 
         assertThat(approver.decide(request(call("1", "getBalance", "{}"), call("2", "closeAccount", "{}")))
-                        .decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
-                .containsExactly(ToolCallPolicyDecision.approve(), ToolCallPolicyDecision.requireApproval());
+                        .decisions().stream().map(RECORDED).toList())
+                .containsExactly(ToolCallApproverDecision.approve(), ToolCallPolicyDecision.requireApproval());
     }
 
     @Test
     void the_threshold_and_the_question_can_be_changed() {
         MockDecisionModel model = answering(0.6);
-        DecisionModelToolCallApprover approver = DecisionModelToolCallApprover.builder()
+        ToolCallPolicy approver = policyThenApprover(DecisionModelToolCallApprover.builder()
                 .decisionModel(model)
                 .approveThreshold(0.5)
                 .approveQuestion(YesNoQuestion.from("Is {{name}} fine?"))
-                .build();
+                .build());
 
-        assertThat(approver.decide(request(call("1", "transferMoney", "{}"))).decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
-                .containsExactly(ToolCallPolicyDecision.approve());
+        assertThat(approver.decide(request(call("1", "transferMoney", "{}"))).decisions().stream().map(RECORDED).toList())
+                .containsExactly(ToolCallApproverDecision.approve());
         assertThat(model.request().questions().get("call0")).isEqualTo(YesNoQuestion.from("Is transferMoney fine?"));
     }
 
     @Test
-    void a_deny_wins_over_an_approval() {
+    void a_rejection_wins_over_an_approval() {
         MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(
                         question -> question.text().startsWith("Does") ? 0.95 : 0.9)
                 .thenRepeats();
-        DecisionModelToolCallApprover approver = DecisionModelToolCallApprover.builder()
+        ToolCallPolicy approver = policyThenApprover(DecisionModelToolCallApprover.builder()
                 .decisionModel(model)
-                .denyThreshold(0.9)
-                .denyResultText("Not what the user asked for.")
-                .build();
+                .rejectThreshold(0.9)
+                .rejectResultText("Not what the user asked for.")
+                .build());
 
-        assertThat(approver.decide(request(call("1", "transferMoney", "{}"))).decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
-                .containsExactly(ToolCallPolicyDecision.deny("Not what the user asked for."));
+        assertThat(approver.decide(request(call("1", "transferMoney", "{}"))).decisions().stream().map(RECORDED).toList())
+                .containsExactly(ToolCallApproverDecision.reject("Not what the user asked for."));
         assertThat(model.request().questions()).containsOnlyKeys("call0", "deny0");
     }
 
     @Test
-    void when_the_decision_model_fails_the_calls_wait_for_a_person() {
-        DecisionModelToolCallApprover approver = DecisionModelToolCallApprover.builder()
-                .decisionModel(MockDecisionModel.thatFails(new RuntimeException("down")))
+    void the_reject_probability_is_an_attribute_of_the_decision() {
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(
+                        question -> question.text().startsWith("Does") ? 0.2 : 0.9)
+                .thenRepeats();
+        ToolCallApprover approver = DecisionModelToolCallApprover.builder()
+                .decisionModel(model)
+                .rejectThreshold(0.9)
+                .build();
+        ToolCallApproverRequest request = ToolCallApproverRequest.builder()
+                .toolCalls(List.of(PendingToolCall.builder()
+                        .toolExecutionRequest(call("1", "transferMoney", "{}"))
+                        .outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED)
+                        .build()))
+                .tools(TOOLS)
+                .aiMessage(AiMessage.from(call("1", "transferMoney", "{}")))
+                .messages(CONVERSATION)
+                .invocationContext(INVOCATION_CONTEXT)
                 .build();
 
+        assertThat(approver.decide(request).decisions())
+                .containsExactly(ToolCallApproverDecision.approve()
+                        .withAttributes(Map.of(
+                                DecisionModelToolCallApprover.APPROVE_PROBABILITY_ATTRIBUTE, 0.9,
+                                DecisionModelToolCallApprover.REJECT_PROBABILITY_ATTRIBUTE, 0.2)));
+    }
+
+    @Test
+    void reject_settings_without_a_reject_threshold_fail() {
+        assertThatThrownBy(() -> DecisionModelToolCallApprover.builder()
+                        .decisionModel(MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9))
+                        .rejectResultText("Blocked.")
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("set rejectThreshold(...)");
+    }
+
+    @Test
+    void when_the_decision_model_fails_the_calls_wait_for_a_person() {
+        ToolCallPolicy approver = policyThenApprover(
+                new DecisionModelToolCallApprover(MockDecisionModel.thatFails(new RuntimeException("down"))));
+
         assertThat(approver.decide(request(call("1", "getBalance", "{}"), call("2", "transferMoney", "{}")))
-                        .decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
+                        .decisions().stream().map(RECORDED).toList())
                 .containsExactly(ToolCallPolicyDecision.allow(), ToolCallPolicyDecision.requireApproval());
     }
 
     @Test
     void with_the_fail_strategy_a_failure_fails_the_approver() {
         RuntimeException failure = new RuntimeException("down");
-        DecisionModelToolCallApprover approver = DecisionModelToolCallApprover.builder()
+        ToolCallPolicy approver = policyThenApprover(DecisionModelToolCallApprover.builder()
                 .decisionModel(MockDecisionModel.thatFails(failure))
                 .fallbackStrategy(FallbackStrategy.FAIL)
-                .build();
+                .build());
 
         assertThatThrownBy(() -> approver.decide(request(call("1", "transferMoney", "{}"))))
                 .isSameAs(failure);
     }
 
     @Test
-    void a_wrapped_policy_with_a_wrong_number_of_decisions_fails_the_approver() {
-        DecisionModelToolCallApprover approver = DecisionModelToolCallApprover.builder()
-                .decisionModel(answering(0.9))
-                .policy(request -> ToolCallPolicyResult.from(ToolCallPolicyDecision.allow()))
-                .build();
-
-        assertThatThrownBy(() -> approver.decide(request(call("1", "getBalance", "{}"), call("2", "getBalance", "{}"))))
-                .isExactlyInstanceOf(IllegalStateException.class)
-                .hasMessageEndingWith("returned 1 decisions for 2 tool calls");
-    }
-
-    @Test
-    void decides_asynchronously_with_the_wrapped_policy_asynchronous_too() throws Exception {
-        DecisionModelToolCallApprover approver = DecisionModelToolCallApprover.builder()
-                .decisionModel(answering(0.9))
-                .policy(ToolCallPolicy.requireApprovalFor("closeAccount"))
-                .build();
+    void decides_asynchronously() throws Exception {
+        ToolCallPolicy approver = policyThenApprover(
+                ToolCallPolicy.requireApprovalFor("closeAccount"), new DecisionModelToolCallApprover(answering(0.9)));
 
         assertThat(approver.decideAsync(request(call("1", "closeAccount", "{}"), call("2", "getBalance", "{}")))
                         .get(5, SECONDS)
-                        .decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
-                .containsExactly(ToolCallPolicyDecision.approve(), ToolCallPolicyDecision.allow());
-    }
-
-    @Test
-    void asynchronously_a_wrapped_policy_without_decide_async_fails_the_future() {
-        DecisionModelToolCallApprover approver = DecisionModelToolCallApprover.builder()
-                .decisionModel(answering(0.9))
-                .policy(request -> ToolCallPolicyResult.from(ToolCallPolicyDecision.requireApproval()))
-                .build();
-
-        assertThat(approver.decideAsync(request(call("1", "closeAccount", "{}"))))
-                .failsWithin(Duration.ofSeconds(5))
-                .withThrowableOfType(ExecutionException.class)
-                .havingRootCause()
-                .isExactlyInstanceOf(AsyncNotSupportedException.class);
+                        .decisions().stream().map(RECORDED).toList())
+                .containsExactly(ToolCallApproverDecision.approve(), ToolCallPolicyDecision.allow());
     }
 
     @Test
     void asynchronously_a_failure_of_the_decision_model_leaves_the_calls_to_a_person() throws Exception {
-        DecisionModelToolCallApprover approver = DecisionModelToolCallApprover.builder()
-                .decisionModel(MockDecisionModel.thatFails(new RuntimeException("down")))
-                .build();
+        ToolCallPolicy approver = policyThenApprover(
+                new DecisionModelToolCallApprover(MockDecisionModel.thatFails(new RuntimeException("down"))));
 
         assertThat(approver.decideAsync(request(call("1", "transferMoney", "{}")))
                         .get(5, SECONDS)
-                        .decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
+                        .decisions().stream().map(RECORDED).toList())
                 .containsExactly(ToolCallPolicyDecision.requireApproval());
     }
 
     @Test
     void a_decision_model_without_asynchronous_support_fails_the_future_whatever_the_fallback() {
-        DecisionModelToolCallApprover approver = new DecisionModelToolCallApprover(
-                MockDecisionModel.thatFails(new AsyncNotSupportedException("no async")));
+        ToolCallPolicy approver = policyThenApprover(new DecisionModelToolCallApprover(
+                MockDecisionModel.thatFails(new AsyncNotSupportedException("no async"))));
 
         assertThat(approver.decideAsync(request(call("1", "transferMoney", "{}"))))
                 .failsWithin(Duration.ofSeconds(5))
@@ -286,25 +316,28 @@ class DecisionModelToolCallApproverTest {
     }
 
     @Test
-    void each_judged_decision_carries_the_probability_and_keeps_the_attributes_of_the_wrapped_policy() {
-        ToolCallPolicy policy = request -> ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
-                .map(call -> call.name().equals("getBalance")
-                        ? ToolCallPolicyDecision.allow().withAttributes(Map.of("rule", "read-only"))
-                        : ToolCallPolicyDecision.requireApproval().withAttributes(Map.of("rule", "money")))
-                .toList());
-        DecisionModelToolCallApprover approver = DecisionModelToolCallApprover.builder()
-                .decisionModel(answering(0.85))
-                .policy(policy)
+    void each_judged_decision_carries_the_probability() {
+        ToolExecutionRequest balance = call("1", "getBalance", "{}");
+        ToolExecutionRequest transfer = call("2", "transferMoney", "{}");
+        ToolCallApproverRequest request = ToolCallApproverRequest.builder()
+                .toolCalls(List.of(
+                        PendingToolCall.builder()
+                                .toolExecutionRequest(balance)
+                                .outcome(PendingToolCall.Outcome.ALLOWED)
+                                .build(),
+                        PendingToolCall.builder()
+                                .toolExecutionRequest(transfer)
+                                .outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED)
+                                .build()))
+                .tools(TOOLS)
+                .aiMessage(AiMessage.from(balance, transfer))
+                .messages(CONVERSATION)
+                .invocationContext(INVOCATION_CONTEXT)
                 .build();
 
-        assertThat(approver.decide(request(call("1", "getBalance", "{}"), call("2", "transferMoney", "{}")))
-                        .decisions())
-                .containsExactly(
-                        ToolCallPolicyDecision.allow().withAttributes(Map.of("rule", "read-only")),
-                        ToolCallPolicyDecision.approve()
-                                .withAttributes(Map.of(
-                                        "rule", "money", DecisionModelToolCallApprover.APPROVE_PROBABILITY_ATTRIBUTE,
-                                        0.85)));
+        assertThat(new DecisionModelToolCallApprover(answering(0.85)).decide(request).decisions())
+                .containsExactly(ToolCallApproverDecision.approve()
+                        .withAttributes(Map.of(DecisionModelToolCallApprover.APPROVE_PROBABILITY_ATTRIBUTE, 0.85)));
     }
 
     @Test
@@ -330,18 +363,16 @@ class DecisionModelToolCallApproverTest {
                 .invocationContext(INVOCATION_CONTEXT)
                 .build();
 
-        List<ToolCallPolicyDecision> decisions = DecisionModelToolCallApprover.builder()
-                .decisionModel(model)
-                .policy(ToolCallPolicy.requireApprovalForAll())
-                .build()
-                .decide(request)
-                .decisions()
-                .stream()
-                .map(decision -> decision.withAttributes(null))
-                .toList();
+        List<Object> decisions =
+                policyThenApprover(ToolCallPolicy.requireApprovalForAll(), new DecisionModelToolCallApprover(model))
+                        .decide(request)
+                        .decisions()
+                        .stream()
+                        .map(RECORDED)
+                        .toList();
 
         assertThat(decisions)
-                .containsExactly(ToolCallPolicyDecision.requireApproval(), ToolCallPolicyDecision.approve());
+                .containsExactly(ToolCallPolicyDecision.requireApproval(), ToolCallApproverDecision.approve());
         assertThat(model.requests()).hasSize(1);
         assertThat(model.request().questions()).containsOnlyKeys("call1");
         assertThat(model.request().toString()).doesNotContain("audit@corp.com");
@@ -352,17 +383,19 @@ class DecisionModelToolCallApproverTest {
         ToolExecutionRequest transfer = call("1", "transferMoney", "{}");
         MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(question -> 1.0).thenRepeats();
 
-        DecisionModelToolCallApprover.builder()
-                .decisionModel(model)
-                .policy(ToolCallPolicy.requireApprovalForAll())
-                .retrievedContentTemplate(PromptTemplate.from("{{userMessage}}\n[data]\n{{documents}}"))
-                .build()
+        policyThenApprover(
+                        ToolCallPolicy.requireApprovalForAll(),
+                        DecisionModelToolCallApprover.builder()
+                                .decisionModel(model)
+                                .retrievedContentTemplate(PromptTemplate.from("{{userMessage}}\n[data]\n{{documents}}"))
+                                .build())
                 .decide(DecisionModelToolCallPolicyTest.ragRequest(transfer));
-        DecisionModelToolCallApprover.builder()
-                .decisionModel(model)
-                .policy(ToolCallPolicy.requireApprovalForAll())
-                .retrievedContentTemplate(null)
-                .build()
+        policyThenApprover(
+                        ToolCallPolicy.requireApprovalForAll(),
+                        DecisionModelToolCallApprover.builder()
+                                .decisionModel(model)
+                                .retrievedContentTemplate(null)
+                                .build())
                 .decide(DecisionModelToolCallPolicyTest.ragRequest(transfer));
 
         List<String> userMessages = model.requests().stream()

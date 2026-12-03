@@ -20,10 +20,12 @@ import org.jspecify.annotations.Nullable;
  * <ul>
  *     <li>{@link Outcome#ALLOWED}: the tool call policy allowed the call (or did not decide about it, as for a call
  *     of a tool search). It runs at resume.</li>
- *     <li>{@link Outcome#APPROVED}: the tool call policy approved the call on behalf of a person. It runs at
- *     resume.</li>
+ *     <li>{@link Outcome#APPROVED}: the {@link ToolCallApprover} approved the call on behalf of a person. It runs
+ *     at resume.</li>
  *     <li>{@link Outcome#DENIED}: the tool call policy denied the call. It does not run; the LLM gets
  *     {@link #resultText()} as its result.</li>
+ *     <li>{@link Outcome#REJECTED}: the {@link ToolCallApprover} rejected the call on behalf of a person. It does not
+ *     run; the LLM gets {@link #resultText()} as its result.</li>
  *     <li>{@link Outcome#BLOCKED_BY_GUARDRAIL}: a tool input guardrail blocked the call. It does not run; the LLM gets
  *     {@link #resultText()} as an error result.</li>
  *     <li>{@link Outcome#APPROVAL_REQUIRED}: the call waits for your application's decision, see
@@ -63,7 +65,8 @@ public final class PendingToolCall {
 
     private static @Nullable String validateResultText(@Nullable String resultText, Outcome outcome) {
         return switch (outcome) {
-            case DENIED -> ensureNotBlank(resultText, "resultText cannot be null or blank when outcome is %s", outcome);
+            case DENIED, REJECTED ->
+                ensureNotBlank(resultText, "resultText cannot be null or blank when outcome is %s", outcome);
             case BLOCKED_BY_GUARDRAIL ->
                 ensureNotNull(resultText, "resultText cannot be null when outcome is %s", outcome);
             case ALLOWED, APPROVED, APPROVAL_REQUIRED -> {
@@ -138,7 +141,8 @@ public final class PendingToolCall {
     /**
      * Returns the text the LLM gets as the result of a call that does not run.
      *
-     * @return for a {@link Outcome#DENIED} call, the tool call policy's text; for a
+     * @return for a {@link Outcome#DENIED} call, the tool call policy's text; for a {@link Outcome#REJECTED} call,
+     * the approver's text; for a
      * {@link Outcome#BLOCKED_BY_GUARDRAIL} call, the guardrail's failure message; {@code null} for the other
      * outcomes.
      */
@@ -204,8 +208,8 @@ public final class PendingToolCall {
         ALLOWED,
 
         /**
-         * The tool call policy approved the call on behalf of a person
-         * ({@link ToolCallPolicyDecision#approve()}): it runs when the invocation resumes.
+         * The {@link ToolCallApprover} approved the call on behalf of a person
+         * ({@link ToolCallApproverDecision#approve()}): it runs when the invocation resumes.
          */
         APPROVED,
 
@@ -214,6 +218,13 @@ public final class PendingToolCall {
          * {@link PendingToolCall#resultText() result text} as its result.
          */
         DENIED,
+
+        /**
+         * The {@link ToolCallApprover} rejected the call on behalf of a person
+         * ({@link ToolCallApproverDecision#reject(String)}): it does not run, and the LLM gets the approver's
+         * {@link PendingToolCall#resultText() result text} as its result.
+         */
+        REJECTED,
 
         /**
          * A tool input guardrail blocked the call: it does not run, and the LLM gets the guardrail's failure message
@@ -265,9 +276,9 @@ public final class PendingToolCall {
         }
 
         /**
-         * Sets the text the LLM gets as the result of the call. Required (not blank) for {@link Outcome#DENIED},
-         * required (not {@code null}) for {@link Outcome#BLOCKED_BY_GUARDRAIL}, and must not be set for the other
-         * outcomes.
+         * Sets the text the LLM gets as the result of the call. Required (not blank) for {@link Outcome#DENIED} and
+         * {@link Outcome#REJECTED}, required (not {@code null}) for {@link Outcome#BLOCKED_BY_GUARDRAIL}, and must not
+         * be set for the other outcomes.
          */
         public Builder resultText(@Nullable String resultText) {
             this.resultText = resultText;

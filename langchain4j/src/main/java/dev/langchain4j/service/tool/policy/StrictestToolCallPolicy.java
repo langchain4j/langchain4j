@@ -65,17 +65,13 @@ final class StrictestToolCallPolicy implements ToolCallPolicy {
     }
 
     /**
-     * Deny, then require approval, then approve, then allow: an approval says more than an allow (it also approves a
-     * tool that requires approval), so it wins over an allow.
+     * Deny, then require approval, then allow.
      */
     private static int strictness(ToolCallPolicyDecision decision) {
         if (decision.isDenied()) {
-            return 3;
-        }
-        if (decision.isApprovalRequired()) {
             return 2;
         }
-        return decision.isApproved() ? 1 : 0;
+        return decision.isApprovalRequired() ? 1 : 0;
     }
 
     @Override

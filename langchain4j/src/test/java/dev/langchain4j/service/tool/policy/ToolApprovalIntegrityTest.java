@@ -483,11 +483,13 @@ class ToolApprovalIntegrityTest {
             @Override
             public CompletableFuture<ToolCallPolicyResult> decideAsync(ToolCallPolicyRequest request) {
                 return CompletableFuture.completedFuture(ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
-                        .map(call -> ToolCallPolicyDecision.approve())
+                        .map(call -> ToolCallPolicyDecision.allow())
                         .toList()));
             }
         };
-        Service service = service(mode, model, asyncOnly);
+        Service service = ToolApprovalHarness.service(mode, model, services -> services.tools(bank)
+                .toolCallPolicy(asyncOnly)
+                .toolCallApprover(ToolCallApprover.forEachCall((call, request) -> ToolCallApproverDecision.approve())));
 
         End end = service.chat("Pay Bob 5 EUR");
 

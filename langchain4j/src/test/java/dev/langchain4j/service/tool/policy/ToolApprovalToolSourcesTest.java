@@ -131,10 +131,10 @@ class ToolApprovalToolSourcesTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void a_policy_approval_runs_a_provider_tool_that_requires_approval_without_a_suspension(Mode mode) {
+    void an_approver_approval_runs_a_provider_tool_that_requires_approval_without_a_suspension(Mode mode) {
         Model model = model(mode, AiMessage.from(toolCall("wire", Map.of())), AiMessage.from("Wired."));
         Service service = service(mode, model, services -> services.toolProvider(staticProvider())
-                .toolCallPolicy(policy(call -> ToolCallPolicyDecision.approve())));
+                .toolCallApprover(ToolCallApprover.forEachCall((call, request) -> ToolCallApproverDecision.approve())));
 
         assertThat(service.chat("Wire the money").answer()).isEqualTo("Wired.");
         assertThat(calls).containsExactly("wire");
@@ -477,9 +477,10 @@ class ToolApprovalToolSourcesTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void an_immediate_tool_the_policy_approves_ends_the_invocation_without_another_llm_call(Mode mode) {
+    void an_immediate_tool_the_approver_approves_ends_the_invocation_without_another_llm_call(Mode mode) {
         Model model = model(mode, AiMessage.from(toolCall("notifyTeam", Map.of())));
-        Service service = notifierService(mode, model, policy(call -> ToolCallPolicyDecision.approve()));
+        Service service = service(mode, model, services -> services.tools(new Notifier(calls))
+                .toolCallApprover(ToolCallApprover.forEachCall((call, request) -> ToolCallApproverDecision.approve())));
 
         End end = service.chat("Notify the team");
 
@@ -547,7 +548,7 @@ class ToolApprovalToolSourcesTest {
     @Test
     void the_policy_sees_the_return_behavior_of_a_tool_given_as_a_specification_and_an_executor() {
         Model model = model(Mode.BLOCKING, AiMessage.from(toolCall("notify", Map.of())));
-        RecordingPolicy policy = policy(call -> ToolCallPolicyDecision.approve());
+        RecordingPolicy policy = policy(call -> ToolCallPolicyDecision.allow());
         Service service = service(
                 Mode.BLOCKING,
                 model,

@@ -19,6 +19,7 @@ import dev.langchain4j.service.Result;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockDecisionModel;
@@ -106,11 +107,20 @@ class ToolApprovalDecisionModelTest {
     }
 
     Assistant assistant(MockChatModel model, ToolCallPolicy policy) {
+        return assistant(model, policy, null);
+    }
+
+    Assistant assistant(MockChatModel model, ToolCallApprover approver) {
+        return assistant(model, null, approver);
+    }
+
+    Assistant assistant(MockChatModel model, ToolCallPolicy policy, ToolCallApprover approver) {
         return AiServices.builder(Assistant.class)
                 .chatModel(model)
                 .chatMemory(memory)
                 .tools(bank)
                 .toolCallPolicy(policy)
+                .toolCallApprover(approver)
                 .registerListeners((ToolCallDecidedEventListener) events::add)
                 .build();
     }
@@ -185,7 +195,7 @@ class ToolApprovalDecisionModelTest {
     }
 
     @Test
-    void the_approver_can_wrap_the_triage_so_a_person_sees_only_what_neither_is_sure_about() {
+    void the_approver_after_the_triage_leaves_to_a_person_only_what_neither_is_sure_about() {
         MockChatModel model = MockChatModel.thatResponds(AiMessage.from(
                         toolCall("balance", Map.of()),
                         toolCall("closeAccount", Map.of()),
@@ -200,11 +210,10 @@ class ToolApprovalDecisionModelTest {
                     return text.contains("'transfer'") ? 0.95 : 0.3;
                 })
                 .thenRepeats();
-        ToolCallPolicy policy = DecisionModelToolCallApprover.builder()
-                .decisionModel(decisionModel)
-                .policy(new DecisionModelToolCallPolicy(decisionModel))
-                .build();
-        Assistant assistant = assistant(model, policy);
+        Assistant assistant = assistant(
+                model,
+                new DecisionModelToolCallPolicy(decisionModel),
+                new DecisionModelToolCallApprover(decisionModel));
 
         Result<String> suspended = assistant.chat("Pay Bob 5 EUR and close my account");
 
@@ -224,10 +233,8 @@ class ToolApprovalDecisionModelTest {
                         toolCall("transfer", Map.of("to", "Bob", "amount", 5)),
                         toolCall("transfer", Map.of("to", "Eve", "amount", 5))))
                 .thenResponds("One sent.");
-        ToolCallPolicy policy = ToolCallPolicy.strictest(
-                ToolCallPolicy.limitCalls("transfer", 1),
-                DecisionModelToolCallApprover.builder().decisionModel(transferAt(0.9)).build());
-        Assistant assistant = assistant(model, policy);
+        Assistant assistant = assistant(
+                model, ToolCallPolicy.limitCalls("transfer", 1), new DecisionModelToolCallApprover(transferAt(0.9)));
 
         Result<String> result = assistant.chat("Pay Bob and Eve 5 EUR");
 
@@ -242,10 +249,8 @@ class ToolApprovalDecisionModelTest {
                 .chatModel(model)
                 .chatMemory(memory)
                 .tools(bank)
-                .toolCallPolicy(DecisionModelToolCallApprover.builder()
-                        .decisionModel(transferAt(0.9))
-                        .policy(new DecisionModelToolCallPolicy(transferAt(0.9)))
-                        .build())
+                .toolCallPolicy(new DecisionModelToolCallPolicy(transferAt(0.9)))
+                .toolCallApprover(new DecisionModelToolCallApprover(transferAt(0.9)))
                 .build();
 
         Result<String> result = assistant.chat("Pay Bob 5 EUR").join();
@@ -286,9 +291,7 @@ class ToolApprovalDecisionModelTest {
                 .streamingChatModel(model)
                 .chatMemory(memory)
                 .tools(bank)
-                .toolCallPolicy(DecisionModelToolCallApprover.builder()
-                        .decisionModel(transferAt(0.9))
-                        .build())
+                .toolCallApprover(new DecisionModelToolCallApprover(transferAt(0.9)))
                 .build();
 
         CompletableFuture<Object> end = new CompletableFuture<>();
@@ -311,9 +314,7 @@ class ToolApprovalDecisionModelTest {
                 .streamingChatModel(model)
                 .chatMemory(memory)
                 .tools(bank)
-                .toolCallPolicy(DecisionModelToolCallApprover.builder()
-                        .decisionModel(transferAt(0.5))
-                        .build())
+                .toolCallApprover(new DecisionModelToolCallApprover(transferAt(0.5)))
                 .build();
 
         List<AiServiceStreamingEvent> events = new CopyOnWriteArrayList<>();

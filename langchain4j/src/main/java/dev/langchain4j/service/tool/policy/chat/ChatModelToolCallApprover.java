@@ -4,8 +4,8 @@ import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
-import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.ensureValid;
-import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.waitsForApproval;
+import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.policyRequestOf;
+import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.positionsToApprove;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.Tool;
@@ -15,14 +15,15 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.service.tool.policy.FallbackStrategy;
+import dev.langchain4j.service.tool.policy.PendingToolCall;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
+import dev.langchain4j.service.tool.policy.ToolCallApproverRequest;
+import dev.langchain4j.service.tool.policy.ToolCallApproverResult;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
-import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
-import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
-import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallApprover;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -32,24 +33,22 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * A {@link ToolCallPolicy} in which a second LLM reviews the tool calls of the LLM of the AI Service, on behalf of a
- * person: for each call it approves the call (it runs without a suspension), or leaves it to a person (the AI Service suspends
- * for approval, with the reviewer's reason as the {@link ToolCallPolicyDecision#approvalReason() approval reason}).
- * When it is not sure, a person decides. Only when you allow it ({@link Builder#denyCalls(Boolean)}) can it also deny
- * a call on its own: the call does not run, and the LLM of the AI Service gets the reviewer's reason instead of a
- * result.
+ * A {@link ToolCallApprover} in which a second LLM reviews the tool calls of the LLM of the AI Service, on behalf of a
+ * person: for each call that must be approved, it approves the call (it runs without a suspension), or escalates it to
+ * a person (the AI Service suspends for approval, with the reviewer's reason as the approval reason). When it is not
+ * sure, a person decides. Only when you allow it ({@link Builder#rejectCalls(Boolean)}) can it also reject a call on
+ * its own: the call does not run, and the LLM of the AI Service gets the reviewer's reason instead of a result.
  * <p>
- * It reviews the calls that would otherwise wait for a person: the calls the wrapped policy requires approval for (see
- * {@link Builder#policy(ToolCallPolicy)}), and the calls of tools that require approval ({@link Tool#requiresApproval()})
- * that the wrapped policy allows. Every other decision of the wrapped policy stays as it is. To review every call,
- * wrap {@link ToolCallPolicy#requireApprovalForAll()}:
+ * It reviews the calls that the {@link ToolCallPolicy} of the AI Service requires approval for, and the calls of tools
+ * that require approval ({@link Tool#requiresApproval()}). To review every call, combine it with
+ * {@link ToolCallPolicy#requireApprovalForAll()}:
  * <pre>{@code
- * ToolCallPolicy policy = ChatModelToolCallApprover.builder()
- *         .chatModel(reviewerModel)
- *         .policy(ToolCallPolicy.requireApprovalForAll())
+ * MyAssistant assistant = AiServices.builder(MyAssistant.class)
+ *         .chatModel(chatModel)
+ *         .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
+ *         .toolCallApprover(new ChatModelToolCallApprover(reviewerModel))
  *         .build();
  * }</pre>
- * Without a wrapped policy, it reviews only the calls of tools that require approval.
  * <p>
  * The reviewer gets the {@link Builder#instructions(String) instructions} as a system message, and one user message
  * (see {@link #DEFAULT_USER_MESSAGE_TEMPLATE}) with the conversation as JSON, the calls to review, and the format of
@@ -76,7 +75,7 @@ import org.slf4j.LoggerFactory;
  * @since 1.25.0
  */
 @Experimental
-public class ChatModelToolCallApprover implements ToolCallPolicy {
+public class ChatModelToolCallApprover implements ToolCallApprover {
 
     private static final Logger log = LoggerFactory.getLogger(ChatModelToolCallApprover.class);
 
@@ -121,10 +120,10 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
             or "DENY" or "ESCALATE", "reason": "<short reason>"}]}""");
 
     /**
-     * The default template of the text the LLM of the AI Service gets instead of the result of a denied call. It can
+     * The default template of the text the LLM of the AI Service gets instead of the result of a rejected call. It can
      * use the {@code {{reason}}} variable: the reason the reviewer gave.
      */
-    public static final PromptTemplate DEFAULT_DENY_RESULT_TEMPLATE = ToolCallReviewer.DEFAULT_DENY_RESULT_TEMPLATE;
+    public static final PromptTemplate DEFAULT_REJECT_RESULT_TEMPLATE = ToolCallReviewer.DEFAULT_DENY_RESULT_TEMPLATE;
 
     /**
      * The default template of the line that shows one call to review, in the {@code {{toolCalls}}} variable of the
@@ -142,9 +141,8 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
             ToolCallPolicyUtils.DEFAULT_RETRIEVED_CONTENT_TEMPLATE;
 
     /**
-     * The attribute of each decision about a reviewed call (see {@link ToolCallPolicyDecision#attributes()}) with the
-     * reason the reviewer gave, as a {@code String}. The decision also keeps the attributes of the wrapped policy's
-     * decision.
+     * The attribute of each decision about a reviewed call (see {@link ToolCallApproverDecision#attributes()}) with
+     * the reason the reviewer gave, as a {@code String}.
      */
     public static final String REVIEWER_REASON_ATTRIBUTE = ToolCallReviewer.REVIEWER_REASON_ATTRIBUTE;
 
@@ -157,14 +155,12 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
     private static final List<String> VERDICTS = List.of("APPROVE", "ESCALATE", "DENY");
 
     private final ToolCallReviewer reviewer;
-    private final @Nullable ToolCallPolicy policy;
-    private final PromptTemplate denyResultTemplate;
+    private final PromptTemplate rejectResultTemplate;
     private final FallbackStrategy fallbackStrategy;
-    private final boolean denyCalls;
+    private final boolean rejectCalls;
 
     /**
-     * Creates an approver with the default settings and without a wrapped policy: it reviews the calls of tools that
-     * require approval.
+     * Creates an approver with the default settings.
      *
      * @param chatModel the chat model that reviews the calls.
      */
@@ -184,122 +180,110 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
                 builder.maxMessageLength,
                 builder.messageFilter,
                 VERDICTS);
-        this.policy = builder.policy;
-        this.denyResultTemplate = getOrDefault(builder.denyResultTemplate, DEFAULT_DENY_RESULT_TEMPLATE);
+        this.rejectResultTemplate = getOrDefault(builder.rejectResultTemplate, DEFAULT_REJECT_RESULT_TEMPLATE);
         this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.REQUIRE_APPROVAL);
-        this.denyCalls = getOrDefault(builder.denyCalls, false);
-        if (!denyCalls && builder.denyResultTemplate != null) {
+        this.rejectCalls = getOrDefault(builder.rejectCalls, false);
+        if (!rejectCalls && builder.rejectResultTemplate != null) {
             throw new IllegalArgumentException(
-                    "denyResultTemplate is only used when the reviewer may deny calls: set denyCalls(true)");
+                    "rejectResultTemplate is only used when the reviewer may reject calls: set rejectCalls(true)");
         }
     }
 
     @Override
-    public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
+    public ToolCallApproverResult decide(ToolCallApproverRequest request) {
         ensureNotNull(request, "request");
-        List<ToolCallPolicyDecision> decisions = policy == null
-                ? allowAll(request)
-                : ensureValid(policy.decide(request), policy, "decide", request).decisions();
-        List<Integer> reviewed = reviewed(decisions, request);
+        List<Integer> reviewed = reviewed(request);
         if (reviewed.isEmpty()) {
-            return ToolCallPolicyResult.from(decisions);
+            return escalateAll(request);
         }
         try {
-            return result(decisions, reviewed, reviewer.review(request, reviewed));
+            return result(request, reviewed, reviewer.review(policyRequestOf(request), reviewed));
         } catch (RuntimeException e) {
-            return fallback(decisions, reviewed, e);
+            return fallback(request, e);
         }
     }
 
     @Override
-    public CompletableFuture<ToolCallPolicyResult> decideAsync(ToolCallPolicyRequest request) {
+    public CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
         return failOnThrow(() -> {
             ensureNotNull(request, "request");
-            CompletableFuture<List<ToolCallPolicyDecision>> wrapped = policy == null
-                    ? CompletableFuture.completedFuture(allowAll(request))
-                    : failOnThrow(() -> policy.decideAsync(request))
-                            .thenApply(result -> ensureValid(result, policy, "decideAsync", request)
-                                    .decisions());
-            return wrapped.thenCompose(decisions -> {
-                List<Integer> reviewed = reviewed(decisions, request);
-                if (reviewed.isEmpty()) {
-                    return CompletableFuture.completedFuture(ToolCallPolicyResult.from(decisions));
-                }
-                return reviewer.reviewAsync(request, reviewed)
-                        .handle((reviews, failure) -> failure == null
-                                ? result(decisions, reviewed, reviews)
-                                : fallback(decisions, reviewed, failure));
-            });
+            List<Integer> reviewed = reviewed(request);
+            if (reviewed.isEmpty()) {
+                return CompletableFuture.completedFuture(escalateAll(request));
+            }
+            return reviewer.reviewAsync(policyRequestOf(request), reviewed)
+                    .handle((reviews, failure) -> failure == null
+                            ? result(request, reviewed, reviews)
+                            : fallback(request, failure));
         });
     }
 
-    private static List<ToolCallPolicyDecision> allowAll(ToolCallPolicyRequest request) {
-        return request.toolExecutionRequests().stream()
-                .map(call -> ToolCallPolicyDecision.allow())
-                .toList();
-    }
-
-    private static List<Integer> reviewed(List<ToolCallPolicyDecision> decisions, ToolCallPolicyRequest request) {
+    /**
+     * The positions of the calls to approve that the reviewer can see as they will run.
+     */
+    private static List<Integer> reviewed(ToolCallApproverRequest request) {
         List<Integer> reviewed = new ArrayList<>();
-        for (int i = 0; i < decisions.size(); i++) {
-            if (waitsForApproval(decisions.get(i), request, i) && ToolCallPolicyUtils.canBeReviewed(request, i)) {
-                reviewed.add(i);
+        for (int position : positionsToApprove(request)) {
+            if (ToolCallPolicyUtils.canBeReviewed(policyRequestOf(request), position)) {
+                reviewed.add(position);
             }
         }
         return reviewed;
     }
 
-    private ToolCallPolicyResult result(
-            List<ToolCallPolicyDecision> decisions, List<Integer> reviewed, List<ToolCallReviewer.Review> reviews) {
-        List<ToolCallPolicyDecision> result = new ArrayList<>(decisions);
-        for (int i = 0; i < reviewed.size(); i++) {
-            int position = reviewed.get(i);
-            ToolCallReviewer.Review review = reviews.get(i);
-            String reason = review.reason().isEmpty() ? "no reason given" : review.reason();
-            ToolCallPolicyDecision wrapped = decisions.get(position);
-            ToolCallPolicyDecision decision;
-            if (review.verdict().equals("APPROVE")) {
-                decision = ToolCallPolicyDecision.approve();
-            } else if (review.verdict().equals("DENY") && denyCalls) {
-                decision = ToolCallPolicyDecision.deny(
-                        denyResultTemplate.apply(Map.of("reason", reason)).text());
-            } else {
-                decision = waitingForAPerson(wrapped, reason);
+    private ToolCallApproverResult result(
+            ToolCallApproverRequest request, List<Integer> reviewed, List<ToolCallReviewer.Review> reviews) {
+        List<Integer> positions = positionsToApprove(request);
+        List<ToolCallApproverDecision> decisions = new ArrayList<>(positions.size());
+        for (int i = 0; i < positions.size(); i++) {
+            int index = reviewed.indexOf(positions.get(i));
+            if (index < 0) {
+                decisions.add(ToolCallApproverDecision.escalate());
+                continue;
             }
-            Map<String, Object> attributes = new LinkedHashMap<>(wrapped.attributes());
-            attributes.put(REVIEWER_REASON_ATTRIBUTE, reason);
-            result.set(position, decision.withAttributes(attributes));
+            ToolCallReviewer.Review review = reviews.get(index);
+            String reason = review.reason().isEmpty() ? "no reason given" : review.reason();
+            ToolCallApproverDecision decision;
+            if (review.verdict().equals("APPROVE")) {
+                decision = ToolCallApproverDecision.approve();
+            } else if (review.verdict().equals("DENY") && rejectCalls) {
+                decision = ToolCallApproverDecision.reject(
+                        rejectResultTemplate.apply(Map.of("reason", reason)).text());
+            } else {
+                decision = escalate(request.toolCallsToApprove().get(i), reason);
+            }
+            decisions.add(decision.withAttributes(Map.of(REVIEWER_REASON_ATTRIBUTE, reason)));
         }
-        return ToolCallPolicyResult.from(result);
+        return ToolCallApproverResult.from(decisions);
     }
 
     /**
-     * A required approval with the reason of the wrapped policy, if it gave one, and the reason of the reviewer.
+     * An escalation with the reason of the policy, if it gave one, and the reason of the reviewer.
      */
-    private static ToolCallPolicyDecision waitingForAPerson(ToolCallPolicyDecision wrapped, String reviewerReason) {
-        String wrappedReason = wrapped.isApprovalRequired() ? wrapped.approvalReason() : null;
-        return ToolCallPolicyDecision.requireApproval(
-                wrappedReason == null ? reviewerReason : wrappedReason + " Reviewer: " + reviewerReason);
+    private static ToolCallApproverDecision escalate(PendingToolCall call, String reviewerReason) {
+        String policyReason = call.approvalReason();
+        return ToolCallApproverDecision.escalate(
+                policyReason == null ? reviewerReason : policyReason + " Reviewer: " + reviewerReason);
     }
 
-    private ToolCallPolicyResult fallback(
-            List<ToolCallPolicyDecision> decisions, List<Integer> reviewed, Throwable failure) {
+    private static ToolCallApproverResult escalateAll(ToolCallApproverRequest request) {
+        return ToolCallApproverResult.from(request.toolCallsToApprove().stream()
+                .map(call -> ToolCallApproverDecision.escalate())
+                .toList());
+    }
+
+    private ToolCallApproverResult fallback(ToolCallApproverRequest request, Throwable failure) {
         if (fallbackStrategy == FallbackStrategy.FAIL || ToolCallPolicyUtils.mustNotFallBack(failure)) {
             throw ToolCallPolicyUtils.asRuntimeException(failure);
         }
         Throwable cause = unwrapCompletionException(failure);
         log.warn("Failed to review the tool calls with the chat model, they wait for a person", cause);
-        List<ToolCallPolicyDecision> result = new ArrayList<>(decisions);
-        for (int position : reviewed) {
-            ToolCallPolicyDecision decision = decisions.get(position);
-            result.set(position, decision.isApprovalRequired() ? decision : ToolCallPolicyDecision.requireApproval());
-        }
-        return ToolCallPolicyResult.from(result);
+        return escalateAll(request);
     }
 
     @Override
     public String toString() {
-        return "ChatModelToolCallApprover(" + (policy == null ? "" : policy) + ")";
+        return "ChatModelToolCallApprover";
     }
 
     /**
@@ -318,12 +302,11 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
     public static class Builder {
 
         private ChatModel chatModel;
-        private ToolCallPolicy policy;
         private String instructions;
         private PromptTemplate userMessageTemplate;
-        private PromptTemplate denyResultTemplate;
+        private PromptTemplate rejectResultTemplate;
         private FallbackStrategy fallbackStrategy;
-        private Boolean denyCalls;
+        private Boolean rejectCalls;
         private Integer maxMessages;
         private Integer maxMessageLength;
         private Predicate<? super ChatMessage> messageFilter;
@@ -343,22 +326,9 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
         }
 
         /**
-         * Sets the policy whose required approvals the reviewer can give. The approver reviews the calls this policy
-         * requires approval for, and the calls of tools that require approval that it allows; its other decisions stay
-         * as they are.
-         * <p>
-         * By default, there is no policy: only the calls of tools that require approval are reviewed. To review every
-         * call, set {@link ToolCallPolicy#requireApprovalForAll()}.
-         */
-        public Builder policy(@Nullable ToolCallPolicy policy) {
-            this.policy = policy;
-            return this;
-        }
-
-        /**
          * Sets the instructions, sent to the reviewer as a system message: your rules for which calls the reviewer may
-         * approve on its own, which it leaves to a person, and, with {@link #denyCalls(Boolean)}, which it denies. For
-         * example: "Approve a refund of up to 50 EUR for the order the user named. Escalate every other call." The
+         * approve on its own, which it leaves to a person, and, with {@link #rejectCalls(Boolean)}, which it rejects.
+         * For example: "Approve a refund of up to 50 EUR for the order the user named. Escalate every other call." The
          * format of the answer is in the user message (see {@link #userMessageTemplate(PromptTemplate)}), so the
          * instructions do not need to describe it.
          * <p>
@@ -382,13 +352,13 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
         }
 
         /**
-         * Sets the template of the text the LLM of the AI Service gets instead of the result of a denied call. It can
+         * Sets the template of the text the LLM of the AI Service gets instead of the result of a rejected call. It can
          * use the {@code {{reason}}} variable.
          * <p>
-         * Default value is {@link ChatModelToolCallApprover#DEFAULT_DENY_RESULT_TEMPLATE}.
+         * Default value is {@link ChatModelToolCallApprover#DEFAULT_REJECT_RESULT_TEMPLATE}.
          */
-        public Builder denyResultTemplate(PromptTemplate denyResultTemplate) {
-            this.denyResultTemplate = denyResultTemplate;
+        public Builder rejectResultTemplate(PromptTemplate rejectResultTemplate) {
+            this.rejectResultTemplate = rejectResultTemplate;
             return this;
         }
 
@@ -435,15 +405,15 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
         }
 
         /**
-         * Sets whether the reviewer may deny calls on its own. When it denies a call, the call does not run and the LLM
-         * of the AI Service gets the reviewer's reason (see {@link #denyResultTemplate(PromptTemplate)}). A denied
-         * call is not shown to a person.
+         * Sets whether the reviewer may reject calls on its own, with the verdict {@code DENY} in its answer. A
+         * rejected call does not run, the LLM of the AI Service gets the reviewer's reason instead of a result (see
+         * {@link #rejectResultTemplate(PromptTemplate)}), and no person decides about it.
          * <p>
-         * Default value is {@code false}: a call the reviewer would deny waits for a person, with the reviewer's
+         * Default value is {@code false}: a call with the verdict {@code DENY} waits for a person, with the reviewer's
          * reason as its approval reason.
          */
-        public Builder denyCalls(Boolean denyCalls) {
-            this.denyCalls = denyCalls;
+        public Builder rejectCalls(Boolean rejectCalls) {
+            this.rejectCalls = rejectCalls;
             return this;
         }
 

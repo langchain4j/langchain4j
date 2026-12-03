@@ -6,8 +6,8 @@ import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
-import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.ensureValid;
-import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.waitsForApproval;
+import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.policyRequestOf;
+import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.positionsToApprove;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.Tool;
@@ -18,10 +18,11 @@ import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.service.tool.policy.FallbackStrategy;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
+import dev.langchain4j.service.tool.policy.ToolCallApproverRequest;
+import dev.langchain4j.service.tool.policy.ToolCallApproverResult;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
-import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
-import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
-import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import dev.langchain4j.service.tool.policy.decision.ToolCallJudge.Answer;
 import java.util.ArrayList;
@@ -35,27 +36,25 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * A {@link ToolCallPolicy} that lets a {@link DecisionModel} approve tool calls on behalf of a person: a call that
- * would wait for approval runs without a suspension when the decision model is confident that the user asked for exactly
- * this call. The other calls still wait for a person.
+ * A {@link ToolCallApprover} that lets a {@link DecisionModel} approve tool calls on behalf of a person: a call that
+ * must be approved runs without a suspension when the decision model is confident that the user asked for exactly this
+ * call. The other calls are escalated to a person.
  * <p>
- * It judges the calls that would otherwise wait for a person: the calls the wrapped policy requires approval for (see
- * {@link Builder#policy(ToolCallPolicy)}), and the calls of tools that require approval
- * ({@link Tool#requiresApproval()}) that the wrapped policy allows. Every other decision of the wrapped policy stays as
- * it is. For example, to let the decision model approve the transfers the user clearly asked for:
+ * It judges the calls that the {@link ToolCallPolicy} of the AI Service requires approval for, and the calls of tools
+ * that require approval ({@link Tool#requiresApproval()}). For example, to let the decision model approve the
+ * transfers the user clearly asked for:
  * <pre>{@code
- * ToolCallPolicy policy = DecisionModelToolCallApprover.builder()
- *         .decisionModel(decisionModel)
- *         .policy(ToolCallPolicy.requireApprovalFor("transferMoney"))
+ * MyAssistant assistant = AiServices.builder(MyAssistant.class)
+ *         .chatModel(chatModel)
+ *         .toolCallPolicy(ToolCallPolicy.requireApprovalFor("transferMoney"))
+ *         .toolCallApprover(new DecisionModelToolCallApprover(decisionModel))
  *         .build();
  * }</pre>
- * Without a wrapped policy, it judges only the calls of tools that require approval. To judge every call, wrap
- * {@link ToolCallPolicy#requireApprovalForAll()}.
  * <p>
  * A call is approved when the probability of "yes" to the {@link #DEFAULT_APPROVE_QUESTION approve question} reaches
  * {@value #DEFAULT_APPROVE_THRESHOLD} (see {@link Builder#approveThreshold(Double)}). Optionally, calls that go
- * against what the user asked are denied (see {@link Builder#denyThreshold(Double)}). The calls of one LLM response are
- * judged in one request to the decision model; what the decision model receives is the same as for
+ * against what the user asked are rejected (see {@link Builder#rejectThreshold(Double)}). The calls of one LLM response
+ * are judged in one request to the decision model; what the decision model receives is the same as for
  * {@link DecisionModelToolCallPolicy}, see there.
  * <p>
  * If the decision model fails or refuses to answer, the {@link FallbackStrategy} applies: by default, the calls wait
@@ -67,7 +66,7 @@ import org.slf4j.LoggerFactory;
  * @since 1.25.0
  */
 @Experimental
-public class DecisionModelToolCallApprover implements ToolCallPolicy {
+public class DecisionModelToolCallApprover implements ToolCallApprover {
 
     private static final Logger log = LoggerFactory.getLogger(DecisionModelToolCallApprover.class);
 
@@ -90,18 +89,17 @@ public class DecisionModelToolCallApprover implements ToolCallPolicy {
     static final double DEFAULT_APPROVE_THRESHOLD = 0.8;
 
     /**
-     * The attribute of each decision about a judged call (see {@link ToolCallPolicyDecision#attributes()}) with the
-     * probability of "yes" to the approve question, as a {@code Double}. The decision also keeps the attributes of the
-     * wrapped policy's decision, for example {@link DecisionModelToolCallPolicy#REQUIRE_APPROVAL_PROBABILITY_ATTRIBUTE}.
+     * The attribute of each decision about a judged call (see {@link ToolCallApproverDecision#attributes()}) with the
+     * probability of "yes" to the approve question, as a {@code Double}.
      */
     public static final String APPROVE_PROBABILITY_ATTRIBUTE = "approveProbability";
 
     /**
-     * The attribute of each decision about a judged call (see {@link ToolCallPolicyDecision#attributes()}) with the
-     * probability of "yes" to the deny question, as a {@code Double}, when that question is asked (see
-     * {@link Builder#denyThreshold(Double)}). It replaces the one of the wrapped policy's decision, if any.
+     * The attribute of each decision about a judged call (see {@link ToolCallApproverDecision#attributes()}) with the
+     * probability of "yes" to the reject question, as a {@code Double}, when that question is asked (see
+     * {@link Builder#rejectThreshold(Double)}).
      */
-    public static final String DENY_PROBABILITY_ATTRIBUTE = DecisionModelToolCallPolicy.DENY_PROBABILITY_ATTRIBUTE;
+    public static final String REJECT_PROBABILITY_ATTRIBUTE = "rejectProbability";
 
     /**
      * The default text of the user message that the decision model gets in a turn with retrieved content (RAG), see
@@ -110,16 +108,14 @@ public class DecisionModelToolCallApprover implements ToolCallPolicy {
     public static final PromptTemplate DEFAULT_RETRIEVED_CONTENT_TEMPLATE =
             ToolCallPolicyUtils.DEFAULT_RETRIEVED_CONTENT_TEMPLATE;
 
-    private final @Nullable ToolCallPolicy policy;
     private final ToolCallJudge judge;
     private final double approveThreshold;
-    private final @Nullable Double denyThreshold;
-    private final String denyResultText;
+    private final @Nullable Double rejectThreshold;
+    private final String rejectResultText;
     private final FallbackStrategy fallbackStrategy;
 
     /**
-     * Creates an approver with the default settings and without a wrapped policy: it judges the calls of tools that
-     * require approval.
+     * Creates an approver with the default settings.
      *
      * @param decisionModel the decision model that judges the calls.
      */
@@ -128,24 +124,25 @@ public class DecisionModelToolCallApprover implements ToolCallPolicy {
     }
 
     protected DecisionModelToolCallApprover(Builder builder) {
-        this.policy = builder.policy;
         this.approveThreshold = ToolCallJudge.ensureProbability(
                 getOrDefault(builder.approveThreshold, DEFAULT_APPROVE_THRESHOLD), "approveThreshold");
-        this.denyThreshold = builder.denyThreshold == null
+        this.rejectThreshold = builder.rejectThreshold == null
                 ? null
-                : ToolCallJudge.ensureProbability(builder.denyThreshold, "denyThreshold");
-        DecisionModelToolCallPolicy.ensureDenySettingsAreUsed(
-                builder.denyThreshold, builder.denyQuestion, builder.denyResultText);
-        this.denyResultText = ensureNotBlank(
-                getOrDefault(builder.denyResultText, DecisionModelToolCallPolicy.DEFAULT_DENY_RESULT_TEXT),
-                "denyResultText");
+                : ToolCallJudge.ensureProbability(builder.rejectThreshold, "rejectThreshold");
+        if (builder.rejectThreshold == null && (builder.rejectQuestion != null || builder.rejectResultText != null)) {
+            throw new IllegalArgumentException("rejectQuestion and rejectResultText are only used with a reject"
+                    + " threshold: set rejectThreshold(...)");
+        }
+        this.rejectResultText = ensureNotBlank(
+                getOrDefault(builder.rejectResultText, DecisionModelToolCallPolicy.DEFAULT_DENY_RESULT_TEXT),
+                "rejectResultText");
         this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.REQUIRE_APPROVAL);
         this.judge = new ToolCallJudge(
                 ensureNotNull(builder.decisionModel, "decisionModel"),
                 getOrDefault(builder.approveQuestion, DEFAULT_APPROVE_QUESTION),
-                denyThreshold == null
+                rejectThreshold == null
                         ? null
-                        : getOrDefault(builder.denyQuestion, DecisionModelToolCallPolicy.DEFAULT_DENY_QUESTION),
+                        : getOrDefault(builder.rejectQuestion, DecisionModelToolCallPolicy.DEFAULT_DENY_QUESTION),
                 ensureGreaterThanZero(
                         getOrDefault(builder.maxMessages, DecisionModelToolCallPolicy.DEFAULT_MAX_MESSAGES),
                         "maxMessages"),
@@ -162,111 +159,96 @@ public class DecisionModelToolCallApprover implements ToolCallPolicy {
     }
 
     @Override
-    public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
+    public ToolCallApproverResult decide(ToolCallApproverRequest request) {
         ensureNotNull(request, "request");
-        List<ToolCallPolicyDecision> decisions = policy == null
-                ? allowAll(request)
-                : ensureValid(policy.decide(request), policy, "decide", request).decisions();
-        List<Integer> judged = judged(decisions, request);
+        List<Integer> judged = judged(request);
         if (judged.isEmpty()) {
-            return ToolCallPolicyResult.from(decisions);
+            return escalateAll(request);
         }
         try {
-            return result(decisions, judged, judge.judge(request, judged));
+            return result(request, judged, judge.judge(policyRequestOf(request), judged));
         } catch (RuntimeException e) {
-            return fallback(decisions, judged, e);
+            return fallback(request, e);
         }
     }
 
     @Override
-    public CompletableFuture<ToolCallPolicyResult> decideAsync(ToolCallPolicyRequest request) {
+    public CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
         return failOnThrow(() -> {
             ensureNotNull(request, "request");
-            CompletableFuture<List<ToolCallPolicyDecision>> wrapped = policy == null
-                    ? CompletableFuture.completedFuture(allowAll(request))
-                    : failOnThrow(() -> policy.decideAsync(request))
-                            .thenApply(result -> ensureValid(result, policy, "decideAsync", request)
-                                    .decisions());
-            return wrapped.thenCompose(decisions -> {
-                List<Integer> judged = judged(decisions, request);
-                if (judged.isEmpty()) {
-                    return CompletableFuture.completedFuture(ToolCallPolicyResult.from(decisions));
-                }
-                // possibly on the thread of the wrapped policy: the listeners of the decision model see this invocation
-                return failOnThrow(() -> CurrentInvocation.callWith(
-                                request.invocationContext(), () -> judge.judgeAsync(request, judged)))
-                        .handle((answers, failure) -> failure == null
-                                ? result(decisions, judged, answers)
-                                : fallback(decisions, judged, failure));
-            });
+            List<Integer> judged = judged(request);
+            if (judged.isEmpty()) {
+                return CompletableFuture.completedFuture(escalateAll(request));
+            }
+            // possibly on the thread of the policy: the listeners of the decision model see this invocation
+            return failOnThrow(() -> CurrentInvocation.callWith(
+                            request.invocationContext(), () -> judge.judgeAsync(policyRequestOf(request), judged)))
+                    .handle((answers, failure) -> failure == null
+                            ? result(request, judged, answers)
+                            : fallback(request, failure));
         });
     }
 
-    private static List<ToolCallPolicyDecision> allowAll(ToolCallPolicyRequest request) {
-        return request.toolExecutionRequests().stream()
-                .map(call -> ToolCallPolicyDecision.allow())
-                .toList();
-    }
-
-    private static List<Integer> judged(List<ToolCallPolicyDecision> decisions, ToolCallPolicyRequest request) {
+    /**
+     * The positions of the calls to approve that the decision model can see as they will run.
+     */
+    private static List<Integer> judged(ToolCallApproverRequest request) {
         List<Integer> judged = new ArrayList<>();
-        for (int i = 0; i < decisions.size(); i++) {
-            if (waitsForApproval(decisions.get(i), request, i) && ToolCallPolicyUtils.canBeReviewed(request, i)) {
-                judged.add(i);
+        for (int position : positionsToApprove(request)) {
+            if (ToolCallPolicyUtils.canBeReviewed(policyRequestOf(request), position)) {
+                judged.add(position);
             }
         }
         return judged;
     }
 
-    private ToolCallPolicyResult result(
-            List<ToolCallPolicyDecision> decisions, List<Integer> judged, List<Answer> answers) {
-        List<ToolCallPolicyDecision> result = new ArrayList<>(decisions);
-        for (int i = 0; i < judged.size(); i++) {
-            int position = judged.get(i);
-            Answer answer = answers.get(i);
-            ToolCallPolicyDecision wrapped = decisions.get(position);
-            ToolCallPolicyDecision decision;
-            if (denyThreshold != null && answer.denyProbability() >= denyThreshold) {
-                decision = ToolCallPolicyDecision.deny(denyResultText);
-            } else if (answer.probability() >= approveThreshold) {
-                decision = ToolCallPolicyDecision.approve();
-            } else {
-                decision = waitingForAPerson(wrapped);
+    private ToolCallApproverResult result(
+            ToolCallApproverRequest request, List<Integer> judged, List<Answer> answers) {
+        List<Integer> positions = positionsToApprove(request);
+        List<ToolCallApproverDecision> decisions = new ArrayList<>(positions.size());
+        for (int position : positions) {
+            int index = judged.indexOf(position);
+            if (index < 0) {
+                decisions.add(ToolCallApproverDecision.escalate());
+                continue;
             }
-            Map<String, Object> attributes = new LinkedHashMap<>(wrapped.attributes());
+            Answer answer = answers.get(index);
+            ToolCallApproverDecision decision;
+            if (rejectThreshold != null && answer.denyProbability() >= rejectThreshold) {
+                decision = ToolCallApproverDecision.reject(rejectResultText);
+            } else if (answer.probability() >= approveThreshold) {
+                decision = ToolCallApproverDecision.approve();
+            } else {
+                decision = ToolCallApproverDecision.escalate();
+            }
+            Map<String, Object> attributes = new LinkedHashMap<>();
             attributes.put(APPROVE_PROBABILITY_ATTRIBUTE, answer.probability());
             if (answer.denyProbability() != null) {
-                attributes.put(DENY_PROBABILITY_ATTRIBUTE, answer.denyProbability());
+                attributes.put(REJECT_PROBABILITY_ATTRIBUTE, answer.denyProbability());
             }
-            result.set(position, decision.withAttributes(attributes));
+            decisions.add(decision.withAttributes(attributes));
         }
-        return ToolCallPolicyResult.from(result);
+        return ToolCallApproverResult.from(decisions);
     }
 
-    private ToolCallPolicyResult fallback(
-            List<ToolCallPolicyDecision> decisions, List<Integer> judged, Throwable failure) {
+    private static ToolCallApproverResult escalateAll(ToolCallApproverRequest request) {
+        return ToolCallApproverResult.from(request.toolCallsToApprove().stream()
+                .map(call -> ToolCallApproverDecision.escalate())
+                .toList());
+    }
+
+    private ToolCallApproverResult fallback(ToolCallApproverRequest request, Throwable failure) {
         if (fallbackStrategy == FallbackStrategy.FAIL || ToolCallPolicyUtils.mustNotFallBack(failure)) {
             throw ToolCallPolicyUtils.asRuntimeException(failure);
         }
         Throwable cause = unwrapCompletionException(failure);
         log.warn("Failed to judge the tool calls with the decision model, they wait for a person", cause);
-        List<ToolCallPolicyDecision> result = new ArrayList<>(decisions);
-        for (int position : judged) {
-            result.set(position, waitingForAPerson(decisions.get(position)));
-        }
-        return ToolCallPolicyResult.from(result);
-    }
-
-    /**
-     * The decision of the wrapped policy if it requires approval, with its reason, otherwise a required approval.
-     */
-    private static ToolCallPolicyDecision waitingForAPerson(ToolCallPolicyDecision decision) {
-        return decision.isApprovalRequired() ? decision : ToolCallPolicyDecision.requireApproval();
+        return escalateAll(request);
     }
 
     @Override
     public String toString() {
-        return "DecisionModelToolCallApprover(" + (policy == null ? "" : policy) + ")";
+        return "DecisionModelToolCallApprover";
     }
 
     /**
@@ -285,12 +267,11 @@ public class DecisionModelToolCallApprover implements ToolCallPolicy {
     public static class Builder {
 
         private DecisionModel decisionModel;
-        private ToolCallPolicy policy;
         private YesNoQuestion approveQuestion;
         private Double approveThreshold;
-        private YesNoQuestion denyQuestion;
-        private Double denyThreshold;
-        private String denyResultText;
+        private YesNoQuestion rejectQuestion;
+        private Double rejectThreshold;
+        private String rejectResultText;
         private FallbackStrategy fallbackStrategy;
         private Integer maxMessages;
         private Integer maxMessageLength;
@@ -306,19 +287,6 @@ public class DecisionModelToolCallApprover implements ToolCallPolicy {
          */
         public Builder decisionModel(DecisionModel decisionModel) {
             this.decisionModel = decisionModel;
-            return this;
-        }
-
-        /**
-         * Sets the policy whose required approvals the decision model can give. The approver judges the calls this
-         * policy requires approval for, and the calls of tools that require approval that it allows; its other
-         * decisions stay as they are.
-         * <p>
-         * By default, there is no policy: only the calls of tools that require approval are judged. To judge every
-         * call, set {@link ToolCallPolicy#requireApprovalForAll()}.
-         */
-        public Builder policy(@Nullable ToolCallPolicy policy) {
-            this.policy = policy;
             return this;
         }
 
@@ -348,35 +316,36 @@ public class DecisionModelToolCallApprover implements ToolCallPolicy {
         }
 
         /**
-         * Sets the yes/no question asked for each judged call when calls can be denied: "yes" means the call goes
+         * Sets the yes/no question asked for each judged call when calls can be rejected: "yes" means the call goes
          * against what the user asked. Its text can use the same variables as {@link #approveQuestion(YesNoQuestion)}.
-         * Only asked when a deny threshold is set.
+         * Only asked when a reject threshold is set.
          * <p>
          * Default value is {@link DecisionModelToolCallPolicy#DEFAULT_DENY_QUESTION}.
          */
-        public Builder denyQuestion(YesNoQuestion denyQuestion) {
-            this.denyQuestion = denyQuestion;
+        public Builder rejectQuestion(YesNoQuestion rejectQuestion) {
+            this.rejectQuestion = rejectQuestion;
             return this;
         }
 
         /**
-         * Sets the probability of "yes" to the deny question from which a judged call is denied without asking anyone:
-         * it does not run, and the LLM gets the deny result text instead of a result. A deny wins over an approval.
+         * Sets the probability of "yes" to the reject question from which a judged call is rejected without asking a
+         * person: it does not run, and the LLM gets the reject result text instead of a result. A rejection wins over
+         * an approval.
          * <p>
-         * By default, no call is denied, and the deny question is not asked.
+         * By default, no call is rejected, and the reject question is not asked.
          */
-        public Builder denyThreshold(@Nullable Double denyThreshold) {
-            this.denyThreshold = denyThreshold;
+        public Builder rejectThreshold(@Nullable Double rejectThreshold) {
+            this.rejectThreshold = rejectThreshold;
             return this;
         }
 
         /**
-         * Sets the text the LLM gets instead of the result of a denied call.
+         * Sets the text the LLM gets instead of the result of a rejected call.
          * <p>
          * Default value is {@link DecisionModelToolCallPolicy#DEFAULT_DENY_RESULT_TEXT}.
          */
-        public Builder denyResultText(String denyResultText) {
-            this.denyResultText = denyResultText;
+        public Builder rejectResultText(String rejectResultText) {
+            this.rejectResultText = rejectResultText;
             return this;
         }
 

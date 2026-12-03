@@ -40,12 +40,12 @@ class PerCallPolicyTest {
 
     @Test
     void works_asynchronously() throws Exception {
-        ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) -> ToolCallPolicyDecision.approve());
+        ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) -> ToolCallPolicyDecision.deny("No."));
 
         assertThat(policy.decideAsync(request(call("1", "getBalance")))
                         .get(5, SECONDS)
                         .decisions())
-                .containsExactly(ToolCallPolicyDecision.approve());
+                .containsExactly(ToolCallPolicyDecision.deny("No."));
     }
 
     @Test

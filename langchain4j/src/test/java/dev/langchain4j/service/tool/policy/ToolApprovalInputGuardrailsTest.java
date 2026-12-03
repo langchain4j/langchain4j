@@ -79,6 +79,13 @@ class ToolApprovalInputGuardrailsTest {
         return service(mode, model, policy, null, guardrails);
     }
 
+    Service service(Mode mode, Model model, ToolCallApprover approver, ToolInputGuardrail... guardrails) {
+        return ToolApprovalHarness.service(mode, model, services -> services.tools(bank)
+                .toolCallApprover(approver)
+                .toolInputGuardrails(guardrails)
+                .registerListeners((ToolCallDecidedEventListener) decidedEvents::add));
+    }
+
     Service service(
             Mode mode,
             Model model,
@@ -386,7 +393,7 @@ class ToolApprovalInputGuardrailsTest {
             guardrailRuns.incrementAndGet();
             return INPUT.success();
         });
-        Service service = service(mode, model, null, counting);
+        Service service = service(mode, model, (ToolCallPolicy) null, counting);
 
         ToolApprovalRequest first = service.chat("Pay Bob, then Ann").suspension();
         ToolApprovalRequest second = service.resume(first.approveAll()).suspension();

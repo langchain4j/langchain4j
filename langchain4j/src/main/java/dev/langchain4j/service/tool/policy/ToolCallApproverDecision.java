@@ -1,0 +1,171 @@
+package dev.langchain4j.service.tool.policy;
+
+import static dev.langchain4j.internal.Utils.copy;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
+
+import dev.langchain4j.Experimental;
+import java.util.Map;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * What a {@link ToolCallApprover} decides about one tool call that must be approved: the call is approved (it runs),
+ * rejected (it does not run, and the LLM gets a text as its result), or escalated (a person decides: the AI Service
+ * suspends and hands the call to your application).
+ * <p>
+ * Create it with {@link #approve()}, {@link #reject(String)}, {@link #escalate()} or {@link #escalate(String)}.
+ * Approve and reject mean the same as in your application's {@link ToolApprovalDecision}; the
+ * {@code ToolCallDecidedEvent} tells them apart by who decided.
+ *
+ * @since 1.25.0
+ */
+@Experimental
+public final class ToolCallApproverDecision {
+
+    private static final ToolCallApproverDecision APPROVE =
+            new ToolCallApproverDecision(Kind.APPROVE, null, null, null);
+    private static final ToolCallApproverDecision ESCALATE =
+            new ToolCallApproverDecision(Kind.ESCALATE, null, null, null);
+
+    private enum Kind {
+        APPROVE,
+        REJECT,
+        ESCALATE
+    }
+
+    private final Kind kind;
+    private final @Nullable String resultText;
+    private final @Nullable String approvalReason;
+    private final Map<String, Object> attributes;
+
+    private ToolCallApproverDecision(
+            Kind kind,
+            @Nullable String resultText,
+            @Nullable String approvalReason,
+            @Nullable Map<String, Object> attributes) {
+        this.kind = kind;
+        this.resultText = resultText;
+        this.approvalReason = approvalReason;
+        this.attributes = copy(attributes);
+    }
+
+    /**
+     * The call is approved on behalf of a person: it runs without suspending.
+     */
+    public static ToolCallApproverDecision approve() {
+        return APPROVE;
+    }
+
+    /**
+     * The call is rejected on behalf of a person: it does not run. The LLM gets {@code resultText} as the tool's
+     * result (a normal result, not an error).
+     *
+     * @param resultText the text the LLM gets as the result of this call; must not be blank. Do not put anything in it
+     *                   that the LLM must not see.
+     */
+    public static ToolCallApproverDecision reject(String resultText) {
+        return new ToolCallApproverDecision(Kind.REJECT, ensureNotBlank(resultText, "resultText"), null, null);
+    }
+
+    /**
+     * A person decides: the AI Service suspends and hands the call to your application, with the approval reason the
+     * tool call policy gave, if any.
+     */
+    public static ToolCallApproverDecision escalate() {
+        return ESCALATE;
+    }
+
+    /**
+     * A person decides, for the given reason: the AI Service suspends and hands the call to your application, with this
+     * reason instead of the one the tool call policy gave.
+     *
+     * @param approvalReason why a person must decide; must not be blank. It goes to whoever approves the call and is
+     *                       never sent to the LLM.
+     */
+    public static ToolCallApproverDecision escalate(String approvalReason) {
+        return new ToolCallApproverDecision(
+                Kind.ESCALATE, null, ensureNotBlank(approvalReason, "approvalReason"), null);
+    }
+
+    /**
+     * @return {@code true} if the call is approved.
+     */
+    public boolean isApproved() {
+        return kind == Kind.APPROVE;
+    }
+
+    /**
+     * @return {@code true} if the call is rejected.
+     */
+    public boolean isRejected() {
+        return kind == Kind.REJECT;
+    }
+
+    /**
+     * @return {@code true} if a person decides about the call.
+     */
+    public boolean isEscalated() {
+        return kind == Kind.ESCALATE;
+    }
+
+    /**
+     * @return for a rejected call, the text the LLM gets as its result; {@code null} otherwise.
+     */
+    public @Nullable String resultText() {
+        return resultText;
+    }
+
+    /**
+     * @return for an escalated call, why a person must decide; {@code null} if no reason was given, or the call is not
+     * escalated.
+     */
+    public @Nullable String approvalReason() {
+        return approvalReason;
+    }
+
+    /**
+     * @return the attributes of this decision (see {@link #withAttributes(Map)}); empty when it has none.
+     */
+    public Map<String, Object> attributes() {
+        return attributes;
+    }
+
+    /**
+     * Returns the same decision with the given attributes instead of the current ones, for audits: for example a
+     * model's probability. The {@code ToolCallDecidedEvent} of an approved or rejected call carries them.
+     *
+     * @param attributes the attributes; {@code null} means none. They are never sent to the LLM.
+     * @return a new decision.
+     */
+    public ToolCallApproverDecision withAttributes(@Nullable Map<String, Object> attributes) {
+        return new ToolCallApproverDecision(kind, resultText, approvalReason, attributes);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof ToolCallApproverDecision that)) return false;
+        return kind == that.kind
+                && Objects.equals(resultText, that.resultText)
+                && Objects.equals(approvalReason, that.approvalReason)
+                && attributes.equals(that.attributes);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(kind, resultText, approvalReason, attributes);
+    }
+
+    @Override
+    public String toString() {
+        String decision = switch (kind) {
+            case APPROVE -> "ToolCallApproverDecision.approve()";
+            case REJECT -> "ToolCallApproverDecision.reject(\"" + resultText + "\")";
+            case ESCALATE ->
+                approvalReason == null
+                        ? "ToolCallApproverDecision.escalate()"
+                        : "ToolCallApproverDecision.escalate(\"" + approvalReason + "\")";
+        };
+        return attributes.isEmpty() ? decision : decision + ".withAttributes(" + attributes + ")";
+    }
+}

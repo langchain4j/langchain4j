@@ -38,6 +38,42 @@ public final class ToolCallPolicyUtils {
     private ToolCallPolicyUtils() {}
 
     /**
+     * Returns {@code policy} followed by {@code approver}: the approver decides about the calls the policy requires
+     * approval for.
+     */
+    public static ToolCallPolicy withApprover(ToolCallPolicy policy, ToolCallApprover approver) {
+        return new ApproverStage(policy, approver);
+    }
+
+    /**
+     * Whether the {@link ToolCallApprover} of the AI Service approved the call of this decision.
+     */
+    public static boolean isApprovedByApprover(ToolCallPolicyDecision decision) {
+        return decision.isApprovedByApprover();
+    }
+
+    /**
+     * Whether the {@link ToolCallApprover} of the AI Service rejected the call of this decision.
+     */
+    public static boolean isRejectedByApprover(ToolCallPolicyDecision decision) {
+        return decision.isRejectedByApprover();
+    }
+
+    /**
+     * The policy request the calls of an approver request come from, for the reviewing approvers of LangChain4j.
+     */
+    public static ToolCallPolicyRequest policyRequestOf(ToolCallApproverRequest request) {
+        return request.policyRequest();
+    }
+
+    /**
+     * The positions of {@link ToolCallApproverRequest#toolCallsToApprove()} in the policy request.
+     */
+    public static List<Integer> positionsToApprove(ToolCallApproverRequest request) {
+        return request.positionsToApprove();
+    }
+
+    /**
      * Returns the result of a policy, after checking that it has one decision per call.
      *
      * @param method the method of the policy that returned the result, for the error message.
@@ -56,25 +92,6 @@ public final class ToolCallPolicyUtils {
                     .formatted(policy.getClass().getName(), method, actual, expected));
         }
         return result;
-    }
-
-    /**
-     * Whether a call with this decision would wait for a person: the decision requires approval, or it only allows a
-     * call of a tool that requires approval (see {@link AiServiceTool#requiresApproval()}).
-     *
-     * @param position the position of the call in {@link ToolCallPolicyRequest#toolExecutionRequests()}.
-     */
-    public static boolean waitsForApproval(
-            ToolCallPolicyDecision decision, ToolCallPolicyRequest request, int position) {
-        if (decision.isApprovalRequired()) {
-            return true;
-        }
-        if (!decision.isAllowed()) {
-            return false;
-        }
-        AiServiceTool tool =
-                request.toolByName(request.toolExecutionRequests().get(position).name());
-        return tool != null && tool.requiresApproval();
     }
 
     /**

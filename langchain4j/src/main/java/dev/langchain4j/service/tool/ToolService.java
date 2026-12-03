@@ -94,6 +94,7 @@ import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import dev.langchain4j.service.tool.policy.ToolApprovalDecision;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
@@ -174,6 +175,7 @@ public class ToolService {
     private BiConsumer<ToolExecution, Consumer<ToolExecution>> onCompensableToolExecution = null;
     private Consumer<InvocationContext> onToolExecutionError = null;
     private ToolCallPolicy toolCallPolicy;
+    private ToolCallApprover toolCallApprover;
     private boolean toolApprovalEnabled;
 
     public void hallucinatedToolNameStrategy(
@@ -424,6 +426,27 @@ public class ToolService {
     }
 
     /**
+     * Sets the tool call approver of the AI service, which approves or rejects, on behalf of a person, the calls that
+     * must be approved, before the invocation suspends for them.
+     *
+     * @param toolCallApprover the approver; {@code null} for none
+     * @since 1.25.0
+     */
+    public void toolCallApprover(ToolCallApprover toolCallApprover) {
+        this.toolCallApprover = toolCallApprover;
+    }
+
+    /**
+     * The tool call approver set on the AI Service with {@link #toolCallApprover(ToolCallApprover)}.
+     *
+     * @return the approver, or empty when none is set
+     * @since 1.25.0
+     */
+    public Optional<ToolCallApprover> toolCallApprover() {
+        return Optional.ofNullable(toolCallApprover);
+    }
+
+    /**
      * The names of the tools of the AI Service that require approval (not the ones of tool providers).
      *
      * @since 1.25.0
@@ -456,14 +479,16 @@ public class ToolService {
 
     /**
      * Whether tool approval is on for this AI service, so that an invocation can suspend: it was turned on with
-     * {@link #toolApprovalEnabled(boolean)}, the service has a tool call policy that can require approval, or one of
-     * its tools requires approval ({@link AiServiceTool#requiresApproval()}).
+     * {@link #toolApprovalEnabled(boolean)}, the service has a tool call policy that can require approval or a tool
+     * call approver (it can escalate calls to a person), or one of its tools requires approval
+     * ({@link AiServiceTool#requiresApproval()}).
      *
      * @since 1.25.0
      */
     public boolean isToolApprovalEnabled() {
         return toolApprovalEnabled
                 || (toolCallPolicy != null && toolCallPolicy.canRequireApproval())
+                || toolCallApprover != null
                 || guardedTools.values().stream().anyMatch(AiServiceTool::requiresApproval);
     }
 
@@ -544,10 +569,10 @@ public class ToolService {
 
     /**
      * The policy that decides about the calls of a round with the tools of {@code toolServiceContext}: the tool call
-     * policy of the AI service, and the tools that require approval ({@link AiServiceTool#requiresApproval()}). A call
-     * of such a tool runs only when the policy approves it ({@link ToolCallPolicyDecision#approve()}): when the policy
-     * allows it, or there is no policy, the call must be approved; a deny or a required approval stays as it is. Empty
-     * when there is nothing to decide.
+     * policy of the AI service, the tools that require approval ({@link AiServiceTool#requiresApproval()}), and the
+     * tool call approver. A call of such a tool must be approved when the policy allows it, or there is no policy; a
+     * deny or a required approval stays as it is. The approver then decides about the calls that must be approved.
+     * Empty when there is nothing to decide.
      *
      * @since 1.25.0
      */
@@ -568,9 +593,12 @@ public class ToolService {
         }
         // strictest(...) also checks what the policy returns, for a single policy too
         ToolCallPolicy policy = (toolCallPolicy == null) ? null : ToolCallPolicy.strictest(toolCallPolicy);
-        return Optional.of(toolsRequiringApproval.isEmpty()
+        ToolCallPolicy withTools = toolsRequiringApproval.isEmpty()
                 ? policy
-                : new ToolsRequiringApprovalPolicy(policy, toolsRequiringApproval));
+                : new ToolsRequiringApprovalPolicy(policy, toolsRequiringApproval);
+        return Optional.of(toolCallApprover == null
+                ? withTools
+                : ToolCallPolicyUtils.withApprover(withTools, toolCallApprover));
     }
 
     /**
@@ -738,20 +766,34 @@ public class ToolService {
                 pending.outcome(PendingToolCall.Outcome.ALLOWED);
             } else {
                 ToolCallPolicyDecision policyDecision = policyResult.decisions().get(decision++);
-                if (policyDecision.isAllowed() || policyDecision.isApproved()) {
+                boolean approvedByApprover = ToolCallPolicyUtils.isApprovedByApprover(policyDecision);
+                if (policyDecision.isAllowed() || approvedByApprover) {
                     round.decide(call, ToolExecutionRound.DecidedCall.run(input.request()));
                     pending.outcome(
-                            policyDecision.isApproved()
-                                    ? PendingToolCall.Outcome.APPROVED
-                                    : PendingToolCall.Outcome.ALLOWED);
+                            approvedByApprover ? PendingToolCall.Outcome.APPROVED : PendingToolCall.Outcome.ALLOWED);
                     fireToolCallDecidedEvent(
                             input.request(),
-                            policyDecision.isApproved()
+                            approvedByApprover
                                     ? ToolCallDecidedEvent.Outcome.APPROVED
                                     : ToolCallDecidedEvent.Outcome.ALLOWED,
                             null,
                             null,
-                            ToolCallDecidedEvent.DecidedBy.POLICY,
+                            approvedByApprover
+                                    ? ToolCallDecidedEvent.DecidedBy.APPROVER
+                                    : ToolCallDecidedEvent.DecidedBy.POLICY,
+                            policyDecision.attributes(),
+                            invocationContext,
+                            listenerRegistrar);
+                } else if (ToolCallPolicyUtils.isRejectedByApprover(policyDecision)) {
+                    round.decide(
+                            call, ToolExecutionRound.DecidedCall.notRun(input.request(), policyDecision.resultText()));
+                    pending.outcome(PendingToolCall.Outcome.REJECTED).resultText(policyDecision.resultText());
+                    fireToolCallDecidedEvent(
+                            input.request(),
+                            ToolCallDecidedEvent.Outcome.REJECTED,
+                            policyDecision.resultText(),
+                            null,
+                            ToolCallDecidedEvent.DecidedBy.APPROVER,
                             policyDecision.attributes(),
                             invocationContext,
                             listenerRegistrar);
@@ -1031,7 +1073,8 @@ public class ToolService {
                         round.decide(call, ToolExecutionRound.DecidedCall.run(guarded));
                     }
                 }
-                case DENIED -> round.decide(call, ToolExecutionRound.DecidedCall.notRun(guarded, pending.resultText()));
+                case DENIED, REJECTED ->
+                    round.decide(call, ToolExecutionRound.DecidedCall.notRun(guarded, pending.resultText()));
                 case BLOCKED_BY_GUARDRAIL -> round.decide(
                         call,
                         ToolExecutionRound.DecidedCall.blocked(GuardedToolExecution.builder()

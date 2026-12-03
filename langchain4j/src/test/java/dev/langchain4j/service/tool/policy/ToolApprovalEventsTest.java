@@ -84,8 +84,13 @@ class ToolApprovalEventsTest {
     final List<AiServiceErrorEvent> errors = new CopyOnWriteArrayList<>();
 
     Service service(Mode mode, Model model, ToolCallPolicy policy) {
+        return service(mode, model, policy, null);
+    }
+
+    Service service(Mode mode, Model model, ToolCallPolicy policy, ToolCallApprover approver) {
         return ToolApprovalHarness.service(mode, model, services -> services.tools(bank)
                 .toolCallPolicy(policy)
+                .toolCallApprover(approver)
                 .registerListeners(
                         (ToolCallDecidedEventListener) decided::add,
                         (ToolExecutedEventListener) executed::add,
@@ -162,12 +167,12 @@ class ToolApprovalEventsTest {
             case "balance" -> ToolCallPolicyDecision.allow().withAttributes(Map.of("rule", "read-only"));
             case "deleteAccount" ->
                 ToolCallPolicyDecision.deny("No deletes.").withAttributes(Map.of("rule", "no deletes"));
-            default ->
-                call.arguments().contains("Ann")
-                        ? ToolCallPolicyDecision.approve().withAttributes(Map.of("rule", "known payee"))
-                        : ToolCallPolicyDecision.requireApproval().withAttributes(Map.of("score", 0.9));
+            default -> ToolCallPolicyDecision.requireApproval().withAttributes(Map.of("score", 0.9));
         });
-        Service service = service(mode, model, policy);
+        ToolCallApprover approver = ToolCallApprover.forEachCall((call, request) -> call.arguments().contains("Ann")
+                ? ToolCallApproverDecision.approve().withAttributes(Map.of("rule", "known payee"))
+                : ToolCallApproverDecision.escalate());
+        Service service = service(mode, model, policy, approver);
         ToolApprovalRequest suspended = service.chat("Do it all").suspension();
 
         service.resume(suspended.decide(call -> ToolApprovalDecision.approve()
@@ -194,7 +199,7 @@ class ToolApprovalEventsTest {
                         tuple(
                                 "transfer {\"to\":\"Ann\"}",
                                 ToolCallDecidedEvent.Outcome.APPROVED,
-                                ToolCallDecidedEvent.DecidedBy.POLICY,
+                                ToolCallDecidedEvent.DecidedBy.APPROVER,
                                 Map.of("rule", "known payee")),
                         // the attributes of the policy's "require approval" are not kept while the invocation waits
                         tuple(

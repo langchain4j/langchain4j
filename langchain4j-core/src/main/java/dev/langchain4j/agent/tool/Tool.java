@@ -113,10 +113,10 @@ public @interface Tool {
      * This is enforced by AI Services built with {@code AiServices}. A framework that builds AI Services with its own
      * tool loop may not support it yet, and then runs the tool without approval: check its documentation.
      * <p>
-     * A {@code ToolCallPolicy} configured on the AI Service can require approval for other tools too, or deny calls.
-     * It can also approve a call of this tool on behalf of a person, for example after asking a decision model, but
-     * only explicitly, with {@code ToolCallPolicyDecision.approve()}: a policy that merely allows the call does not
-     * make it run without approval.
+     * A {@code ToolCallPolicy} configured on the AI Service can require approval for other tools too, or deny calls;
+     * a policy that allows the call does not make it run without approval. A {@code ToolCallApprover} configured on
+     * the AI Service can approve or reject a call of this tool on behalf of a person, for example after asking a
+     * decision model.
      *
      * @return {@code true} if every call of this tool must be approved before it runs.
      * @since 1.25.0

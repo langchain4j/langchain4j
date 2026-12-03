@@ -336,6 +336,9 @@ class DefaultAiServices<T> extends AiServices<T> {
         if (context.toolService.toolCallPolicy().filter(ToolCallPolicy::canRequireApproval).isPresent()) {
             return toolsText == null ? "a tool call policy" : "a tool call policy and " + toolsText;
         }
+        if (context.toolService.toolCallApprover().isPresent()) {
+            return toolsText == null ? "a tool call approver" : "a tool call approver and " + toolsText;
+        }
         return toolsText;
     }
 

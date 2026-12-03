@@ -2,30 +2,34 @@ package dev.langchain4j.service.tool.policy;
 
 import static dev.langchain4j.test.mock.MockChatModel.toolCall;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
+import dev.langchain4j.observability.api.event.ToolCallDecidedEvent.DecidedBy;
+import dev.langchain4j.observability.api.event.ToolCallDecidedEvent.Outcome;
 import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.test.mock.MockChatModel;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
 /**
- * A policy can approve calls on behalf of a person with {@link ToolCallPolicyDecision#approve()}: such calls run without
- * a suspension, also calls of tools that require approval, while a plain {@link ToolCallPolicyDecision#allow()} never lets
- * those run.
+ * A {@link ToolCallApprover} approves or rejects, on behalf of a person, the calls that must be approved, before the AI
+ * Service suspends for them: the calls a {@link ToolCallPolicy} requires approval for, and the calls of tools that
+ * require approval. The order is fixed: policy, then approver, then your application.
  */
 class ToolApprovalAutoApprovalTest {
 
@@ -62,32 +66,26 @@ class ToolApprovalAutoApprovalTest {
 
     final Bank bank = new Bank();
     final List<ToolCallDecidedEvent> events = new ArrayList<>();
+    final List<ToolCallApproverRequest> approverRequests = new CopyOnWriteArrayList<>();
 
     /**
-     * A policy that applies {@code decision} to every call, and implements decideAsync.
+     * A rule of the application: transfers up to 50 EUR are approved, the others go to a person.
      */
-    static ToolCallPolicy everyCall(Function<String, ToolCallPolicyDecision> decision) {
-        return new ToolCallPolicy() {
-            @Override
-            public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
-                return ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
-                        .map(call -> decision.apply(call.name()))
-                        .toList());
-            }
+    final ToolCallApprover smallTransfersApproved = ToolCallApprover.forEachCall((call, request) -> {
+        approverRequests.add(request);
+        int amount = ((Number) call.argumentsAsMap().get("amount")).intValue();
+        return amount <= 50
+                ? ToolCallApproverDecision.approve()
+                : ToolCallApproverDecision.escalate("More than 50 EUR");
+    });
 
-            @Override
-            public CompletableFuture<ToolCallPolicyResult> decideAsync(ToolCallPolicyRequest request) {
-                return CompletableFuture.completedFuture(decide(request));
-            }
-        };
-    }
-
-    Assistant assistant(MockChatModel model, ToolCallPolicy policy) {
+    Assistant assistant(MockChatModel model, ToolCallPolicy policy, ToolCallApprover approver) {
         return AiServices.builder(Assistant.class)
                 .chatModel(model)
                 .chatMemory(MessageWindowChatMemory.withMaxMessages(50))
                 .tools(bank)
                 .toolCallPolicy(policy)
+                .toolCallApprover(approver)
                 .registerListeners((ToolCallDecidedEventListener) events::add)
                 .build();
     }
@@ -98,65 +96,62 @@ class ToolApprovalAutoApprovalTest {
     }
 
     @Test
-    void an_approval_by_the_policy_runs_a_tool_that_requires_approval_without_a_suspension() {
+    void an_approval_by_the_approver_runs_a_tool_that_requires_approval_without_a_suspension() {
         MockChatModel model = transferThen("Sent.");
-        Assistant assistant = assistant(model, everyCall(name -> ToolCallPolicyDecision.approve()));
+        Assistant assistant = assistant(model, null, smallTransfersApproved);
 
         Result<String> result = assistant.chat("Pay Bob 5 EUR");
 
         assertThat(result.toolApprovalRequest()).isNull();
         assertThat(result.content()).isEqualTo("Sent.");
         assertThat(bank.calls).containsExactly("transfer Bob 5");
-        assertThat(events).extracting(ToolCallDecidedEvent::outcome).containsExactly(ToolCallDecidedEvent.Outcome.APPROVED);
+        assertThat(events)
+                .extracting(ToolCallDecidedEvent::outcome, ToolCallDecidedEvent::decidedBy)
+                .containsExactly(tuple(Outcome.APPROVED, DecidedBy.APPROVER));
     }
 
     @Test
-    void a_plain_allow_does_not_run_a_tool_that_requires_approval() {
+    void without_an_approver_a_plain_allow_does_not_run_a_tool_that_requires_approval() {
         MockChatModel model = transferThen("unused");
-        Assistant assistant = assistant(model, everyCall(name -> ToolCallPolicyDecision.allow()));
+        Assistant assistant =
+                assistant(model, ToolCallPolicy.forEachCall((call, request) -> ToolCallPolicyDecision.allow()), null);
 
         Result<String> result = assistant.chat("Pay Bob 5 EUR");
 
         assertThat(result.toolApprovalRequest().toolCallsToApprove())
-                .extracting(call -> call.toolExecutionRequest().name())
+                .extracting(PendingToolCall::toolName)
                 .containsExactly("transfer");
         assertThat(bank.calls).isEmpty();
         assertThat(events).isEmpty();
     }
 
     @Test
-    void a_deny_of_a_tool_that_requires_approval_wins() {
+    void a_deny_of_the_policy_wins_and_the_approver_is_not_asked() {
         MockChatModel model = transferThen("I could not send it.");
-        Assistant assistant = assistant(model, everyCall(name -> ToolCallPolicyDecision.deny("Blocked by policy.")));
+        Assistant assistant = assistant(
+                model,
+                ToolCallPolicy.forEachCall((call, request) -> ToolCallPolicyDecision.deny("Blocked by policy.")),
+                smallTransfersApproved);
 
         Result<String> result = assistant.chat("Pay Bob 5 EUR");
 
         assertThat(result.toolApprovalRequest()).isNull();
         assertThat(bank.calls).isEmpty();
+        assertThat(approverRequests).isEmpty();
         List<ChatMessage> sent = model.requests().get(1).messages();
         assertThat(((ToolExecutionResultMessage) sent.get(sent.size() - 1)).text()).isEqualTo("Blocked by policy.");
-        assertThat(events).extracting(ToolCallDecidedEvent::outcome).containsExactly(ToolCallDecidedEvent.Outcome.DENIED);
+        assertThat(events)
+                .extracting(ToolCallDecidedEvent::outcome, ToolCallDecidedEvent::decidedBy)
+                .containsExactly(tuple(Outcome.DENIED, DecidedBy.POLICY));
     }
 
     @Test
-    void approval_of_some_calls_and_a_suspension_for_the_others() {
+    void the_approver_approves_small_transfers_and_escalates_the_others_to_a_person() {
         MockChatModel model = MockChatModel.thatResponds(AiMessage.from(
                         toolCall("transfer", Map.of("to", "Bob", "amount", 5)),
                         toolCall("transfer", Map.of("to", "Eve", "amount", 5000))))
                 .thenResponds("Bob paid, Eve rejected.");
-        // a rule of the application: small transfers are approved, the others go to a person
-        ToolCallPolicy smallTransfersApproved = new ToolCallPolicy() {
-            @Override
-            public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
-                return ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
-                        .map(call -> call.arguments().contains("\"amount\":5,")
-                                        || call.arguments().endsWith("\"amount\":5}")
-                                ? ToolCallPolicyDecision.approve()
-                                : ToolCallPolicyDecision.requireApproval("More than 50 EUR"))
-                        .toList());
-            }
-        };
-        Assistant assistant = assistant(model, smallTransfersApproved);
+        Assistant assistant = assistant(model, null, smallTransfersApproved);
 
         Result<String> suspended = assistant.chat("Pay Bob 5 and Eve 5000");
 
@@ -173,8 +168,62 @@ class ToolApprovalAutoApprovalTest {
         assertThat(resumed.content()).isEqualTo("Bob paid, Eve rejected.");
         assertThat(bank.calls).containsExactly("transfer Bob 5");
         assertThat(events)
-                .extracting(ToolCallDecidedEvent::outcome)
-                .containsExactly(ToolCallDecidedEvent.Outcome.APPROVED, ToolCallDecidedEvent.Outcome.REJECTED);
+                .extracting(ToolCallDecidedEvent::outcome, ToolCallDecidedEvent::decidedBy)
+                .containsExactly(tuple(Outcome.APPROVED, DecidedBy.APPROVER), tuple(Outcome.REJECTED, DecidedBy.APPLICATION));
+    }
+
+    @Test
+    void a_rejection_by_the_approver_does_not_run_the_call_and_the_person_sees_it() {
+        MockChatModel model = MockChatModel.thatResponds(AiMessage.from(
+                        toolCall("transfer", Map.of("to", "Mallory", "amount", 5)),
+                        toolCall("transfer", Map.of("to", "Eve", "amount", 5000))))
+                .thenResponds("Done.");
+        ToolCallApprover noMallory = ToolCallApprover.forEachCall((call, request) ->
+                call.argumentsAsMap().get("to").equals("Mallory")
+                        ? ToolCallApproverDecision.reject("Transfers to Mallory are not allowed.")
+                        : ToolCallApproverDecision.escalate());
+        Assistant assistant = assistant(model, null, noMallory);
+
+        Result<String> suspended = assistant.chat("Pay Mallory 5 and Eve 5000");
+
+        assertThat(suspended.toolApprovalRequest().toolCalls())
+                .extracting(PendingToolCall::outcome, PendingToolCall::resultText)
+                .containsExactly(
+                        tuple(PendingToolCall.Outcome.REJECTED, "Transfers to Mallory are not allowed."),
+                        tuple(PendingToolCall.Outcome.APPROVAL_REQUIRED, null));
+        assertThat(events)
+                .extracting(ToolCallDecidedEvent::outcome, ToolCallDecidedEvent::decidedBy)
+                .containsExactly(tuple(Outcome.REJECTED, DecidedBy.APPROVER));
+
+        assistant.resume(suspended.toolApprovalRequest().approveAll());
+
+        assertThat(bank.calls).containsExactly("transfer Eve 5000");
+        List<ChatMessage> sent = model.requests().get(1).messages();
+        assertThat(sent)
+                .filteredOn(ToolExecutionResultMessage.class::isInstance)
+                .extracting(message -> ((ToolExecutionResultMessage) message).text())
+                .containsExactly("Transfers to Mallory are not allowed.", "transferred");
+    }
+
+    @Test
+    void the_approver_gets_only_the_calls_that_must_be_approved_and_sees_the_others() {
+        MockChatModel model = MockChatModel.thatResponds(AiMessage.from(
+                        toolCall("balance", Map.of()), toolCall("transfer", Map.of("to", "Bob", "amount", 5))))
+                .thenResponds("Done.");
+        Assistant assistant = assistant(model, null, smallTransfersApproved);
+
+        assistant.chat("Check my balance and pay Bob 5");
+
+        assertThat(approverRequests).hasSize(1);
+        ToolCallApproverRequest request = approverRequests.get(0);
+        assertThat(request.toolCallsToApprove()).extracting(PendingToolCall::toolName).containsExactly("transfer");
+        assertThat(request.toolCalls())
+                .extracting(PendingToolCall::toolName, PendingToolCall::outcome)
+                .containsExactly(
+                        tuple("balance", PendingToolCall.Outcome.ALLOWED),
+                        tuple("transfer", PendingToolCall.Outcome.APPROVAL_REQUIRED));
+        assertThat(request.invocationContext().userMessage().singleText()).isEqualTo("Check my balance and pay Bob 5");
+        assertThat(bank.calls).containsExactly("balance", "transfer Bob 5");
     }
 
     @Test
@@ -184,7 +233,7 @@ class ToolApprovalAutoApprovalTest {
                 .chatModel(model)
                 .chatMemory(MessageWindowChatMemory.withMaxMessages(50))
                 .tools(bank)
-                .toolCallPolicy(everyCall(name -> ToolCallPolicyDecision.approve()))
+                .toolCallApprover(smallTransfersApproved)
                 .build();
 
         Result<String> result = assistant.chat("Pay Bob 5 EUR").join();
@@ -194,21 +243,26 @@ class ToolApprovalAutoApprovalTest {
     }
 
     @Test
-    void strictest_combines_an_approval_with_an_allow_as_an_approval_and_with_a_required_approval_as_that() {
-        ToolCallPolicy approving = everyCall(name -> ToolCallPolicyDecision.approve());
-        ToolCallPolicy allowing = everyCall(name -> ToolCallPolicyDecision.allow());
-        ToolCallPolicy requiring = everyCall(name -> ToolCallPolicyDecision.requireApproval());
+    void an_approver_without_decide_async_fails_an_asynchronous_ai_service_through_the_future() {
+        MockChatModel model = transferThen("unused");
+        ToolCallApprover blocking =
+                request -> ToolCallApproverResult.from(request.toolCallsToApprove().stream()
+                        .map(call -> ToolCallApproverDecision.approve())
+                        .toList());
+        AsyncAssistant assistant = AiServices.builder(AsyncAssistant.class)
+                .chatModel(model)
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(50))
+                .tools(bank)
+                .toolCallApprover(blocking)
+                .build();
 
-        assertThat(assistant(transferThen("Sent."), ToolCallPolicy.strictest(allowing, approving))
-                        .chat("Pay Bob 5 EUR")
-                        .toolApprovalRequest())
-                .isNull();
-        assertThat(bank.calls).containsExactly("transfer Bob 5");
+        CompletableFuture<Result<String>> future = assistant.chat("Pay Bob 5 EUR");
 
-        assertThat(assistant(transferThen("unused"), ToolCallPolicy.strictest(approving, requiring))
-                        .chat("Pay Bob 5 EUR")
-                        .toolApprovalRequest())
-                .isNotNull();
-        assertThat(bank.calls).containsExactly("transfer Bob 5");
+        assertThat(future)
+                .failsWithin(Duration.ofSeconds(10))
+                .withThrowableThat()
+                .havingRootCause()
+                .isInstanceOf(AsyncNotSupportedException.class);
+        assertThat(bank.calls).isEmpty();
     }
 }
