@@ -30,6 +30,7 @@ import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
@@ -75,6 +76,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
 
     private final AtomicReference<AgenticScopeRegistry> agenticScopeRegistry = new AtomicReference<>();
 
+    private final AgenticScopeStore agenticScopeStore;
+
     private final AbstractServiceBuilder<?, ?> service;
 
     private final Supplier<Planner> plannerSupplier;
@@ -118,6 +121,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         this.beforeCall = service.beforeCall;
         this.errorHandler = service.errorHandler;
         this.agentListener = service.agentListener;
+        this.agenticScopeStore = service.agenticScopeStore;
         this.plannerSupplier = plannerSupplier;
         this.defaultPlannerInstance = plannerSupplier.get();
         this.agenticScope = agenticScope;
@@ -202,7 +206,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
 
     private AgenticScopeRegistry agenticScopeRegistry() {
         if (isRootCall()) {
-            agenticScopeRegistry.compareAndSet(null, new AgenticScopeRegistry(type.getName()));
+            agenticScopeRegistry.compareAndSet(
+                    null,
+                    agenticScopeStore != null
+                            ? new AgenticScopeRegistry(type.getName(), agenticScopeStore)
+                            : new AgenticScopeRegistry(type.getName()));
         }
         return agenticScopeRegistry.get();
     }

@@ -24,8 +24,12 @@ public class AgenticScopeRegistry {
     private final Map<AgenticScopeKey, DefaultAgenticScope> inMemoryAgenticScope = new ConcurrentHashMap<>();
 
     public AgenticScopeRegistry(String agentId) {
+        this(agentId, AgenticScopePersister.store);
+    }
+
+    public AgenticScopeRegistry(String agentId, AgenticScopeStore store) {
         this.agentId = agentId;
-        this.store = AgenticScopePersister.store;
+        this.store = store;
     }
 
     private boolean hasStore() {

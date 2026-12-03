@@ -3796,6 +3796,37 @@ AgenticScopePersister.setStore(new MyAgenticScopeStore());
 
 or using the standard Java Service Provider interface creating a file named `META-INF/services/dev.langchain4j.agentic.scope.AgenticScopeStore` containing the fully qualified name of the class implementing the `AgenticScopeStore` interface.
 
+A store set in one of these two ways is global: it is used by all the agentic systems of the application. It is also possible to give a single agentic system a store of its own, setting it on the builder of its root agent, which can be any workflow, a supervisor or a planner agent:
+
+```java
+UntypedAgent novelCreator = AgenticServices.sequenceBuilder()
+        .subAgents(creativeWriter, audienceEditor, styleEditor)
+        .outputKey("story")
+        .agenticScopeStore(new MyAgenticScopeStore())
+        .build();
+```
+
+The store set on the builder wins over the global one, while a system without it keeps using the global store, if there is one. In this way different agentic systems of the same application can persist their `AgenticScope`s in different places.
+
+The store is used when the agentic system is invoked directly. When the same system runs as a subagent of another one, it works on the `AgenticScope` of that system, which is persisted in the store of the root agent, so the store set on its own builder is not used.
+
+In a declarative agentic system, the store is set on the builder of the root agent through the `configurator` of an `AgentConfigurator`, described in the section on [helper objects](#helper-objects):
+
+```java
+AgenticScopeStore store = new MyAgenticScopeStore();
+
+AgentConfigurator configurator = new AgentConfigurator(context -> {
+    if (context.agenticService() != null) {
+        context.agenticService().agenticScopeStore(store);
+    }
+});
+
+EveningPlannerAgent eveningPlannerAgent = AgenticServices
+        .createAgenticSystem(EveningPlannerAgent.class, BASE_MODEL, configurator);
+```
+
+A store identifies an `AgenticScope` by the type of the root agent of its agentic system together with its ID. Two agentic systems with the same type, like all the untyped ones, are indistinguishable for a store: when their `AgenticScope`s must not mix, give each of them its own store, or use different IDs.
+
 ### AgenticScope JSON serialization
 
 LangChain4j provides built-in JSON serialization for the `AgenticScope` via the `AgenticScopeSerializer` class. For security reasons, deserialization uses an allowlist policy that restricts which classes can be deserialized from JSON. By default, standard JDK types (`java.util.*`, `java.math.*`, primitive wrappers, enums) and internal LangChain4j types (`AgentMessage`, `AgentInvocation`) are allowed.

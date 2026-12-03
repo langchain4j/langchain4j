@@ -4,6 +4,7 @@ import dev.langchain4j.agentic.agent.ErrorContext;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.model.chat.ChatModel;
 import java.util.Collection;
@@ -52,4 +53,18 @@ public interface SupervisorAgentService<T> {
     SupervisorAgentService<T> activationCondition(Predicate<AgenticScope> activationCondition);
 
     SupervisorAgentService<T> activationCondition(String description, Predicate<AgenticScope> activationCondition);
+
+    /**
+     * Sets the store where the {@link AgenticScope}s of this supervisor are persisted, in place of the one set
+     * globally through {@link dev.langchain4j.agentic.scope.AgenticScopePersister}. When it is not set, or set to
+     * {@code null}, the global store is used, if there is one.
+     * <p>
+     * The store is used when this supervisor is invoked directly. When it runs as a subagent of another agentic
+     * system it works on the scope of that system, persisted in the store of the root one, and the store set here
+     * is not used.
+     *
+     * @param agenticScopeStore the store of the scopes of this supervisor
+     * @return this builder for fluent chaining
+     */
+    SupervisorAgentService<T> agenticScopeStore(AgenticScopeStore agenticScopeStore);
 }

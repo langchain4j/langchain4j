@@ -5,6 +5,7 @@ import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.declarative.TypedKey;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import java.util.Collection;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -153,4 +154,18 @@ public interface AgenticService<T, A> {
      * @return this builder for fluent chaining
      */
     T listener(AgentListener listeners);
+
+    /**
+     * Sets the store where the {@link AgenticScope}s of this agentic system are persisted, in place of the one set
+     * globally through {@link dev.langchain4j.agentic.scope.AgenticScopePersister}. When it is not set, or set to
+     * {@code null}, the global store is used, if there is one.
+     * <p>
+     * The store is used when this agentic system is invoked directly. When it runs as a subagent of another agentic
+     * system it works on the scope of that system, persisted in the store of the root one, and the store set here
+     * is not used.
+     *
+     * @param agenticScopeStore the store of the scopes of this agentic system
+     * @return this builder for fluent chaining
+     */
+    T agenticScopeStore(AgenticScopeStore agenticScopeStore);
 }
