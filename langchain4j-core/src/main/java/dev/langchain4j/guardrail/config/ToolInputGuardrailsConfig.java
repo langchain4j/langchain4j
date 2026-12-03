@@ -71,6 +71,19 @@ public interface ToolInputGuardrailsConfig extends GuardrailsConfig {
     }
 
     /**
+     * Whether the chain stops at the first non-fatal failure, instead of running the remaining guardrails
+     * and aggregating their failures. Disabled by default: like AI service guardrails, the chain keeps
+     * running so that later (possibly paid) guardrails still run and all failures reach the LLM.
+     * Enable this to skip the rest of the chain once a call is already rejected. A fatal failure always
+     * stops the chain, whether this setting is on or off.
+     *
+     * @return {@code true} if the chain stops at the first non-fatal failure
+     */
+    default boolean stopOnFirstFailure() {
+        return false;
+    }
+
+    /**
      * Gets a builder instance for building {@link ToolInputGuardrailsConfig} instances: the builder of the first
      * {@link ToolInputGuardrailsConfigBuilderFactory} that {@link ServiceLoader} finds, looked up
      * once, or the default one.
@@ -113,5 +126,14 @@ public interface ToolInputGuardrailsConfig extends GuardrailsConfig {
          * @see ToolInputGuardrailsConfig#argumentsRewriteNoteTemplate()
          */
         ToolInputGuardrailsConfigBuilder argumentsRewriteNoteTemplate(PromptTemplate template);
+
+        /**
+         * Sets whether the chain stops at the first non-fatal failure. Disabled by default.
+         *
+         * @param stopOnFirstFailure {@code true} to stop the chain at the first non-fatal failure
+         * @return this builder
+         * @see ToolInputGuardrailsConfig#stopOnFirstFailure()
+         */
+        ToolInputGuardrailsConfigBuilder stopOnFirstFailure(boolean stopOnFirstFailure);
     }
 }

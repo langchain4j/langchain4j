@@ -168,10 +168,23 @@ public abstract sealed class AbstractGuardrailExecutor<
                 }
 
                 accumulatedResult = composeResult(accumulatedResult, result);
+
+                if (!result.isSuccess() && stopAfterNonFatalFailure()) {
+                    return accumulatedResult;
+                }
             }
         }
 
         return accumulatedResult;
+    }
+
+    /**
+     * Whether a non-fatal failure should stop the remaining guardrails of the chain.
+     * The default is to keep running and aggregate the failures. A fatal result always
+     * stops the chain, independently of this method.
+     */
+    protected boolean stopAfterNonFatalFailure() {
+        return false;
     }
 
     /**
@@ -267,6 +280,9 @@ public abstract sealed class AbstractGuardrailExecutor<
 
             var nextRequest = result.hasRewrittenResult() ? rewriteRequest(currentRequest, result) : currentRequest;
             var nextResult = composeResult(accumulatedResult, result);
+            if (!result.isSuccess() && stopAfterNonFatalFailure()) {
+                return CompletableFuture.completedFuture(nextResult);
+            }
             return executeGuardrailsAsync(originalRequest, nextRequest, nextResult, index + 1, chain);
         });
     }

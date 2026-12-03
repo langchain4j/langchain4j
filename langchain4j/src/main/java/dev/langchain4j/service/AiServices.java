@@ -1337,6 +1337,8 @@ public abstract class AiServices<T> {
      *     result that the LLM gets carries a note that says so, since the chat memory keeps the call as the LLM made
      *     it. {@link ToolInputGuardrailsConfig#isArgumentsRewriteNoteEnabled()} turns the note on or off (it is on by
      *     default), and {@link ToolInputGuardrailsConfig#argumentsRewriteNoteTemplate()} is its text.
+     *     {@link ToolInputGuardrailsConfig#stopOnFirstFailure()} stops the input chain at the first non-fatal failure
+     *     (it is off by default).
      * </p>
      *
      * @param config the configuration. Must not be null.
@@ -1357,7 +1359,9 @@ public abstract class AiServices<T> {
      * <p>
      *     The configuration set this way applies to every tool, including the ones whose guardrails are declared in a
      *     {@link ToolOutputGuardrails} annotation or on an {@link AiServiceTool}.
-     *     The default configuration has no settings; a framework that provides its own implementation sets it here.
+     *     {@link ToolOutputGuardrailsConfig#stopOnFirstFailure()} stops the output chain at the first non-fatal
+     *     failure (it is off by default). A framework that provides its own implementation sets this configuration
+     *     here.
      * </p>
      *
      * @param config the configuration. Must not be null.

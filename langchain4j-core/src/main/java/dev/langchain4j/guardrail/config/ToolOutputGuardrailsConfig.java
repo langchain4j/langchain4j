@@ -7,8 +7,9 @@ import java.util.ServiceLoader;
 /**
  * Configuration specifically for tool output guardrails.
  * <p>
- *     The default configuration has no settings: unlike {@link OutputGuardrailsConfig}, it has no maximum number of
- *     retries, because tool guardrails are not retried.
+ *     Unlike {@link OutputGuardrailsConfig}, it has no maximum number of retries, because tool guardrails are not
+ *     retried. {@link #stopOnFirstFailure()} is the opt-in that stops the chain at the first non-fatal failure;
+ *     it is off by default.
  *     Frameworks that extend this library (like Quarkus or Spring) may provide their own implementations of this configuration.
  * </p>
  *
@@ -16,6 +17,20 @@ import java.util.ServiceLoader;
  */
 @Experimental
 public interface ToolOutputGuardrailsConfig extends GuardrailsConfig {
+
+    /**
+     * Whether the chain stops at the first non-fatal failure, instead of running the remaining guardrails
+     * and aggregating their failures. Disabled by default: like AI service guardrails, the chain keeps
+     * running so that later (possibly paid) guardrails still run and all failures reach the LLM.
+     * Enable this to skip the rest of the chain once a result is already rejected. A fatal failure always
+     * stops the chain, whether this setting is on or off.
+     *
+     * @return {@code true} if the chain stops at the first non-fatal failure
+     */
+    default boolean stopOnFirstFailure() {
+        return false;
+    }
+
     /**
      * Gets a builder instance for building {@link ToolOutputGuardrailsConfig} instances: the builder of the first
      * {@link ToolOutputGuardrailsConfigBuilderFactory} that {@link ServiceLoader} finds, looked up
@@ -38,5 +53,15 @@ public interface ToolOutputGuardrailsConfig extends GuardrailsConfig {
      * @since 1.25.0
      */
     @Experimental
-    interface ToolOutputGuardrailsConfigBuilder extends GuardrailsConfigBuilder<ToolOutputGuardrailsConfig> {}
+    interface ToolOutputGuardrailsConfigBuilder extends GuardrailsConfigBuilder<ToolOutputGuardrailsConfig> {
+
+        /**
+         * Sets whether the chain stops at the first non-fatal failure. Disabled by default.
+         *
+         * @param stopOnFirstFailure {@code true} to stop the chain at the first non-fatal failure
+         * @return this builder
+         * @see ToolOutputGuardrailsConfig#stopOnFirstFailure()
+         */
+        ToolOutputGuardrailsConfigBuilder stopOnFirstFailure(boolean stopOnFirstFailure);
+    }
 }

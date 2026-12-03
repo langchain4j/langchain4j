@@ -3,7 +3,7 @@ package dev.langchain4j.guardrail;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.guardrail.ToolOutputGuardrailResult.Failure;
-import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
+import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
@@ -14,8 +14,9 @@ import org.jspecify.annotations.Nullable;
  *     sent to the LLM, which may then correct itself.
  * </p>
  * <p>
- *     A non-fatal failure does not stop the other guardrails of the chain from running; their failures are
- *     aggregated. A fatal failure stops the chain and aborts the AI service invocation.
+ *     By default a non-fatal failure does not stop the other guardrails of the chain from running; their
+ *     failures are aggregated. {@link ToolOutputGuardrailsConfig#stopOnFirstFailure()} stops the chain at the
+ *     first non-fatal failure. A fatal failure always stops the chain and aborts the AI service invocation.
  * </p>
  * <p>
  *     One instance can be shared by every tool and every invocation of an AI service, and called concurrently, so
