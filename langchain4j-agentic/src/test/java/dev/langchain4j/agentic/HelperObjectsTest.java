@@ -1785,6 +1785,59 @@ class HelperObjectsTest {
                 .hasMessageContaining(LoopHelpers.class.getName());
     }
 
+    public interface CountingLoopWithTwoStaticExits {
+
+        @LoopAgent(outputKey = "count", maxIterations = 10, subAgents = Counter.class)
+        int count(@V("count") int count);
+
+        @ExitCondition
+        static boolean done(@V("count") int count) {
+            return count >= 5;
+        }
+
+        @ExitCondition
+        static boolean enough(@V("count") int count) {
+            return count >= 3;
+        }
+    }
+
+    @Test
+    void two_static_helpers_for_the_same_annotation_are_rejected() {
+        assertThatThrownBy(() -> AgenticServices.createAgenticSystem(CountingLoopWithTwoStaticExits.class))
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining("has two @ExitCondition helpers")
+                .hasMessageContaining(CountingLoopWithTwoStaticExits.class.getName() + ".done")
+                .hasMessageContaining(CountingLoopWithTwoStaticExits.class.getName() + ".enough");
+    }
+
+    public interface GreetingWithTwoConditionsForOneSubagent {
+
+        @ConditionalAgent(
+                outputKey = "greeting",
+                subAgents = {Shouter.class, Whisperer.class})
+        String greet(@V("name") String name, @V("loud") boolean loud);
+
+        @ActivationCondition({Shouter.class, Whisperer.class})
+        static boolean any(@V("loud") boolean loud) {
+            return true;
+        }
+
+        @ActivationCondition(Whisperer.class)
+        static boolean quiet(@V("loud") boolean loud) {
+            return !loud;
+        }
+    }
+
+    @Test
+    void two_static_activation_conditions_naming_the_same_subagent_are_rejected() {
+        assertThatThrownBy(() -> AgenticServices.createAgenticSystem(GreetingWithTwoConditionsForOneSubagent.class))
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining("The subagent " + Whisperer.class.getName())
+                .hasMessageContaining("is named by two @ActivationCondition helpers")
+                .hasMessageContaining(GreetingWithTwoConditionsForOneSubagent.class.getName() + ".any(")
+                .hasMessageContaining(GreetingWithTwoConditionsForOneSubagent.class.getName() + ".quiet(");
+    }
+
     public static class OtherLoopHelpers {
 
         @ExitCondition

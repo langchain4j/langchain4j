@@ -2,6 +2,7 @@ package dev.langchain4j.spi.classloading;
 
 import dev.langchain4j.Experimental;
 import java.lang.annotation.Annotation;
+import java.lang.reflect.Method;
 import java.util.Optional;
 
 /**
@@ -18,6 +19,12 @@ import java.util.Optional;
  *     invoked on (for a JDK dynamic proxy, which only implements interfaces, the class that declares the method), and
  *     with each of its superclasses and interfaces, in the order LangChain4j defines. A factory must return {@link Optional#empty()} for an
  *     annotation or a class it has no metadata for, and must not throw.
+ * </p>
+ * <p>
+ *     The method keys this factory returns from {@link #getNonStaticMethodsOnClass(Class)} identify methods wherever
+ *     the caller needs to refer to a method of a class it scanned. Code that is handed a {@link Method} instead (for
+ *     example the AI service method being invoked) uses {@link #resolveMethodKey(Class, Method)} to find the key that
+ *     corresponds to it, which matters for a factory whose keys are not {@link Method}s.
  * </p>
  *
  * @param <MethodKey> The type of the method key, representing a unique identifier for methods. Can be whatever it needs to be.
@@ -75,4 +82,44 @@ public interface ClassMetadataProviderFactory<MethodKey> {
      * @return An iterable of method keys corresponding to the methods of the specified class.
      */
     Iterable<MethodKey> getNonStaticMethodsOnClass(Class<?> clazz);
+
+    /**
+     * Resolves the method key of this factory that corresponds to a {@link Method} of a class it scanned.
+     * <p>
+     *     The keys returned by {@link #getNonStaticMethodsOnClass(Class)} are what this factory uses to identify
+     *     methods. A caller that only has the {@link Method} (for example, the AI service method being invoked) calls
+     *     this method with the class it scanned and the {@link Method} to find the corresponding key, which must be
+     *     equal to the key {@link #getNonStaticMethodsOnClass(Class)} returns for that method of that class.
+     * </p>
+     * <p>
+     *     The class is the one that was scanned, which is not always the class that declares the method: for a
+     *     {@code ServiceA extends Base} whose {@code chat()} is declared in {@code Base}, the method is
+     *     {@code Base.chat()}, the same {@link Method} as for any other class that inherits it. A factory whose keys
+     *     belong to one scanned class uses the class to tell them apart.
+     * </p>
+     * <p>
+     *     A factory whose keys are not {@link Method}s must override this method. Otherwise the guardrail service
+     *     cannot match the AI service method being invoked to the guardrails declared for it, and those guardrails do
+     *     not run (LangChain4j logs a warning when that happens). A factory whose keys are {@link Method}s does not
+     *     need to override it.
+     * </p>
+     * <p>
+     *     This method is called when AI service methods are invoked, possibly concurrently and on threads that must
+     *     not block, so it must be thread-safe and fast, and must not block. Callers may cache the result, so the
+     *     same class and method must always resolve to the same key.
+     * </p>
+     *
+     * @param clazz  The class that was scanned with {@link #getNonStaticMethodsOnClass(Class)}. Never {@code null}.
+     * @param method The method to resolve the key of. Never {@code null}.
+     * @return An {@code Optional} containing the key this factory uses for the method of the class, or an empty
+     *         {@code Optional} if this factory has no key of its own for it, which is what the default implementation
+     *         returns. Never {@code null}. On an empty result, a caller may still look the {@link Method} itself up
+     *         among keys it compares with {@code equals}, but never passes it to the methods of this factory that take
+     *         a method key.
+     * @since 1.25.0
+     */
+    @Experimental
+    default Optional<MethodKey> resolveMethodKey(Class<?> clazz, Method method) {
+        return Optional.empty();
+    }
 }

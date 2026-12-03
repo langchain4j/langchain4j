@@ -487,12 +487,11 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 subscriber.onSubscribe(NOOP_SUBSCRIPTION);
                                 subscriber.onError(error);
                             };
+                            // No text to hold back for output guardrails, and the guardrail lookup may be what failed
                             Flow.Publisher<?> mapped = elementType == AiServiceStreamingEvent.class
                                     ? failingEvents
                                     : AiServiceStreamingEventPublisher.toTextPublisher(
-                                            failingEvents,
-                                            context.guardrailService().hasOutputGuardrails(method),
-                                            context.streamingBufferSize);
+                                            failingEvents, false, context.streamingBufferSize);
                             return Optional.of(
                                     publisherAdapter != null ? publisherAdapter.fromPublisher(returnType, mapped) : mapped);
                         }
@@ -2609,15 +2608,17 @@ class DefaultAiServices<T> extends AiServices<T> {
             UserMessage userMessage,
             GuardrailRequestParams commonGuardrailParams) {
 
-        if (guardrailService.hasInputGuardrails(method)) {
-            var inputGuardrailRequest = InputGuardrailRequest.builder()
-                    .userMessage(userMessage)
-                    .commonParams(commonGuardrailParams)
-                    .build();
-            return guardrailService.executeGuardrailsAsync(method, inputGuardrailRequest);
-        }
+        return failOnThrow(() -> {
+            if (guardrailService.hasInputGuardrails(method)) {
+                var inputGuardrailRequest = InputGuardrailRequest.builder()
+                        .userMessage(userMessage)
+                        .commonParams(commonGuardrailParams)
+                        .build();
+                return guardrailService.executeGuardrailsAsync(method, inputGuardrailRequest);
+            }
 
-        return CompletableFuture.completedFuture(userMessage);
+            return CompletableFuture.completedFuture(userMessage);
+        });
     }
 
     /**
@@ -2680,17 +2681,19 @@ class DefaultAiServices<T> extends AiServices<T> {
             ChatExecutor chatExecutor,
             GuardrailRequestParams commonGuardrailParams) {
 
-        if (guardrailService.hasOutputGuardrails(method)) {
-            var outputGuardrailRequest = OutputGuardrailRequest.builder()
-                    .responseFromLLM(responseFromLLM)
-                    .chatExecutor(chatExecutor)
-                    .requestParams(commonGuardrailParams)
-                    .chatRequest(chatRequest)
-                    .build();
-            return guardrailService.executeGuardrailsAsync(method, outputGuardrailRequest);
-        }
+        return failOnThrow(() -> {
+            if (guardrailService.hasOutputGuardrails(method)) {
+                var outputGuardrailRequest = OutputGuardrailRequest.builder()
+                        .responseFromLLM(responseFromLLM)
+                        .chatExecutor(chatExecutor)
+                        .requestParams(commonGuardrailParams)
+                        .chatRequest(chatRequest)
+                        .build();
+                return guardrailService.executeGuardrailsAsync(method, outputGuardrailRequest);
+            }
 
-        return CompletableFuture.completedFuture((T) responseFromLLM);
+            return CompletableFuture.completedFuture((T) responseFromLLM);
+        });
     }
 
     private Optional<SystemMessage> prepareSystemMessage(

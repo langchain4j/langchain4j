@@ -756,7 +756,9 @@ In between those interactions, the `squareRoot` method is called automatically.
 
 The `@Tool` annotation has these fields:
 - `name`: the tool's name. If this is not provided, the method's name will serve as the tool's name.
-- `value`: the tool's description.
+- `description`: the tool's description.
+- `value`: alias of `description`, convenient for the shorthand form `@Tool("...")`.
+  Use one or the other, but not both: setting both causes an `IllegalArgumentException` at AI Service creation time.
 - `returnBehavior`: see [this](/tutorials/tools#returning-immediately-the-result-of-a-tool-execution-request) for more details
 - `requiresApproval`: when `true`, each call of the tool must be approved, for example by the user, before it runs;
 see [Tool Approval](/tutorials/tool-approval). It is enforced by AI Services built with `AiServices`; the Quarkus
@@ -812,7 +814,7 @@ class ParentTools {
 class ChildTools extends ParentTools {
 
     @Override
-    @Tool(name = "greet_formal", value = "Returns a formal greeting")
+    @Tool(name = "greet_formal", description = "Returns a formal greeting")
     String greet(String name) {
         return "Good day, " + name;
     }
@@ -858,7 +860,7 @@ If a subclass declares a method with the same name as a parent method but with d
 ```java
 class ParentTools {
 
-    @Tool(name = "process_text", value = "Processes a text input")
+    @Tool(name = "process_text", description = "Processes a text input")
     String process(String input) {
         return input.toUpperCase();
     }
@@ -866,7 +868,7 @@ class ParentTools {
 
 class ChildTools extends ParentTools {
 
-    @Tool(name = "process_number", value = "Processes a numeric input")
+    @Tool(name = "process_number", description = "Processes a numeric input")
     int process(int input) {
         return input * 2;
     }
@@ -1158,9 +1160,9 @@ tools alike:
 ```java
 class WebTools {
 
-    @Tool(name = "fetch_page", value = "Fetches a web page")
+    @Tool(name = "fetch_page", description = "Fetches a web page")
     @ToolOutputGuardrails(InjectionOutputGuardrail.class)
-    String fetchPage(@P(name = "url", value = "The URL of the page") String url) {
+    String fetchPage(@P(name = "url", description = "The URL of the page") String url) {
         return "<html>...</html>"; // fetch the page here
     }
 }

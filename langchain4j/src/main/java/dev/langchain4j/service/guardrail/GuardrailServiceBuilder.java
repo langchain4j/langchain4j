@@ -179,7 +179,14 @@ final class GuardrailServiceBuilder implements Builder {
             }
         });
 
-        return new DefaultGuardrailService(this.aiServiceClass, inputGuardrailsByMethod, outputGuardrailsByMethod);
+        // A local, so that the service does not keep this builder reachable
+        var aiServiceClass = this.aiServiceClass;
+
+        return new DefaultGuardrailService(
+                aiServiceClass,
+                inputGuardrailsByMethod,
+                outputGuardrailsByMethod,
+                method -> factory.resolveMethodKey(aiServiceClass, method));
     }
 
     private static InputGuardrailsConfig computeConfig(InputGuardrails annotation) {

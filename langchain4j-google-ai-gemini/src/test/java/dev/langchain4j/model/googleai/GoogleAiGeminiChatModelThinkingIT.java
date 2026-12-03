@@ -41,13 +41,13 @@ class GoogleAiGeminiChatModelThinkingIT {
 
         GeminiThinkingConfig thinkingConfig = GeminiThinkingConfig.builder()
                 .includeThoughts(includeThoughts)
-                .thinkingBudget(20)
+                .thinkingBudget(512)
                 .build();
 
         ChatModel model = GoogleAiGeminiChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-2.5-flash-lite")
                 .thinkingConfig(thinkingConfig)
                 .returnThinking(returnThinking)
                 .sendThinking(sendThinking)
@@ -100,12 +100,12 @@ class GoogleAiGeminiChatModelThinkingIT {
 
         GeminiThinkingConfig thinkingConfig = GeminiThinkingConfig.builder()
                 .includeThoughts(includeThoughts)
-                .thinkingBudget(20)
+                .thinkingBudget(512)
                 .build();
 
         ChatModel model = GoogleAiGeminiChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-2.5-flash-lite")
                 .thinkingConfig(thinkingConfig)
                 .returnThinking(returnThinking)
                 .logRequests(true)
@@ -140,7 +140,7 @@ class GoogleAiGeminiChatModelThinkingIT {
 
         GeminiThinkingConfig thinkingConfig = GeminiThinkingConfig.builder()
                 .includeThoughts(includeThoughts)
-                .thinkingBudget(20)
+                .thinkingBudget(512)
                 .build();
 
         ToolSpecification toolSpecification = ToolSpecification.builder()
@@ -156,7 +156,7 @@ class GoogleAiGeminiChatModelThinkingIT {
         ChatModel model = GoogleAiGeminiChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-2.5-flash-lite")
                 .thinkingConfig(thinkingConfig)
                 .returnThinking(returnThinking)
                 .sendThinking(sendThinking)
@@ -260,7 +260,7 @@ class GoogleAiGeminiChatModelThinkingIT {
 
         ChatModel model = GoogleAiGeminiChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-2.5-flash-lite")
                 .thinkingConfig(thinkingConfig)
                 .logRequests(true)
                 .logResponses(true)
@@ -287,12 +287,12 @@ class GoogleAiGeminiChatModelThinkingIT {
 
         GeminiThinkingConfig thinkingConfig = GeminiThinkingConfig.builder()
                 .includeThoughts(includeThoughts)
-                .thinkingBudget(20)
+                .thinkingBudget(512)
                 .build();
 
         ChatModel model = GoogleAiGeminiChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-2.5-flash-lite")
                 .thinkingConfig(thinkingConfig)
                 .returnThinking(returnThinking)
                 .logRequests(true)
