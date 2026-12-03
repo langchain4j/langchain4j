@@ -18,6 +18,8 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
 import dev.langchain4j.test.mock.MockChatModel;
+import java.util.Locale;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -66,11 +68,18 @@ class AgenticScopeStoreBuilderTest {
         String echo(@MemoryId String memoryId, @V("input") String input);
     }
 
+    /** A declarative system having another declarative system, the echoing one, as its subagent. */
+    public interface DeclarativeWrapping extends AgenticScopeAccess {
+
+        @SequenceAgent(outputKey = "echoed", subAgents = DeclarativeEchoing.class)
+        String wrap(@MemoryId String memoryId, @V("input") String input);
+    }
+
     public static class Shouter {
 
         @Agent(outputKey = "shouted")
         public String shout(@V("input") String input) {
-            return input.toUpperCase();
+            return input.toUpperCase(Locale.ROOT);
         }
     }
 
@@ -78,7 +87,7 @@ class AgenticScopeStoreBuilderTest {
 
         @Agent(outputKey = "whispered")
         public String whisper(@V("input") String input) {
-            return input.toLowerCase();
+            return input.toLowerCase(Locale.ROOT);
         }
     }
 
@@ -131,6 +140,25 @@ class AgenticScopeStoreBuilderTest {
     }
 
     @Test
+    void a_store_set_back_to_null_leaves_the_system_on_the_global_store() {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        Shouting system = AgenticServices.sequenceBuilder(Shouting.class)
+                .subAgents(new Shouter())
+                .outputKey("shouted")
+                .agenticScopeStore(store)
+                .agenticScopeStore(null)
+                .build();
+        // the global store is read at the first invocation, not when the system is built
+        JsonInMemoryAgenticScopeStore globalStore = new JsonInMemoryAgenticScopeStore();
+        AgenticScopePersister.setStore(globalStore);
+
+        system.shout("m1", "hello");
+
+        assertThat(globalStore.getAllKeys()).containsExactly(key(Shouting.class, "m1"));
+        assertThat(store.getAllKeys()).isEmpty();
+    }
+
+    @Test
     void two_systems_use_their_own_stores() {
         JsonInMemoryAgenticScopeStore shoutingStore = new JsonInMemoryAgenticScopeStore();
         JsonInMemoryAgenticScopeStore whisperingStore = new JsonInMemoryAgenticScopeStore();
@@ -146,6 +174,47 @@ class AgenticScopeStoreBuilderTest {
 
         assertThat(shoutingStore.getAllKeys()).containsExactly(key(Shouting.class, "m1"));
         assertThat(whisperingStore.getAllKeys()).containsExactly(key(Whispering.class, "m1"));
+    }
+
+    @Test
+    void two_systems_of_the_same_type_keep_their_scopes_apart_in_their_own_stores() {
+        JsonInMemoryAgenticScopeStore firstStore = new JsonInMemoryAgenticScopeStore();
+        JsonInMemoryAgenticScopeStore secondStore = new JsonInMemoryAgenticScopeStore();
+        shouting(firstStore).shout("m1", "first");
+        shouting(secondStore).shout("m1", "second");
+
+        assertThat(shouting(firstStore).getAgenticScope("m1").readState("shouted"))
+                .isEqualTo("FIRST");
+        assertThat(shouting(secondStore).getAgenticScope("m1").readState("shouted"))
+                .isEqualTo("SECOND");
+    }
+
+    @Test
+    void the_scope_of_a_stateless_invocation_does_not_stay_in_the_store() {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        UntypedAgent system = AgenticServices.sequenceBuilder()
+                .subAgents(new Shouter())
+                .outputKey("shouted")
+                .agenticScopeStore(store)
+                .build();
+
+        assertThat(system.invoke(Map.of("input", "hello"))).isEqualTo("HELLO");
+
+        assertThat(store.getAllKeys()).isEmpty();
+    }
+
+    @Test
+    void a_scope_is_deleted_from_the_builder_store() {
+        JsonInMemoryAgenticScopeStore globalStore = new JsonInMemoryAgenticScopeStore();
+        AgenticScopePersister.setStore(globalStore);
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        Shouting system = shouting(store);
+        system.shout("m1", "hello");
+
+        assertThat(system.deleteAgenticScope("m1")).isTrue();
+
+        assertThat(store.getAllKeys()).isEmpty();
+        assertThat(globalStore.getAllKeys()).isEmpty();
     }
 
     @Test
@@ -231,6 +300,24 @@ class AgenticScopeStoreBuilderTest {
         assertThat(system.echo("m1", "hello")).isEqualTo("hello");
 
         assertThat(store.getAllKeys()).containsExactly(key(DeclarativeEchoing.class, "m1"));
+    }
+
+    @Test
+    void a_store_given_by_the_configurator_to_every_agentic_system_is_used_by_the_root_one_only() {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        AgentConfigurator configurator = AgentConfigurator.builder()
+                .configurator(context -> {
+                    if (context.agenticService() != null) {
+                        context.agenticService().agenticScopeStore(store);
+                    }
+                })
+                .build();
+        DeclarativeWrapping system =
+                AgenticServices.createAgenticSystem(DeclarativeWrapping.class, echoModel(), configurator);
+
+        assertThat(system.wrap("m1", "hello")).isEqualTo("hello");
+
+        assertThat(store.getAllKeys()).containsExactly(key(DeclarativeWrapping.class, "m1"));
     }
 
     @Test

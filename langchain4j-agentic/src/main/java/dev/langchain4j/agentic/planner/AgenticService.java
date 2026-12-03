@@ -5,11 +5,13 @@ import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.declarative.TypedKey;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopePersister;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import java.util.Collection;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Fluent builder interface for configuring and assembling an agentic service
@@ -157,8 +159,10 @@ public interface AgenticService<T, A> {
 
     /**
      * Sets the store where the {@link AgenticScope}s of this agentic system are persisted, in place of the one set
-     * globally through {@link dev.langchain4j.agentic.scope.AgenticScopePersister}. When it is not set, or set to
-     * {@code null}, the global store is used, if there is one.
+     * globally through {@link AgenticScopePersister}. When it is not set, or set to {@code null}, the global
+     * store is used, if there is one. Only the scopes of the invocations with a memory ID, like the one of a
+     * {@code @MemoryId} parameter of the agent method, are kept in the store: the scope of a stateless invocation
+     * is discarded when the invocation ends.
      * <p>
      * The store is used when this agentic system is invoked directly. When it runs as a subagent of another agentic
      * system it works on the scope of that system, persisted in the store of the root one, and the store set here
@@ -167,5 +171,5 @@ public interface AgenticService<T, A> {
      * @param agenticScopeStore the store of the scopes of this agentic system
      * @return this builder for fluent chaining
      */
-    T agenticScopeStore(AgenticScopeStore agenticScopeStore);
+    T agenticScopeStore(@Nullable AgenticScopeStore agenticScopeStore);
 }

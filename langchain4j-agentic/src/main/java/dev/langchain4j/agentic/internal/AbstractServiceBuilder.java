@@ -30,6 +30,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 public abstract class AbstractServiceBuilder<T, S> {
 
@@ -61,7 +62,7 @@ public abstract class AbstractServiceBuilder<T, S> {
 
     protected Executor executor;
 
-    protected AgenticScopeStore agenticScopeStore;
+    protected @Nullable AgenticScopeStore agenticScopeStore;
 
     protected AbstractServiceBuilder(Class<T> agentServiceClass, Method agenticMethod) {
         this.agentServiceClass = agentServiceClass;
@@ -173,7 +174,7 @@ public abstract class AbstractServiceBuilder<T, S> {
         return (S) this;
     }
 
-    public S agenticScopeStore(AgenticScopeStore agenticScopeStore) {
+    public S agenticScopeStore(@Nullable AgenticScopeStore agenticScopeStore) {
         this.agenticScopeStore = agenticScopeStore;
         return (S) this;
     }

@@ -60,6 +60,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 public class PlannerBasedInvocationHandler implements InvocationHandler, InternalAgent {
     private final Executor executor;
@@ -76,7 +77,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
 
     private final AtomicReference<AgenticScopeRegistry> agenticScopeRegistry = new AtomicReference<>();
 
-    private final AgenticScopeStore agenticScopeStore;
+    private final @Nullable AgenticScopeStore agenticScopeStore;
 
     private final AbstractServiceBuilder<?, ?> service;
 
@@ -205,12 +206,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
     }
 
     private AgenticScopeRegistry agenticScopeRegistry() {
-        if (isRootCall()) {
-            agenticScopeRegistry.compareAndSet(
-                    null,
-                    agenticScopeStore != null
-                            ? new AgenticScopeRegistry(type.getName(), agenticScopeStore)
-                            : new AgenticScopeRegistry(type.getName()));
+        if (isRootCall() && agenticScopeRegistry.get() == null) {
+            agenticScopeRegistry.compareAndSet(null, new AgenticScopeRegistry(type.getName(), agenticScopeStore));
         }
         return agenticScopeRegistry.get();
     }
