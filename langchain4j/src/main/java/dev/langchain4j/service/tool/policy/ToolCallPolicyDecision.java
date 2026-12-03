@@ -141,7 +141,7 @@ public final class ToolCallPolicyDecision {
     /**
      * @return {@code true} if the call must be approved before it runs.
      */
-    public boolean requiresApproval() {
+    public boolean isApprovalRequired() {
         return kind == Kind.REQUIRE_APPROVAL;
     }
 

@@ -12,11 +12,11 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One tool call of an LLM reply that suspended an AI Service invocation, with what will happen to it when the invocation
- * resumes. It is part of a {@link ToolApprovalRequest}.
+ * One tool call of an LLM response that suspended an AI Service invocation, with what will happen to it when the
+ * invocation resumes. It is part of a {@link ToolApprovalRequest}.
  * <p>
- * A suspended reply can contain calls that wait for approval next to calls that were already decided. None of them has
- * run yet: they all run (or not) when the invocation resumes. Each call has an {@link #outcome()}:
+ * A suspended LLM response can contain calls that wait for approval next to calls that were already decided. None of
+ * them has run yet: they all run (or not) when the invocation resumes. Each call has an {@link #outcome()}:
  * <ul>
  *     <li>{@link Outcome#ALLOWED}: the tool call policy allowed the call (or did not decide about it, as for a call
  *     of a tool search). It runs at resume.</li>
@@ -26,7 +26,7 @@ import org.jspecify.annotations.Nullable;
  *     {@link #resultText()} as its result.</li>
  *     <li>{@link Outcome#BLOCKED_BY_GUARDRAIL}: a tool input guardrail blocked the call. It does not run; the LLM gets
  *     {@link #resultText()} as an error result.</li>
- *     <li>{@link Outcome#APPROVAL_REQUIRED}: the call waits for your application's answer, see
+ *     <li>{@link Outcome#APPROVAL_REQUIRED}: the call waits for your application's decision, see
  *     {@link ToolApprovalRequest#toolCallsToApprove()}. {@link #approvalReason()} may say why.</li>
  * </ul>
  * <p>

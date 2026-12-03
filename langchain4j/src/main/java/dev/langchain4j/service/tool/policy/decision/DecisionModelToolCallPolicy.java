@@ -49,23 +49,23 @@ import org.slf4j.LoggerFactory;
  * {@link #DEFAULT_REQUIRE_APPROVAL_QUESTION}. A call goes to a person when the probability of "yes" reaches
  * {@value #DEFAULT_REQUIRE_APPROVAL_THRESHOLD} (see {@link Builder#requireApprovalThreshold(Double)}).
  * <p>
- * The calls of one LLM reply are judged in one request to the decision model (see
+ * The calls of one LLM response are judged in one request to the decision model (see
  * {@link Builder#maxToolCallsPerDecisionRequest(Integer)}). The decision model gets the system messages, the last
  * {@value #DEFAULT_MAX_MESSAGES} messages of the conversation without the tool results (see
  * {@link Builder#maxMessages(Integer)} and {@link Builder#messageFilter(Predicate)}), and the tool calls of the LLM
- * reply. The replies of the LLM are sent as their tool calls only, without their text, so that the LLM cannot argue
- * for its own calls. The earlier messages are shortened (see {@link Builder#maxMessageLength(Integer)}); the calls of
- * the LLM reply never are, since a shortened call can hide what it does. The arguments of each call are the ones the
- * LLM sent, with the values the tool input guardrails gave them. Arguments that a guardrail added are not sent to the
- * decision model, so values your application adds, such as a user id or a token, stay in your application. A call
- * whose arguments a guardrail restructured (a value became an object or a list, or a list got longer or shorter) is
- * not sent to the decision model, since it could not see what runs: it waits for approval.
+ * response. The responses of the LLM are sent as their tool calls only, without their text, so that the LLM cannot
+ * argue for its own calls. The earlier messages are shortened (see {@link Builder#maxMessageLength(Integer)}); the
+ * calls of the LLM response never are, since a shortened call can hide what it does. The arguments of each call are the
+ * ones the LLM sent, with the values the tool input guardrails gave them. Arguments that a guardrail added are not sent
+ * to the decision model, so values your application adds, such as a user id or a token, stay in your application. A
+ * call whose arguments a guardrail restructured (a value became an object or a list, or a list got longer or shorter)
+ * is not sent to the decision model, since it could not see what runs: it waits for approval.
  * <p>
  * Optionally, calls that go against what the user asked are denied without asking anyone: see
  * {@link Builder#denyThreshold(Double)}.
  * <p>
  * If the decision model fails or refuses to answer, the {@link FallbackStrategy} applies: by default, every call of
- * the reply waits for approval and a warning is logged.
+ * the LLM response waits for approval and a warning is logged.
  * <p>
  * This policy works with every kind of AI Service; asynchronous, streaming and reactive AI Services call the decision
  * model without blocking, which the decision model must support. It is a filter that reduces how often a person is
@@ -321,9 +321,9 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
 
         /**
          * Sets the yes/no question asked for each call: "yes" means a person should confirm the call. Its text can use
-         * these variables: {@code {{call}}} (the call, named by its tool, id, position in the LLM reply and the
+         * these variables: {@code {{call}}} (the call, named by its tool, id, position in the LLM response and the
          * description of the tool), {@code {{name}}} (the name of the tool), {@code {{id}}} (the id of the call, empty
-         * if it has none), {@code {{position}}} (the number of the call in the LLM reply, from 1) and
+         * if it has none), {@code {{position}}} (the number of the call in the LLM response, from 1) and
          * {@code {{description}}} (the description of the tool).
          * <p>
          * Default value is {@link DecisionModelToolCallPolicy#DEFAULT_REQUIRE_APPROVAL_QUESTION}.
@@ -390,7 +390,7 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
         }
 
         /**
-         * Sets how many of the last messages of the conversation the decision model receives, counting the LLM reply
+         * Sets how many of the last messages of the conversation the decision model receives, counting the LLM response
          * with the calls, plus the last user message if it is older. System messages are sent in addition and do not
          * count. More messages keep what the user said earlier, such as "ask me before you install anything", in view.
          * <p>
@@ -405,7 +405,7 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
         /**
          * Sets the maximum length, in characters, of the text of each earlier message the decision model receives,
          * other than system messages. A longer text is shortened in the middle: its beginning and its end are kept,
-         * with a note saying how many characters were left out. The LLM reply with the calls is never shortened.
+         * with a note saying how many characters were left out. The LLM response with the calls is never shortened.
          * <p>
          * Default value is {@value DecisionModelToolCallPolicy#DEFAULT_MAX_MESSAGE_LENGTH}.
          */
@@ -415,8 +415,8 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
         }
 
         /**
-         * Sets which earlier messages of the conversation the decision model receives. The LLM reply with the calls is
-         * always sent.
+         * Sets which earlier messages of the conversation the decision model receives. The LLM response with the calls
+         * is always sent.
          * <p>
          * By default, every message but the tool results ({@link ToolExecutionResultMessage}): tool results are where
          * injected instructions come from, and the calls show what the LLM does with them. For example,
@@ -432,9 +432,9 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
 
         /**
          * Sets the maximum number of calls judged in one request to the decision model, for when the calls of one
-         * LLM reply together exceed what the decision model accepts. The conversation is sent with every request.
+         * LLM response together exceed what the decision model accepts. The conversation is sent with every request.
          * <p>
-         * By default, all calls of the reply are judged in one request.
+         * By default, all calls of the LLM response are judged in one request.
          */
         public Builder maxToolCallsPerDecisionRequest(Integer maxToolCallsPerDecisionRequest) {
             this.maxToolCallsPerDecisionRequest = maxToolCallsPerDecisionRequest;

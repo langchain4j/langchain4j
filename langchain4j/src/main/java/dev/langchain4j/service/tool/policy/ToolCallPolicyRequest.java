@@ -18,7 +18,7 @@ import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
 /**
- * What a {@link ToolCallPolicy} gets to decide about one round of tool calls: the calls of one LLM reply, the tools
+ * What a {@link ToolCallPolicy} gets to decide about one round of tool calls: the calls of one LLM response, the tools
  * they refer to, and the conversation so far.
  * <p>
  * AI Services create it for you. Build one yourself with {@link #builder()}, for example to unit-test your own policy.
@@ -154,15 +154,15 @@ public final class ToolCallPolicyRequest {
     }
 
     /**
-     * Returns the LLM reply that contains the tool calls, as the LLM sent it (with the arguments before any tool input
-     * guardrail ran).
+     * Returns the LLM response that contains the tool calls, as the LLM sent it (with the arguments before any tool
+     * input guardrail ran).
      */
     public AiMessage aiMessage() {
         return aiMessage;
     }
 
     /**
-     * Returns the conversation before the LLM reply, as kept in the chat memory.
+     * Returns the conversation before the LLM response, as kept in the chat memory.
      *
      * @return the messages; the list cannot be modified.
      */
@@ -183,9 +183,9 @@ public final class ToolCallPolicyRequest {
      * of the calls.
      * <p>
      * What AI Services add for the reviewing policies (such as the user message as the user wrote it, the content
-     * retrieved for it, and the calls made earlier in the turn) is kept. The position of each call in the LLM reply is
-     * kept as long as the calls and the LLM reply stay the same; when you change them, a reviewing policy matches the
-     * calls with the calls of the LLM reply by their ids.
+     * retrieved for it, and the calls made earlier in the turn) is kept. The position of each call in the LLM response
+     * is kept as long as the calls and the LLM response stay the same; when you change them, a reviewing policy matches
+     * the calls with the calls of the LLM response by their ids.
      *
      * @return a new builder; changing it does not change this request.
      */
@@ -248,8 +248,8 @@ public final class ToolCallPolicyRequest {
         }
 
         /**
-         * Positions copied by {@link ToolCallPolicyRequest#toBuilder()} apply only to the calls and the LLM reply they
-         * were copied with.
+         * Positions copied by {@link ToolCallPolicyRequest#toBuilder()} apply only to the calls and the LLM response
+         * they were copied with.
          */
         private boolean positionsStillApply() {
             return positionsForCalls == null
@@ -290,7 +290,7 @@ public final class ToolCallPolicyRequest {
         }
 
         /**
-         * Sets the LLM reply that contains the tool calls. Required.
+         * Sets the LLM response that contains the tool calls. Required.
          */
         public Builder aiMessage(AiMessage aiMessage) {
             this.aiMessage = aiMessage;
@@ -298,7 +298,7 @@ public final class ToolCallPolicyRequest {
         }
 
         /**
-         * Sets the conversation before the LLM reply. Optional: an empty list when not set.
+         * Sets the conversation before the LLM response. Optional: an empty list when not set.
          */
         public Builder messages(List<ChatMessage> messages) {
             this.messages = messages;

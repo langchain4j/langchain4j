@@ -26,12 +26,12 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The mark of a suspended round in the chat memory: when a tool call requires approval, the AI Service stores the LLM
- * reply with an attribute that holds its {@link ToolApprovalRequest}. The chat memory then ends with that reply, whose
- * tool calls have no results yet, until the application resumes the invocation.
+ * response with an attribute that holds its {@link ToolApprovalRequest}. The chat memory then ends with that LLM
+ * response, whose tool calls have no results yet, until the application resumes the invocation.
  * <p>
- * The mark lets the AI Service tell a suspended round from any other reply, fail fast when the application sends a new
- * message instead of resuming, and check that a {@link ToolApprovalResponse} answers the round that is suspended, with
- * the calls as they were decided. The attribute is never sent to the LLM.
+ * The mark lets the AI Service tell a suspended round from any other LLM response, fail fast when the application sends
+ * a new message instead of resuming, and check that a {@link ToolApprovalResponse} answers the round that is suspended,
+ * with the calls as they were decided. The attribute is never sent to the LLM.
  *
  * @since 1.25.0
  */
@@ -39,7 +39,7 @@ import org.jspecify.annotations.Nullable;
 public final class ToolApprovalMarker {
 
     /**
-     * The name of the attribute of the suspended reply ({@link AiMessage#attributes()}): the JSON of its
+     * The name of the attribute of the suspended LLM response ({@link AiMessage#attributes()}): the JSON of its
      * {@link ToolApprovalRequest}, a string, so that every chat memory store keeps it as it is.
      */
     public static final String ATTRIBUTE = "langchain4j.toolApprovalRequest";
@@ -47,7 +47,7 @@ public final class ToolApprovalMarker {
     private ToolApprovalMarker() {}
 
     /**
-     * Marks a reply as the suspended round of {@code toolApprovalRequest}.
+     * Marks an LLM response as the suspended round of {@code toolApprovalRequest}.
      *
      * @return a copy of {@code aiMessage} with the mark
      */
@@ -58,7 +58,7 @@ public final class ToolApprovalMarker {
     }
 
     /**
-     * The round that is suspended in a conversation: the one of its last message, when that is a marked reply.
+     * The round that is suspended in a conversation: the one of its last message, when that is a marked LLM response.
      *
      * @param messages the messages of the conversation, in order
      * @return the suspended round, or empty when the conversation does not end with a suspended round
@@ -72,9 +72,9 @@ public final class ToolApprovalMarker {
     }
 
     /**
-     * The round a message suspends, when it is a marked reply.
+     * The round a message suspends, when it is a marked LLM response.
      *
-     * @return the suspended round, or empty when the message is not a marked reply
+     * @return the suspended round, or empty when the message is not a marked LLM response
      * @throws IllegalArgumentException if the mark cannot be read
      */
     public static Optional<ToolApprovalRequest> suspendedRound(ChatMessage message) {
@@ -121,11 +121,12 @@ public final class ToolApprovalMarker {
     }
 
     /**
-     * The suspended reply of a conversation, after checking that the conversation ends with a suspended round, that
-     * {@code response} answers exactly that round, and that the suspended calls are the calls of the reply.
+     * The suspended LLM response of a conversation, after checking that the conversation ends with a suspended round,
+     * that {@code response} answers exactly that round, and that the suspended calls are the calls of that LLM
+     * response.
      *
      * @throws ToolApprovalStateException if there is nothing to resume, if the response answers another round, or if
-     *                                    the suspended round cannot be read or does not match its reply
+     *                                    the suspended round cannot be read or does not match its LLM response
      */
     public static AiMessage suspendedReplyAnsweredBy(
             ToolApprovalResponse response, List<ChatMessage> messages, Object memoryId) {
@@ -154,7 +155,7 @@ public final class ToolApprovalMarker {
         }
         if (!matches) {
             throw new ToolApprovalStateException(("The tool calls that wait for approval in the conversation '%s' are"
-                            + " not the calls of the suspended LLM reply: the chat memory was changed")
+                            + " not the calls of the suspended LLM response: the chat memory was changed")
                     .formatted(memoryId));
         }
         return reply;
@@ -213,14 +214,14 @@ public final class ToolApprovalMarker {
             "The call was not completed: the invocation failed or was cancelled";
 
     /**
-     * Stores a result for each call of a resumed reply that has none, after a resume that failed once the suspension was
-     * taken off ({@link #withoutMark(List)}): the LLM gets a text saying that the call was not completed, so that the
-     * conversation can go on. Nothing is stored when every call has a result, or when the chat memory does not end
-     * with the reply and its results (for example when the conversation went on, or the reply was evicted). A failure
-     * to store them is added as suppressed to {@code failure}.
+     * Stores a result for each call of a resumed LLM response that has none, after a resume that failed once the
+     * suspension was taken off ({@link #withoutMark(List)}): the LLM gets a text saying that the call was not
+     * completed, so that the conversation can go on. Nothing is stored when every call has a result, or when the chat
+     * memory does not end with the LLM response and its results (for example when the conversation went on, or the LLM
+     * response was evicted). A failure to store them is added as suppressed to {@code failure}.
      *
      * @param chatMemory   the chat memory of the resumed invocation
-     * @param resumedReply the reply whose round was resumed
+     * @param resumedReply the LLM response whose round was resumed
      * @param failure      the failure of the resume
      */
     public static void storeMissingResults(ChatMemory chatMemory, AiMessage resumedReply, Throwable failure) {
@@ -271,7 +272,7 @@ public final class ToolApprovalMarker {
 
     /**
      * The results to store for the calls of {@code resumedReply} that have none, when {@code messages} end with that
-     * reply and its results; empty otherwise.
+     * LLM response and its results; empty otherwise.
      */
     static List<ChatMessage> missingResults(List<ChatMessage> messages, AiMessage resumedReply) {
         List<ToolExecutionRequest> calls = resumedReply.toolExecutionRequests();

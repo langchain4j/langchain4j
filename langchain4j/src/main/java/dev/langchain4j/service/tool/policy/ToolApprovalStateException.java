@@ -10,8 +10,8 @@ import org.jspecify.annotations.Nullable;
  * with nothing waiting or with decisions that do not match the suspended calls.
  * <p>
  * When the conversation waits for approval, {@link #toolApprovalRequest()} returns the suspended calls, so that your
- * application can answer them even if it lost the original request, for example to reject them when the user sent a
- * new message instead (the calls of the suspended round that need no approval still run), and then send the message:
+ * application can decide about them even if it lost the original request, for example to reject them when the user sent
+ * a new message instead (the calls of the suspended round that need no approval still run), and then send the message:
  * <pre>{@code
  * try {
  *     return assistant.chat(memoryId, userMessage);

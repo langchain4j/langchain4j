@@ -5,8 +5,8 @@ import java.util.List;
 import java.util.function.Function;
 
 /**
- * Your application's answers to a {@link ToolApprovalRequest}: one {@link ToolApprovalDecision} per call that must be
- * approved. Pass it to the AI Service to resume the suspended invocation.
+ * Your application's decisions about a {@link ToolApprovalRequest}: one {@link ToolApprovalDecision} per call that
+ * must be approved. Pass it to the AI Service to resume the suspended invocation.
  * <p>
  * Create it from the request with {@link ToolApprovalRequest#decide(Function)},
  * {@link ToolApprovalRequest#approveAll()} or {@link ToolApprovalRequest#rejectAll(String)}.
@@ -25,16 +25,16 @@ public final class ToolApprovalResponse {
     }
 
     /**
-     * Returns the request these answers belong to.
+     * Returns the request these decisions belong to.
      */
     public ToolApprovalRequest toolApprovalRequest() {
         return toolApprovalRequest;
     }
 
     /**
-     * Returns the answers, one per call of {@link ToolApprovalRequest#toolCallsToApprove()}, in the same order.
+     * Returns the decisions, one per call of {@link ToolApprovalRequest#toolCallsToApprove()}, in the same order.
      *
-     * @return the answers; the list cannot be modified.
+     * @return the decisions; the list cannot be modified.
      */
     public List<ToolApprovalDecision> decisions() {
         return decisions;

@@ -50,8 +50,8 @@ final class LimitCallsPolicy implements ToolCallPolicy {
     }
 
     /**
-     * The calls of the tool the LLM made since the last user message, before the current reply: as the tool loop saw
-     * them, or as the chat memory holds them, whichever has more (the memory window may have evicted some, and the
+     * The calls of the tool the LLM made since the last user message, before the current LLM response: as the tool loop
+     * saw them, or as the chat memory holds them, whichever has more (the memory window may have evicted some, and the
      * calls before a suspension are known only to the memory). Every call counts, also one that was denied or rejected.
      */
     private int earlierCallsInThisTurn(ToolCallPolicyRequest request) {

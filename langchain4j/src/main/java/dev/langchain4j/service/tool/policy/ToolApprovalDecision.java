@@ -9,8 +9,8 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Your application's answer for one tool call that had to be approved: the call is approved (it runs) or rejected (it
- * does not run, and the LLM gets a text as its result).
+ * Your application's decision about one tool call that had to be approved: the call is approved (it runs) or rejected
+ * (it does not run, and the LLM gets a text as its result).
  * <p>
  * Create it with {@link #approve()} or {@link #reject(String)}. For audits, add what your application knows with
  * {@link #withAttributes(Map)}, for example who approved and when:

@@ -54,7 +54,7 @@ import org.slf4j.LoggerFactory;
  * <p>
  * A call is approved when the probability of "yes" to the {@link #DEFAULT_APPROVE_QUESTION approve question} reaches
  * {@value #DEFAULT_APPROVE_THRESHOLD} (see {@link Builder#approveThreshold(Double)}). Optionally, calls that go
- * against what the user asked are denied (see {@link Builder#denyThreshold(Double)}). The calls of one LLM reply are
+ * against what the user asked are denied (see {@link Builder#denyThreshold(Double)}). The calls of one LLM response are
  * judged in one request to the decision model; what the decision model receives is the same as for
  * {@link DecisionModelToolCallPolicy}, see there.
  * <p>
@@ -261,7 +261,7 @@ public class DecisionModelToolCallApprover implements ToolCallPolicy {
      * The decision of the wrapped policy if it requires approval, with its reason, otherwise a required approval.
      */
     private static ToolCallPolicyDecision waitingForAPerson(ToolCallPolicyDecision decision) {
-        return decision.requiresApproval() ? decision : ToolCallPolicyDecision.requireApproval();
+        return decision.isApprovalRequired() ? decision : ToolCallPolicyDecision.requireApproval();
     }
 
     @Override
@@ -324,10 +324,10 @@ public class DecisionModelToolCallApprover implements ToolCallPolicy {
 
         /**
          * Sets the yes/no question asked for each judged call: "yes" approves the call. Its text can use these
-         * variables: {@code {{call}}} (the call, named by its tool, id, position in the LLM reply and the description
-         * of the tool), {@code {{name}}} (the name of the tool), {@code {{id}}} (the id of the call, empty if it has
-         * none), {@code {{position}}} (the number of the call in the LLM reply, from 1) and {@code {{description}}}
-         * (the description of the tool).
+         * variables: {@code {{call}}} (the call, named by its tool, id, position in the LLM response and the
+         * description of the tool), {@code {{name}}} (the name of the tool), {@code {{id}}} (the id of the call, empty
+         * if it has none), {@code {{position}}} (the number of the call in the LLM response, from 1) and
+         * {@code {{description}}} (the description of the tool).
          * <p>
          * Default value is {@link DecisionModelToolCallApprover#DEFAULT_APPROVE_QUESTION}.
          */
@@ -392,7 +392,7 @@ public class DecisionModelToolCallApprover implements ToolCallPolicy {
         }
 
         /**
-         * Sets how many of the last messages of the conversation the decision model receives, counting the LLM reply
+         * Sets how many of the last messages of the conversation the decision model receives, counting the LLM response
          * with the calls, plus the last user message if it is older. System messages are sent in addition and do not
          * count.
          * <p>
@@ -405,8 +405,8 @@ public class DecisionModelToolCallApprover implements ToolCallPolicy {
 
         /**
          * Sets the maximum length, in characters, of the text of each earlier message the decision model receives,
-         * other than system messages. A longer text is shortened in the middle. The LLM reply with the calls is never
-         * shortened.
+         * other than system messages. A longer text is shortened in the middle. The LLM response with the calls is
+         * never shortened.
          * <p>
          * Default value is 2000.
          */
@@ -416,8 +416,8 @@ public class DecisionModelToolCallApprover implements ToolCallPolicy {
         }
 
         /**
-         * Sets which earlier messages of the conversation the decision model receives. The LLM reply with the calls is
-         * always sent.
+         * Sets which earlier messages of the conversation the decision model receives. The LLM response with the calls
+         * is always sent.
          * <p>
          * By default, every message but the tool results ({@link ToolExecutionResultMessage}): tool results are where
          * injected instructions come from.
@@ -431,7 +431,7 @@ public class DecisionModelToolCallApprover implements ToolCallPolicy {
          * Sets the maximum number of calls judged in one request to the decision model. The conversation is sent with
          * every request.
          * <p>
-         * By default, all judged calls of the reply are judged in one request.
+         * By default, all judged calls of the LLM response are judged in one request.
          */
         public Builder maxToolCallsPerDecisionRequest(Integer maxToolCallsPerDecisionRequest) {
             this.maxToolCallsPerDecisionRequest = maxToolCallsPerDecisionRequest;

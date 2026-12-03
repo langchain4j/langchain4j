@@ -10,7 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 
 /**
- * Decides, for the tool calls of one LLM reply, which calls may run, which do not run, and which must be approved
+ * Decides, for the tool calls of one LLM response, which calls may run, which do not run, and which must be approved
  * first. It is called once per round, after the tool input guardrails and before any call of the round runs. If at
  * least one call must be approved, the AI Service suspends and hands those calls to your application.
  * <p>

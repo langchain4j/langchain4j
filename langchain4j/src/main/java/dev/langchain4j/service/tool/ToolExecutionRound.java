@@ -629,8 +629,8 @@ public final class ToolExecutionRound {
      * decided, before any call of the round runs.
      */
     void decide(ToolExecutionRequest call, DecidedCall decided) {
-        // equal calls of one reply cannot be told apart: the decision that runs least wins for all of them, so that a
-        // denied or rejected call never runs
+        // equal calls of one LLM response cannot be told apart: the decision that runs least wins for all of them, so
+        // that a denied or rejected call never runs
         decidedCalls.merge(
                 call, decided, (existing, added) -> added.strictness() > existing.strictness() ? added : existing);
     }

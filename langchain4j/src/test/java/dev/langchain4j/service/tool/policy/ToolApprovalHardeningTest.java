@@ -234,7 +234,7 @@ class ToolApprovalHardeningTest {
 
         assertThatThrownBy(() -> assistant.resume(request.approveAll()))
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("not the calls of the suspended LLM reply");
+                .hasMessageContaining("not the calls of the suspended LLM response");
         assertThat(bank.calls).isEmpty();
     }
 

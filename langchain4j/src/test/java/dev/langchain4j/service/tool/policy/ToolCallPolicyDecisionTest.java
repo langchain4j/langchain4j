@@ -18,7 +18,7 @@ class ToolCallPolicyDecisionTest {
 
         assertThat(decision.isAllowed()).isTrue();
         assertThat(decision.isDenied()).isFalse();
-        assertThat(decision.requiresApproval()).isFalse();
+        assertThat(decision.isApprovalRequired()).isFalse();
         assertThat(decision.resultText()).isNull();
         assertThat(decision.approvalReason()).isNull();
         assertThat(decision).hasToString("ToolCallPolicyDecision.allow()");
@@ -30,7 +30,7 @@ class ToolCallPolicyDecisionTest {
 
         assertThat(decision.isAllowed()).isFalse();
         assertThat(decision.isDenied()).isTrue();
-        assertThat(decision.requiresApproval()).isFalse();
+        assertThat(decision.isApprovalRequired()).isFalse();
         assertThat(decision.resultText()).isEqualTo("Not allowed for this user.");
         assertThat(decision.approvalReason()).isNull();
         assertThat(decision).hasToString("ToolCallPolicyDecision.deny(\"Not allowed for this user.\")");
@@ -42,7 +42,7 @@ class ToolCallPolicyDecisionTest {
 
         assertThat(decision.isAllowed()).isFalse();
         assertThat(decision.isDenied()).isFalse();
-        assertThat(decision.requiresApproval()).isTrue();
+        assertThat(decision.isApprovalRequired()).isTrue();
         assertThat(decision.resultText()).isNull();
         assertThat(decision.approvalReason()).isNull();
         assertThat(decision).hasToString("ToolCallPolicyDecision.requireApproval()");
@@ -52,7 +52,7 @@ class ToolCallPolicyDecisionTest {
     void require_approval_with_reason() {
         ToolCallPolicyDecision decision = ToolCallPolicyDecision.requireApproval("Amount over 1000");
 
-        assertThat(decision.requiresApproval()).isTrue();
+        assertThat(decision.isApprovalRequired()).isTrue();
         assertThat(decision.approvalReason()).isEqualTo("Amount over 1000");
         assertThat(decision.resultText()).isNull();
         assertThat(decision).hasToString("ToolCallPolicyDecision.requireApproval(\"Amount over 1000\")");

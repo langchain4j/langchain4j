@@ -26,13 +26,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Asks a {@link DecisionModel} one or two yes/no questions about each of some tool calls of an LLM reply, shared by
+ * Asks a {@link DecisionModel} one or two yes/no questions about each of some tool calls of an LLM response, shared by
  * {@link DecisionModelToolCallPolicy} and {@link DecisionModelToolCallApprover}.
  * <p>
  * The decision model gets the conversation as messages: the earlier messages shaped by
- * {@link DecisionModelInputUtils#window(List, Predicate, int, int)}, and the tool calls of the LLM reply in full, since
- * a shortened call can hide what it does. The replies of the LLM are sent as their tool calls only, without their
- * text. The arguments of each call are the arguments the LLM sent, with the values
+ * {@link DecisionModelInputUtils#window(List, Predicate, int, int)}, and the tool calls of the LLM response in full,
+ * since a shortened call can hide what it does. The responses of the LLM are sent as their tool calls only, without
+ * their text. The arguments of each call are the arguments the LLM sent, with the values
  * the tool input guardrails gave them; arguments the guardrails added are left out, since they can hold values that
  * must not leave the application. The policies do not ask about a call whose arguments the guardrails restructured
  * (see {@link ToolCallPolicyUtils#canBeReviewed(ToolCallPolicyRequest, int)}).

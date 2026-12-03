@@ -38,8 +38,8 @@ import java.util.function.Predicate;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Asks a chat model for a verdict and a reason for each of some tool calls of an LLM reply, in one request. Shared by
- * {@link ChatModelToolCallPolicy} and {@link ChatModelToolCallApprover}, which differ in their verdicts and in what
+ * Asks a chat model for a verdict and a reason for each of some tool calls of an LLM response, in one request. Shared
+ * by {@link ChatModelToolCallPolicy} and {@link ChatModelToolCallApprover}, which differ in their verdicts and in what
  * they make of them.
  */
 final class ToolCallReviewer {
@@ -148,7 +148,7 @@ final class ToolCallReviewer {
     }
 
     /**
-     * The LLM reply with the id of each call replaced by its number, by which the chat model answers: the ids of the
+     * The LLM response with the id of each call replaced by its number, by which the chat model answers: the ids of the
      * calls are not needed to review them, and an id such as {@code call_8} would be taken for a number.
      */
     private static AiMessage numbered(AiMessage llmReply) {
@@ -160,7 +160,7 @@ final class ToolCallReviewer {
     }
 
     /**
-     * One line per reviewed call: its number in the LLM reply, the tool, what the tool does, and the arguments.
+     * One line per reviewed call: its number in the LLM response, the tool, what the tool does, and the arguments.
      */
     private String toolCalls(ToolCallPolicyRequest request, List<Integer> reviewed, AiMessage llmReply) {
         List<String> lines = new ArrayList<>();

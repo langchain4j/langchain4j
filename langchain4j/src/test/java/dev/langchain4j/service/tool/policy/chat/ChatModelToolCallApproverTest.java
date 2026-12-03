@@ -387,7 +387,7 @@ class ChatModelToolCallApproverTest {
         MockChatModel reviewer = MockChatModel.thatResponds(reviews(review(2, "APPROVE", "asked")));
         ToolExecutionRequest blocked = call(null, "transferMoney", "{\"to\":\"Bob\"}");
         ToolExecutionRequest asked = call(null, "transferMoney", "{\"to\":\"Mallory\"}");
-        // AI Services report where each asked call is in the LLM reply
+        // AI Services report where each asked call is in the LLM response
         ToolCallPolicyRequest request = ToolCallPolicyUtils.positionsInAiMessage(
                         ToolCallPolicyRequest.builder(), List.of(1))
                 .toolExecutionRequests(List.of(asked))

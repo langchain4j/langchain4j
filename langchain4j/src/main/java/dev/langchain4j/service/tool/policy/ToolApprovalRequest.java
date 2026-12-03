@@ -15,18 +15,18 @@ import java.util.function.Function;
  * The tool calls that wait for approval when an AI Service invocation suspends.
  * <p>
  * When the LLM calls tools and at least one call must be approved (see {@link ToolCallPolicy} and
- * {@code @Tool(requiresApproval = true)}), the AI Service does not run any call of that LLM reply. It suspends and
+ * {@code @Tool(requiresApproval = true)}), the AI Service does not run any call of that LLM response. It suspends and
  * returns this request instead of a final answer. Your application then decides about the calls that must be approved,
- * for example by asking a person, and resumes the invocation with the answers:
+ * for example by asking a person, and resumes the invocation with the decisions:
  * <pre>{@code
  * ToolApprovalResponse response = request.decide(call -> userApproves(call)
  *         ? ToolApprovalDecision.approve()
  *         : ToolApprovalDecision.reject("The user declined this call."));
  * }</pre>
- * {@link #toolCalls()} lists every call of the suspended LLM reply, so you can show the whole plan, and
- * {@link #toolCallsToApprove()} lists only the calls that wait for an answer.
+ * {@link #toolCalls()} lists every call of the suspended LLM response, so you can show the whole plan, and
+ * {@link #toolCallsToApprove()} lists only the calls that wait for a decision.
  * <p>
- * The answer can come much later, for example after a restart. Store the request as a string with {@link #toJson()},
+ * The decisions can come much later, for example after a restart. Store the request as a string with {@link #toJson()},
  * and read it back with {@link #fromJson(String)}:
  * <pre>{@code
  * String json = request.toJson();
@@ -47,7 +47,8 @@ public final class ToolApprovalRequest {
 
     private ToolApprovalRequest(Builder builder) {
         this.suspendedMethodKey = ensureNotBlank(builder.suspendedMethodKey, "suspendedMethodKey");
-        // every suspension is unique, so that the answers to one suspension can never resume another one with the same calls
+        // every suspension is unique, so that the decisions about one suspension can never resume another one with the
+        // same calls
         this.suspensionId = builder.suspensionId == null ? UUID.randomUUID().toString() : ensureNotBlank(builder.suspensionId, "suspensionId");
         ensureNotEmpty(builder.toolCalls, "toolCalls");
         for (int i = 0; i < builder.toolCalls.size(); i++) {
@@ -72,8 +73,8 @@ public final class ToolApprovalRequest {
     }
 
     /**
-     * Returns every tool call of the suspended LLM reply, in the order the LLM made them, each with what will happen to
-     * it when the invocation resumes.
+     * Returns every tool call of the suspended LLM response, in the order the LLM made them, each with what will happen
+     * to it when the invocation resumes.
      *
      * @return the calls; the list cannot be modified.
      */
@@ -82,7 +83,7 @@ public final class ToolApprovalRequest {
     }
 
     /**
-     * Returns the tool calls that wait for your application's answer: the calls of {@link #toolCalls()} whose outcome
+     * Returns the tool calls that wait for your application's decision: the calls of {@link #toolCalls()} whose outcome
      * is {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}, in the same order.
      *
      * @return the calls, never empty; the list cannot be modified.
@@ -92,11 +93,11 @@ public final class ToolApprovalRequest {
     }
 
     /**
-     * Decides about every call that waits for an answer.
+     * Decides about every call that waits for a decision.
      *
      * @param decider called once for each call of {@link #toolCallsToApprove()}, in that order; returns
      *                {@link ToolApprovalDecision#approve()} or {@link ToolApprovalDecision#reject(String)}.
-     * @return the answers, to resume the invocation with.
+     * @return the decisions, to resume the invocation with.
      * @throws IllegalArgumentException if {@code decider} is {@code null}.
      * @throws IllegalStateException    if {@code decider} returns {@code null}.
      */
@@ -116,21 +117,21 @@ public final class ToolApprovalRequest {
     }
 
     /**
-     * Approves every call that waits for an answer.
+     * Approves every call that waits for a decision.
      *
-     * @return the answers, to resume the invocation with.
+     * @return the decisions, to resume the invocation with.
      */
     public ToolApprovalResponse approveAll() {
         return decide(call -> ToolApprovalDecision.approve());
     }
 
     /**
-     * Rejects every call that waits for an answer. None of them runs, and the LLM gets {@code resultText} as the
+     * Rejects every call that waits for a decision. None of them runs, and the LLM gets {@code resultText} as the
      * result of each.
      *
      * @param resultText the text the LLM gets as the result of each rejected call; must not be blank. Do not put
      *                   anything in it that the LLM must not see.
-     * @return the answers, to resume the invocation with.
+     * @return the decisions, to resume the invocation with.
      */
     public ToolApprovalResponse rejectAll(String resultText) {
         ToolApprovalDecision rejection = ToolApprovalDecision.reject(resultText);
@@ -138,7 +139,7 @@ public final class ToolApprovalRequest {
     }
 
     /**
-     * Writes this request as a JSON string, so you can store it until the answers come, or send it to a client that
+     * Writes this request as a JSON string, so you can store it until the decisions come, or send it to a client that
      * shows the calls to the user and sends the string back with the decisions.
      * <p>
      * A client may read these fields, which keep their names, types and meaning in later versions of LangChain4j:
@@ -242,8 +243,8 @@ public final class ToolApprovalRequest {
         }
 
         /**
-         * Sets every tool call of the suspended LLM reply, in the order the LLM made them. Required; at least one call
-         * must have the outcome {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}.
+         * Sets every tool call of the suspended LLM response, in the order the LLM made them. Required; at least one
+         * call must have the outcome {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}.
          */
         public Builder toolCalls(List<PendingToolCall> toolCalls) {
             this.toolCalls = toolCalls;

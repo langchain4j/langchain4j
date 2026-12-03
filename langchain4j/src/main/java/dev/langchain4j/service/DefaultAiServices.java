@@ -1716,7 +1716,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     context.chatModel::chat);
                         } catch (Throwable failure) {
                             if (!(failure instanceof VirtualMachineError)) {
-                                // the suspension is off: no call of the resumed reply may stay without a result
+                                // the suspension is off: no call of the resumed LLM response may stay without a result
                                 ToolApprovalMarker.storeMissingResults(chatMemory, setup.suspendedAiMessage(), failure);
                             }
                             throw failure;
@@ -1840,7 +1840,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                      * The method that suspended, after checking what does not need the chat memory: the resume method
                      * and its argument, that both return the same type, and that the AI Service has a chat memory.
                      * When the AI Service no longer has the method that suspended (for example after a rename), the
-                     * resume method takes its place, so that the suspended calls can still be answered.
+                     * resume method takes its place, so that the suspended calls can still be decided about.
                      */
                     private Method suspendedMethodOf(Method resumeMethod, Object[] args) {
                         ToolApprovalResponse response = resumeArgument(resumeMethod, args);
@@ -2355,7 +2355,7 @@ class DefaultAiServices<T> extends AiServices<T> {
             ChatRequest chatRequest) {
 
         /**
-         * The setup once the resume started: the suspended reply and the conversation without the suspension.
+         * The setup once the resume started: the suspended LLM response and the conversation without the suspension.
          */
         ResumeSetup started(ToolService.ResumeStart start) {
             return new ResumeSetup(

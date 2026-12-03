@@ -54,22 +54,22 @@ import org.slf4j.LoggerFactory;
  * <p>
  * The chat model gets the {@link Builder#instructions(String) instructions} as a system message, and one user message
  * (see {@link #DEFAULT_USER_MESSAGE_TEMPLATE}) with the conversation as JSON, the calls to check, and the format of
- * the answer. All calls of one LLM reply are checked in one request. The conversation is the system messages and the
+ * the answer. All calls of one LLM response are checked in one request. The conversation is the system messages and the
  * last {@value #DEFAULT_MAX_MESSAGES} messages without the tool results (see {@link Builder#maxMessages(Integer)} and
  * {@link Builder#messageFilter(Predicate)}), each shortened to {@value #DEFAULT_MAX_MESSAGE_LENGTH} characters (see
- * {@link Builder#maxMessageLength(Integer)}), and the tool calls of the LLM reply in full. The replies of the LLM are
- * sent as their tool calls only, without their text, so that the LLM cannot argue for its own calls. The arguments of
- * each call are the ones the LLM sent, with the values the tool input guardrails gave them; arguments that a guardrail
- * added are not sent to the chat model, so values your application adds, such as a user id or a token, stay in your
- * application. A call whose arguments a guardrail restructured (a value became an object or a list, or a list got
- * longer or shorter) is not checked, since the chat model could not see what runs: it waits for approval. If the chat
- * model supports JSON schemas, the answer is requested with one.
+ * {@link Builder#maxMessageLength(Integer)}), and the tool calls of the LLM response in full. The responses of the LLM
+ * are sent as their tool calls only, without their text, so that the LLM cannot argue for its own calls. The arguments
+ * of each call are the ones the LLM sent, with the values the tool input guardrails gave them; arguments that a
+ * guardrail added are not sent to the chat model, so values your application adds, such as a user id or a token, stay
+ * in your application. A call whose arguments a guardrail restructured (a value became an object or a list, or a list
+ * got longer or shorter) is not checked, since the chat model could not see what runs: it waits for approval. If the
+ * chat model supports JSON schemas, the answer is requested with one.
  * <p>
  * A call of a tool that requires approval ({@link Tool#requiresApproval()}) still waits for approval when the chat
  * model lets it run.
  * <p>
  * If the chat model fails or its answer cannot be read, the {@link FallbackStrategy} applies: by default, every call
- * of the reply waits for approval and a warning is logged.
+ * of the LLM response waits for approval and a warning is logged.
  * <p>
  * This policy works with every kind of AI Service; asynchronous, streaming and reactive AI Services call the chat
  * model without blocking, which the chat model must support. It is a filter that reduces how often a person is asked,
@@ -109,7 +109,7 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
 
     /**
      * The default template of the user message sent to the chat model. It must contain the {@code {{conversation}}}
-     * variable (the conversation as JSON, oldest message first, ending with the LLM reply with the calls) and the
+     * variable (the conversation as JSON, oldest message first, ending with the LLM response with the calls) and the
      * {@code {{toolCalls}}} variable (the calls to check, one per line). It also says how to answer, so that the
      * {@link Builder#instructions(String) instructions} can hold only your rules.
      */
@@ -138,7 +138,7 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
 
     /**
      * The default template of the line that shows one call to check, in the {@code {{toolCalls}}} variable of the user
-     * message. Its variables: {@code {{number}}}, the number of the call in the LLM reply, from 1, by which the chat
+     * message. Its variables: {@code {{number}}}, the number of the call in the LLM response, from 1, by which the chat
      * model answers; {@code {{name}}}, the name of the tool; {@code {{description}}}, what the tool does; and
      * {@code {{arguments}}}, the arguments of the call as JSON.
      */
@@ -397,9 +397,9 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
         /**
          * Sets what the policy does when the chat model fails or its answer cannot be read.
          * <p>
-         * Default value is {@link FallbackStrategy#REQUIRE_APPROVAL}: every call of the reply waits for approval. A
-         * chat model that does not support asynchronous calls always fails asynchronous, streaming and reactive AI
-         * Services, whatever the strategy.
+         * Default value is {@link FallbackStrategy#REQUIRE_APPROVAL}: every call of the LLM response waits for
+         * approval. A chat model that does not support asynchronous calls always fails asynchronous, streaming and
+         * reactive AI Services, whatever the strategy.
          */
         public Builder fallbackStrategy(FallbackStrategy fallbackStrategy) {
             this.fallbackStrategy = fallbackStrategy;
@@ -420,8 +420,8 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
         }
 
         /**
-         * Sets how many of the last messages of the conversation the chat model receives, counting the LLM reply with
-         * the calls, plus the last user message if it is older. System messages are sent in addition and do not
+         * Sets how many of the last messages of the conversation the chat model receives, counting the LLM response
+         * with the calls, plus the last user message if it is older. System messages are sent in addition and do not
          * count.
          * <p>
          * Default value is {@value ChatModelToolCallPolicy#DEFAULT_MAX_MESSAGES}.
@@ -433,7 +433,7 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
 
         /**
          * Sets the maximum length, in characters, of the text of each earlier message the chat model receives, other
-         * than system messages. A longer text is shortened in the middle. The LLM reply with the calls is never
+         * than system messages. A longer text is shortened in the middle. The LLM response with the calls is never
          * shortened.
          * <p>
          * Default value is {@value ChatModelToolCallPolicy#DEFAULT_MAX_MESSAGE_LENGTH}.
@@ -444,7 +444,7 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
         }
 
         /**
-         * Sets which earlier messages of the conversation the chat model receives. The LLM reply with the calls is
+         * Sets which earlier messages of the conversation the chat model receives. The LLM response with the calls is
          * always sent.
          * <p>
          * By default, every message but the tool results ({@link ToolExecutionResultMessage}): tool results are where

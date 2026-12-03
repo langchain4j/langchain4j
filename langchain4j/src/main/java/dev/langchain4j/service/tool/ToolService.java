@@ -627,17 +627,17 @@ public class ToolService {
     }
 
     /**
-     * Decides about the calls of an LLM reply before any of them runs (and before the reply is stored): runs the
-     * input guardrails of every call, in the order of the LLM (once: the calls run later without them), asks
+     * Decides about the calls of an LLM response before any of them runs (and before the LLM response is stored): runs
+     * the input guardrails of every call, in the order of the LLM (once: the calls run later without them), asks
      * {@code policy} about the calls that passed them (calls of a tool search tool skip it: they only search for
      * tools), and sets in {@code round} how each call runs. Fires a {@link ToolCallDecidedEvent} for each call the
      * policy allowed or denied. A fatal guardrail failure, a failure of the policy and an invalid answer of it are
      * thrown, and the round records a failure of a call, so that the caller fails the round as it would without a
      * policy.
      *
-     * @param messages the conversation before the reply
-     * @return every call of the reply, in the order of the LLM, with what was decided; when a call requires approval,
-     *         no call of the round may run in this invocation: the invocation suspends
+     * @param messages the conversation before the LLM response
+     * @return every call of the LLM response, in the order of the LLM, with what was decided; when a call requires
+     *         approval, no call of the round may run in this invocation: the invocation suspends
      * @since 1.25.0
      */
     public List<PendingToolCall> decideRound(
@@ -850,7 +850,7 @@ public class ToolService {
      * @param chatMemory         the chat memory of the invocation
      * @param toolServiceContext gives the tools of the resumed invocation, from the conversation as read after the
      *                           claim (the suspension still in it)
-     * @return the suspended LLM reply and the conversation, both without the suspension, and the tool context
+     * @return the suspended LLM response and the conversation, both without the suspension, and the tool context
      * @throws ToolApprovalStateException if another resume of the suspension is running, if there is nothing to resume,
      *                                    if {@code response} answers another round, or if a call cannot run as
      *                                    approved
@@ -922,7 +922,7 @@ public class ToolService {
     /**
      * What {@link #startResume(ToolApprovalResponse, Object, ChatMemory, Function)} gives the tool loop of a framework.
      *
-     * @param suspendedAiMessage the suspended LLM reply, without the suspension: its calls are the round to resume
+     * @param suspendedAiMessage the suspended LLM response, without the suspension: its calls are the round to resume
      * @param messages           the conversation, as stored in the chat memory without the suspension
      * @param toolServiceContext the tools of the resumed invocation
      * @since 1.25.0
@@ -996,7 +996,7 @@ public class ToolService {
      * and a {@link ToolCallDecidedEvent} with {@link ToolCallDecidedEvent.Outcome#DENIED} by
      * {@link ToolCallDecidedEvent.DecidedBy#POLICY} reports it.
      *
-     * @param calls     the calls of the suspended reply, as the LLM made them, in its order
+     * @param calls     the calls of the suspended LLM response, as the LLM made them, in its order
      * @param response  the suspended round and the decisions for its calls that required approval
      * @since 1.25.0
      */
@@ -1574,11 +1574,11 @@ public class ToolService {
      * (they ran when the round was suspended), then continues the tool loop as
      * {@link #executeInferenceAndToolsLoop(AiServiceContext, Object, ChatResponse, ChatRequestParameters, List,
      * ChatMemory, InvocationContext, ToolServiceContext, Function)} does, until a final answer, or another suspension. The
-     * suspended reply is already in the history; the response that held it is reported as the first intermediate
+     * suspended LLM response is already in the history; the response that held it is reported as the first intermediate
      * response, without metadata.
      *
-     * @param suspendedAiMessage the suspended reply, as it is in the history
-     * @param response        the decisions for the calls of the suspended reply that required approval
+     * @param suspendedAiMessage the suspended LLM response, as it is in the history
+     * @param response        the decisions for the calls of the suspended LLM response that required approval
      * @since 1.25.0
      */
     public ToolServiceResult resumeInferenceAndToolsLoop(
@@ -1641,10 +1641,10 @@ public class ToolService {
 
             AiMessage aiMessage = chatResponse.aiMessage();
 
-            // with a tool call policy, the calls are decided before the reply is stored, so that a suspended reply is
-            // stored with its mark
-            // a resumed round was decided, and its reply is already in the history; the suspended invocation reported
-            // that response, so the resume does not report it again
+            // with a tool call policy, the calls are decided before the LLM response is stored, so that a suspended LLM
+            // response is stored with its mark
+            // a resumed round was decided, and its LLM response is already in the history; the suspended invocation
+            // reported that response, so the resume does not report it again
             boolean resuming = roundToResume != null;
             ToolExecutionRound decidedRound = roundToResume;
             Optional<ToolCallPolicy> policy = ((roundToResume == null) && aiMessage.hasToolExecutionRequests())
@@ -1665,7 +1665,7 @@ public class ToolService {
                 } catch (VirtualMachineError e) {
                     throw e;
                 } catch (RuntimeException | Error e) {
-                    // the undecided reply is not stored: its calls would have no results
+                    // the undecided LLM response is not stored: its calls would have no results
                     decidedRound.failBeforeRethrow(
                             aiMessage.toolExecutionRequests(), e, compensableExecutions, chatMemory, messages);
                     throw e;
@@ -1729,7 +1729,7 @@ public class ToolService {
 
             if (shouldReturnImmediately(outcome.anyToolErrored(), outcome.returnBehaviors())) {
                 if (resuming) {
-                    // the suspended reply, rebuilt from the history, is the response the tools returned for
+                    // the suspended LLM response, rebuilt from the history, is the response the tools returned for
                     intermediateResponses.add(chatResponse);
                 }
                 return immediateToolServiceResult(
@@ -2017,8 +2017,8 @@ public class ToolService {
             AiMessage aiMessage = chatResponse.aiMessage();
 
             if (resumedRound != null) {
-                // the suspended reply is already in the history, and its calls were decided; the suspended invocation
-                // reported that response, so the resume does not report it again
+                // the suspended LLM response is already in the history, and its calls were decided; the suspended
+                // invocation reported that response, so the resume does not report it again
                 resumedResponse = chatResponse;
                 return executeCalls(
                         chatResponse,
@@ -2034,7 +2034,8 @@ public class ToolService {
                     ? toolCallPolicy(toolServiceContext)
                     : Optional.empty();
             if (policy.isPresent()) {
-                // the calls are decided before the reply is stored, so that a suspended reply is stored with its mark
+                // the calls are decided before the LLM response is stored, so that a suspended LLM response is stored
+                // with its mark
                 ToolExecutionRound round =
                         startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar, cancellation);
                 return decideRoundAsync(
@@ -2112,7 +2113,7 @@ public class ToolService {
         }
 
         /**
-         * Executes the calls of a reply that is in the history, then continues the loop.
+         * Executes the calls of an LLM response that is in the history, then continues the loop.
          *
          * @param decidedRound the round whose calls a tool call policy decided, or {@code null} without a policy
          */
@@ -2146,8 +2147,8 @@ public class ToolService {
 
         /**
          * Fails a round whose calls could not be decided (a fatal input guardrail failure, a failure of the policy):
-         * the reply is not stored, since its calls would have no results, the call that failed is reported, and the
-         * compensable tools of the earlier rounds are rolled back. No call of the round ran.
+         * the LLM response is not stored, since its calls would have no results, the call that failed is reported, and
+         * the compensable tools of the earlier rounds are rolled back. No call of the round ran.
          */
         private CompletableFuture<List<PendingToolCall>> failUndecidedRound(
                 ToolExecutionRound round, AiMessage aiMessage, List<ChatMessage> messages, Throwable error) {
@@ -2269,8 +2270,8 @@ public class ToolService {
                                     }
                                     if (shouldReturnImmediately(outcome.anyToolErrored(), outcome.returnBehaviors())) {
                                         if (resumedRoundResponse != null) {
-                                            // the suspended reply, rebuilt from the history, is the response the tools
-                                            // returned for
+                                            // the suspended LLM response, rebuilt from the history, is the response the
+                                            // tools returned for
                                             intermediateResponses.add(resumedRoundResponse);
                                         }
                                         return CompletableFuture.completedFuture(immediateToolServiceResult(

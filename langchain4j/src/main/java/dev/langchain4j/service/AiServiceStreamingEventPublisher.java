@@ -271,8 +271,8 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         private final AtomicReference<CompletableFuture<?>> guardrailsFuture = new AtomicReference<>();
         private final AtomicReference<CompletableFuture<?>> toolResultsPersistence = new AtomicReference<>();
 
-        // the suspended reply whose round this invocation resumes, once its suspension is off: a failure or a cancellation
-        // stores the results of its calls that have none, once
+        // the suspended LLM response whose round this invocation resumes, once its suspension is off: a failure or a
+        // cancellation stores the results of its calls that have none, once
         private volatile @Nullable AiMessage resumedReply;
         private final AtomicBoolean missingResultsStored = new AtomicBoolean();
         // the requests of the round whose tools are collected for compensation but whose results are not saved yet
@@ -787,8 +787,8 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         }
 
         /**
-         * Once nothing of a cancelled resume runs any more: stores the results of the calls of the resumed reply that
-         * have none. A failure is logged, as the invocation was cancelled and there is nobody to report it to.
+         * Once nothing of a cancelled resume runs any more: stores the results of the calls of the resumed LLM response
+         * that have none. A failure is logged, as the invocation was cancelled and there is nobody to report it to.
          */
         private void storeMissingResultsAfterCancel() {
             AiMessage resumedAiMessage = resumedReply;
@@ -1040,7 +1040,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 tube.fail(cause);
                 return;
             }
-            // the suspension is off: no call of the resumed reply may stay without a result
+            // the suspension is off: no call of the resumed LLM response may stay without a result
             CompletableFuture<Void> stored;
             try {
                 stored = ToolApprovalMarker.storeMissingResultsAsync(getMemory(), resumedAiMessage);

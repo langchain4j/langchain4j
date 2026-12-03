@@ -53,12 +53,12 @@ import org.slf4j.LoggerFactory;
  * <p>
  * The reviewer gets the {@link Builder#instructions(String) instructions} as a system message, and one user message
  * (see {@link #DEFAULT_USER_MESSAGE_TEMPLATE}) with the conversation as JSON, the calls to review, and the format of
- * the answer. All calls of one LLM reply are reviewed in one request. The conversation is the system messages and the last
- * {@value #DEFAULT_MAX_MESSAGES} messages without the tool results (see {@link Builder#maxMessages(Integer)} and
- * {@link Builder#messageFilter(Predicate)}), each shortened to {@value #DEFAULT_MAX_MESSAGE_LENGTH} characters (see
- * {@link Builder#maxMessageLength(Integer)}), and the tool calls of the LLM reply in full. The replies of the LLM are
- * sent as their tool calls only, without their text, so that the LLM cannot argue for its own calls. The arguments of
- * each call are
+ * the answer. All calls of one LLM response are reviewed in one request. The conversation is the system messages and
+ * the last {@value #DEFAULT_MAX_MESSAGES} messages without the tool results (see {@link Builder#maxMessages(Integer)}
+ * and {@link Builder#messageFilter(Predicate)}), each shortened to {@value #DEFAULT_MAX_MESSAGE_LENGTH} characters (see
+ * {@link Builder#maxMessageLength(Integer)}), and the tool calls of the LLM response in full. The responses of the LLM
+ * are sent as their tool calls only, without their text, so that the LLM cannot argue for its own calls. The arguments
+ * of each call are
  * the ones the LLM sent, with the values the tool input guardrails gave them; arguments that a guardrail added are not
  * sent to the reviewer, so values your application adds, such as a user id or a token, stay in your application. A
  * call whose arguments a guardrail restructured (a value became an object or a list, or a list got longer or shorter)
@@ -98,7 +98,7 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
 
     /**
      * The default template of the user message sent to the reviewer. It must contain the {@code {{conversation}}}
-     * variable (the conversation as JSON, oldest message first, ending with the LLM reply with the calls) and the
+     * variable (the conversation as JSON, oldest message first, ending with the LLM response with the calls) and the
      * {@code {{toolCalls}}} variable (the calls to review, one per line). It also says how to answer, so that the
      * {@link Builder#instructions(String) instructions} can hold only your rules.
      */
@@ -128,7 +128,7 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
 
     /**
      * The default template of the line that shows one call to review, in the {@code {{toolCalls}}} variable of the
-     * user message. Its variables: {@code {{number}}}, the number of the call in the LLM reply, from 1, by which the
+     * user message. Its variables: {@code {{number}}}, the number of the call in the LLM response, from 1, by which the
      * reviewer answers; {@code {{name}}}, the name of the tool; {@code {{description}}}, what the tool does; and
      * {@code {{arguments}}}, the arguments of the call as JSON.
      */
@@ -277,7 +277,7 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
      * A required approval with the reason of the wrapped policy, if it gave one, and the reason of the reviewer.
      */
     private static ToolCallPolicyDecision waitingForAPerson(ToolCallPolicyDecision wrapped, String reviewerReason) {
-        String wrappedReason = wrapped.requiresApproval() ? wrapped.approvalReason() : null;
+        String wrappedReason = wrapped.isApprovalRequired() ? wrapped.approvalReason() : null;
         return ToolCallPolicyDecision.requireApproval(
                 wrappedReason == null ? reviewerReason : wrappedReason + " Reviewer: " + reviewerReason);
     }
@@ -292,7 +292,7 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
         List<ToolCallPolicyDecision> result = new ArrayList<>(decisions);
         for (int position : reviewed) {
             ToolCallPolicyDecision decision = decisions.get(position);
-            result.set(position, decision.requiresApproval() ? decision : ToolCallPolicyDecision.requireApproval());
+            result.set(position, decision.isApprovalRequired() ? decision : ToolCallPolicyDecision.requireApproval());
         }
         return ToolCallPolicyResult.from(result);
     }
@@ -448,7 +448,7 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
         }
 
         /**
-         * Sets how many of the last messages of the conversation the reviewer receives, counting the LLM reply with
+         * Sets how many of the last messages of the conversation the reviewer receives, counting the LLM response with
          * the calls, plus the last user message if it is older. System messages are sent in addition and do not
          * count.
          * <p>
@@ -461,7 +461,7 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
 
         /**
          * Sets the maximum length, in characters, of the text of each earlier message the reviewer receives, other
-         * than system messages. A longer text is shortened in the middle. The LLM reply with the calls is never
+         * than system messages. A longer text is shortened in the middle. The LLM response with the calls is never
          * shortened.
          * <p>
          * Default value is {@value ChatModelToolCallApprover#DEFAULT_MAX_MESSAGE_LENGTH}.
@@ -472,8 +472,8 @@ public class ChatModelToolCallApprover implements ToolCallPolicy {
         }
 
         /**
-         * Sets which earlier messages of the conversation the reviewer receives. The LLM reply with the calls is always
-         * sent.
+         * Sets which earlier messages of the conversation the reviewer receives. The LLM response with the calls is
+         * always sent.
          * <p>
          * By default, every message but the tool results ({@link ToolExecutionResultMessage}): tool results are where
          * injected instructions come from.

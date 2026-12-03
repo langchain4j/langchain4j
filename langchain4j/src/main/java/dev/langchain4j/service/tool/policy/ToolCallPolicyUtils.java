@@ -66,7 +66,7 @@ public final class ToolCallPolicyUtils {
      */
     public static boolean waitsForApproval(
             ToolCallPolicyDecision decision, ToolCallPolicyRequest request, int position) {
-        if (decision.requiresApproval()) {
+        if (decision.isApprovalRequired()) {
             return true;
         }
         if (!decision.isAllowed()) {
@@ -79,12 +79,12 @@ public final class ToolCallPolicyUtils {
 
     /**
      * The conversation a reviewer of the calls receives: the earlier messages that pass the filter, shaped by
-     * {@link DecisionModelInputUtils#window(List, Predicate, int, int)}, then the tool calls of the LLM reply (see
+     * {@link DecisionModelInputUtils#window(List, Predicate, int, int)}, then the tool calls of the LLM response (see
      * {@link #llmReplyForReview(ToolCallPolicyRequest)}), which are never filtered out or shortened, since a shortened
      * call can hide what it does.
      * <p>
-     * Every reply of the LLM, the reviewed one included, is sent as its tool calls only, without its text: a reviewer
-     * judges the calls against what the user asked for, and the LLM cannot argue for its own calls.
+     * Every response of the LLM, the reviewed one included, is sent as its tool calls only, without its text: a
+     * reviewer judges the calls against what the user asked for, and the LLM cannot argue for its own calls.
      * <p>
      * With retrieval augmentation (RAG), the user message of the current turn is the one the user
      * sent with the retrieved texts, as {@code retrievedContentTemplate} gives them (see
@@ -267,7 +267,7 @@ public final class ToolCallPolicyUtils {
     }
 
     /**
-     * The tool calls of the LLM reply, without its text, with the arguments of each decided call as the tool input
+     * The tool calls of the LLM response, without its text, with the arguments of each decided call as the tool input
      * guardrails left them, but only the arguments the LLM sent: arguments a guardrail added can hold values that must
      * not leave the application, such as a user id or a token (see {@link #argumentsSentByTheLlm(String, String)}).
      * Calls are matched by their ids; a call that cannot be matched keeps the arguments of the LLM.
@@ -446,23 +446,24 @@ public final class ToolCallPolicyUtils {
     }
 
     /**
-     * The number of a call among the calls of the LLM reply ({@link ToolCallPolicyRequest#aiMessage()}), counted from 1.
+     * The number of a call among the calls of the LLM response ({@link ToolCallPolicyRequest#aiMessage()}), counted
+     * from 1.
      *
      * @param position the position of the call in {@link ToolCallPolicyRequest#toolExecutionRequests()}.
-     * @throws IllegalStateException if the call cannot be told apart from other calls of the reply, so that a
+     * @throws IllegalStateException if the call cannot be told apart from other calls of the LLM response, so that a
      *                               reviewer could judge another call than the one decided about
      */
     public static int positionInLlmReply(ToolCallPolicyRequest request, int position) {
         return findPositionInLlmReply(request, position).orElseThrow(() -> new IllegalStateException(("The tool call"
-                                + " number %s of the request cannot be matched with a call of the LLM reply: its id is"
-                                + " missing or not unique")
+                                + " number %s of the request cannot be matched with a call of the LLM response: its id"
+                                + " is missing or not unique")
                         .formatted(position + 1)))
                 + 1;
     }
 
     /**
-     * The position of a call among the calls of the LLM reply, from 0: as AI Services report it, when every call of the
-     * reply is decided about, or by an id that is unique in the reply.
+     * The position of a call among the calls of the LLM response, from 0: as AI Services report it, when every call of
+     * the LLM response is decided about, or by an id that is unique in the LLM response.
      */
     private static OptionalInt findPositionInLlmReply(ToolCallPolicyRequest request, int position) {
         List<Integer> positions = request.positionsInAiMessage();
@@ -491,7 +492,7 @@ public final class ToolCallPolicyUtils {
 
     /**
      * Sets the position of each call of {@link ToolCallPolicyRequest.Builder#toolExecutionRequests(List)} among the
-     * calls of the LLM reply, from 0, as AI Services know it: reviewers then never mix up calls without ids.
+     * calls of the LLM response, from 0, as AI Services know it: reviewers then never mix up calls without ids.
      */
     public static ToolCallPolicyRequest.Builder positionsInAiMessage(
             ToolCallPolicyRequest.Builder builder, List<Integer> positions) {
@@ -517,7 +518,7 @@ public final class ToolCallPolicyUtils {
     }
 
     /**
-     * Sets the calls the LLM made in the current turn before the reply, as the tool loop saw them (see
+     * Sets the calls the LLM made in the current turn before the LLM response, as the tool loop saw them (see
      * {@code ToolServiceContext.callsOfTheTurn()}); {@code null} when not known.
      */
     public static ToolCallPolicyRequest.Builder callsOfTheTurn(

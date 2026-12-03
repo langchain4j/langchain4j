@@ -21,7 +21,7 @@ public enum FallbackStrategy {
     REQUIRE_APPROVAL,
 
     /**
-     * The policy fails with the error of the model, so the AI Service invocation fails and no call of the LLM reply
+     * The policy fails with the error of the model, so the AI Service invocation fails and no call of the LLM response
      * runs.
      */
     FAIL

@@ -72,7 +72,7 @@ final class StrictestToolCallPolicy implements ToolCallPolicy {
         if (decision.isDenied()) {
             return 3;
         }
-        if (decision.requiresApproval()) {
+        if (decision.isApprovalRequired()) {
             return 2;
         }
         return decision.isApproved() ? 1 : 0;

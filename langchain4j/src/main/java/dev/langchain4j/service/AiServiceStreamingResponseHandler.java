@@ -101,13 +101,13 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
      */
     private final boolean decidesToolCalls;
     /**
-     * Whether the response processed is a suspended reply that is resumed: it is in the chat memory already, and its
-     * calls were decided.
+     * Whether the response processed is a suspended LLM response that is resumed: it is in the chat memory already, and
+     * its calls were decided.
      */
     private volatile boolean resumed;
 
-    // the suspended reply whose round this invocation resumes, once its suspension is off: a failure stores the results of its
-    // calls that have none
+    // the suspended LLM response whose round this invocation resumes, once its suspension is off: a failure stores the
+    // results of its calls that have none
     private volatile @Nullable AiMessage resumedReply;
 
     private final Consumer<Throwable> errorHandler;
@@ -462,8 +462,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                     ? context.toolService.toolCallPolicy(toolServiceContext)
                     : Optional.empty();
             if (policy.isPresent()) {
-                // decided before the reply is stored, so that a suspended reply is stored with its mark; without blocking,
-                // as in every non-blocking mode
+                // decided before the LLM response is stored, so that a suspended LLM response is stored with its mark;
+                // without blocking, as in every non-blocking mode
                 CompletableFuture<List<PendingToolCall>> decision = context.toolService.decideRoundAsync(
                         toolRound,
                         policy.get(),
@@ -514,7 +514,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             }
             RuntimeException failure =
                     cause instanceof RuntimeException runtimeException ? runtimeException : new RuntimeException(cause);
-            // the undecided reply is not stored: its calls would have no results
+            // the undecided LLM response is not stored: its calls would have no results
             failRoundBeforeRethrow(aiMessage.toolExecutionRequests(), failure);
             throw failure;
         }
@@ -887,7 +887,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     public void onError(Throwable error) {
         AiMessage resumedAiMessage = resumedReply;
         if (resumedAiMessage != null) {
-            // the suspension is off: no call of the resumed reply may stay without a result
+            // the suspension is off: no call of the resumed LLM response may stay without a result
             ToolApprovalMarker.storeMissingResults(getMemory(), resumedAiMessage, error);
         }
         try {
