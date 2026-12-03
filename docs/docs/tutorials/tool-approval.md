@@ -527,7 +527,20 @@ ToolCallPolicy policy = ChatModelToolCallApprover.builder()
         .build();
 ```
 
-Which calls it reviews works as for the `DecisionModelToolCallApprover`. Its instructions, the user message, the line
+To change what it may approve, set your own instructions. As for `ChatModelToolCallPolicy`, the format of the
+answer is part of the user message, so the instructions only need your rules:
+
+```java
+ToolCallPolicy policy = ChatModelToolCallApprover.builder()
+        .chatModel(reviewerModel)
+        .instructions("Approve a refund of up to 50 EUR for the order the user named. Escalate every other call.")
+        .build();
+```
+
+Your instructions replace the default ones (`ChatModelToolCallApprover.DEFAULT_INSTRUCTIONS`); to add your rules to
+them, set `ChatModelToolCallApprover.DEFAULT_INSTRUCTIONS + "\n" + yourRules`.
+
+Which calls it reviews works as for the `DecisionModelToolCallApprover`. The user message, the line
 that shows each call (`toolCallTemplate(...)`, with `{{number}}`, `{{name}}`, `{{description}}` and `{{arguments}}`),
 the user message with retrieved content (`retrievedContentTemplate(...)`, as above) and the text for a denied call can
 be changed. If the reviewer fails or its answer cannot be read, the calls wait for a person.
