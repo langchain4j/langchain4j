@@ -8,7 +8,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.internal.Json;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -82,6 +84,76 @@ class ToolApprovalRequestJsonTest {
                         + "{\"id\":\"call_5\",\"name\":\"closeCard\",\"arguments\":\"{\\\"card\\\":\\\"1234\\\"}\","
                         + "\"outcome\":\"APPROVAL_REQUIRED\"}"
                         + "]}");
+    }
+
+    @Test
+    void the_fields_a_client_reads_keep_their_names_and_types() {
+        // documented in ToolApprovalRequest.toJson() and in the tool approval docs: renaming or retyping them breaks
+        // the clients that show the calls to the user
+        Map<?, ?> json = Json.fromJson(REQUEST.toJson(), Map.class);
+
+        assertThat(json.get("version")).isInstanceOf(Number.class);
+        assertThat(((Number) json.get("version")).intValue()).isEqualTo(1);
+        assertThat(json.get("toolCalls")).isInstanceOf(List.class);
+        List<?> toolCalls = (List<?>) json.get("toolCalls");
+        assertThat(toolCalls).hasSize(5);
+        assertThat(toolCall(toolCalls, 1))
+                .containsEntry("id", "call_2")
+                .containsEntry("name", "transferMoney")
+                .containsEntry("arguments", "{\"toAccount\":\"Bob\",\"amount\":500}")
+                .containsEntry("outcome", "APPROVAL_REQUIRED")
+                .containsEntry("approvalReason", "Moves money.");
+        assertThat(toolCall(toolCalls, 0)).containsEntry("outcome", "ALLOWED").doesNotContainKey("approvalReason");
+        assertThat(toolCall(toolCalls, 3))
+                .containsEntry("name", "readFile")
+                .containsEntry("outcome", "BLOCKED_BY_GUARDRAIL")
+                .doesNotContainKeys("id", "arguments");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> toolCall(List<?> toolCalls, int index) {
+        return (Map<String, Object>) toolCalls.get(index);
+    }
+
+    @Test
+    void reads_the_example_of_the_documentation() {
+        // the example of the section "Tool approval in a web application" of the tool approval docs
+        String json =
+                """
+                {
+                  "version": 1,
+                  "suspendedMethodKey": "com.example.Assistant#chat(java.lang.String,java.lang.String)",
+                  "suspensionId": "1d8e5c0a-8f3b-4a52-9c1e-0b6f2d7a4e93",
+                  "toolCalls": [
+                    {
+                      "id": "call_1",
+                      "name": "getBalance",
+                      "arguments": "{}",
+                      "outcome": "ALLOWED",
+                      "toolSource": "local:com.example.BankTools#getBalance()"
+                    },
+                    {
+                      "id": "call_2",
+                      "name": "transferMoney",
+                      "arguments": "{\\"recipient\\":\\"Bob\\",\\"amount\\":50}",
+                      "outcome": "APPROVAL_REQUIRED",
+                      "approvalReason": "Moves money to another account.",
+                      "toolSource": "local:com.example.BankTools#transferMoney(java.lang.String,int)"
+                    }
+                  ]
+                }
+                """;
+
+        ToolApprovalRequest request = ToolApprovalRequest.fromJson(json);
+
+        assertThat(request.toolCalls()).extracting(PendingToolCall::outcome).containsExactly(ALLOWED, APPROVAL_REQUIRED);
+        assertThat(request.toolCallsToApprove()).singleElement().satisfies(call -> {
+            assertThat(call.toolExecutionRequest().id()).isEqualTo("call_2");
+            assertThat(call.toolExecutionRequest().name()).isEqualTo("transferMoney");
+            assertThat(call.toolExecutionRequest().arguments()).isEqualTo("{\"recipient\":\"Bob\",\"amount\":50}");
+            assertThat(call.approvalReason()).isEqualTo("Moves money to another account.");
+        });
+        assertThat(Json.fromJson(request.toJson(), Map.class)).isEqualTo(Json.fromJson(json, Map.class));
     }
 
     @Test

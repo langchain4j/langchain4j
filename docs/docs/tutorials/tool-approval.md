@@ -689,8 +689,53 @@ class ChatController {
 }
 ```
 
-The client shows the calls of `approvalRequest` (each with its tool name, arguments and `approvalReason`) and sends
-it back with the decisions. When the invocation resumes, the AI Service checks the request against the suspended
+The client shows the calls of `approvalRequest` and sends it back with the decisions. A request with one call to
+approve looks like this (formatted here; `toJson()` writes it on one line):
+
+```json
+{
+  "version": 1,
+  "suspendedMethodKey": "com.example.Assistant#chat(java.lang.String,java.lang.String)",
+  "suspensionId": "1d8e5c0a-8f3b-4a52-9c1e-0b6f2d7a4e93",
+  "toolCalls": [
+    {
+      "id": "call_1",
+      "name": "getBalance",
+      "arguments": "{}",
+      "outcome": "ALLOWED",
+      "toolSource": "local:com.example.BankTools#getBalance()"
+    },
+    {
+      "id": "call_2",
+      "name": "transferMoney",
+      "arguments": "{\"recipient\":\"Bob\",\"amount\":50}",
+      "outcome": "APPROVAL_REQUIRED",
+      "approvalReason": "Moves money to another account.",
+      "toolSource": "local:com.example.BankTools#transferMoney(java.lang.String,int)"
+    }
+  ]
+}
+```
+
+A client may read these fields, which keep their names, types and meaning in later versions of LangChain4j:
+
+- `version`: the version of the format, a number.
+- `toolCalls`: every tool call of the LLM response, in the order of the LLM, also the ones that need no approval.
+  - `id`: the id the LLM gave the call; left out when it gave none.
+  - `name`: the name of the tool.
+  - `arguments`: the arguments of the call, as a JSON string (as the tool input guardrails left them); left out when
+    the call has none.
+  - `outcome`: what happens to the call when the invocation resumes: `APPROVAL_REQUIRED` (the user decides),
+    `ALLOWED` (runs), `APPROVED` (the policy approved it on behalf of a person, runs), `DENIED` (the policy denied it,
+    does not run) or `BLOCKED_BY_GUARDRAIL` (a tool input guardrail blocked it, does not run). Show the user at least
+    the calls with `APPROVAL_REQUIRED`.
+  - `approvalReason`: why the call needs approval, when the policy gave a reason; left out otherwise.
+
+The other fields are for LangChain4j only and can change in a later version: do not read them. Send the string back
+exactly as you got it. A later version of LangChain4j reads requests written by an earlier one, so a request survives an
+upgrade.
+
+When the invocation resumes, the AI Service checks the request against the suspended
 calls in the chat memory, so a changed request fails with a `ToolApprovalStateException`. As for any other HTTP
 request, check that the caller may access the conversation, and may approve its calls. With several instances of your
 application, use a [persistent chat memory store](/tutorials/chat-memory#persistence), so that any instance can

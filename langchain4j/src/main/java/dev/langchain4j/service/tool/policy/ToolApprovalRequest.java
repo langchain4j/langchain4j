@@ -138,11 +138,19 @@ public final class ToolApprovalRequest {
     }
 
     /**
-     * Writes this request as a JSON string, so you can store it until the answers come.
+     * Writes this request as a JSON string, so you can store it until the answers come, or send it to a client that
+     * shows the calls to the user and sends the string back with the decisions.
      * <p>
-     * The string contains the tool calls with their arguments, as the tool input guardrails left them. Pass values the
-     * LLM must not see (such as tokens) with {@code InvocationParameters} instead of tool arguments, so they are not
-     * stored here.
+     * A client may read these fields, which keep their names, types and meaning in later versions of LangChain4j:
+     * {@code version} (a number), and {@code toolCalls}, an array with every tool call of the LLM response in the
+     * order of the LLM, each with {@code id} (left out when the LLM gave none), {@code name}, {@code arguments} (the
+     * arguments as a JSON string, as the tool input guardrails left them; left out when there are none),
+     * {@code outcome} (a {@link PendingToolCall.Outcome} name) and {@code approvalReason} (left out when there is
+     * none). The other fields are for LangChain4j only and can change in a later version. A later version of
+     * LangChain4j reads a request written by an earlier one ({@link #fromJson(String)}).
+     * <p>
+     * The string contains the tool calls with their arguments. Pass values the LLM must not see (such as tokens) with
+     * {@code InvocationParameters} instead of tool arguments, so they are not stored here.
      *
      * @return the JSON string; read it back with {@link #fromJson(String)}.
      */
@@ -154,7 +162,8 @@ public final class ToolApprovalRequest {
      * Reads a request written by {@link #toJson()}.
      * <p>
      * The string is checked strictly: a field this version of LangChain4j does not know, a value of the wrong type,
-     * or a request written by a newer LangChain4j version with a newer format fails. When the invocation resumes, the
+     * or a request written by a newer LangChain4j version with a newer format fails. A request written by an earlier
+     * version of LangChain4j is read. When the invocation resumes, the
      * AI Service also checks the request against the suspended conversation in the chat memory.
      *
      * @param json the JSON string.
