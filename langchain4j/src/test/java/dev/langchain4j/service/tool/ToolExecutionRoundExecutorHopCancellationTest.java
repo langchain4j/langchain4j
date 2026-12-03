@@ -96,7 +96,7 @@ class ToolExecutionRoundExecutorHopCancellationTest {
      */
     private CompletableFuture<ToolExecutionResult> startCallAndQueueItsTool(
             ToolExecutionRound round, CompletableFuture<ToolExecutionResult> toolFuture) {
-        var call = round.executeAsync(CALL, tool(toolFuture), CompletableFuture::failedFuture, executor);
+        var call = round.executeAsync(0, CALL, tool(toolFuture), CompletableFuture::failedFuture, executor);
         guardrail.pending.complete(ToolInputGuardrailResult.success());
 
         assertThat(executor.tasks).hasSize(1);
@@ -172,8 +172,6 @@ class ToolExecutionRoundExecutorHopCancellationTest {
 
         toolFuture.complete(ToolExecutionResult.builder().resultText("found").build());
 
-        assertThat(call)
-                .succeedsWithin(Duration.ofSeconds(5))
-                .returns("found", ToolExecutionResult::resultText);
+        assertThat(call).succeedsWithin(Duration.ofSeconds(5)).returns("found", ToolExecutionResult::resultText);
     }
 }

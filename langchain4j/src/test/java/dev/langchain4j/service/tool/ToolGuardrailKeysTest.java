@@ -54,7 +54,7 @@ class ToolGuardrailKeysTest {
     private static ToolExecutionResult execute(ToolServiceContext context) {
         return new ToolService()
                 .startRound(context, InvocationContext.builder().build(), null)
-                .executeTool(CALL, null, null)
+                .executeTool(0, CALL, null, null)
                 .result();
     }
 
@@ -105,8 +105,9 @@ class ToolGuardrailKeysTest {
             return ToolInputGuardrailResult.success();
         };
         var specification = SEARCH.toBuilder().description("Searches the web").build();
-        var service =
-                ToolGuardrailService.builder(Assistant.class).inputGuardrails(recording).build();
+        var service = ToolGuardrailService.builder(Assistant.class)
+                .inputGuardrails(recording)
+                .build();
         var context = ToolServiceContext.builder()
                 .effectiveTools(List.of(specification))
                 .toolExecutors(Map.of("search", TOOL))
@@ -175,8 +176,9 @@ class ToolGuardrailKeysTest {
             seenParams.add(request.requestParams());
             return ToolInputGuardrailResult.success();
         };
-        var service =
-                ToolGuardrailService.builder(Assistant.class).inputGuardrails(recording).build();
+        var service = ToolGuardrailService.builder(Assistant.class)
+                .inputGuardrails(recording)
+                .build();
         var toolServiceContext = ToolServiceContext.builder()
                 .effectiveTools(List.of(SEARCH))
                 .toolExecutors(Map.of("search", TOOL))

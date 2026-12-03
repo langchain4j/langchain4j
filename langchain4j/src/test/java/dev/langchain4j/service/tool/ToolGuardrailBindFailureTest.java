@@ -42,7 +42,8 @@ class ToolGuardrailBindFailureTest {
 
     interface Assistant {}
 
-    private static final InvocationContext INVOCATION = InvocationContext.builder().build();
+    private static final InvocationContext INVOCATION =
+            InvocationContext.builder().build();
 
     /**
      * A tool guardrail service that binds one tool with {@code keyOfTheTool}, which returns {@code null} or throws,
@@ -148,7 +149,8 @@ class ToolGuardrailBindFailureTest {
 
     private static ToolServiceContext contextWithoutKeys(ToolGuardrailService service, ToolExecutor tool) {
         return ToolServiceContext.builder()
-                .effectiveTools(List.of(ToolSpecification.builder().name("lookup").build()))
+                .effectiveTools(
+                        List.of(ToolSpecification.builder().name("lookup").build()))
                 .toolExecutors(Map.of("lookup", tool))
                 .toolGuardrailService(service)
                 .build();
@@ -177,7 +179,7 @@ class ToolGuardrailBindFailureTest {
         var round = new ToolService()
                 .startRound(contextWithoutKeys(new FailingBindService("lookup", () -> null), tool), INVOCATION, null);
 
-        assertThatThrownBy(() -> round.executeTool(call("1", "lookup"), null, null))
+        assertThatThrownBy(() -> round.executeTool(0, call("1", "lookup"), null, null))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("lookup")
                 .hasMessageContaining(FailingBindService.class.getName());
@@ -190,7 +192,7 @@ class ToolGuardrailBindFailureTest {
         var round = new ToolService()
                 .startRound(contextWithoutKeys(new FailingBindService("lookup", () -> null), tool), INVOCATION, null);
 
-        assertThat(round.startTool(call("1", "lookup"), null, null, Runnable::run))
+        assertThat(round.startTool(0, call("1", "lookup"), null, null, Runnable::run))
                 .failsWithin(Duration.ofSeconds(5))
                 .withThrowableThat()
                 .havingRootCause()
@@ -210,7 +212,8 @@ class ToolGuardrailBindFailureTest {
         var toolService = new ToolService();
         toolService.tools(List.<AiServiceTool>of(
                 AiServiceTool.builder()
-                        .toolSpecification(ToolSpecification.builder().name("guarded").build())
+                        .toolSpecification(
+                                ToolSpecification.builder().name("guarded").build())
                         .toolExecutor(new CountingTool())
                         .toolInputGuardrails(request -> {
                             ranGuardrails.add("own guardrail of guarded");
@@ -218,7 +221,8 @@ class ToolGuardrailBindFailureTest {
                         })
                         .build(),
                 AiServiceTool.builder()
-                        .toolSpecification(ToolSpecification.builder().name("lookup").build())
+                        .toolSpecification(
+                                ToolSpecification.builder().name("lookup").build())
                         .toolExecutor(new CountingTool())
                         .build()));
         return toolService;
@@ -252,7 +256,7 @@ class ToolGuardrailBindFailureTest {
 
         var context = toolService.createContext(INVOCATION, null, List.of());
         assertThat(context.toolGuardrailKeys()).containsOnlyKeys("guarded", "lookup");
-        toolService.startRound(context, INVOCATION, null).executeTool(call("1", "guarded"), null, null);
+        toolService.startRound(context, INVOCATION, null).executeTool(0, call("1", "guarded"), null, null);
         assertThat(ranGuardrails).containsExactly("own guardrail of guarded");
     }
 

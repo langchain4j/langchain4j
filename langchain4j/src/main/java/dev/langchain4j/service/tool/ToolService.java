@@ -13,34 +13,6 @@ import static dev.langchain4j.internal.Utils.getAnnotatedMethod;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.service.IllegalConfigurationException.illegalConfiguration;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.lang.reflect.Parameter;
-import java.lang.reflect.Type;
-import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collection;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.CompletionStage;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.BiConsumer;
-import java.util.function.BiFunction;
-import java.util.function.Consumer;
-import java.util.function.Function;
-import java.util.function.UnaryOperator;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.P;
@@ -86,6 +58,34 @@ import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
 import dev.langchain4j.service.tool.search.ToolSearchService;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Parameter;
+import java.lang.reflect.Type;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -96,11 +96,13 @@ public class ToolService {
     private static final Logger log = LoggerFactory.getLogger(ToolService.class);
 
     private static final ToolArgumentsErrorHandler RETHROW_ARGUMENTS_ERROR = ToolArgumentsErrorHandler.failInvocation();
-    private static final ToolArgumentsErrorHandler ARGUMENTS_ERROR_TO_LLM = ToolArgumentsErrorHandler.sendExceptionMessageToLlm();
+    private static final ToolArgumentsErrorHandler ARGUMENTS_ERROR_TO_LLM =
+            ToolArgumentsErrorHandler.sendExceptionMessageToLlm();
     private static final ToolExecutionErrorHandler EXECUTION_ERROR_TO_LLM = (error, context) -> {
         // the same handler users are told to configure to keep this behavior, so that the two cannot drift,
         // and so that an exception that says what the LLM may be told is honored here too
-        ToolErrorHandlerResult result = ToolExecutionErrorHandler.sendExceptionMessageToLlm().handle(error, context);
+        ToolErrorHandlerResult result =
+                ToolExecutionErrorHandler.sendExceptionMessageToLlm().handle(error, context);
         log.warn(
                 "Tool '{}' execution failed. The error message is being returned to the LLM. "
                         + "To customize this behavior (and silence this log), configure a custom "
@@ -133,6 +135,7 @@ public class ToolService {
      * The tools registered with this service, kept so that they can be bound again when the guardrail service changes.
      */
     private final Map<String, AiServiceTool> guardedTools = new HashMap<>();
+
     private final Map<String, ToolKey> toolGuardrailKeys = new HashMap<>();
     private ToolGuardrailService toolGuardrailService;
     private final Map<String, BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>>>
@@ -376,8 +379,8 @@ public class ToolService {
         }
     }
 
-    private Map<String, BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>>>
-            findCompensatingActions(Object objectWithTools) {
+    private Map<String, BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>>> findCompensatingActions(
+            Object objectWithTools) {
         Map<String, BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>>> compensatingActions =
                 new HashMap<>();
         if (compensatingToolMisconfiguration != null) {
@@ -385,7 +388,8 @@ public class ToolService {
         }
 
         for (Method candidateMethod : allConcreteMethods(objectWithTools.getClass())) {
-            Method method = getAnnotatedMethod(candidateMethod, CompensateFor.class).orElse(null);
+            Method method =
+                    getAnnotatedMethod(candidateMethod, CompensateFor.class).orElse(null);
             if (method != null) {
                 CompensateFor compensateFor = method.getAnnotation(CompensateFor.class);
                 String toolName = compensateFor.value();
@@ -430,17 +434,19 @@ public class ToolService {
                 if (acceptsToolExecution) {
                     method.setAccessible(true);
                     Method compensatingMethod = method;
-                    compensatingActions.put(toolName, (toolExecution, ctx) -> CurrentInvocation.callWith(ctx, () -> {
-                        try {
-                            return toVoidFuture(
-                                    compensatingMethod.invoke(objectWithTools, toolExecution),
-                                    compensatingMethod.getGenericReturnType());
-                        } catch (InvocationTargetException e) {
-                            return CompletableFuture.failedFuture(e.getCause());
-                        } catch (Exception e) {
-                            return CompletableFuture.failedFuture(e);
-                        }
-                    }));
+                    compensatingActions.put(
+                            toolName,
+                            (toolExecution, ctx) -> CurrentInvocation.callWith(ctx, () -> {
+                                try {
+                                    return toVoidFuture(
+                                            compensatingMethod.invoke(objectWithTools, toolExecution),
+                                            compensatingMethod.getGenericReturnType());
+                                } catch (InvocationTargetException e) {
+                                    return CompletableFuture.failedFuture(e.getCause());
+                                } catch (Exception e) {
+                                    return CompletableFuture.failedFuture(e);
+                                }
+                            }));
                 } else {
                     DefaultToolExecutor executor = DefaultToolExecutor.builder()
                             .object(objectWithTools)
@@ -540,7 +546,8 @@ public class ToolService {
         return afterToolExecution;
     }
 
-    public void onCompensableToolExecution(BiConsumer<ToolExecution, Consumer<ToolExecution>> onCompensableToolExecution) {
+    public void onCompensableToolExecution(
+            BiConsumer<ToolExecution, Consumer<ToolExecution>> onCompensableToolExecution) {
         if (compensatingToolMisconfiguration != null) {
             throw compensatingToolMisconfiguration;
         }
@@ -835,15 +842,15 @@ public class ToolService {
                     nextMessages,
                     invocationContext,
                     toolServiceContext,
-                    round.results(),
+                    resultsOf(round),
                     parameters);
             messages = next.messages();
             toolServiceContext = next.toolServiceContext();
             parameters = next.parameters();
 
             lastChatRequest = next.chatRequest();
-            chatResponse = CurrentInvocation.callWith(
-                    invocationContext, () -> chatModelInvoker.apply(next.chatRequest()));
+            chatResponse =
+                    CurrentInvocation.callWith(invocationContext, () -> chatModelInvoker.apply(next.chatRequest()));
             fireResponseReceivedEvent(
                     next.chatRequest(), chatResponse, invocationContext, context.eventListenerRegistrar);
             aggregateTokenUsage =
@@ -1033,7 +1040,7 @@ public class ToolService {
 
                         List<ToolExecutionRequest> calls = aiMessage.toolExecutionRequests();
                         ToolExecutionRound round = startTools(calls, toolServiceContext);
-                        return round.completeAsync(calls)
+                        return round.completeAsync()
                                 .thenCompose(outcome -> afterToolsExecuted(
                                         parameters,
                                         toolServiceContext,
@@ -1053,9 +1060,7 @@ public class ToolService {
             ToolExecutionRound round =
                     startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar, cancellation);
             Executor toolExecutor = CapturedContextSupport.restoringIn(effectiveToolExecutor(), invocationContext);
-            for (ToolExecutionRequest call : calls) {
-                round.startTool(call, null, null, toolExecutor);
-            }
+            round.startAll(calls, null, null, toolExecutor);
             return round;
         }
 
@@ -1121,8 +1126,7 @@ public class ToolService {
                                         context, chatMemory, accumulator, outcome.resultMessages(), invocationContext)
                                 .thenCompose(nextMessages -> {
                                     if (isCancelled(cancellation)) {
-                                        return CompletableFuture.failedFuture(
-                                                new CancellationException());
+                                        return CompletableFuture.failedFuture(new CancellationException());
                                     }
                                     if (shouldReturnImmediately(outcome.anyToolErrored(), outcome.returnBehaviors())) {
                                         return CompletableFuture.completedFuture(immediateToolServiceResult(
@@ -1136,7 +1140,7 @@ public class ToolService {
                                             toolServiceContext,
                                             aggregateTokenUsage,
                                             roundTripsLeft,
-                                            round.results(),
+                                            resultsOf(round),
                                             nextMessages);
                                 })
                                 .toCompletableFuture();
@@ -1188,15 +1192,15 @@ public class ToolService {
                 ToolServiceContext toolServiceContext,
                 TokenUsage aggregateTokenUsage,
                 int roundTripsLeft,
-                Map<ToolExecutionRequest, ToolExecutionResult> toolResults,
+                Collection<ToolExecutionResult> toolResults,
                 List<ChatMessage> nextMessages) {
 
             NextChatRequest next = prepareNextChatRequest(
                     context, memoryId, nextMessages, invocationContext, toolServiceContext, toolResults, parameters);
 
             lastChatRequest = next.chatRequest();
-            CompletableFuture<ChatResponse> nextModelCall = CurrentInvocation.callWith(
-                    invocationContext, () -> chatModelInvoker.apply(next.chatRequest()));
+            CompletableFuture<ChatResponse> nextModelCall =
+                    CurrentInvocation.callWith(invocationContext, () -> chatModelInvoker.apply(next.chatRequest()));
             inFlightModelCall.set(nextModelCall);
             if (isCancelled(cancellation)) {
                 nextModelCall.cancel(true);
@@ -1209,7 +1213,8 @@ public class ToolService {
                         next.parameters(),
                         next.messages(),
                         next.toolServiceContext(),
-                        TokenUsage.sum(aggregateTokenUsage, nextChatResponse.metadata().tokenUsage()),
+                        TokenUsage.sum(
+                                aggregateTokenUsage, nextChatResponse.metadata().tokenUsage()),
                         roundTripsLeft - 1);
             });
         }
@@ -1230,7 +1235,12 @@ public class ToolService {
      * responses are likewise left to each mode.
      *
      * @since 1.20.0
+     * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make, only
+     *             the first one is in {@code toolResults}, so every copy is answered with its result. Use
+     *             {@link #processToolResults(AiServiceContext, ToolExecutionRound.Outcome, List, InvocationContext,
+     *             ToolServiceContext)}, which handles the calls by position.
      */
+    @Deprecated(since = "1.25.0")
     public ToolResultsOutcome processToolResults(
             AiServiceContext context,
             List<ToolExecutionRequest> toolExecutionRequests,
@@ -1450,7 +1460,12 @@ public class ToolService {
      * memory I/O. Each mode supplies how the returned request is actually dispatched.
      *
      * @since 1.20.0
+     * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make, only
+     *             the first one is in {@code toolResults}, so tool search does not see the results of the others.
+     *             Use {@link #prepareNextChatRequest(AiServiceContext, Object, List, InvocationContext,
+     *             ToolServiceContext, Collection, ChatRequestParameters)}, which takes the results of every call.
      */
+    @Deprecated(since = "1.25.0")
     public NextChatRequest prepareNextChatRequest(
             AiServiceContext context,
             Object memoryId,
@@ -1459,13 +1474,47 @@ public class ToolService {
             ToolServiceContext toolServiceContext,
             Map<ToolExecutionRequest, ToolExecutionResult> toolResults,
             ChatRequestParameters parameters) {
+        return prepareNextChatRequest(
+                context, memoryId, messages, invocationContext, toolServiceContext, toolResults.values(), parameters);
+    }
+
+    /**
+     * The result of every call of a round, in the order of the LLM, for
+     * {@link #prepareNextChatRequest(AiServiceContext, Object, List, InvocationContext, ToolServiceContext,
+     * Collection, ChatRequestParameters)}: calls executed with equal requests, which a model that sends no tool call
+     * ids can make, each keep their result.
+     *
+     * @since 1.25.0
+     */
+    public static List<ToolExecutionResult> resultsOf(ToolExecutionRound.Outcome round) {
+        return ToolExecutionRound.callsOf(round).stream()
+                .map(ToolExecutionRoundCall::result)
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    /**
+     * Builds the next round's {@link ChatRequest}, as
+     * {@link #prepareNextChatRequest(AiServiceContext, Object, List, InvocationContext, ToolServiceContext, Map,
+     * ChatRequestParameters)} does, with the result of every call of the round, in its order.
+     *
+     * @since 1.25.0
+     */
+    public NextChatRequest prepareNextChatRequest(
+            AiServiceContext context,
+            Object memoryId,
+            List<ChatMessage> messages,
+            InvocationContext invocationContext,
+            ToolServiceContext toolServiceContext,
+            Collection<ToolExecutionResult> toolResults,
+            ChatRequestParameters parameters) {
 
         ToolServiceContext initialToolServiceContext = toolServiceContext;
         toolServiceContext = CurrentInvocation.callWith(
                 invocationContext,
                 () -> refreshDynamicProviders(initialToolServiceContext, messages, invocationContext));
         if (toolSearchService != null) {
-            toolServiceContext = ToolSearchService.addFoundTools(toolServiceContext, toolResults.values());
+            toolServiceContext = ToolSearchService.addFoundTools(toolServiceContext, toolResults);
         }
         parameters = parameters.overrideWith(ChatRequestParameters.builder()
                 .toolSpecifications(toolServiceContext.effectiveTools())
@@ -1540,7 +1589,12 @@ public class ToolService {
      * when compensation is disabled.
      *
      * @since 1.20.0
+     * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make, only
+     *             the first one is in {@code toolResults}, so every copy is rolled back with its result. Use
+     *             {@link #compensateIfNeeded(ToolExecutionRound.Outcome, List, List, boolean, ChatMemory, List,
+     *             InvocationContext, AiServiceListenerRegistrar)}, which handles the calls by position.
      */
+    @Deprecated(since = "1.25.0")
     public void compensateIfNeeded(
             List<ToolExecutionRequest> toolExecutionRequests,
             Map<ToolExecutionRequest, ToolExecutionResult> toolResults,
@@ -2049,7 +2103,12 @@ public class ToolService {
      * path; the result messages are derived the same way as the cancellation path ({@link #toResultMessage}).
      *
      * @since 1.20.0
+     * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make, only
+     *             the first one is in {@code toolResults}, so the others are collected with its result. Use
+     *             {@link #collectCompensableRound(ToolExecutionRound.Outcome, List, InvocationContext)}, which
+     *             handles the calls by position.
      */
+    @Deprecated(since = "1.25.0")
     public String collectCompensableRound(
             List<ToolExecutionRequest> toolExecutionRequests,
             Map<ToolExecutionRequest, ToolExecutionResult> toolResults,
@@ -2084,9 +2143,7 @@ public class ToolService {
     }
 
     private List<ToolExecutionResultMessage> resultMessages(List<ToolExecutionRoundCall> calls) {
-        return calls.stream()
-                .map(this::toResultMessage)
-                .toList();
+        return calls.stream().map(this::toResultMessage).toList();
     }
 
     /**
@@ -2209,7 +2266,8 @@ public class ToolService {
         }
         List<ToolExecutionRequest> excluded = List.copyOf(requests);
         return rolledBack.stream()
-                .filter(tool -> indexOf(excluded, tool.compensable().toolExecution().request()) < 0)
+                .filter(tool ->
+                        indexOf(excluded, tool.compensable().toolExecution().request()) < 0)
                 .toList();
     }
 
@@ -2338,7 +2396,8 @@ public class ToolService {
      * A tool that was rolled back, with the error of its compensating action, or {@code null} when the compensating
      * action succeeded.
      */
-    private record RolledBackTool(CompensableToolExecution compensable, @Nullable Throwable compensationError) {}
+    private record RolledBackTool(
+            CompensableToolExecution compensable, @Nullable Throwable compensationError) {}
 
     /**
      * A compensable tool that ran: the execution its compensating action gets, with the result of the tool as it ran
@@ -2454,8 +2513,7 @@ public class ToolService {
         List<ToolSpecification> newAvailableTools = new ArrayList<>(toolServiceContext.availableTools());
         Map<String, ToolExecutor> newToolExecutors = new HashMap<>(toolServiceContext.toolExecutors());
         Map<String, ReturnBehavior> newReturnBehaviors = new HashMap<>(toolServiceContext.returnBehaviors());
-        Map<String, ToolKey> newToolGuardrailKeys =
-                new HashMap<>(toolServiceContext.toolGuardrailKeys());
+        Map<String, ToolKey> newToolGuardrailKeys = new HashMap<>(toolServiceContext.toolGuardrailKeys());
         boolean changed = false;
 
         for (ToolProvider dynamicProvider : dynamicProviders) {
@@ -2560,10 +2618,10 @@ public class ToolService {
                 ? executeConcurrently(toolRequests, round, invocationContext)
                 : executeSequentially(toolRequests, round);
         errorToRethrow.ifPresent(error -> {
-            round.failBeforeRethrow(toolRequests, error, compensableExecutions, chatMemory, messages);
+            round.failBeforeRethrow(error, compensableExecutions, chatMemory, messages);
             throwUnchecked(error);
         });
-        return round.complete(toolRequests);
+        return round.complete();
     }
 
     private static void throwUnchecked(Throwable error) {
@@ -2656,7 +2714,7 @@ public class ToolService {
      * @since 1.20.0
      * @deprecated It cannot apply the tool guardrails of every tool. Use {@link #startRound(ToolServiceContext,
      *             InvocationContext, AiServiceListenerRegistrar)} and {@link
-     *             ToolExecutionRound#startTool(ToolExecutionRequest, Consumer, Consumer, Executor)} instead, which
+     *             ToolExecutionRound#startTool(int, ToolExecutionRequest, Consumer, Consumer, Executor)} instead, which
      *             apply them.
      */
     @Deprecated(since = "1.25.0")
@@ -2667,16 +2725,8 @@ public class ToolService {
             Consumer<BeforeToolExecution> externalBeforeToolExecution,
             Consumer<ToolExecution> externalAfterToolExecution,
             Executor executor) {
-        return failOnThrow(() -> {
-            return startTool(
-                    registeredToolsRound(toolExecutors, invocationContext),
-                    toolRequest,
-                    toolExecutors,
-                    invocationContext,
-                    externalBeforeToolExecution,
-                    externalAfterToolExecution,
-                    executor);
-        });
+        return failOnThrow(() -> registeredToolsRound(toolExecutors, invocationContext)
+                .startTool(0, toolRequest, externalBeforeToolExecution, externalAfterToolExecution, executor));
     }
 
     /**
@@ -2686,7 +2736,7 @@ public class ToolService {
      */
     CompletableFuture<ToolExecutionResult> startTool(
             ToolExecutionRound round,
-            ToolExecutionRequest toolRequest,
+            ToolExecutionRound.Call call,
             Map<String, ToolExecutor> toolExecutors,
             InvocationContext invocationContext,
             Consumer<BeforeToolExecution> externalBeforeToolExecution,
@@ -2697,7 +2747,7 @@ public class ToolService {
                                 invocationContext,
                                 toolExecutors,
                                 round,
-                                toolRequest,
+                                call,
                                 externalBeforeToolExecution,
                                 externalAfterToolExecution,
                                 executor),
@@ -2715,8 +2765,7 @@ public class ToolService {
      * @param firstError the first tool failure in request order, or {@code null} if every tool succeeded
      * @since 1.20.0
      */
-    public record CombinedToolResults(
-            Map<ToolExecutionRequest, ToolExecutionResult> results, Throwable firstError) {}
+    public record CombinedToolResults(Map<ToolExecutionRequest, ToolExecutionResult> results, Throwable firstError) {}
 
     /**
      * Combines a set of in-flight (possibly already-started) tool executions into a single future of their results,
@@ -2729,7 +2778,12 @@ public class ToolService {
      * the result order, so pass a {@link LinkedHashMap} in request order.
      *
      * @since 1.20.0
+     * @deprecated Calls executed with equal requests, which a model that sends no tool call ids can make, cannot be
+     *             told apart by the map it takes nor by the one it returns. Use
+     *             {@link ToolExecutionRound#completeAsync()}, which waits for every call of a round and reports them
+     *             by position.
      */
+    @Deprecated(since = "1.25.0")
     public static CompletableFuture<CombinedToolResults> combineToolResultsCollectingErrors(
             Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> futures) {
         return CompletableFuture.allOf(futures.values().toArray(new CompletableFuture[0]))
@@ -2780,7 +2834,7 @@ public class ToolService {
             InvocationContext invocationContext,
             Map<String, ToolExecutor> toolExecutors,
             ToolExecutionRound round,
-            ToolExecutionRequest toolRequest,
+            ToolExecutionRound.Call call,
             Consumer<BeforeToolExecution> externalBeforeToolExecution,
             Consumer<ToolExecution> externalAfterToolExecution,
             Executor executor) {
@@ -2788,7 +2842,7 @@ public class ToolService {
                 invocationContext,
                 toolExecutors,
                 round,
-                toolRequest,
+                call,
                 nullSafeCombineConsumers(this.beforeToolExecution, externalBeforeToolExecution),
                 nullSafeCombineConsumers(this.afterToolExecution, externalAfterToolExecution),
                 executor);
@@ -2806,10 +2860,11 @@ public class ToolService {
             InvocationContext invocationContext,
             Map<String, ToolExecutor> toolExecutors,
             ToolExecutionRound round,
-            ToolExecutionRequest toolRequest,
+            ToolExecutionRound.Call call,
             Consumer<BeforeToolExecution> beforeToolExecution,
             Consumer<ToolExecution> afterToolExecution,
             Executor executor) {
+        var toolRequest = call.request();
         // checked before the callbacks: once the invocation is canceled, nothing of a call that has not started runs
         boolean isCanceledBeforeStart = round.isCancelled();
         if ((beforeToolExecution != null) && !isCanceledBeforeStart) {
@@ -2825,26 +2880,26 @@ public class ToolService {
         CompletableFuture<ToolExecutionResult> futureToolResult = isCanceledBeforeStart
                 ? CompletableFuture.failedFuture(new CancellationException())
                 : (toolExecutor == null)
-                // a hallucinated tool name: there is no tool to guard
-                ? round.recordAsync(
-                        toolRequest,
-                        () -> CurrentInvocation.callWith(
-                                invocationContext, () -> applyToolHallucinationStrategy(toolRequest)))
-                : round.executeAsync(
-                        toolRequest,
-                        request -> executeWithErrorHandlingAsync(
-                                request,
-                                toolExecutor,
-                                invocationContext,
-                                asyncArgumentsErrorHandler(),
-                                asyncExecutionErrorHandler()),
-                        argumentsError -> handleToolError(
-                                argumentsError,
-                                toolRequest,
-                                invocationContext,
-                                asyncArgumentsErrorHandler(),
-                                asyncExecutionErrorHandler()),
-                        executor);
+                        // a hallucinated tool name: there is no tool to guard
+                        ? round.recordAsync(
+                                call,
+                                () -> CurrentInvocation.callWith(
+                                        invocationContext, () -> applyToolHallucinationStrategy(toolRequest)))
+                        : round.executeAsync(
+                                call,
+                                request -> executeWithErrorHandlingAsync(
+                                        request,
+                                        toolExecutor,
+                                        invocationContext,
+                                        asyncArgumentsErrorHandler(),
+                                        asyncExecutionErrorHandler()),
+                                argumentsError -> handleToolError(
+                                        argumentsError,
+                                        toolRequest,
+                                        invocationContext,
+                                        asyncArgumentsErrorHandler(),
+                                        asyncExecutionErrorHandler()),
+                                executor);
 
         if ((afterToolExecution != null) && !isCanceledBeforeStart) {
             futureToolResult = futureToolResult.handle((toolResult, error) -> {
@@ -2859,12 +2914,12 @@ public class ToolService {
                                 .resultText(errorText(unwrapCompletionException(error)))
                                 .build();
                 afterToolExecution.accept(ToolExecution.builder()
-                        .request(round.reportedRequest(toolRequest, error))
+                        .request(round.reportedRequest(call, error))
                         .result(result)
                         .startTime(startTime)
                         .finishTime(LocalDateTime.now())
                         .invocationContext(invocationContext)
-                        .resultReplaced((error == null) && round.isResultReplaced(toolRequest))
+                        .resultReplaced((error == null) && ToolExecutionRound.isResultReplaced(call))
                         .build());
                 if (error != null) {
                     throw error instanceof CompletionException ce ? ce : new CompletionException(error);
@@ -2914,8 +2969,8 @@ public class ToolService {
             ToolArgumentsErrorHandler argumentsErrorHandler,
             ToolExecutionErrorHandler executionErrorHandler) {
         try {
-            return CompletableFuture.completedFuture(toolErrorResult(
-                    e, toolRequest, invocationContext, argumentsErrorHandler, executionErrorHandler));
+            return CompletableFuture.completedFuture(
+                    toolErrorResult(e, toolRequest, invocationContext, argumentsErrorHandler, executionErrorHandler));
         } catch (Exception handlerException) {
             return CompletableFuture.failedFuture(handlerException);
         }
@@ -2931,11 +2986,8 @@ public class ToolService {
     private Optional<Throwable> executeConcurrently(
             List<ToolExecutionRequest> toolRequests, ToolExecutionRound round, InvocationContext invocationContext) {
         Executor toolExecutor = CapturedContextSupport.restoringIn(executor, invocationContext);
-        List<CompletableFuture<GuardedToolExecution>> futures = new ArrayList<>();
-        for (ToolExecutionRequest toolRequest : toolRequests) {
-            // a call that the executor rejects fails like a call that threw, and the other calls still run
-            futures.add(round.executeToolAsync(toolRequest, null, null, toolExecutor));
-        }
+        // a call that the executor rejects fails like a call that threw, and the other calls still run
+        var futures = round.executeAllAsync(toolRequests, null, null, toolExecutor);
 
         // The round records the failure of every call (ToolExecutionRound#executeToolAsync), and reports each one with
         // its own ToolExecutedEvent (ToolExecutionRound#failBeforeRethrow). Only the first failure, in the order of the
@@ -2970,7 +3022,7 @@ public class ToolService {
         Throwable error = null;
         for (int i = 0; (i < toolRequests.size()) && (error == null); i++) {
             try {
-                round.executeTool(toolRequests.get(i), null, null);
+                round.executeTool(i, toolRequests.get(i), null, null);
             } catch (VirtualMachineError e) {
                 throw e;
             } catch (RuntimeException | Error e) {
@@ -2982,20 +3034,20 @@ public class ToolService {
 
     /**
      * Fires the events of a round that fails with an exception, reporting each call, by position, as the round knows
-     * it (see {@link ToolExecutionRound#reportedRequest(ToolExecutionRequest)}).
+     * it (see {@link ToolExecutionRound#reportedRequest(ToolExecutionRound.Call)}).
      *
-     * @param toolRequests the calls of the round, as they were executed, in the order of the LLM
+     * @param roundCalls the calls of the round, in the order of the LLM
      */
     static void fireEventsOfFailedRound(
             InvocationContext invocationContext,
-            List<ToolExecutionRequest> toolRequests,
+            List<ToolExecutionRound.Call> roundCalls,
             ToolExecutionRound round,
             AiServiceListenerRegistrar listenerRegistrar) {
-        var calls = toolRequests.stream()
+        var calls = roundCalls.stream()
                 .map(call -> new FailedRoundCall(
                         round.reportedRequest(call),
-                        round.result(call).orElse(null),
-                        round.error(call).orElse(null)))
+                        ToolExecutionRound.result(call).orElse(null),
+                        ToolExecutionRound.error(call).orElse(null)))
                 .toList();
         fireToolExecutedEventsOfFailedRound(invocationContext, calls, listenerRegistrar);
     }
@@ -3012,6 +3064,10 @@ public class ToolService {
      * tools whose error is rethrown (with {@link ToolExecutedEvent#isError()} {@code true}). If a listener throws, the
      * remaining events are not fired and the listener's exception is added as suppressed to the first tool error, which
      * is the one the caller rethrows.
+     * <p>
+     * Of calls executed with equal requests, which a model that sends no tool call ids can make, only the first one
+     * is in {@code results} and in {@code errors}, so every copy is reported with its outcome. A round reports each
+     * of its calls on its own ({@link ToolExecutionRound#failBeforeRethrow}).
      */
     @Internal
     public static void fireToolExecutedEventsOfFailedRound(
@@ -3080,7 +3136,7 @@ public class ToolService {
      *
      * @deprecated It cannot apply the tool guardrails of every tool. Use {@link #startRound(ToolServiceContext,
      *             InvocationContext, AiServiceListenerRegistrar)} and {@link
-     *             ToolExecutionRound#executeTool(ToolExecutionRequest, Consumer, Consumer)} instead, which apply them.
+     *             ToolExecutionRound#executeTool(int, ToolExecutionRequest, Consumer, Consumer)} instead, which apply them.
      */
     @Deprecated(since = "1.25.0")
     public ToolExecutionResult executeTool(
@@ -3089,13 +3145,8 @@ public class ToolService {
             ToolExecutionRequest toolRequest,
             Consumer<BeforeToolExecution> externalBeforeToolExecution,
             Consumer<ToolExecution> externalAfterToolExecution) {
-        return executeTool(
-                        registeredToolsRound(toolExecutors, invocationContext),
-                        invocationContext,
-                        toolExecutors,
-                        toolRequest,
-                        externalBeforeToolExecution,
-                        externalAfterToolExecution)
+        return registeredToolsRound(toolExecutors, invocationContext)
+                .executeTool(0, toolRequest, externalBeforeToolExecution, externalAfterToolExecution)
                 .result();
     }
 
@@ -3113,14 +3164,14 @@ public class ToolService {
             ToolExecutionRound round,
             InvocationContext invocationContext,
             Map<String, ToolExecutor> toolExecutors,
-            ToolExecutionRequest toolRequest,
+            ToolExecutionRound.Call call,
             Consumer<BeforeToolExecution> externalBeforeToolExecution,
             Consumer<ToolExecution> externalAfterToolExecution) {
         return internalExecuteTool(
                 invocationContext,
                 toolExecutors,
                 round,
-                toolRequest,
+                call,
                 nullSafeCombineConsumers(this.beforeToolExecution, externalBeforeToolExecution),
                 nullSafeCombineConsumers(this.afterToolExecution, externalAfterToolExecution));
     }
@@ -3140,9 +3191,10 @@ public class ToolService {
             InvocationContext invocationContext,
             Map<String, ToolExecutor> toolExecutors,
             ToolExecutionRound round,
-            ToolExecutionRequest toolRequest,
+            ToolExecutionRound.Call call,
             Consumer<BeforeToolExecution> beforeToolExecution,
             Consumer<ToolExecution> afterToolExecution) {
+        var toolRequest = call.request();
         if (beforeToolExecution != null) {
             beforeToolExecution.accept(BeforeToolExecution.builder()
                     .request(toolRequest)
@@ -3156,11 +3208,11 @@ public class ToolService {
         GuardedToolExecution execution = (executor == null)
                 // a hallucinated tool name: there is no tool to guard
                 ? round.record(
-                        toolRequest,
+                        call,
                         CurrentInvocation.callWith(
                                 invocationContext, () -> applyToolHallucinationStrategy(toolRequest)))
                 : round.execute(
-                        toolRequest,
+                        call,
                         request -> executeWithErrorHandling(
                                 request, executor, invocationContext, argumentsErrorHandler(), executionErrorHandler()),
                         argumentsError -> toolErrorResult(
