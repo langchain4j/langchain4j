@@ -35,12 +35,10 @@ import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
-import java.util.LinkedHashSet;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
@@ -225,8 +223,8 @@ public class DeclarativeUtil {
             return false;
         }
         return agentMethod.isAnnotationPresent(Decide.class)
-                || getAnnotatedMethodOnClass(agentType, DecisionModelSupplier.class)
-                        .isPresent();
+                || !AgentHelpers.methodsAnnotatedWith(agentType, List.of(DecisionModelSupplier.class))
+                        .isEmpty();
     }
 
     public static void configureDecisionAgent(Class<?> agentType, DecisionAgentBuilder<?> builder) {
@@ -397,8 +395,13 @@ public class DeclarativeUtil {
         Class<?> agentClass = helpers.agentType();
         boolean conditionalAgent =
                 getAnnotatedMethodOnClass(agentClass, ConditionalAgent.class).isPresent();
+        // read in two groups, since a condition hides only the inherited ones of its kind, with or without a value
+        Predicate<Method> withValue =
+                method -> method.getAnnotation(ActivationCondition.class).value().length > 0;
+        List<HelperMethod> conditions = new ArrayList<>(helpers.selectAll(ActivationCondition.class, withValue));
+        conditions.addAll(helpers.selectAll(ActivationCondition.class, withValue.negate()));
         HelperMethod conditionMethod = null;
-        for (HelperMethod helper : helpers.selectAll(ActivationCondition.class)) {
+        for (HelperMethod helper : conditions) {
             Method method = helper.method();
             if (method.getAnnotation(ActivationCondition.class).value().length > 0) {
                 if (!conditionalAgent) {
@@ -433,31 +436,6 @@ public class DeclarativeUtil {
                                 .getAnnotation(ActivationCondition.class)
                                 .description(),
                         agenticScopeFunction(agentClass, conditionMethod, Boolean.class, false)::apply);
-    }
-
-    /**
-     * The static methods annotated with the given annotation declared by the given type, its superclasses and its
-     * interfaces.
-     */
-    public static Set<Method> staticMethodsAnnotatedWith(Class<?> type, Class<? extends Annotation> annotation) {
-        Set<Method> methods = new LinkedHashSet<>();
-        collectStaticMethodsAnnotatedWith(type, annotation, methods);
-        return methods;
-    }
-
-    private static void collectStaticMethodsAnnotatedWith(
-            Class<?> type, Class<? extends Annotation> annotation, Set<Method> methods) {
-        for (Method method : type.getMethods()) {
-            if (method.isAnnotationPresent(annotation) && Modifier.isStatic(method.getModifiers())) {
-                methods.add(method);
-            }
-        }
-        if (type.getSuperclass() != null) {
-            collectStaticMethodsAnnotatedWith(type.getSuperclass(), annotation, methods);
-        }
-        for (Class<?> interf : type.getInterfaces()) {
-            collectStaticMethodsAnnotatedWith(interf, annotation, methods);
-        }
     }
 
     private static Optional<Consumer<AgenticScope>> buildBeforeCall(AgentHelpers helpers) {
@@ -507,25 +485,18 @@ public class DeclarativeUtil {
                 .orElse(null);
     }
 
+    /**
+     * Selects a static method of the given type matching the given selector, declared by the type or inherited,
+     * whatever its visibility, and makes it accessible. A method hides the matching ones declared by the supertypes
+     * of its declaring type; when more than one is left, the first one found is returned.
+     *
+     * @deprecated kept for the integrations compiled against a previous version, and going to be removed. Use
+     *             {@link AgentHelpers#select(Class, Predicate)} on {@link AgentHelpers#staticOnly(Class)}, which
+     *             rejects two helpers with the same annotation instead of returning the first one.
+     */
+    @Deprecated(since = "1.25.0", forRemoval = true)
     public static Optional<Method> selectMethod(Class<?> agentServiceClass, Predicate<Method> methodSelector) {
-        for (Method method : agentServiceClass.getMethods()) {
-            if (methodSelector.test(method) && Modifier.isStatic(method.getModifiers())) {
-                return Optional.of(method);
-            }
-        }
-        if (agentServiceClass.getSuperclass() != null) {
-            Optional<Method> method = selectMethod(agentServiceClass.getSuperclass(), methodSelector);
-            if (method.isPresent()) {
-                return method;
-            }
-        }
-        for (Class<?> interf : agentServiceClass.getInterfaces()) {
-            Optional<Method> method = selectMethod(interf, methodSelector);
-            if (method.isPresent()) {
-                return method;
-            }
-        }
-        return Optional.empty();
+        return AgentHelpers.staticMethods(agentServiceClass, methodSelector).stream().findFirst();
     }
 
     public static Predicate<AgenticScope> agenticScopePredicate(Class<?> agentType, HelperMethod predicateMethod) {
