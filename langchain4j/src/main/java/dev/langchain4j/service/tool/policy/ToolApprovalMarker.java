@@ -161,7 +161,7 @@ public final class ToolApprovalMarker {
     }
 
     /**
-     * The unique id of a suspension, which a resume claims (see {@code ToolService.claimResume}).
+     * The unique id of a suspension, which a resume claims (see {@code ToolService.startResume}).
      */
     public static String suspensionIdOf(ToolApprovalRequest request) {
         return request.suspensionId();

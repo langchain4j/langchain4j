@@ -65,6 +65,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import org.jspecify.annotations.Nullable;
@@ -615,89 +616,56 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
          */
         private void resume(
                 ChatRequest chatRequest, ToolServiceContext currentToolContext, ChatRequestParameters parameters) {
-            AtomicBoolean claimed = new AtomicBoolean();
-            // the claim ends once the suspension is off, or when the resume failed before
-            Runnable release = () -> {
-                if (claimed.compareAndSet(true, false)) {
-                    ToolService.releaseResume(toolApprovalResponse);
-                }
-            };
-            try {
-                ToolService.claimResume(toolApprovalResponse);
-                claimed.set(true);
-                resume(chatRequest, currentToolContext, parameters, release);
-            } catch (Throwable t) {
-                release.run();
-                fail(t);
-            }
-        }
-
-        private void resume(
-                ChatRequest chatRequest,
-                ToolServiceContext currentToolContext,
-                ChatRequestParameters parameters,
-                Runnable release) {
-            getMemory().messagesAsync().whenComplete((history, readError) -> {
-                if (readError != null) {
-                    release.run();
-                    fail(readError);
-                    return;
-                }
-                if (tube.cancelled()) {
-                    release.run();
-                    return;
-                }
-                try {
-                    AiMessage suspendedAiMessage = ToolApprovalMarker.suspendedReplyAnsweredBy(
-                            toolApprovalResponse, history, invocationContext.chatMemoryId());
-                    context.toolService.ensureResumable(toolApprovalResponse, currentToolContext);
-                    // the mark comes off before any call runs, so that the round can be resumed only once
-                    getMemory()
-                            .setAsync(ToolApprovalMarker.withoutMark(history))
-                            .whenComplete((ignored, writeError) -> {
-                                release.run();
-                                if (writeError != null) {
-                                    fail(writeError);
-                                    return;
-                                }
-                                resumedReply = suspendedAiMessage;
-                                if (tube.cancelled()) {
-                                    storeMissingResultsAfterCancel();
-                                    return;
-                                }
-                                try {
-                                    StartedRound startedRound = new StartedRound(
-                                            context.toolService.startRound(
-                                                    currentToolContext, invocationContext, context.eventListenerRegistrar, cancellation),
-                                            new LinkedHashMap<>());
-                                    underAccumulatorLock(() -> {
-                                        startedRoundTools.set(startedRound);
-                                        return null;
-                                    });
-                                    context.toolService.applyApprovals(
-                                            startedRound.round(),
-                                            suspendedAiMessage.toolExecutionRequests(),
-                                            toolApprovalResponse,
-                                            invocationContext,
-                                            context.eventListenerRegistrar);
-                                    lastChatRequest = chatRequest;
-                                    roundTripsLeft--;
-                                    resumingSuspendedResponse = true;
-                                    afterAiMessageAdded(
+            context.toolService
+                    .startResumeAsync(toolApprovalResponse, invocationContext.chatMemoryId(), getMemory(), history -> {
+                        if (tube.cancelled()) {
+                            // the suspension stays: nothing ran, it can still be resumed
+                            throw new CancellationException();
+                        }
+                        return currentToolContext;
+                    })
+                    .whenComplete((start, error) -> {
+                        if (error != null) {
+                            fail(error); // nothing is reported when the stream was cancelled
+                            return;
+                        }
+                        AiMessage suspendedAiMessage = start.suspendedAiMessage();
+                        resumedReply = suspendedAiMessage;
+                        if (tube.cancelled()) {
+                            storeMissingResultsAfterCancel();
+                            return;
+                        }
+                        try {
+                            StartedRound startedRound = new StartedRound(
+                                    context.toolService.startRound(
                                             currentToolContext,
-                                            parameters,
-                                            ChatResponse.builder().aiMessage(suspendedAiMessage).build(),
-                                            suspendedAiMessage,
-                                            startedRound);
-                                } catch (Throwable t) {
-                                    fail(t);
-                                }
+                                            invocationContext,
+                                            context.eventListenerRegistrar,
+                                            cancellation),
+                                    new LinkedHashMap<>());
+                            underAccumulatorLock(() -> {
+                                startedRoundTools.set(startedRound);
+                                return null;
                             });
-                } catch (Throwable t) {
-                    release.run();
-                    fail(t);
-                }
-            });
+                            context.toolService.applyApprovals(
+                                    startedRound.round(),
+                                    suspendedAiMessage.toolExecutionRequests(),
+                                    toolApprovalResponse,
+                                    invocationContext,
+                                    context.eventListenerRegistrar);
+                            lastChatRequest = chatRequest;
+                            roundTripsLeft--;
+                            resumingSuspendedResponse = true;
+                            afterAiMessageAdded(
+                                    currentToolContext,
+                                    parameters,
+                                    ChatResponse.builder().aiMessage(suspendedAiMessage).build(),
+                                    suspendedAiMessage,
+                                    startedRound);
+                        } catch (Throwable t) {
+                            fail(t);
+                        }
+                    });
         }
 
         // the suspended response that is resumed was reported by the suspended invocation: no IntermediateResponseEvent

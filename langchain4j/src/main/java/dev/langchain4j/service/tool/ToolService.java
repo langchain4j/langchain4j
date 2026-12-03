@@ -11,6 +11,7 @@ import static dev.langchain4j.internal.Utils.allConcreteMethods;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getAnnotatedMethod;
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.IllegalConfigurationException.illegalConfiguration;
 
 import java.lang.reflect.InvocationTargetException;
@@ -815,9 +816,8 @@ public class ToolService {
      * share a chat memory.
      *
      * @throws ToolApprovalStateException if another resume of the suspension holds it
-     * @since 1.25.0
      */
-    public static void claimResume(ToolApprovalResponse response) {
+    private static void claimResume(ToolApprovalResponse response) {
         if (!RESUMING_SUSPENSIONS.add(ToolApprovalMarker.suspensionIdOf(response.toolApprovalRequest()))) {
             throw new ToolApprovalStateException("Another resume of the suspended invocation is running: the tool calls"
                     + " that wait for approval can be resumed only once");
@@ -826,11 +826,113 @@ public class ToolService {
 
     /**
      * Releases a suspended invocation claimed with {@link #claimResume(ToolApprovalResponse)}.
+     */
+    private static void releaseResume(ToolApprovalResponse response) {
+        RESUMING_SUSPENSIONS.remove(ToolApprovalMarker.suspensionIdOf(response.toolApprovalRequest()));
+    }
+
+    /**
+     * Starts the resume of a suspended invocation, for a framework with its own tool loop: claims the suspension, reads
+     * the conversation, checks that it ends with the suspended round that {@code response} answers and that its calls
+     * can still run as decided ({@link #ensureResumable(ToolApprovalResponse, ToolServiceContext)}), then removes the
+     * suspension from the chat memory. Then the framework runs the round with
+     * {@link #applyApprovals(ToolExecutionRound, List, ToolApprovalResponse, InvocationContext,
+     * AiServiceListenerRegistrar)} and goes on as after a response of the model.
+     * <p>
+     * A suspension is resumed at most once: within this JVM, only one resume of it at a time gets past the claim, and
+     * the suspension is removed from the chat memory before any call runs, so a second resume (at the same time, or
+     * later) fails with a {@link ToolApprovalStateException}. When a step fails before the suspension is removed, the
+     * suspension stays, so the invocation can still be resumed. With several instances of an application, two resumes
+     * at the same time are not told apart (see the documentation of tool approval).
+     *
+     * @param response           the decisions for the suspended calls
+     * @param memoryId           the memory id of the invocation, for error messages
+     * @param chatMemory         the chat memory of the invocation
+     * @param toolServiceContext gives the tools of the resumed invocation, from the conversation as read after the
+     *                           claim (the suspension still in it)
+     * @return the suspended LLM reply and the conversation, both without the suspension, and the tool context
+     * @throws ToolApprovalStateException if another resume of the suspension is running, if there is nothing to resume,
+     *                                    if {@code response} answers another round, or if a call cannot run as
+     *                                    approved
+     * @since 1.25.0
+     */
+    public ResumeStart startResume(
+            ToolApprovalResponse response,
+            Object memoryId,
+            ChatMemory chatMemory,
+            Function<List<ChatMessage>, ToolServiceContext> toolServiceContext) {
+        ensureNotNull(response, "response");
+        ensureNotNull(chatMemory, "chatMemory");
+        ensureNotNull(toolServiceContext, "toolServiceContext");
+        claimResume(response);
+        try {
+            ResumeStart start = resumeStart(response, memoryId, chatMemory.messages(), toolServiceContext);
+            // the suspension comes off before any call runs, so that it can be resumed only once
+            chatMemory.set(start.messages());
+            return start;
+        } finally {
+            releaseResume(response);
+        }
+    }
+
+    /**
+     * Non-blocking counterpart of {@link #startResume(ToolApprovalResponse, Object, ChatMemory, Function)}, with the
+     * same guarantees: nothing is thrown, every failure (also another resume of the suspension that is running) fails
+     * the returned future.
      *
      * @since 1.25.0
      */
-    public static void releaseResume(ToolApprovalResponse response) {
-        RESUMING_SUSPENSIONS.remove(ToolApprovalMarker.suspensionIdOf(response.toolApprovalRequest()));
+    public CompletableFuture<ResumeStart> startResumeAsync(
+            ToolApprovalResponse response,
+            Object memoryId,
+            ChatMemory chatMemory,
+            Function<List<ChatMessage>, ToolServiceContext> toolServiceContext) {
+        return failOnThrow(() -> {
+            ensureNotNull(response, "response");
+            ensureNotNull(chatMemory, "chatMemory");
+            ensureNotNull(toolServiceContext, "toolServiceContext");
+            claimResume(response);
+            CompletableFuture<ResumeStart> started;
+            try {
+                started = chatMemory.messagesAsync().thenCompose(messages -> {
+                    ResumeStart start = resumeStart(response, memoryId, messages, toolServiceContext);
+                    // the suspension comes off before any call runs, so that it can be resumed only once
+                    return chatMemory.setAsync(start.messages()).thenApply(ignored -> start);
+                });
+            } catch (Throwable t) {
+                releaseResume(response);
+                throw t;
+            }
+            return started.whenComplete((start, error) -> releaseResume(response));
+        });
+    }
+
+    private ResumeStart resumeStart(
+            ToolApprovalResponse response,
+            Object memoryId,
+            List<ChatMessage> messages,
+            Function<List<ChatMessage>, ToolServiceContext> toolServiceContext) {
+        ToolApprovalMarker.suspendedReplyAnsweredBy(response, messages, memoryId);
+        ToolServiceContext context = ensureNotNull(toolServiceContext.apply(messages), "toolServiceContext");
+        ensureResumable(response, context);
+        List<ChatMessage> unmarked = ToolApprovalMarker.withoutMark(messages);
+        return new ResumeStart((AiMessage) unmarked.get(unmarked.size() - 1), unmarked, context);
+    }
+
+    /**
+     * What {@link #startResume(ToolApprovalResponse, Object, ChatMemory, Function)} gives the tool loop of a framework.
+     *
+     * @param suspendedAiMessage the suspended LLM reply, without the suspension: its calls are the round to resume
+     * @param messages           the conversation, as stored in the chat memory without the suspension
+     * @param toolServiceContext the tools of the resumed invocation
+     * @since 1.25.0
+     */
+    public record ResumeStart(
+            AiMessage suspendedAiMessage, List<ChatMessage> messages, ToolServiceContext toolServiceContext) {
+
+        public ResumeStart {
+            messages = copy(messages);
+        }
     }
 
     /**

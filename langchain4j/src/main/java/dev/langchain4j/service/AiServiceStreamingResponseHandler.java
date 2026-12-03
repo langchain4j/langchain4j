@@ -409,18 +409,10 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     void resume(ToolApprovalResponse response) {
         AiMessage suspendedAiMessage;
         try {
-            ToolService.claimResume(response);
-            try {
-                List<ChatMessage> messages = getMemory().messages();
-                suspendedAiMessage = ToolApprovalMarker.suspendedReplyAnsweredBy(
-                        response, messages, invocationContext.chatMemoryId());
-                context.toolService.ensureResumable(response, toolServiceContext);
-                // the mark comes off before any call runs, so that the round can be resumed only once
-                getMemory().set(ToolApprovalMarker.withoutMark(messages));
-                resumedReply = suspendedAiMessage;
-            } finally {
-                ToolService.releaseResume(response);
-            }
+            suspendedAiMessage = context.toolService
+                    .startResume(response, invocationContext.chatMemoryId(), getMemory(), messages -> toolServiceContext)
+                    .suspendedAiMessage();
+            resumedReply = suspendedAiMessage;
             context.toolService.applyApprovals(
                     toolRound,
                     suspendedAiMessage.toolExecutionRequests(),

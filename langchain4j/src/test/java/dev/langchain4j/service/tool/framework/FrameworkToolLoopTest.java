@@ -6,9 +6,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutionRound;
@@ -17,15 +20,24 @@ import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalDecision;
+import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -34,10 +46,14 @@ import org.junit.jupiter.api.Test;
  */
 class FrameworkToolLoopTest {
 
+    private static final Duration TIMEOUT = Duration.ofSeconds(10);
+
+    private static final String MEMORY_ID = "conversation-1";
+
     private static final InvocationContext INVOCATION = InvocationContext.builder()
             .interfaceName("Assistant")
             .methodName("chat")
-            .chatMemoryId("conversation-1")
+            .chatMemoryId(MEMORY_ID)
             .build();
 
     private static final ToolExecutionRequest LOOKUP_CALL = ToolExecutionRequest.builder()
@@ -152,6 +168,191 @@ class FrameworkToolLoopTest {
                 .contains("changed since the call was decided");
         round.executeTool(TRANSFER_CALL, null, null);
         assertThat(executedTools).containsExactly("transfer");
+    }
+
+    @Test
+    void a_resume_starts_once_and_takes_the_suspension_off() {
+        ToolService toolService = new ToolService();
+        toolService.toolApprovalEnabled(true);
+        ToolApprovalRequest request = suspend(toolService, context(false, true));
+        ChatMemory chatMemory = suspendedConversation(request);
+        ToolServiceContext resumeContext = context(false, true);
+
+        ToolService.ResumeStart start = toolService.startResume(
+                request.approveAll(), MEMORY_ID, chatMemory, messages -> resumeContext);
+
+        assertThat(start.suspendedAiMessage().toolExecutionRequests()).containsExactly(LOOKUP_CALL, TRANSFER_CALL);
+        assertThat(ToolApprovalMarker.suspendedRound(start.suspendedAiMessage())).isEmpty();
+        assertThat(start.messages()).isEqualTo(chatMemory.messages());
+        assertThat(ToolApprovalMarker.suspendedRound(chatMemory.messages())).isEmpty();
+        assertThat(start.toolServiceContext()).isSameAs(resumeContext);
+        assertThatThrownBy(() -> toolService.startResume(
+                        request.approveAll(), MEMORY_ID, chatMemory, messages -> resumeContext))
+                .isInstanceOf(ToolApprovalStateException.class)
+                .hasMessageContaining("Nothing to resume");
+        assertThat(toolService.startResumeAsync(request.approveAll(), MEMORY_ID, chatMemory, messages -> resumeContext))
+                .failsWithin(TIMEOUT)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseInstanceOf(ToolApprovalStateException.class);
+    }
+
+    @Test
+    void the_function_gets_the_conversation_with_the_suspension() {
+        ToolService toolService = new ToolService();
+        toolService.toolApprovalEnabled(true);
+        ToolApprovalRequest request = suspend(toolService, context(false, true));
+        ChatMemory chatMemory = suspendedConversation(request);
+        List<List<ChatMessage>> seen = new CopyOnWriteArrayList<>();
+
+        toolService.startResume(request.approveAll(), MEMORY_ID, chatMemory, messages -> {
+            seen.add(messages);
+            return context(false, true);
+        });
+
+        assertThat(seen).hasSize(1);
+        assertThat(ToolApprovalMarker.suspendedRound(seen.get(0))).contains(request);
+    }
+
+    @Test
+    void of_two_resumes_at_the_same_time_only_one_starts() throws Exception {
+        ToolService toolService = new ToolService();
+        toolService.toolApprovalEnabled(true);
+        ToolApprovalRequest request = suspend(toolService, context(false, true));
+        ChatMemory chatMemory = suspendedConversation(request);
+        CountDownLatch insideFirst = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<ToolService.ResumeStart> first =
+                    executor.submit(() -> toolService.startResume(request.approveAll(), MEMORY_ID, chatMemory, messages -> {
+                        insideFirst.countDown();
+                        await(releaseFirst);
+                        return context(false, true);
+                    }));
+            assertThat(insideFirst.await(TIMEOUT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+
+            assertThatThrownBy(() -> toolService.startResume(
+                            request.approveAll(), MEMORY_ID, chatMemory, messages -> context(false, true)))
+                    .isInstanceOf(ToolApprovalStateException.class)
+                    .hasMessageContaining("Another resume");
+            releaseFirst.countDown();
+
+            assertThat(first.get(TIMEOUT.toSeconds(), TimeUnit.SECONDS).suspendedAiMessage()).isNotNull();
+            assertThat(ToolApprovalMarker.suspendedRound(chatMemory.messages())).isEmpty();
+        } finally {
+            releaseFirst.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void of_two_asynchronous_resumes_at_the_same_time_only_one_starts() throws Exception {
+        ToolService toolService = new ToolService();
+        toolService.toolApprovalEnabled(true);
+        ToolApprovalRequest request = suspend(toolService, context(false, true));
+        ChatMemory chatMemory = suspendedConversation(request);
+        CountDownLatch insideFirst = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<CompletableFuture<ToolService.ResumeStart>> first = executor.submit(
+                    () -> toolService.startResumeAsync(request.approveAll(), MEMORY_ID, chatMemory, messages -> {
+                        insideFirst.countDown();
+                        await(releaseFirst);
+                        return context(false, true);
+                    }));
+            assertThat(insideFirst.await(TIMEOUT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+
+            assertThat(toolService.startResumeAsync(
+                            request.approveAll(), MEMORY_ID, chatMemory, messages -> context(false, true)))
+                    .failsWithin(TIMEOUT)
+                    .withThrowableOfType(ExecutionException.class)
+                    .withCauseInstanceOf(ToolApprovalStateException.class)
+                    .withMessageContaining("Another resume");
+            releaseFirst.countDown();
+
+            assertThat(first.get(TIMEOUT.toSeconds(), TimeUnit.SECONDS))
+                    .succeedsWithin(TIMEOUT)
+                    .satisfies(start -> assertThat(start.suspendedAiMessage()).isNotNull());
+            assertThat(ToolApprovalMarker.suspendedRound(chatMemory.messages())).isEmpty();
+        } finally {
+            releaseFirst.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void a_failure_before_the_suspension_is_taken_off_keeps_it_and_releases_the_claim() {
+        ToolService toolService = new ToolService();
+        toolService.toolApprovalEnabled(true);
+        ToolApprovalRequest request = suspend(toolService, context(false, true));
+        ChatMemory chatMemory = suspendedConversation(request);
+
+        assertThatThrownBy(() -> toolService.startResume(request.approveAll(), MEMORY_ID, chatMemory, messages -> {
+                    throw new IllegalStateException("no tools");
+                }))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("no tools");
+        assertThat(toolService.startResumeAsync(request.approveAll(), MEMORY_ID, chatMemory, messages -> {
+                    throw new IllegalStateException("no tools either");
+                }))
+                .failsWithin(TIMEOUT)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseInstanceOf(IllegalStateException.class)
+                .withMessageContaining("no tools either");
+
+        assertThat(ToolApprovalMarker.suspendedRound(chatMemory.messages())).contains(request);
+        assertThat(toolService.startResumeAsync(
+                        request.approveAll(), MEMORY_ID, chatMemory, messages -> context(false, true)))
+                .succeedsWithin(TIMEOUT);
+        assertThat(ToolApprovalMarker.suspendedRound(chatMemory.messages())).isEmpty();
+    }
+
+    @Test
+    void a_response_to_another_round_does_not_start_and_keeps_the_suspension() {
+        ToolService toolService = new ToolService();
+        toolService.toolApprovalEnabled(true);
+        ToolApprovalRequest request = suspend(toolService, context(false, true));
+        ToolApprovalRequest other = suspend(toolService, context(false, true));
+        ChatMemory chatMemory = suspendedConversation(request);
+
+        assertThatThrownBy(() -> toolService.startResume(
+                        other.approveAll(), MEMORY_ID, chatMemory, messages -> context(false, true)))
+                .isInstanceOf(ToolApprovalStateException.class)
+                .hasMessageContaining(MEMORY_ID);
+        assertThat(ToolApprovalMarker.suspendedRound(chatMemory.messages())).contains(request);
+    }
+
+    @Test
+    void the_asynchronous_start_fails_its_future_instead_of_throwing() {
+        ToolService toolService = new ToolService();
+
+        assertThat(toolService.startResumeAsync(
+                        null, MEMORY_ID, MessageWindowChatMemory.withMaxMessages(10), messages -> context(false, true)))
+                .failsWithin(TIMEOUT)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static ChatMemory suspendedConversation(ToolApprovalRequest request) {
+        ChatMemory chatMemory = MessageWindowChatMemory.builder()
+                .id(MEMORY_ID)
+                .maxMessages(10)
+                .build();
+        chatMemory.add(UserMessage.from("Look it up and send Bob the money"));
+        chatMemory.add(ToolApprovalMarker.mark(AiMessage.from(List.of(LOOKUP_CALL, TRANSFER_CALL)), request));
+        return chatMemory;
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(TIMEOUT.toSeconds(), TimeUnit.SECONDS)) {
+                throw new IllegalStateException("The test did not release the first resume");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     private ToolApprovalRequest suspend(ToolService toolService, ToolServiceContext context) {
