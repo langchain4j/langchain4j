@@ -133,7 +133,8 @@ The rest of this page explains what a guardrail can do with the arguments of a c
 The examples on this page implement `validate`, which is all that a blocking AI Service needs. An AI Service that
 returns a `CompletableFuture` or a `Flow.Publisher` calls `validateAsync` instead, and a guardrail that does not
 implement it fails the invocation the first time it runs. One that returns a `TokenStream` calls `validate`, except
-for the input guardrails when it has a [tool call policy](/tutorials/tool-approval): it calls their `validateAsync`.
+for the input guardrails when it has a [tool call policy](/tutorials/tool-approval), or a tool marked to require
+approval: it calls their `validateAsync`.
 See [Non-blocking and reactive modes](#non-blocking-and-reactive-modes).
 :::
 
@@ -1073,7 +1074,7 @@ guardrail, so for an output guardrail this happens when the tool has already run
 calls, other tools may already have started by the time a missing `validateAsync` of an input guardrail is found (the
 tools that ran successfully are [rolled back](#compensation) if compensation is enabled). A `TokenStream` uses the
 blocking `validate`, except for the input guardrails of an AI Service with a
-[tool call policy](/tutorials/tool-approval): they run with `validateAsync` before the policy decides about the calls,
+[tool call policy](/tutorials/tool-approval), or a tool marked to require approval: they run with `validateAsync` before the policy decides about the calls,
 so that they do not block the thread that streams the response of the model, and a guardrail that does not implement
 it fails the invocation as described above.
 

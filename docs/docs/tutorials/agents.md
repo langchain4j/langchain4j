@@ -3907,10 +3907,6 @@ The user can make this choice at the point where the response is created — in 
 
 It is advised to use `SuspendedResponse` for long-running interactions (hours/days) where crash resilience matters, and `PendingResponse` for short-lived in-process waits where a background thread will provide the answer shortly.
 
-To let a person approve or reject the tool calls of an LLM before they run, in a single AI Service, see
-[Tool Approval](/tutorials/tool-approval). Agents whose tools require approval are not supported yet: building such
-an agent fails.
-
 If the method's return type is `ResultWithAgenticScope`, no exception is thrown on suspension; instead, the result has `suspended() == true` and `result() == null`. You can then complete the pending response and resume execution in a single call:
 
 ```java
@@ -3951,6 +3947,10 @@ String result = workflow.processOrder("order-12345", "1000 widgets");
 Note that `completePendingResponse` both completes the in-memory future (unblocking any waiting threads) and replaces the state map entry with the resolved value (so it survives serialization). The single-argument overload throws `IllegalStateException` if there is not exactly one deferred response.
 
 An `AgentMonitor` that was listening when the system was suspended continues the recorded invocations on resume, as explained in the [monitoring](#monitoring) section. A monitor created later, for instance after a restart, records the resumed call as a new execution.
+
+To let a person approve or reject the tool calls of an LLM before they run, in a single AI Service, see
+[Tool Approval](/tutorials/tool-approval). Agents whose tools require approval are not supported yet: building such
+an agent fails.
 
 ## Agents Registry
 

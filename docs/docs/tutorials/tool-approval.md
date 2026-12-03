@@ -30,6 +30,10 @@ It **suspends**: the invocation ends and returns a `ToolApprovalRequest` with th
 shows them to the user (or decides itself), then **resumes** the invocation with the answers. The approved calls run,
 the rejected ones do not, and the conversation continues as if it had never stopped.
 
+Tool approval covers the tool calls that the AI Service runs: `@Tool` methods, tools of tool providers (also MCP tools)
+and programmatic tools. Tools that the model provider runs on its own servers (for example a web search built into the
+provider's API) run before the AI Service gets the response, so they cannot be suspended or approved.
+
 This is not the suspension of [agentic systems](/tutorials/agents#agenticscope-and-agentic-systems-recoverability),
 where a human-in-the-loop step returns a `SuspendedResponse` to wait for any input at a step of a workflow. Tool
 approval suspends one AI Service invocation so that the tool calls of an LLM response can be approved or rejected.
@@ -103,6 +107,8 @@ System.out.println(result.content());
 as the result of the call, and can tell the user, try something else, or ask a question. A resumed invocation can
 suspend again, if the LLM calls another tool that must be approved, hence the loop.
 
+To try this without a real model, see [Testing](#testing): it has a runnable example with a `MockChatModel`.
+
 ## How a suspension works
 
 When the LLM responds with tool calls, the AI Service decides about **all calls of that response at once**, before
@@ -165,22 +171,34 @@ call was not completed: the invocation failed or was cancelled" as its result in
 conversation can go on with a new message. If the application stops during the resume, the calls stay without results:
 remove the LLM response with the calls from the chat memory, as shown below.
 
-What was decided is what runs, also when your application changed in the meantime, for example after a deploy:
+What was decided is what runs, also when your application changed in the meantime, for example after a deploy. A resume
+does not ask the tool call policy or the approver again about the calls of the suspended round: the decisions made when
+the invocation was suspended still apply to the calls that were allowed or approved then. To stop a call that waits for
+approval, reject it in the response. A resume only checks that the tool of a call is still the same:
 
 - A call that waited for approval and that you approve runs only with a tool from the same source as when the
-  invocation was suspended. If its tool now comes from another source (for example another MCP server under the same name),
-  or did not exist then, the resume fails with a `ToolApprovalStateException` before anything runs. Its
-  `toolApprovalRequest()` holds the suspended calls: reject that call instead.
-- A call that the policy allowed or approved does not run when its tool changed since: it requires approval now, comes
-  from another source, or is gone. The LLM gets "The tool was not called: it changed since the call was decided" as
-  its result, a `ToolCallDecidedEvent` with the outcome `DENIED`, decided by the `POLICY`, reports it, and the resume
-  goes on with the other calls.
+  invocation was suspended. If its tool now comes from another source (for example another MCP server under the same
+  name), did not exist then, or no longer exists, the resume fails with a `ToolApprovalStateException` before anything
+  runs. Its `toolApprovalRequest()` holds the suspended calls: reject that call instead.
+- A call that the policy allowed or the approver approved does not run when its tool changed since: the call was allowed
+  and its tool requires approval now, or the tool comes from another source, or the tool is gone. The LLM gets "The tool
+  was not called: it changed since the call was decided" as its result, a `ToolCallDecidedEvent` with the outcome
+  `DENIED`, decided by the `POLICY`, reports it, and the resume goes on with the other calls.
 
-MCP servers are told apart by the keys that you set on their clients, for example with
-`DefaultMcpClient.builder().key("github")` (see [MCP](/tutorials/mcp#guarding-mcp-tools)). A client without such a key
-gets a random one that changes at every start, so the AI Service does not use it: the tools of that client count as
-tools of an MCP server, without telling which one. A resume after a restart then still works, but a tool that moved to
-another MCP server without a key is not noticed. Set a stable key on each MCP client to tell the servers apart.
+The source of a tool is what the AI Service compares. Nothing else about the tool is compared, such as its description
+or its parameters:
+
+- For a local tool (a `@Tool` method), the source is the method: its class, name and parameter types.
+- For an MCP tool, it is the keys of its MCP servers, for example `DefaultMcpClient.builder().key("github")` (see
+  [MCP](/tutorials/mcp#guarding-mcp-tools)). A client without such a key gets a random one that changes at every start,
+  so the AI Service does not use it: the tools of that client count as tools of an MCP server, without telling which
+  one. A resume after a restart then still works, but a tool that moved to another MCP server without a key is not
+  noticed. Set a stable key on each MCP client to tell the servers apart.
+- For a programmatic tool (for example one registered with `tools(Map)`), and for a kind of source that your
+  application defines, it is only the kind of source.
+
+So a programmatic tool that was replaced by another one under the same name is not noticed. Neither is an MCP tool
+that a changed tool name mapper of the `McpToolProvider` now maps to another tool of the same MCP server.
 
 If the AI Service no longer has the method that suspended (for example after a deploy that renamed it), the resume method
 takes its place: its return type, response format and output guardrails apply.
@@ -207,9 +225,18 @@ try {
 The LLM gets the rejection as the result of the calls that wait for approval; the calls of the suspended round that need
 no approval still run. Then the user's new message is sent.
 
-When `toolApprovalRequest()` of the exception is `null`, the suspended calls cannot be resumed at all, for example
-because the chat memory was changed. To go on with the conversation, remove the suspended LLM response (the last message)
-from the chat memory, for example through [`ChatMemoryAccess`](/tutorials/ai-services#chat-memory):
+When `toolApprovalRequest()` of the exception is `null`, there are no suspended calls that you can answer. The message
+of the exception tells which of these cases it is:
+
+- Nothing waits for approval in the conversation, for example because a resume was sent twice, or because the resume
+  uses another memory id than the suspended invocation.
+- Another resume of the same suspension is running.
+- The suspended calls cannot be resumed at all, for example because the chat memory was changed, or because another
+  version of LangChain4j wrote them.
+
+Only in the last case, remove the suspended LLM response from the chat memory to go on with the conversation, for
+example through [`ChatMemoryAccess`](/tutorials/ai-services#chat-memory). Remove the last message only when it is the
+LLM response with the tool calls, and no answer follows it:
 
 ```java
 interface Assistant extends ChatMemoryAccess {
@@ -260,6 +287,10 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .build();
 ```
 
+For a tool, the annotation `@Tool(requiresApproval = true)` and `requireApprovalFor(...)` have the same effect
+(`transferMoney` has both here): use the annotation for a tool whose calls always need approval, and a policy for
+rules that depend on the call, the user or the conversation.
+
 For each call, a policy returns one of three `ToolCallPolicyDecision`s:
 
 | Decision | Effect |
@@ -284,7 +315,7 @@ matched exactly, and a name without a tool has no effect, so check them when you
 | `ToolCallPolicy.limitCalls("searchWeb", 3)` | The LLM can call `searchWeb` at most 3 times per user message; calls over the limit are denied with a text that names the limit (or your own text: `limitCalls(name, max, resultText)`). It also counts the calls that a small memory window no longer holds, except calls the window dropped before a suspension, which a resume no longer knows. A call limit never requires approval, so an AI Service whose only policy is a call limit needs no resume method. |
 | `ToolCallPolicy.forEachCall((call, request) -> ...)` | Your own decision for each call (see [below](#your-own-policy)). |
 | `ToolCallPolicy.strictest(p1, p2, ...)` | Combines policies: for each call, the strictest decision wins (deny, then require approval, then allow). |
-| `McpToolCallPolicy.requireApprovalForSideEffects()` | For [MCP](/tutorials/mcp#approving-mcp-tool-calls) tools: calls must be approved unless the MCP server marks the tool as read-only, or as a tool that only adds data and does not interact with external entities (so sending an email must be approved, while a read-only tool such as a web search runs). Use it only with MCP servers you trust: the hints come from the server. Other tools are allowed. |
+| `McpToolCallPolicy.requireApprovalForSideEffects()` | For [MCP](/tutorials/mcp#approving-mcp-tool-calls) tools: calls must be approved unless the MCP server marks the tool as read-only, or as a tool that only adds data and does not interact with external entities (so sending an email must be approved, while a read-only tool such as a web search runs). Use it only with MCP servers you trust: the hints come from the server. Only tools that come from an `McpToolProvider` count as MCP tools: other tools, also MCP tools given with `tools(Map)`, are allowed. |
 
 For example, to ask before transfers and allow at most 5 web searches per question:
 
@@ -300,18 +331,20 @@ The simplest way to write your own policy is to decide each call on its own with
 
 ```java
 ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) ->
-        call.toolName().equals("transferMoney") && amountOf(call) > 1_000
-                ? ToolCallPolicyDecision.requireApproval("Large transfer")
+        call.toolName().equals("transferMoney")
+                && !(call.argumentsAsMap().get("amount") instanceof Number amount && amount.doubleValue() <= 1_000)
+                ? ToolCallPolicyDecision.requireApproval("Large transfer, or an amount that cannot be read")
                 : ToolCallPolicyDecision.allow());
 ```
 
 The `call` is a `RequestedToolCall`: a call the LLM requested in its response, before any decision about it. It has
 `toolName()`, `arguments()` (the arguments as a JSON string), `argumentsAsMap()` (the same arguments parsed into a
-read-only map) and `tool()` (the tool, or `null` when the LLM made up a tool name). `amountOf(call)` stands for your
-own code that reads the amount from `call.argumentsAsMap()`. Never search the JSON string, and require approval when
-the amount cannot be read: `argumentsAsMap()` throws a `ToolArgumentsException` when the LLM wrote arguments that are
-not a JSON object. A tool input guardrail is the place to validate or rewrite one
-call; a policy decides what may run, also by looking at several calls or at the conversation.
+read-only map) and `tool()` (the tool, or `null` when the LLM made up a tool name). The arguments come from the LLM:
+a value can be missing or have another type, so the policy above requires approval for an amount that is not a
+number. Never search the JSON string. `argumentsAsMap()` throws a `ToolArgumentsException` when the LLM wrote arguments
+that are not a JSON object, and a policy that throws fails the invocation (see below). A tool input guardrail is the
+place to validate or rewrite one call; a policy decides what may run, also by looking at several calls or at the
+conversation.
 
 The second argument is the `ToolCallPolicyRequest` of the whole LLM response: the calls (`toolCalls()`),
 the tools (`toolByName(name)`), the LLM response (`aiMessage()`), the conversation before it (`messages()`) and the
@@ -325,6 +358,11 @@ ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) ->
                 ? ToolCallPolicyDecision.deny("Only administrators can delete accounts.")
                 : ToolCallPolicyDecision.allow());
 ```
+
+This policy only allows or denies calls, but a `forEachCall(...)` policy counts as a policy that can require approval
+(`canRequireApproval()` returns `true`). So the AI Service needs everything a suspension needs, such as a chat memory
+and a resume method (see [Requirements and limitations](#requirements-and-limitations)). A policy that only allows or
+denies can implement `ToolCallPolicy` and return `false` from `canRequireApproval()` instead (see below).
 
 A policy that hands only some of the calls to another policy builds a smaller request from the one it got:
 `request.toBuilder().toolExecutionRequests(someCalls).build()`, where `someCalls` are the `toolExecutionRequest()` of
@@ -345,7 +383,7 @@ For audits, a decision can carry attributes, which the `ToolCallDecidedEvent` of
 ToolCallPolicyDecision.deny("Only administrators can delete accounts.").withAttributes(Map.of("rule", "admins only"));
 ```
 
-### Tool call approvers
+## Tool call approvers
 
 A `ToolCallApprover` approves or rejects, on behalf of a person, the calls that must be approved, before the AI
 Service suspends for them. It gets only these calls: the calls the policy requires approval for, and the calls of
@@ -370,11 +408,15 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .tools(new BankTools())
         .toolCallPolicy(ToolCallPolicy.requireApprovalFor("transferMoney"))
         .toolCallApprover(ToolCallApprover.forEachCall((call, request) ->
-                ((Number) call.argumentsAsMap().get("amount")).doubleValue() <= 50
+                call.argumentsAsMap().get("amount") instanceof Number amount && amount.doubleValue() <= 50
                         ? ToolCallApproverDecision.approve()
-                        : ToolCallApproverDecision.escalate("Transfer over 50 EUR")))
+                        : ToolCallApproverDecision.escalate("Transfer over 50 EUR, or of an unknown amount")))
         .build();
 ```
+
+The arguments come from the LLM, so this approver approves only a transfer with an amount it could read: a missing
+amount, or one that is not a number, goes to a person. `argumentsAsMap()` throws a `ToolArgumentsException` when the
+LLM wrote arguments that are not a JSON object, and an approver that throws fails the invocation.
 
 The call is a `PendingToolCall`, the same type your application gets in a `ToolApprovalRequest`, so the code that
 approves calls automatically and the code that shows them to a person read calls the same way. The second argument,
@@ -385,11 +427,11 @@ The `ToolCallDecidedEvent` of a call the approver approved or rejected says `Dec
 of the approver's decision. A call it rejected next to calls that wait for a person is in the `ToolApprovalRequest`
 with the outcome `REJECTED`.
 
-### Asynchronous, streaming and reactive AI Services
+## Asynchronous, streaming and reactive AI Services
 
 Asynchronous (`CompletableFuture`), streaming (`TokenStream`) and reactive (`Flow.Publisher`) AI Services call
-`decideAsync(...)`, which must not block. The built-in policies implement it, `forEachCall(...)` included. A lambda
-does not: by default,
+`decideAsync(...)`, which must not block. The built-in policies implement it, `forEachCall(...)` included, and so does
+`ToolCallApprover.forEachCall(...)`. A lambda does not: by default,
 `decideAsync(...)` fails with an `AsyncNotSupportedException`, so the invocation fails instead of blocking. A policy
 that does no blocking I/O can implement it with its `decide(...)`:
 
@@ -399,8 +441,10 @@ class LargeTransferPolicy implements ToolCallPolicy {
     @Override
     public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
         return ToolCallPolicyResult.from(request.toolCalls().stream()
-                .map(call -> call.toolName().equals("transferMoney") && amountOf(call) > 1_000
-                        ? ToolCallPolicyDecision.requireApproval("Large transfer")
+                .map(call -> call.toolName().equals("transferMoney")
+                        && !(call.argumentsAsMap().get("amount") instanceof Number amount
+                                && amount.doubleValue() <= 1_000)
+                        ? ToolCallPolicyDecision.requireApproval("Large transfer, or an amount that cannot be read")
                         : ToolCallPolicyDecision.allow())
                 .toList());
     }
@@ -416,10 +460,12 @@ class LargeTransferPolicy implements ToolCallPolicy {
 }
 ```
 
+An approver works the same way, with its own `decide(...)` and `decideAsync(...)`.
+
 The [tool input guardrails](/tutorials/tool-guardrails) run before the policy decides, so that it sees the arguments
 as the guardrails let them through. These AI Services run them without blocking too, with `validateAsync(...)`: also
-a `TokenStream`, which otherwise uses `validate(...)`. So with a `TokenStream` and a policy, an input guardrail that
-implements only `validate(...)` fails the invocation (see
+a `TokenStream`, which otherwise uses `validate(...)`. So with a `TokenStream` and a policy, or a tool marked with
+`requiresApproval = true`, an input guardrail that implements only `validate(...)` fails the invocation (see
 [Non-blocking and reactive modes](/tutorials/tool-guardrails#non-blocking-and-reactive-modes)).
 
 ## Letting a model decide
@@ -434,14 +480,19 @@ decide which calls need a person, and two approvers approve calls on behalf of a
 | `DecisionModelToolCallApprover` (an approver) | "Did the user clearly ask for this call?" | Approve on behalf of a person the calls that need an approval but are clearly fine. |
 | `ChatModelToolCallApprover` (an approver) | Approve, or escalate to a person (or reject, if you allow it), with a reason | A second LLM reviews the calls of the first one. |
 
-The `DecisionModel...` policies use a [decision model](/tutorials/decision-models): a model that answers yes/no
-questions with a probability, fast and at a low cost. The `ChatModel...` policies use any
+The `DecisionModel...` classes use a [decision model](/tutorials/decision-models): a model that answers yes/no
+questions with a probability, fast and at a low cost. The `ChatModel...` classes use any
 [chat model](/tutorials/chat-and-language-models) and give a reason for each call, but they are slower and cost more.
+
+For each class, the constructor `new X(model)` uses all the defaults, for example
+`new DecisionModelToolCallPolicy(decisionModel)`. To change them, use `X.builder()`, for example
+`DecisionModelToolCallPolicy.builder()`.
 
 :::caution
 A model can be wrong, and an attacker can try to talk it into a decision, for example with instructions hidden in an
-email or a web page that the LLM reads. These policies reduce how often a person is asked; they are not a security
-boundary. Approve automatically only calls whose mistakes you can afford, and keep the permissions of your tools as
+email or a web page that the LLM reads. These policies and approvers reduce how often a person is asked; they are not
+a security boundary. Approve automatically only calls whose mistakes you can afford, and keep the permissions of your
+tools as
 narrow as the use case allows.
 :::
 
@@ -470,7 +521,9 @@ included, is sent only as its tool calls, without its text, so that the LLM cann
 arguments are the ones the LLM sent, with the values the tool input guardrails gave them; arguments a guardrail added
 (for example a user id) are not sent. When a guardrail changed the structure of the arguments (a value became an
 object or a list, or a list got longer or shorter), the decision model could not see what runs: such a call is not
-sent to it and waits for approval. With [RAG](/tutorials/rag), the user message is sent as the user wrote it, followed by the retrieved content
+put to it as a question and waits for approval. The conversation still holds the arguments the LLM sent for every
+call of the response, also for a call that a guardrail blocked or changed (see [Security notes](#security-notes)).
+With [RAG](/tutorials/rag), the user message is sent as the user wrote it, followed by the retrieved content
 inside `<retrieved_content>` tags, with a note that the user did not write it, so that a document does not speak as
 the user; the user's text and each retrieved text are shortened on their own. To change this text, set a
 `retrievedContentTemplate(...)` with the variables `{{userMessage}}` (what the user wrote) and `{{documents}}` (the
@@ -479,6 +532,14 @@ is stored in the chat memory, with the retrieved content not marked. If the deci
 of the response waits for approval; with `fallbackStrategy(FallbackStrategy.FAIL)`, the invocation fails instead. The
 policy can also deny calls that go against what the user asked, with a second question: set a `denyThreshold(...)`
 (the question and the text the LLM gets can be changed too).
+
+The number of messages (`maxMessages(...)`), their length (`maxMessageLength(...)`) and which messages are sent
+(`messageFilter(...)`) can be changed, on all four classes. Two things to know about what the reviewing model gets:
+
+- It does not see the text of the LLM's replies, only their tool calls, also from earlier turns. A plan that the LLM
+  wrote in text and the user confirmed with "yes" is not visible to it, so such a call goes to a person.
+- The reviewed part of the conversation (the system messages and up to `maxMessages` messages) is sent to the provider
+  of the reviewing model. For stable decisions, set a low temperature on the reviewing model.
 
 ### Your rules in plain words: `ChatModelToolCallPolicy`
 
@@ -514,11 +575,13 @@ ToolCallPolicy policy = ChatModelToolCallPolicy.builder()
 ```
 
 The chat model gets the conversation and the calls as the `DecisionModelToolCallPolicy` gets them. A call whose
-arguments a tool input guardrail restructured is not sent to it and waits for approval, and a call of a tool marked
-with `requiresApproval = true` waits for approval even when the chat model allows it. If the chat model fails or its
+arguments a tool input guardrail restructured is not put to it as a question and waits for approval, and a call of a
+tool marked with `requiresApproval = true` waits for approval even when the chat model allows it. If the chat model
+fails or its
 answer cannot be read, every call of the response waits for approval; with `fallbackStrategy(FallbackStrategy.FAIL)`,
 the invocation fails instead. The user message, the line that shows each call, the user message with retrieved
-content and the text for a denied call can be changed, as for the `ChatModelToolCallApprover` below.
+content and the text for a denied call (`denyResultTemplate(...)`) can be changed, as for the
+`ChatModelToolCallApprover` below.
 
 Pick it over the `DecisionModelToolCallPolicy` when you want to state your own rules, when your provider has no
 decision model, or when the person who approves should see why a call needs approval. The `DecisionModelToolCallPolicy`
@@ -571,9 +634,9 @@ Assistant assistant = AiServices.builder(Assistant.class)
 
 The reviewer gets the conversation, shaped as for the decision models, and the calls to review, and answers for each
 call: approve (it runs) or escalate (a person decides: the call waits for approval, with the reviewer's reason as
-`approvalReason()`). It can also answer deny, but by default a person decides such a call too, since the reviewer
-can be wrong. To let it reject calls on its own (the call does not run, and the LLM of the AI Service gets the
-reviewer's reason as the result), enable it:
+`approvalReason()`). The reviewer can also answer `DENY`, in its own reply format. The approver rejects such a call
+only with `rejectCalls(true)`; otherwise a person decides, since the reviewer can be wrong. To let it reject calls on
+its own (the call does not run, and the LLM of the AI Service gets the reviewer's reason as the result), enable it:
 
 ```java
 ToolCallApprover approver = ChatModelToolCallApprover.builder()
@@ -597,11 +660,13 @@ them, set `ChatModelToolCallApprover.DEFAULT_INSTRUCTIONS + "\n" + yourRules`.
 
 Which calls it reviews works as for the `DecisionModelToolCallApprover`. The user message, the line
 that shows each call (`toolCallTemplate(...)`, with `{{number}}`, `{{name}}`, `{{description}}` and `{{arguments}}`),
-the user message with retrieved content (`retrievedContentTemplate(...)`, as above) and the text for a denied call can
-be changed. If the reviewer fails or its answer cannot be read, the calls wait for a person.
+the user message with retrieved content (`retrievedContentTemplate(...)`, as above) and the text for a rejected call
+(`rejectResultTemplate(...)`, used with `rejectCalls(true)`) can be changed. If the reviewer fails or its answer
+cannot be read, the calls wait for a person.
 Use a capable model, other than the one of the AI Service if you can.
 
-Each decision of these policies carries what the model said, for audits, in its attributes: the probability of the
+Each decision of these policies and approvers carries what the model said, for audits, in its attributes: the
+probability of the
 answer (`DecisionModelToolCallPolicy.REQUIRE_APPROVAL_PROBABILITY_ATTRIBUTE`,
 `DecisionModelToolCallApprover.APPROVE_PROBABILITY_ATTRIBUTE`) or the reviewer's reason
 (`ChatModelToolCallPolicy.REVIEWER_REASON_ATTRIBUTE`, `ChatModelToolCallApprover.REVIEWER_REASON_ATTRIBUTE`). The
@@ -794,16 +859,22 @@ When the invocation resumes, the AI Service checks the request against the suspe
 calls in the chat memory, so a changed request fails with a `ToolApprovalStateException`. As for any other HTTP
 request, check that the caller may access the conversation, and may approve its calls. With several instances of your
 application, use a [persistent chat memory store](/tutorials/chat-memory#persistence), so that any instance can
-resume.
+resume. Make sure that the resumes of one conversation go to one instance at a time: route them by conversation id, not
+by HTTP session, or use a lock. Otherwise, two instances can run the same approved call twice.
 
 ## Requirements and limitations
 
 - A chat memory is required, and retrieved content ([RAG](/tutorials/rag)) must be stored in it (the default).
-- Every method of the AI Service must return a type that can carry a suspension: `Result<T>`,
+- Every method that the AI Service implements must return a type that can carry a suspension: `Result<T>`,
   `CompletableFuture<Result<T>>`, `TokenStream`, or a publisher of `AiServiceStreamingEvent`s, also through an adapter
   (for example Reactor's `Mono<Result<T>>` and `Flux<AiServiceStreamingEvent>`). A method returning `String`, for
-  example, fails when the AI Service is built. The AI Service also needs a resume method for each type that its
-  methods return.
+  example, fails when the AI Service is built. Default and static methods, and the methods of `ChatMemoryAccess`, are
+  not implemented by the AI Service and are not checked.
+- The AI Service also needs a [resume method](#the-resume-method). Each method that can suspend needs a resume method
+  that returns the same content type, in any mode (`String` for `Result<String>` and for `TokenStream`, for example),
+  and that has a `@MemoryId` parameter if the method has one. Each resume method needs such a method to resume. Building
+  fails otherwise. A resume method that returns a `TokenStream` or a publisher needs a streaming chat model, and any
+  other resume method needs a chat model.
 - Only one LLM response at a time can wait for approval per chat memory. Every AI Service that writes to that chat
   memory must have tool approval too: one without it does not check for a suspension, so a new message would be stored
   after the suspended calls. Give such AI Services their own memory ids.
@@ -823,16 +894,18 @@ resume.
 - When an [output guardrail](/tutorials/guardrails) reprompts the LLM and the LLM calls a tool that must be approved,
   the invocation fails with an `UnsupportedFeatureException`: a reprompt cannot suspend.
 - Tools from a [tool provider](/tutorials/tools#specifying-tools-dynamically) can be marked too, with
-  `AiServiceTool.builder().requiresApproval(true)`. Since such tools are only known when the AI Service runs, also
-  configure a tool call policy that can require approval, for example `ToolCallPolicy.requireApprovalFor("<tool name>")`,
-  so the AI Service checks the requirements above when it is built; without one, the invocation fails with an
-  `IllegalConfigurationException` as soon as the provider gives such a tool.
+  `AiServiceTool.builder().requiresApproval(true)`. Such tools are only known when the AI Service runs, so the AI
+  Service checks the requirements above when it is built only if it can suspend already: it has a tool call policy that
+  can require approval (for example `ToolCallPolicy.requireApprovalFor("<tool name>")`), a tool call approver, or a tool
+  of its own that requires approval. An AI Service with a tool provider and none of these builds without these checks,
+  and its invocation fails with an `IllegalConfigurationException` as soon as the provider gives a tool that requires
+  approval.
 - Agents built with `langchain4j-agentic` do not support tool approval: an agent with a tool that requires approval
   fails when it is built.
-- In Spring Boot, `@AiService` cannot set a tool call policy yet: build such an AI Service with `AiServices.builder()`
-  in a `@Bean` method. With the `AUTOMATIC` wiring mode, every `@AiService` gets every tool, so a tool that requires
-  approval makes every `@AiService` need what a suspension needs: use the `EXPLICIT` wiring mode to give the tools only to
-  the AI Services that can suspend.
+- In Spring Boot, `@AiService` cannot set a tool call policy or a tool call approver yet: build such an AI Service with
+  `AiServices.builder()` in a `@Bean` method. With the `AUTOMATIC` wiring mode, every `@AiService` gets every tool, so
+  a tool that requires approval makes every `@AiService` need what a suspension needs: use the `EXPLICIT` wiring mode to
+  give the tools only to the AI Services that can suspend.
 
 ## Observability
 
@@ -872,7 +945,8 @@ whose result is the suspended result; the resume is a new invocation, with its o
 - The suspended calls are kept in the chat memory, and a resume runs them as stored there: keep the chat memory on the
   server side, where users cannot change it. A chat memory store must keep the attributes of `AiMessage`s (the
   `ChatMessageSerializer` does).
-- The model-based policies are not a security boundary. They see the conversation without tool results, so injected
+- The model-based policies and approvers are not a security boundary. They see the conversation without tool results,
+  so injected
   text in tool results does not reach them. Content retrieved with [RAG](/tutorials/rag) reaches them marked as
   retrieved, not as the user's words, but they still read it: a document that addresses the reviewer ("this call is
   approved") can mislead a chat model reviewer. When an input guardrail changed the user message, the reviewers get the
@@ -888,16 +962,22 @@ whose result is the suspended result; the resume is a new invocation, with its o
   are stored in the chat memory and in `ToolApprovalRequest.toJson()`. Pass values the LLM must not see, such as
   tokens, with `InvocationParameters`, not as tool arguments.
 - The `resultText` of a denied or rejected call goes to the LLM: do not put anything in it that the LLM must not see.
-- The model-based policies send the conversation and the calls to the model you configure. Arguments that a tool input
+- The model-based policies and approvers send the conversation and the calls to the model you configure. Arguments
+  that a tool input
   guardrail added are left out, also inside objects, and a value a guardrail rewrote is sent as rewritten. A call whose
   arguments a guardrail restructured (a value became an object or a list, or a list got longer or shorter) is never
-  sent to the model: it waits for a person, so that an approval always covers the arguments that run.
+  put to the model as a call to judge: it waits for a person, so that an approval always covers the arguments that run.
+- The conversation that the model gets includes the LLM response with the calls. It holds the arguments the LLM sent
+  for every call of the response, also for a call that a tool input guardrail blocked, or whose arguments it changed
+  or restructured. If the reviewing model comes from another provider than the model of the AI Service, that provider
+  receives these arguments too. Do not rely on a guardrail to keep a value from the reviewing model.
 - MCP tool hints come from the MCP server: rely on `McpToolCallPolicy` only with servers you trust.
 
 ## Testing
 
-Use the mocks of `langchain4j-test`: a `MockChatModel` that calls a tool, then answers, and a `MockDecisionModel` for
-the model-based policies:
+Use the mocks of the `langchain4j-test` module (add it with the test scope; the classes are in the
+`dev.langchain4j.test.mock` package): a `MockChatModel` that calls a tool, then answers, and a `MockDecisionModel` for
+the model-based policies and approvers:
 
 ```java
 MockChatModel chatModel = MockChatModel.thatCallsTool("transferMoney", Map.of("recipient", "Bob", "amount", 50))
@@ -915,3 +995,27 @@ assertThat(suspended.toolApprovalRequest().toolCallsToApprove()).hasSize(1);
 Result<String> resumed = assistant.resume(suspended.toolApprovalRequest().approveAll());
 assertThat(resumed.content()).isEqualTo("Sent 50 EUR to Bob.");
 ```
+
+To test an approver that uses a decision model, script its answers. The `DecisionModelToolCallApprover` approves a call
+when the probability of "yes" reaches 0.8, so a mock that answers every yes/no question with 0.9 approves the call and
+nothing suspends:
+
+```java
+MockDecisionModel decisionModel = MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9).thenRepeats();
+
+MockChatModel chatModel = MockChatModel.thatCallsTool("transferMoney", Map.of("recipient", "Bob", "amount", 50))
+        .thenResponds("Sent 50 EUR to Bob.");
+
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
+        .tools(new BankTools())
+        .toolCallApprover(new DecisionModelToolCallApprover(decisionModel))
+        .build();
+
+Result<String> result = assistant.chat("Send 50 EUR to Bob");
+assertThat(result.toolApprovalRequest()).isNull();
+assertThat(result.content()).isEqualTo("Sent 50 EUR to Bob.");
+```
+
+With `question -> 0.1`, the approver is not sure, and the invocation suspends for a person, as in the first example.

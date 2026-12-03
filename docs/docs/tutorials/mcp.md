@@ -555,8 +555,14 @@ external entities (`openWorldHint: false`). So a tool that sends an email or pos
 even when the server marks it as non-destructive, while a tool that adds a note to a memory kept by the server does
 not, when the server marks it with both hints.
 A hint that the server does not send counts as its default in the MCP specification: `readOnlyHint: false`,
-`destructiveHint: true` and `openWorldHint: true`, so a tool without hints waits for approval. Calls of tools that do
-not come from an MCP server are allowed.
+`destructiveHint: true` and `openWorldHint: true`, so a tool without hints waits for approval. A hint that is not in the
+tool annotations but is in the `_meta` field of the tool, with the value `true` or `false`, is used like an annotation.
+Calls of tools that do not come from an MCP server are allowed. A tool counts as an MCP tool only when it comes from an
+`McpToolProvider` (set with `toolProvider(...)`): MCP tools that you give to the AI Service in another way, for example
+with `tools(Map)`, are not recognized as MCP tools, so the policy allows their calls.
+
+The AI Service needs a chat memory, as in the example below, and a method that resumes a suspended invocation, such as
+`Result<String> resume(ToolApprovalResponse response)` (see [Tool Approval](/tutorials/tool-approval)).
 
 ```java
 Assistant assistant = AiServices.builder(Assistant.class)
