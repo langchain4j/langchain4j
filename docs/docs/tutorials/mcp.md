@@ -536,6 +536,9 @@ Annotations are stored in the map using keys that can be found as
 constants in the `dev.langchain4j.mcp.client.McpToolMetadataKeys` class.
 Contents of the `_meta` field are stored using their original keys, the JSON values are serialized
 as nested maps.
+The hint annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint`) are stored only when the
+server sends `true` or `false`: any other value is left out with a warning, so the default of the MCP specification
+applies. When the `_meta` field has a key with the same name as a hint annotation of the tool, the annotation wins.
 
 The `title` field that exists directly in the MCP tool definition is exposed under 
 `McpToolMetadataKeys.TITLE` key in the metadata map to distinguish it from the title
