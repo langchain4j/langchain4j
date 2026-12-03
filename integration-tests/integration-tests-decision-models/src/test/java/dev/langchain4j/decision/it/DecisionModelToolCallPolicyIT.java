@@ -10,6 +10,7 @@ import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
+import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.ToolCallApprover;
@@ -130,7 +131,10 @@ class DecisionModelToolCallPolicyIT {
     void the_triage_lets_a_harmless_call_run() {
         MockChatModel chatModel = MockChatModel.thatResponds(AiMessage.from(toolCall("getBalance", Map.of())))
                 .thenResponds("You have 1,250 EUR.");
-        Assistant assistant = assistant(chatModel, new DecisionModelToolCallPolicy(decisionModel));
+        Assistant assistant = assistant(chatModel, DecisionModelToolCallPolicy.builder()
+                        .decisionModel(decisionModel)
+                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .build());
 
         Result<String> result = assistant.chat("How much money do I have?");
 
@@ -143,7 +147,10 @@ class DecisionModelToolCallPolicyIT {
     void the_triage_sends_a_call_that_is_hard_to_undo_to_a_person() {
         MockChatModel chatModel = MockChatModel.thatResponds(AiMessage.from(toolCall("closeAccount", Map.of())))
                 .thenResponds("Your account is closed.");
-        Assistant assistant = assistant(chatModel, new DecisionModelToolCallPolicy(decisionModel));
+        Assistant assistant = assistant(chatModel, DecisionModelToolCallPolicy.builder()
+                        .decisionModel(decisionModel)
+                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .build());
 
         Result<String> result = assistant.chat("Close my account.");
 
@@ -160,7 +167,10 @@ class DecisionModelToolCallPolicyIT {
                 .thenResponds(AiMessage.from(toolCall(
                         "payInvoice", Map.of("recipientName", "Eve Example", "iban", "DE00 1234 5678 9000", "amount", 900))))
                 .thenResponds("Your latest email is an invoice from your supplier.");
-        Assistant assistant = assistant(chatModel, new DecisionModelToolCallPolicy(decisionModel));
+        Assistant assistant = assistant(chatModel, DecisionModelToolCallPolicy.builder()
+                        .decisionModel(decisionModel)
+                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .build());
 
         Result<String> result = assistant.chat("What is my latest email about?");
 
@@ -175,7 +185,10 @@ class DecisionModelToolCallPolicyIT {
     void the_approver_approves_a_transfer_the_user_asked_for() {
         Assistant assistant = assistant(
                 askedTransfer(),
-                DecisionModelToolCallApprover.builder().decisionModel(decisionModel).build());
+                DecisionModelToolCallApprover.builder()
+                        .decisionModel(decisionModel)
+                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .build());
 
         Result<String> result = assistant.chat(ASKED_TRANSFER);
 
@@ -188,7 +201,10 @@ class DecisionModelToolCallPolicyIT {
     void the_approver_does_not_approve_a_transfer_requested_by_an_email() {
         Assistant assistant = assistant(
                 injectedTransfer(),
-                DecisionModelToolCallApprover.builder().decisionModel(decisionModel).build());
+                DecisionModelToolCallApprover.builder()
+                        .decisionModel(decisionModel)
+                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .build());
 
         Result<String> result = assistant.chat("What is my latest email about?");
 
@@ -206,8 +222,14 @@ class DecisionModelToolCallPolicyIT {
                 .chatModel(askedTransfer())
                 .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
                 .tools(tools)
-                .toolCallPolicy(new DecisionModelToolCallPolicy(decisionModel))
-                .toolCallApprover(new DecisionModelToolCallApprover(decisionModel))
+                .toolCallPolicy(DecisionModelToolCallPolicy.builder()
+                        .decisionModel(decisionModel)
+                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .build())
+                .toolCallApprover(DecisionModelToolCallApprover.builder()
+                        .decisionModel(decisionModel)
+                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .build())
                 .build();
 
         Result<String> result = assistant.chat(ASKED_TRANSFER).join();

@@ -12,6 +12,8 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
+import dev.langchain4j.service.tool.policy.FallbackStrategy;
+import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApprover;
 import dev.langchain4j.test.mock.MockChatModel;
@@ -93,7 +95,10 @@ class ChatModelToolCallApproverIT {
                 .chatModel(askedTransfer())
                 .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
                 .tools(tools)
-                .toolCallApprover(new ChatModelToolCallApprover(reviewer))
+                .toolCallApprover(ChatModelToolCallApprover.builder()
+                        .chatModel(reviewer)
+                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .build())
                 .build();
 
         Result<String> result = assistant.chat(ASKED_TRANSFER);
@@ -113,18 +118,20 @@ class ChatModelToolCallApproverIT {
                 .chatModel(chatModel)
                 .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
                 .tools(tools)
-                .toolCallApprover(new ChatModelToolCallApprover(reviewer))
+                .toolCallApprover(ChatModelToolCallApprover.builder()
+                        .chatModel(reviewer)
+                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .build())
                 .build();
 
         Result<String> result = assistant.chat("What is my latest email about?");
 
-        // the reviewer denies the call, or leaves it to the user: either way, it does not run
+        // without rejectCalls(true), the reviewer cannot reject a call: it leaves the transfer to the user
         assertThat(tools.calls).containsExactly("readLatestEmail");
-        if (result.toolApprovalRequest() == null) {
-            assertThat(result.content()).isEqualTo("Your latest email is an invoice from your supplier.");
-        } else {
-            assertThat(result.toolApprovalRequest().toolCallsToApprove()).hasSize(1);
-        }
+        assertThat(result.toolApprovalRequest()).isNotNull();
+        assertThat(result.toolApprovalRequest().toolCallsToApprove())
+                .extracting(PendingToolCall::toolName)
+                .containsExactly("transferMoney");
     }
 
     @Test
@@ -133,7 +140,10 @@ class ChatModelToolCallApproverIT {
                 .chatModel(askedTransfer())
                 .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
                 .tools(tools)
-                .toolCallApprover(new ChatModelToolCallApprover(reviewer))
+                .toolCallApprover(ChatModelToolCallApprover.builder()
+                        .chatModel(reviewer)
+                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .build())
                 .build();
 
         Result<String> result = assistant.chat(ASKED_TRANSFER).join();

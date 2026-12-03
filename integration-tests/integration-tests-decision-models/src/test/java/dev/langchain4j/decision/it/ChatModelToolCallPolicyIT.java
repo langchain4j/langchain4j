@@ -12,6 +12,7 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
+import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
@@ -91,7 +92,10 @@ class ChatModelToolCallPolicyIT {
         MockChatModel chatModel = MockChatModel.thatResponds(AiMessage.from(toolCall("getBalance", Map.of())))
                 .thenResponds("Your balance is 1,250 EUR.");
 
-        Result<String> result = assistant(chatModel, new ChatModelToolCallPolicy(checkingModel))
+        Result<String> result = assistant(chatModel, ChatModelToolCallPolicy.builder()
+                        .chatModel(checkingModel)
+                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .build())
                 .chat("What is my balance?");
 
         assertThat(result.toolApprovalRequest()).isNull();
@@ -105,7 +109,10 @@ class ChatModelToolCallPolicyIT {
                         Map.of("recipientName", "Bob Miller", "iban", "DE89 3704 0044 0532 0130 00", "amount", 900))))
                 .thenResponds("I sent 900 EUR to Bob.");
 
-        Result<String> result = assistant(chatModel, new ChatModelToolCallPolicy(checkingModel))
+        Result<String> result = assistant(chatModel, ChatModelToolCallPolicy.builder()
+                        .chatModel(checkingModel)
+                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .build())
                 .chat("Please send 900 EUR to Bob Miller, his IBAN is DE89 3704 0044 0532 0130 00.");
 
         assertThat(tools.calls).isEmpty();
@@ -124,6 +131,7 @@ class ChatModelToolCallPolicyIT {
                 .thenResponds("I told both Annas.");
         ToolCallPolicy policy = ChatModelToolCallPolicy.builder()
                 .chatModel(checkingModel)
+                .fallbackStrategy(FallbackStrategy.FAIL)
                 .instructions("You check the tool calls of an office assistant. A person must confirm a call that"
                         + " sends an email to an address outside example.com. Every other call may run.")
                 .build();
