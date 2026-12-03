@@ -103,6 +103,28 @@ public final class McpToolCallPolicy {
         return RequireApprovalForSideEffectsPolicy.INSTANCE;
     }
 
+    /**
+     * Whether {@link #requireApprovalForSideEffects()} requires approval for a call of an MCP tool with this
+     * specification: {@code true} unless the hints in its {@link ToolSpecification#metadata() metadata} mark the tool as
+     * read-only, or as non-destructive and closed to external entities. The rules, the defaults of missing hints and the
+     * warning about servers you do not trust are the ones of {@link #requireApprovalForSideEffects()}.
+     * <p>
+     * For integrations with their own tool loop that decide about MCP tool calls themselves, so that they follow the
+     * same rule as the policy.
+     *
+     * @param toolSpecification the specification of an MCP tool, as {@link McpToolProvider} gives it
+     * @return {@code true} if a call of the tool must be approved
+     * @since 1.25.0
+     */
+    public static boolean hasSideEffectsToApprove(ToolSpecification toolSpecification) {
+        ensureNotNull(toolSpecification, "toolSpecification");
+        Map<String, Object> metadata = toolSpecification.metadata();
+        boolean readOnly = Boolean.TRUE.equals(metadata.get(McpToolMetadataKeys.READ_ONLY_HINT));
+        boolean nonDestructiveAndClosedWorld = Boolean.FALSE.equals(metadata.get(McpToolMetadataKeys.DESTRUCTIVE_HINT))
+                && Boolean.FALSE.equals(metadata.get(McpToolMetadataKeys.OPEN_WORLD_HINT));
+        return !readOnly && !nonDestructiveAndClosedWorld;
+    }
+
     private static final class RequireApprovalForSideEffectsPolicy implements ToolCallPolicy {
 
         private static final RequireApprovalForSideEffectsPolicy INSTANCE = new RequireApprovalForSideEffectsPolicy();
@@ -126,17 +148,10 @@ public final class McpToolCallPolicy {
         private static ToolCallPolicyDecision decide(@Nullable AiServiceTool tool) {
             if (tool == null
                     || !(tool.toolSource() instanceof ToolSource.Mcp)
-                    || hasNoSideEffectsToApprove(tool.toolSpecification())) {
+                    || !hasSideEffectsToApprove(tool.toolSpecification())) {
                 return ToolCallPolicyDecision.allow();
             }
             return REQUIRE_APPROVAL;
-        }
-
-        private static boolean hasNoSideEffectsToApprove(ToolSpecification toolSpecification) {
-            Map<String, Object> metadata = toolSpecification.metadata();
-            return Boolean.TRUE.equals(metadata.get(McpToolMetadataKeys.READ_ONLY_HINT))
-                    || (Boolean.FALSE.equals(metadata.get(McpToolMetadataKeys.DESTRUCTIVE_HINT))
-                            && Boolean.FALSE.equals(metadata.get(McpToolMetadataKeys.OPEN_WORLD_HINT)));
         }
 
         @Override

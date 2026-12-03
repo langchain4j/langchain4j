@@ -286,6 +286,44 @@ class McpToolCallPolicyTest {
         assertThat(result.decisions()).containsExactly(allow(), allow());
     }
 
+    @Test
+    void has_side_effects_to_approve_follows_the_rule_of_the_policy() {
+        List<Map<String, Object>> hints = List.of(
+                Map.of(),
+                Map.of(READ_ONLY_HINT, true),
+                Map.of(READ_ONLY_HINT, true, DESTRUCTIVE_HINT, true, OPEN_WORLD_HINT, true),
+                Map.of(READ_ONLY_HINT, false),
+                Map.of(DESTRUCTIVE_HINT, false),
+                Map.of(DESTRUCTIVE_HINT, false, OPEN_WORLD_HINT, false),
+                Map.of(DESTRUCTIVE_HINT, false, OPEN_WORLD_HINT, true),
+                Map.of(DESTRUCTIVE_HINT, true, OPEN_WORLD_HINT, false),
+                Map.of(OPEN_WORLD_HINT, false),
+                Map.of(READ_ONLY_HINT, "true"));
+
+        for (Map<String, Object> metadata : hints) {
+            AiServiceTool tool = mcpTool("tool", metadata);
+
+            boolean policyRequiresApproval = decisionsFor(tool).equals(List.of(REQUIRE_APPROVAL));
+
+            assertThat(McpToolCallPolicy.hasSideEffectsToApprove(tool.toolSpecification()))
+                    .as("hints %s", metadata)
+                    .isEqualTo(policyRequiresApproval);
+        }
+        assertThat(McpToolCallPolicy.hasSideEffectsToApprove(
+                        mcpTool("read_file", Map.of(READ_ONLY_HINT, true)).toolSpecification()))
+                .isFalse();
+        assertThat(McpToolCallPolicy.hasSideEffectsToApprove(
+                        mcpTool("delete_file", Map.of()).toolSpecification()))
+                .isTrue();
+    }
+
+    @Test
+    void has_side_effects_to_approve_fails_without_a_specification() {
+        assertThatThrownBy(() -> McpToolCallPolicy.hasSideEffectsToApprove(null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("toolSpecification");
+    }
+
     private static AiServiceTool mcpTool(String name, Map<String, Object> metadata) {
         return tool(name, metadata, ToolSource.mcp("files"));
     }
