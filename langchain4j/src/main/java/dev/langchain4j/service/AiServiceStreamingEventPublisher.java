@@ -685,7 +685,22 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                     if (compensationError != null) {
                         firstError.addSuppressed(unwrapCompletionException(compensationError));
                     }
-                    fail(firstError);
+                    // The AiMessage carrying the tool calls is already stored: leave a result for every call of the
+                    // round before the stream fails, otherwise the next request of the conversation is rejected.
+                    context.toolService
+                            .persistResultsOfFailedRoundAsync(
+                                    context,
+                                    getMemory(),
+                                    messages,
+                                    outcome.resultMessages(),
+                                    invocationContext,
+                                    () -> {})
+                            .whenComplete((ignoredPersistence, persistenceError) -> {
+                                if (persistenceError != null) {
+                                    firstError.addSuppressed(unwrapCompletionException(persistenceError));
+                                }
+                                fail(firstError);
+                            });
                     return;
                 }
                 if (compensationError != null) {
