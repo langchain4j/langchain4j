@@ -6,7 +6,6 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -17,13 +16,13 @@ class PerCallPolicyTest {
 
     @Test
     void decides_each_call_in_order_and_sees_the_whole_request() {
-        List<ToolExecutionRequest> seen = new CopyOnWriteArrayList<>();
+        List<RequestedToolCall> seen = new CopyOnWriteArrayList<>();
         ToolCallPolicyRequest request =
                 request(call("1", "getBalance"), call("2", "transferMoney"), call("3", "deleteAccount"));
         ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, whole) -> {
             seen.add(call);
             assertThat(whole).isSameAs(request);
-            return switch (call.name()) {
+            return switch (call.toolName()) {
                 case "transferMoney" -> ToolCallPolicyDecision.requireApproval("Money leaves the account.");
                 case "deleteAccount" -> ToolCallPolicyDecision.deny("Accounts are closed by the bank staff.");
                 default -> ToolCallPolicyDecision.allow();
@@ -35,7 +34,9 @@ class PerCallPolicyTest {
                         ToolCallPolicyDecision.allow(),
                         ToolCallPolicyDecision.requireApproval("Money leaves the account."),
                         ToolCallPolicyDecision.deny("Accounts are closed by the bank staff."));
-        assertThat(seen).extracting(ToolExecutionRequest::id).containsExactly("1", "2", "3");
+        assertThat(seen)
+                .extracting(call -> call.toolExecutionRequest().id())
+                .containsExactly("1", "2", "3");
     }
 
     @Test

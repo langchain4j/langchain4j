@@ -36,8 +36,8 @@ final class LimitCallsPolicy implements ToolCallPolicy {
         ensureNotNull(request, "request");
         int calls = earlierCallsInThisTurn(request);
         List<ToolCallPolicyDecision> decisions = new ArrayList<>();
-        for (ToolExecutionRequest call : request.toolExecutionRequests()) {
-            if (!toolName.equals(call.name())) {
+        for (RequestedToolCall call : request.toolCalls()) {
+            if (!toolName.equals(call.toolName())) {
                 decisions.add(ToolCallPolicyDecision.allow());
             } else {
                 calls++;

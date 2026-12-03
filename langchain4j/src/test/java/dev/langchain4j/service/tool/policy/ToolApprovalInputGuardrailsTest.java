@@ -168,7 +168,7 @@ class ToolApprovalInputGuardrailsTest {
         ToolApprovalRequest suspended = service.chat("Pay Bob 5000 EUR").suspension();
 
         ToolCallPolicyRequest asked = policy.requests.get(0);
-        assertThat(asked.toolExecutionRequests())
+        assertThat(asked.toolCalls())
                 .singleElement()
                 .satisfies(call -> assertThat(call.arguments()).contains("\"amount\":50").doesNotContain("5000"));
         assertThat(asked.aiMessage().toolExecutionRequests())

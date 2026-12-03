@@ -49,7 +49,7 @@ final class StrictestToolCallPolicy implements ToolCallPolicy {
     }
 
     private static ToolCallPolicyResult combine(List<ToolCallPolicyResult> results, ToolCallPolicyRequest request) {
-        int callCount = request.toolExecutionRequests().size();
+        int callCount = request.toolCalls().size();
         List<ToolCallPolicyDecision> strictest = new ArrayList<>(callCount);
         for (int call = 0; call < callCount; call++) {
             ToolCallPolicyDecision strictestForCall = null;

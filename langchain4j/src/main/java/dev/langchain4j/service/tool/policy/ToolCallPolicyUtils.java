@@ -85,7 +85,7 @@ public final class ToolCallPolicyUtils {
             throw new IllegalStateException(
                     policy.getClass().getName() + "." + method + "(ToolCallPolicyRequest) returned a null result");
         }
-        int expected = request.toolExecutionRequests().size();
+        int expected = request.toolCalls().size();
         int actual = result.decisions().size();
         if (actual != expected) {
             throw new IllegalStateException("%s.%s(ToolCallPolicyRequest) returned %s decisions for %s tool calls"
@@ -292,13 +292,13 @@ public final class ToolCallPolicyUtils {
     public static AiMessage llmReplyForReview(ToolCallPolicyRequest request) {
         AiMessage aiMessage = request.aiMessage();
         List<ToolExecutionRequest> calls = new ArrayList<>(aiMessage.toolExecutionRequests());
-        for (int position = 0; position < request.toolExecutionRequests().size(); position++) {
+        for (int position = 0; position < request.toolCalls().size(); position++) {
             OptionalInt inReply = findPositionInLlmReply(request, position);
             if (inReply.isEmpty()) {
                 continue; // the call cannot be matched: the reviewer gets the arguments of the LLM
             }
             ToolExecutionRequest call = calls.get(inReply.getAsInt());
-            ToolExecutionRequest guarded = request.toolExecutionRequests().get(position);
+            ToolExecutionRequest guarded = request.toolCalls().get(position).toolExecutionRequest();
             if (guarded.arguments() != null && !guarded.arguments().equals(call.arguments())) {
                 calls.set(
                         inReply.getAsInt(),
@@ -330,7 +330,7 @@ public final class ToolCallPolicyUtils {
      * arguments are no longer a JSON object. The reviewer would then approve other arguments than the ones that run,
      * or see values a guardrail added, so such a call is left to a person.
      *
-     * @param position the position of the call in {@link ToolCallPolicyRequest#toolExecutionRequests()}.
+     * @param position the position of the call in {@link ToolCallPolicyRequest#toolCalls()}.
      */
     public static boolean canBeReviewed(ToolCallPolicyRequest request, int position) {
         OptionalInt inReply = findPositionInLlmReply(request, position);
@@ -339,7 +339,7 @@ public final class ToolCallPolicyUtils {
         }
         String llmArguments =
                 request.aiMessage().toolExecutionRequests().get(inReply.getAsInt()).arguments();
-        String guardedArguments = request.toolExecutionRequests().get(position).arguments();
+        String guardedArguments = request.toolCalls().get(position).toolExecutionRequest().arguments();
         return guardedArguments == null
                 || guardedArguments.equals(llmArguments)
                 || reviewedArguments(llmArguments, guardedArguments) != null;
@@ -466,7 +466,7 @@ public final class ToolCallPolicyUtils {
      * The number of a call among the calls of the LLM response ({@link ToolCallPolicyRequest#aiMessage()}), counted
      * from 1.
      *
-     * @param position the position of the call in {@link ToolCallPolicyRequest#toolExecutionRequests()}.
+     * @param position the position of the call in {@link ToolCallPolicyRequest#toolCalls()}.
      * @throws IllegalStateException if the call cannot be told apart from other calls of the LLM response, so that a
      *                               reviewer could judge another call than the one decided about
      */
@@ -488,10 +488,10 @@ public final class ToolCallPolicyUtils {
             return OptionalInt.of(positions.get(position));
         }
         List<ToolExecutionRequest> calls = request.aiMessage().toolExecutionRequests();
-        if (request.toolExecutionRequests().size() == calls.size()) {
+        if (request.toolCalls().size() == calls.size()) {
             return OptionalInt.of(position);
         }
-        String id = request.toolExecutionRequests().get(position).id();
+        String id = request.toolCalls().get(position).toolExecutionRequest().id();
         if (id == null) {
             return OptionalInt.empty();
         }

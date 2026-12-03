@@ -159,8 +159,8 @@ class ToolApprovalAsyncTest {
         ToolCallPolicy denyDeletes = new ToolCallPolicy() {
             @Override
             public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
-                return ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
-                        .map(call -> call.name().equals("deleteAccount")
+                return ToolCallPolicyResult.from(request.toolCalls().stream()
+                        .map(call -> call.toolName().equals("deleteAccount")
                                 ? ToolCallPolicyDecision.deny("Not allowed.")
                                 : ToolCallPolicyDecision.allow())
                         .toList());
@@ -182,7 +182,7 @@ class ToolApprovalAsyncTest {
     @Test
     void a_policy_without_decideAsync_fails_the_future_before_any_call_runs() {
         MockChatModel model = balanceAndTransferThen("unused");
-        ToolCallPolicy blockingOnly = request -> ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
+        ToolCallPolicy blockingOnly = request -> ToolCallPolicyResult.from(request.toolCalls().stream()
                 .map(call -> ToolCallPolicyDecision.allow())
                 .toList());
         Assistant assistant = assistant(model, blockingOnly);

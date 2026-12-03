@@ -14,8 +14,8 @@ class ToolCallPolicyTest {
 
     @Test
     void a_lambda_is_a_policy() {
-        ToolCallPolicy policy = request -> ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
-                .map(call -> call.name().startsWith("delete")
+        ToolCallPolicy policy = request -> ToolCallPolicyResult.from(request.toolCalls().stream()
+                .map(call -> call.toolName().startsWith("delete")
                         ? ToolCallPolicyDecision.deny("Deleting is not allowed.")
                         : ToolCallPolicyDecision.allow())
                 .toList());

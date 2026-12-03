@@ -1,7 +1,6 @@
 package dev.langchain4j.service.tool.policy;
 
 import dev.langchain4j.Experimental;
-import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApprover;
@@ -19,10 +18,10 @@ import java.util.function.BiFunction;
  * <pre>{@code
  * ToolCallPolicy policy = ToolCallPolicy.requireApprovalFor("transferMoney", "deleteAccount");
  * }</pre>
- * Your own policy can look at each call (parse its JSON {@link ToolExecutionRequest#arguments() arguments}, never
- * search the string), the tools and the conversation:
+ * Your own policy can look at each call (its {@link RequestedToolCall#argumentsAsMap() arguments}; never search the
+ * JSON string), the tools and the conversation:
  * <pre>{@code
- * ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) -> isAdminAccount(call)
+ * ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) -> isAdminAccount(call.argumentsAsMap())
  *         ? ToolCallPolicyDecision.deny("Changing admin accounts is not allowed.")
  *         : ToolCallPolicyDecision.allow());
  * }</pre>
@@ -48,7 +47,7 @@ public interface ToolCallPolicy {
      * Decides about the tool calls of one round.
      *
      * @param request the calls of the round, the tools and the conversation.
-     * @return one decision per call, in the same order as {@link ToolCallPolicyRequest#toolExecutionRequests()}.
+     * @return one decision per call, in the same order as {@link ToolCallPolicyRequest#toolCalls()}.
      * If this method throws, returns {@code null} or returns a different number of decisions, no call of the round
      * runs and the AI Service invocation fails.
      */
@@ -73,7 +72,7 @@ public interface ToolCallPolicy {
      *
      * @param request the calls of the round, the tools and the conversation.
      * @return a future that completes with one decision per call, in the same order as
-     * {@link ToolCallPolicyRequest#toolExecutionRequests()}.
+     * {@link ToolCallPolicyRequest#toolCalls()}.
      */
     default CompletableFuture<ToolCallPolicyResult> decideAsync(ToolCallPolicyRequest request) {
         return AsyncNotSupported.failedFuture(getClass().getName()
@@ -102,12 +101,13 @@ public interface ToolCallPolicy {
     }
 
     /**
-     * Creates a policy that decides about each call on its own, with a function of the call and of the request (the
-     * other calls of the round, the tools, the conversation and the invocation context). For example, to ask before
-     * large transfers:
+     * Creates a policy that decides about each call on its own, with a function of the call (a
+     * {@link RequestedToolCall}) and of the request (the other calls of the round, the tools, the conversation and the
+     * invocation context). For example, to ask before large transfers:
      * <pre>{@code
      * ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) ->
-     *         call.name().equals("transferMoney") && amountOf(call) > 1_000
+     *         call.toolName().equals("transferMoney")
+     *                         && ((Number) call.argumentsAsMap().get("amount")).doubleValue() > 1_000
      *                 ? ToolCallPolicyDecision.requireApproval("Large transfer")
      *                 : ToolCallPolicyDecision.allow());
      * }</pre>
@@ -123,7 +123,7 @@ public interface ToolCallPolicy {
      * @return the policy.
      */
     static ToolCallPolicy forEachCall(
-            BiFunction<? super ToolExecutionRequest, ? super ToolCallPolicyRequest, ? extends ToolCallPolicyDecision>
+            BiFunction<? super RequestedToolCall, ? super ToolCallPolicyRequest, ? extends ToolCallPolicyDecision>
                     decision) {
         return new PerCallPolicy(decision);
     }

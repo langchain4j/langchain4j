@@ -300,30 +300,35 @@ The simplest way to write your own policy is to decide each call on its own with
 
 ```java
 ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) ->
-        call.name().equals("transferMoney") && amountOf(call) > 1_000
+        call.toolName().equals("transferMoney") && amountOf(call) > 1_000
                 ? ToolCallPolicyDecision.requireApproval("Large transfer")
                 : ToolCallPolicyDecision.allow());
 ```
 
-`amountOf(call)` stands for your own parsing of `call.arguments()`, a JSON string: parse it as JSON, never search the
-string, and require approval when it cannot be read. A tool input guardrail is the place to validate or rewrite one
+The `call` is a `RequestedToolCall`: a call the LLM requested in its response, before any decision about it. It has
+`toolName()`, `arguments()` (the arguments as a JSON string), `argumentsAsMap()` (the same arguments parsed into a
+read-only map) and `tool()` (the tool, or `null` when the LLM made up a tool name). `amountOf(call)` stands for your
+own code that reads the amount from `call.argumentsAsMap()`. Never search the JSON string, and require approval when
+the amount cannot be read: `argumentsAsMap()` throws a `ToolArgumentsException` when the LLM wrote arguments that are
+not a JSON object. A tool input guardrail is the place to validate or rewrite one
 call; a policy decides what may run, also by looking at several calls or at the conversation.
 
-The second argument is the `ToolCallPolicyRequest` of the whole LLM response: the calls (`toolExecutionRequests()`),
+The second argument is the `ToolCallPolicyRequest` of the whole LLM response: the calls (`toolCalls()`),
 the tools (`toolByName(name)`), the LLM response (`aiMessage()`), the conversation before it (`messages()`) and the
 context of the invocation (`invocationContext()`, with the memory id and the `InvocationParameters`). Use the
 invocation parameters to decide by user, for example to let only administrators delete accounts:
 
 ```java
 ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) ->
-        call.name().equals("deleteAccount")
+        call.toolName().equals("deleteAccount")
                 && !"admin".equals(request.invocationContext().invocationParameters().get("role"))
                 ? ToolCallPolicyDecision.deny("Only administrators can delete accounts.")
                 : ToolCallPolicyDecision.allow());
 ```
 
 A policy that hands only some of the calls to another policy builds a smaller request from the one it got:
-`request.toBuilder().toolExecutionRequests(someCalls).build()`. The copy keeps what AI Services add for the policies
+`request.toBuilder().toolExecutionRequests(someCalls).build()`, where `someCalls` are the `toolExecutionRequest()` of
+each call it hands on. The copy keeps what AI Services add for the policies
 that ask a model (see below).
 
 To decide about the calls together, implement `ToolCallPolicy` itself: `decide(request)` returns one decision per call,
@@ -393,8 +398,8 @@ class LargeTransferPolicy implements ToolCallPolicy {
 
     @Override
     public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
-        return ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
-                .map(call -> call.name().equals("transferMoney") && amountOf(call) > 1_000
+        return ToolCallPolicyResult.from(request.toolCalls().stream()
+                .map(call -> call.toolName().equals("transferMoney") && amountOf(call) > 1_000
                         ? ToolCallPolicyDecision.requireApproval("Large transfer")
                         : ToolCallPolicyDecision.allow())
                 .toList());

@@ -5,7 +5,6 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
-import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -31,14 +30,14 @@ final class RequireApprovalForToolsPolicy implements ToolCallPolicy {
     @Override
     public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
         ensureNotNull(request, "request");
-        List<ToolCallPolicyDecision> decisions = request.toolExecutionRequests().stream()
+        List<ToolCallPolicyDecision> decisions = request.toolCalls().stream()
                 .map(this::decide)
                 .toList();
         return ToolCallPolicyResult.from(decisions);
     }
 
-    private ToolCallPolicyDecision decide(ToolExecutionRequest toolExecutionRequest) {
-        return toolNames.contains(toolExecutionRequest.name())
+    private ToolCallPolicyDecision decide(RequestedToolCall call) {
+        return toolNames.contains(call.toolName())
                 ? ToolCallPolicyDecision.requireApproval()
                 : ToolCallPolicyDecision.allow();
     }

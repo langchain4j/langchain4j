@@ -157,8 +157,8 @@ class ToolApprovalBlockingTest {
         MockChatModel model = MockChatModel.thatResponds(
                         AiMessage.from(toolCall("balance", Map.of()), toolCall("deleteAccount", Map.of())))
                 .thenResponds("I can't delete your account.");
-        ToolCallPolicy denyDeletes = request -> ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
-                .map(call -> call.name().equals("deleteAccount")
+        ToolCallPolicy denyDeletes = request -> ToolCallPolicyResult.from(request.toolCalls().stream()
+                .map(call -> call.toolName().equals("deleteAccount")
                         ? ToolCallPolicyDecision.deny("Deleting accounts is not allowed.")
                         : ToolCallPolicyDecision.allow())
                 .toList());

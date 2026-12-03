@@ -3,7 +3,6 @@ package dev.langchain4j.service.tool.policy;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
-import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -14,9 +13,12 @@ import java.util.function.BiFunction;
  */
 final class PerCallPolicy implements ToolCallPolicy {
 
-    private final BiFunction<? super ToolExecutionRequest, ? super ToolCallPolicyRequest, ? extends ToolCallPolicyDecision> decision;
+    private final BiFunction<? super RequestedToolCall, ? super ToolCallPolicyRequest, ? extends ToolCallPolicyDecision>
+            decision;
 
-    PerCallPolicy(BiFunction<? super ToolExecutionRequest, ? super ToolCallPolicyRequest, ? extends ToolCallPolicyDecision> decision) {
+    PerCallPolicy(
+            BiFunction<? super RequestedToolCall, ? super ToolCallPolicyRequest, ? extends ToolCallPolicyDecision>
+                    decision) {
         this.decision = ensureNotNull(decision, "decision");
     }
 
@@ -24,11 +26,11 @@ final class PerCallPolicy implements ToolCallPolicy {
     public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
         ensureNotNull(request, "request");
         List<ToolCallPolicyDecision> decisions = new ArrayList<>();
-        for (ToolExecutionRequest call : request.toolExecutionRequests()) {
+        for (RequestedToolCall call : request.toolCalls()) {
             ToolCallPolicyDecision decided = decision.apply(call, request);
             if (decided == null) {
                 throw new IllegalStateException("The function of ToolCallPolicy.forEachCall(...) returned null for "
-                        + call.name() + ": return ToolCallPolicyDecision.allow() or another decision instead");
+                        + call.toolName() + ": return ToolCallPolicyDecision.allow() or another decision instead");
             }
             decisions.add(decided);
         }

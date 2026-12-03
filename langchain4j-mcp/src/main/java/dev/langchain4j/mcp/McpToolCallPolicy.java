@@ -4,7 +4,6 @@ import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
-import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.mcp.client.McpToolMetadataKeys;
@@ -136,13 +135,9 @@ public final class McpToolCallPolicy {
         @Override
         public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
             ensureNotNull(request, "request");
-            return ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
-                    .map(call -> decide(tool(request, call)))
+            return ToolCallPolicyResult.from(request.toolCalls().stream()
+                    .map(call -> decide(call.tool()))
                     .toList());
-        }
-
-        private static @Nullable AiServiceTool tool(ToolCallPolicyRequest request, ToolExecutionRequest call) {
-            return (call.name() == null) ? null : request.toolByName(call.name());
         }
 
         private static ToolCallPolicyDecision decide(@Nullable AiServiceTool tool) {

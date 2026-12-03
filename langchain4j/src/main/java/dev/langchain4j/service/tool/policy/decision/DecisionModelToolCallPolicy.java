@@ -217,7 +217,7 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
      * {@link ToolCallPolicyUtils#canBeReviewed(ToolCallPolicyRequest, int)}), which wait for approval.
      */
     private static List<Integer> judgedPositions(ToolCallPolicyRequest request) {
-        return IntStream.range(0, request.toolExecutionRequests().size())
+        return IntStream.range(0, request.toolCalls().size())
                 .filter(position -> ToolCallPolicyUtils.canBeReviewed(request, position))
                 .boxed()
                 .toList();
@@ -249,7 +249,7 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
      * A required approval for every call, as for a call the decision model could not check.
      */
     private static List<ToolCallPolicyDecision> notChecked(ToolCallPolicyRequest request) {
-        return IntStream.range(0, request.toolExecutionRequests().size())
+        return IntStream.range(0, request.toolCalls().size())
                 .mapToObj(i -> ToolCallPolicyDecision.requireApproval(FALLBACK_APPROVAL_REASON))
                 .toList();
     }

@@ -19,7 +19,7 @@ final class RequireApprovalForAllPolicy implements ToolCallPolicy {
     public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
         ensureNotNull(request, "request");
         return ToolCallPolicyResult.from(Collections.nCopies(
-                request.toolExecutionRequests().size(), ToolCallPolicyDecision.requireApproval()));
+                request.toolCalls().size(), ToolCallPolicyDecision.requireApproval()));
     }
 
     @Override

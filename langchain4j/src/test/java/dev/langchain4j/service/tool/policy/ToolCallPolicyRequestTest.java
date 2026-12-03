@@ -34,7 +34,12 @@ class ToolCallPolicyRequestTest {
                 .invocationContext(INVOCATION_CONTEXT)
                 .build();
 
-        assertThat(request.toolExecutionRequests()).containsExactly(TRANSFER);
+        assertThat(request.toolCalls())
+                .singleElement()
+                .satisfies(call -> {
+                    assertThat(call.toolExecutionRequest()).isSameAs(TRANSFER);
+                    assertThat(call.tool()).isSameAs(transferMoney);
+                });
         assertThat(request.toolByName("transferMoney")).isSameAs(transferMoney);
         assertThat(request.aiMessage()).isSameAs(AI_MESSAGE);
         assertThat(request.messages()).isEqualTo(messages);
@@ -77,9 +82,9 @@ class ToolCallPolicyRequestTest {
         calls.add(call("2", "getBalance"));
         messages.add(UserMessage.from("again"));
 
-        assertThat(request.toolExecutionRequests()).containsExactly(TRANSFER);
+        assertThat(request.toolCalls()).extracting(RequestedToolCall::toolExecutionRequest).containsExactly(TRANSFER);
         assertThat(request.messages()).hasSize(1);
-        assertThatThrownBy(() -> request.toolExecutionRequests().add(TRANSFER))
+        assertThatThrownBy(() -> request.toolCalls().add(request.toolCalls().get(0)))
                 .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> request.messages().add(UserMessage.from("x")))
                 .isInstanceOf(UnsupportedOperationException.class);
@@ -169,7 +174,7 @@ class ToolCallPolicyRequestTest {
 
         ToolCallPolicyRequest copy = request.toBuilder().build();
 
-        assertThat(copy.toolExecutionRequests()).isEqualTo(request.toolExecutionRequests());
+        assertThat(copy.toolCalls()).isEqualTo(request.toolCalls());
         assertThat(copy.toolByName("getBalance")).isSameAs(request.toolByName("getBalance"));
         assertThat(copy.aiMessage()).isSameAs(reply);
         assertThat(copy.messages()).isEqualTo(request.messages());
@@ -239,6 +244,6 @@ class ToolCallPolicyRequestTest {
 
         request.toBuilder().toolExecutionRequests(List.of(call("2", "getBalance"))).build();
 
-        assertThat(request.toolExecutionRequests()).containsExactly(TRANSFER);
+        assertThat(request.toolCalls()).extracting(RequestedToolCall::toolExecutionRequest).containsExactly(TRANSFER);
     }
 }

@@ -426,11 +426,12 @@ interaction fails the call the same way. In practice that means:
 | Embedding store | `searchAsync` | `InMemoryEmbeddingStore` and `InfinispanEmbeddingStore` already do; for other stores, use the retriever's `offloadBlocking(true)` |
 | Custom `ToolExecutor` | `executeAsync` | `@Tool`-annotated methods are offloaded for you |
 | Chat model router ([`RoutingChatModel`](/tutorials/model-routing)) | `routeAsync` | `DecisionModelChatModelRouter` does, if its decision model supports `decideAsync` |
-| [Tool call policy](/tutorials/tool-approval) | `decideAsync` | the built-in policies do; `DecisionModelToolCallPolicy` and `DecisionModelToolCallApprover` if their decision model supports `decideAsync`, and `ChatModelToolCallApprover` if its chat model supports `chatAsync` |
+| [Tool call policy](/tutorials/tool-approval) | `decideAsync` | the built-in policies do; `DecisionModelToolCallPolicy` if its decision model supports `decideAsync`, and `ChatModelToolCallPolicy` if its chat model supports `chatAsync` |
+| [Tool call approver](/tutorials/tool-approval#tool-call-approvers) | `decideAsync` | `ToolCallApprover.forEachCall(...)` does; `DecisionModelToolCallApprover` if its decision model supports `decideAsync`, and `ChatModelToolCallApprover` if its chat model supports `chatAsync` |
 
 A `TokenStream` AI Service with a tool call policy decides about the tool calls of each response in the same way,
-without blocking the thread that streams the response of the model: its policy must implement `decideAsync`, and its
-tool input guardrails `validateAsync`, as in the table above. Its tools and its other guardrails run as usual for a
+without blocking the thread that streams the response of the model: its policy and its approver must implement
+`decideAsync`, and its tool input guardrails `validateAsync`, as in the table above. Its tools and its other guardrails run as usual for a
 `TokenStream`.
 
 A guardrail that does no blocking work can call `validate(...)` directly. Like every asynchronous method, it reports

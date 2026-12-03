@@ -455,7 +455,7 @@ class ToolApprovalIntegrityTest {
             names = {"ASYNC", "TOKEN_STREAM", "REACTIVE"})
     void a_policy_without_decideAsync_fails_a_non_blocking_invocation_before_any_call_runs(Mode mode) {
         Model model = balanceAndTransferThen(mode, "unused");
-        ToolCallPolicy blockingOnly = request -> ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
+        ToolCallPolicy blockingOnly = request -> ToolCallPolicyResult.from(request.toolCalls().stream()
                 .map(call -> ToolCallPolicyDecision.allow())
                 .toList());
         Service service = service(mode, model, blockingOnly);
@@ -482,7 +482,7 @@ class ToolApprovalIntegrityTest {
 
             @Override
             public CompletableFuture<ToolCallPolicyResult> decideAsync(ToolCallPolicyRequest request) {
-                return CompletableFuture.completedFuture(ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
+                return CompletableFuture.completedFuture(ToolCallPolicyResult.from(request.toolCalls().stream()
                         .map(call -> ToolCallPolicyDecision.allow())
                         .toList()));
             }

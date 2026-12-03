@@ -238,7 +238,7 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
      * {@link ToolCallPolicyUtils#canBeReviewed(ToolCallPolicyRequest, int)}), which wait for approval.
      */
     private static List<Integer> checkedPositions(ToolCallPolicyRequest request) {
-        return IntStream.range(0, request.toolExecutionRequests().size())
+        return IntStream.range(0, request.toolCalls().size())
                 .filter(position -> ToolCallPolicyUtils.canBeReviewed(request, position))
                 .boxed()
                 .toList();
@@ -268,7 +268,7 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
      * A required approval for every call, as for a call the chat model could not check.
      */
     private static List<ToolCallPolicyDecision> notChecked(ToolCallPolicyRequest request) {
-        return IntStream.range(0, request.toolExecutionRequests().size())
+        return IntStream.range(0, request.toolCalls().size())
                 .mapToObj(i -> ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON))
                 .toList();
     }

@@ -97,7 +97,7 @@ class ToolApprovalRetrievalTest {
             List<ChatMessage> conversation =
                     ToolCallPolicyUtils.conversationForReview(request, message -> true, 30, 2000, ToolCallPolicyUtils.DEFAULT_RETRIEVED_CONTENT_TEMPLATE);
             reviewed.add(UserMessage.findLast(conversation).orElseThrow());
-            return ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
+            return ToolCallPolicyResult.from(request.toolCalls().stream()
                     .map(call -> ToolCallPolicyDecision.allow())
                     .toList());
         }

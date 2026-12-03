@@ -30,6 +30,7 @@ public final class ToolCallPolicyRequest {
 
     private final List<ToolExecutionRequest> toolExecutionRequests;
     private final Map<String, AiServiceTool> tools;
+    private final List<RequestedToolCall> toolCalls;
     private final AiMessage aiMessage;
     private final List<ChatMessage> messages;
     private final InvocationContext invocationContext;
@@ -45,6 +46,9 @@ public final class ToolCallPolicyRequest {
         }
         this.toolExecutionRequests = List.copyOf(builder.toolExecutionRequests);
         this.tools = toMapByName(builder.tools);
+        this.toolCalls = toolExecutionRequests.stream()
+                .map(call -> new RequestedToolCall(call, call.name() == null ? null : tools.get(call.name())))
+                .toList();
         this.aiMessage = ensureNotNull(builder.aiMessage, "aiMessage");
         this.messages = copy(builder.messages);
         this.invocationContext = ensureNotNull(builder.invocationContext, "invocationContext");
@@ -78,8 +82,7 @@ public final class ToolCallPolicyRequest {
     }
 
     /**
-     * The position of each call of {@link #toolExecutionRequests()} among the calls of {@link #aiMessage()}, when
-     * known.
+     * The position of each call of {@link #toolCalls()} among the calls of {@link #aiMessage()}, when known.
      */
     @Nullable
     List<Integer> positionsInAiMessage() {
@@ -128,14 +131,14 @@ public final class ToolCallPolicyRequest {
     }
 
     /**
-     * Returns the tool calls of the round to decide about, in the order the LLM made them. The arguments are the ones
-     * the tool input guardrails left (a guardrail may have rewritten them), and calls a guardrail rejected are not
+     * Returns the tool calls of the round to decide about, in the order the LLM requested them. The arguments are the
+     * ones the tool input guardrails left (a guardrail may have rewritten them), and calls a guardrail rejected are not
      * included.
      *
      * @return the calls, never empty. The list cannot be modified.
      */
-    public List<ToolExecutionRequest> toolExecutionRequests() {
-        return toolExecutionRequests;
+    public List<RequestedToolCall> toolCalls() {
+        return toolCalls;
     }
 
     /**
@@ -145,7 +148,7 @@ public final class ToolCallPolicyRequest {
      * this invocation, and the tools a tool search found so far. Calls of the built-in tool search tool itself never
      * reach a policy: they only search for tools.
      *
-     * @param toolName the name of the tool, usually {@link ToolExecutionRequest#name()} of a call.
+     * @param toolName the name of the tool, usually {@link RequestedToolCall#toolName()} of a call.
      * @return the tool, or {@code null} if this round has no tool with this name (for example when the LLM made up a
      * tool name).
      */
@@ -272,7 +275,8 @@ public final class ToolCallPolicyRequest {
         }
 
         /**
-         * Sets the tool calls to decide about. Required, must not be empty.
+         * Sets the tool calls to decide about, as the LLM requested them ({@link AiMessage#toolExecutionRequests()}).
+         * Required, must not be empty. {@link ToolCallPolicyRequest#toolCalls()} returns them with their tools.
          */
         public Builder toolExecutionRequests(List<ToolExecutionRequest> toolExecutionRequests) {
             this.toolExecutionRequests = toolExecutionRequests;

@@ -408,8 +408,8 @@ class ToolApprovalToolSourcesTest {
 
             @Override
             public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
-                return ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
-                        .map(call -> request.toolByName(call.name()) == null
+                return ToolCallPolicyResult.from(request.toolCalls().stream()
+                        .map(call -> call.tool() == null
                                 ? ToolCallPolicyDecision.deny("Unknown tool.")
                                 : ToolCallPolicyDecision.allow())
                         .toList());

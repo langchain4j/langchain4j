@@ -9,7 +9,7 @@ import java.util.List;
 
 /**
  * What a {@link ToolCallPolicy} returns for one round of tool calls: one {@link ToolCallPolicyDecision} per call, in
- * the same order as {@link ToolCallPolicyRequest#toolExecutionRequests()}.
+ * the same order as {@link ToolCallPolicyRequest#toolCalls()}.
  *
  * @since 1.25.0
  */
@@ -26,7 +26,7 @@ public final class ToolCallPolicyResult {
      * Creates a result from the decisions for the calls of a round.
      *
      * @param decisions one decision per call, in the same order as
-     *                  {@link ToolCallPolicyRequest#toolExecutionRequests()}; must not be empty or contain
+     *                  {@link ToolCallPolicyRequest#toolCalls()}; must not be empty or contain
      *                  {@code null}.
      */
     public static ToolCallPolicyResult from(List<ToolCallPolicyDecision> decisions) {
@@ -41,7 +41,7 @@ public final class ToolCallPolicyResult {
      * Creates a result from the decisions for the calls of a round.
      *
      * @param decisions one decision per call, in the same order as
-     *                  {@link ToolCallPolicyRequest#toolExecutionRequests()}; must not be empty or contain
+     *                  {@link ToolCallPolicyRequest#toolCalls()}; must not be empty or contain
      *                  {@code null}.
      */
     public static ToolCallPolicyResult from(ToolCallPolicyDecision... decisions) {
@@ -49,7 +49,7 @@ public final class ToolCallPolicyResult {
     }
 
     /**
-     * @return one decision per call, in the same order as {@link ToolCallPolicyRequest#toolExecutionRequests()}. The
+     * @return one decision per call, in the same order as {@link ToolCallPolicyRequest#toolCalls()}. The
      * list cannot be modified.
      */
     public List<ToolCallPolicyDecision> decisions() {

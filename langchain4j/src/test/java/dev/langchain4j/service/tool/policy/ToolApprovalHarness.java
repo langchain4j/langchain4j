@@ -496,7 +496,7 @@ final class ToolApprovalHarness {
         public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
             requests.add(request);
             return ToolCallPolicyResult.from(
-                    request.toolExecutionRequests().stream().map(decision).toList());
+                    request.toolCalls().stream().map(RequestedToolCall::toolExecutionRequest).map(decision).toList());
         }
 
         @Override
@@ -513,7 +513,7 @@ final class ToolApprovalHarness {
          */
         List<ToolExecutionRequest> askedCalls() {
             return requests.stream()
-                    .flatMap(request -> request.toolExecutionRequests().stream())
+                    .flatMap(request -> request.toolCalls().stream().map(RequestedToolCall::toolExecutionRequest))
                     .toList();
         }
     }

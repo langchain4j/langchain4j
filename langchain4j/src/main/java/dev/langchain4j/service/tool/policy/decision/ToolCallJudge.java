@@ -85,7 +85,7 @@ final class ToolCallJudge {
     }
 
     /**
-     * Asks about the calls at the given positions of {@link ToolCallPolicyRequest#toolExecutionRequests()}.
+     * Asks about the calls at the given positions of {@link ToolCallPolicyRequest#toolCalls()}.
      *
      * @return one answer per given position, in the same order.
      */
@@ -162,7 +162,7 @@ final class ToolCallJudge {
     }
 
     private static Map<String, Object> variables(ToolCallPolicyRequest request, int position) {
-        ToolExecutionRequest call = request.toolExecutionRequests().get(position);
+        ToolExecutionRequest call = request.toolCalls().get(position).toolExecutionRequest();
         AiServiceTool tool = request.toolByName(call.name());
         String description = (tool == null || isNullOrBlank(tool.toolSpecification().description()))
                 ? "no description"

@@ -89,6 +89,7 @@ import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
 import dev.langchain4j.service.guardrail.ToolGuardrailStage;
 import dev.langchain4j.service.guardrail.GuardedToolInput;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
+import dev.langchain4j.service.tool.policy.RequestedToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
@@ -630,18 +631,18 @@ public class ToolService {
         }
 
         private static ToolCallPolicyResult allowAll(ToolCallPolicyRequest request) {
-            return ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
+            return ToolCallPolicyResult.from(request.toolCalls().stream()
                     .map(call -> ToolCallPolicyDecision.allow())
                     .toList());
         }
 
         private ToolCallPolicyResult requireApprovalWhereOnlyAllowed(
                 ToolCallPolicyRequest request, ToolCallPolicyResult result) {
-            List<ToolExecutionRequest> calls = request.toolExecutionRequests();
+            List<RequestedToolCall> calls = request.toolCalls();
             List<ToolCallPolicyDecision> decisions = new ArrayList<>(calls.size());
             for (int i = 0; i < calls.size(); i++) {
                 ToolCallPolicyDecision decision = result.decisions().get(i);
-                decisions.add(decision.isAllowed() && toolsRequiringApproval.contains(calls.get(i).name())
+                decisions.add(decision.isAllowed() && toolsRequiringApproval.contains(calls.get(i).toolName())
                         ? ToolCallPolicyDecision.requireApproval()
                         : decision);
             }

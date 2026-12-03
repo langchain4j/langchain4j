@@ -123,8 +123,8 @@ class DecisionModelToolCallApproverTest {
 
     @Test
     void a_call_below_the_threshold_waits_for_a_person_with_the_reason_of_the_policy() {
-        ToolCallPolicy policy = request -> ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
-                .map(call -> call.name().equals("closeAccount")
+        ToolCallPolicy policy = request -> ToolCallPolicyResult.from(request.toolCalls().stream()
+                .map(call -> call.toolName().equals("closeAccount")
                         ? ToolCallPolicyDecision.requireApproval("Closing an account cannot be undone.")
                         : ToolCallPolicyDecision.requireApproval())
                 .toList());

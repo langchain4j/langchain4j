@@ -142,9 +142,8 @@ public final class PendingToolCall {
      * Returns the text the LLM gets as the result of a call that does not run.
      *
      * @return for a {@link Outcome#DENIED} call, the tool call policy's text; for a {@link Outcome#REJECTED} call,
-     * the approver's text; for a
-     * {@link Outcome#BLOCKED_BY_GUARDRAIL} call, the guardrail's failure message; {@code null} for the other
-     * outcomes.
+     * the approver's text; for a {@link Outcome#BLOCKED_BY_GUARDRAIL} call, the guardrail's failure message;
+     * {@code null} for the other outcomes.
      */
     public @Nullable String resultText() {
         return resultText;

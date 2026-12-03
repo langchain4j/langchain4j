@@ -83,7 +83,7 @@ class ToolApprovalCancellationTest {
 
         void requireApprovalForAll() throws Exception {
             ToolCallPolicyRequest request = asked.get(TIMEOUT.toMillis(), MILLISECONDS);
-            decision.complete(ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
+            decision.complete(ToolCallPolicyResult.from(request.toolCalls().stream()
                     .map(call -> ToolCallPolicyDecision.requireApproval())
                     .toList()));
         }

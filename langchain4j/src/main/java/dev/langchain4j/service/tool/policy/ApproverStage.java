@@ -54,7 +54,7 @@ final class ApproverStage implements ToolCallPolicy {
         for (int i = 0; i < result.decisions().size(); i++) {
             ToolCallPolicyDecision decision = result.decisions().get(i);
             PendingToolCall.Builder call =
-                    PendingToolCall.builder().toolExecutionRequest(request.toolExecutionRequests().get(i));
+                    PendingToolCall.builder().toolExecutionRequest(request.toolCalls().get(i).toolExecutionRequest());
             if (decision.isApprovalRequired()) {
                 call.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED).approvalReason(decision.approvalReason());
                 anyToApprove = true;

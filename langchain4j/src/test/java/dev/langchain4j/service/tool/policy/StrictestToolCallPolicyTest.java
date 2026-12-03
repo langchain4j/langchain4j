@@ -242,7 +242,7 @@ class StrictestToolCallPolicyTest {
     }
 
     private static ToolCallPolicy allowAll() {
-        return request -> ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
+        return request -> ToolCallPolicyResult.from(request.toolCalls().stream()
                 .map(call -> ToolCallPolicyDecision.allow())
                 .toList());
     }

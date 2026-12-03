@@ -106,8 +106,8 @@ class ToolApprovalToolLoopTest {
             @Override
             public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
                 callsWhenDeciding.addAll(tools.calls);
-                return ToolCallPolicyResult.from(request.toolExecutionRequests().stream()
-                        .map(call -> call.name().equals("deleteAccount")
+                return ToolCallPolicyResult.from(request.toolCalls().stream()
+                        .map(call -> call.toolName().equals("deleteAccount")
                                 ? ToolCallPolicyDecision.deny("Not allowed.")
                                 : ToolCallPolicyDecision.allow())
                         .toList());
