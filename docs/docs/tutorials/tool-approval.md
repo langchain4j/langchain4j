@@ -46,7 +46,7 @@ class BankTools {
         return "1,250 EUR";
     }
 
-    @Tool(value = "Transfers money to another account", requiresApproval = true)
+    @Tool(description = "Transfers money to another account", requiresApproval = true)
     String transferMoney(@P(name = "recipient", value = "the recipient") String recipient,
                          @P(name = "amount", value = "the amount in EUR") int amount) {
         // ...
