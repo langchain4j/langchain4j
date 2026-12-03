@@ -66,6 +66,39 @@ class FrameworkToolLoopTest {
         assertThat(toolService.isToolApprovalEnabled()).isFalse();
     }
 
+    @Test
+    void a_tool_of_the_context_that_requires_approval_fails_the_round_when_tool_approval_is_not_enabled() {
+        ToolService toolService = new ToolService();
+        ToolServiceContext context = context(false, true);
+
+        assertThat(toolService.isToolApprovalEnabled()).isFalse();
+        ToolCallPolicy policy = toolService.toolCallPolicy(context).orElseThrow();
+        ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
+
+        assertThatThrownBy(() -> decide(toolService, round, policy, context, TRANSFER_CALL))
+                .isInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("'transfer' requires approval");
+    }
+
+    @Test
+    void a_framework_that_enables_tool_approval_can_suspend_for_a_tool_of_its_context() {
+        ToolService toolService = new ToolService();
+        toolService.toolApprovalEnabled(true);
+        ToolServiceContext context = context(false, true);
+
+        assertThat(toolService.isToolApprovalEnabled()).isTrue();
+        ToolCallPolicy policy = toolService.toolCallPolicy(context).orElseThrow();
+        ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
+
+        List<PendingToolCall> decided = decide(toolService, round, policy, context, LOOKUP_CALL, TRANSFER_CALL);
+
+        assertThat(decided)
+                .extracting(PendingToolCall::outcome)
+                .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
+        assertThat(ToolService.toolApprovalRequest(decided, context)).isPresent();
+        assertThat(executedTools).isEmpty();
+    }
+
     private ToolApprovalRequest suspend(ToolService toolService, ToolServiceContext context) {
         ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
         List<PendingToolCall> decided = decide(

@@ -173,6 +173,7 @@ public class ToolService {
     private BiConsumer<ToolExecution, Consumer<ToolExecution>> onCompensableToolExecution = null;
     private Consumer<InvocationContext> onToolExecutionError = null;
     private ToolCallPolicy toolCallPolicy;
+    private boolean toolApprovalEnabled;
 
     public void hallucinatedToolNameStrategy(
             Function<ToolExecutionRequest, ToolExecutionResultMessage> toolHallucinationStrategy) {
@@ -435,13 +436,33 @@ public class ToolService {
     }
 
     /**
-     * Whether tool approval is on for this AI service, so that an invocation can suspend: it has a tool call policy that
-     * can require approval, or one of its tools requires approval ({@link AiServiceTool#requiresApproval()}).
+     * Turns tool approval on, so that an invocation can suspend, for a framework that runs its own tool loop with tools
+     * that are not registered on this service (for example tools given per method in a {@link ToolServiceContext}
+     * that the framework builds itself). Tool approval is on anyway when the service has a tool call policy that can
+     * require approval, or one of its registered tools requires approval.
+     * <p>
+     * By turning it on, the caller states that it checked what LangChain4j checks when it builds an AI Service with
+     * tool approval: every method that can suspend returns a type that can carry the suspension, there is a way to
+     * resume, and the invocations have a chat memory. Without it, a call of a tool that requires approval from a tool
+     * that is not registered here fails the round instead of suspending the invocation.
+     *
+     * @param toolApprovalEnabled whether invocations can suspend for tool approval
+     * @since 1.25.0
+     */
+    public void toolApprovalEnabled(boolean toolApprovalEnabled) {
+        this.toolApprovalEnabled = toolApprovalEnabled;
+    }
+
+    /**
+     * Whether tool approval is on for this AI service, so that an invocation can suspend: it was turned on with
+     * {@link #toolApprovalEnabled(boolean)}, the service has a tool call policy that can require approval, or one of
+     * its tools requires approval ({@link AiServiceTool#requiresApproval()}).
      *
      * @since 1.25.0
      */
     public boolean isToolApprovalEnabled() {
-        return (toolCallPolicy != null && toolCallPolicy.canRequireApproval())
+        return toolApprovalEnabled
+                || (toolCallPolicy != null && toolCallPolicy.canRequireApproval())
                 || guardedTools.values().stream().anyMatch(AiServiceTool::requiresApproval);
     }
 
