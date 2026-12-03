@@ -7,8 +7,11 @@ import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.DENIED
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.call;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.exception.ToolArgumentsException;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -30,6 +33,48 @@ class PendingToolCallTest {
         assertThat(call.outcome()).isEqualTo(ALLOWED);
         assertThat(call.resultText()).isNull();
         assertThat(call.approvalReason()).isNull();
+    }
+
+    @Test
+    void gives_the_tool_name_and_the_arguments() {
+        PendingToolCall call = callWithArguments("{\"recipient\":\"Bob\",\"note\":{\"text\":\"Rent\"}}");
+
+        assertThat(call.toolName()).isEqualTo("transferMoney");
+        assertThat(call.arguments()).isEqualTo("{\"recipient\":\"Bob\",\"note\":{\"text\":\"Rent\"}}");
+        assertThat(call.argumentsAsMap()).containsExactly(entry("recipient", "Bob"), entry("note", Map.of("text", "Rent")));
+        assertThatThrownBy(() -> call.argumentsAsMap().clear()).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "null"})
+    void gives_an_empty_map_for_a_call_without_arguments(String arguments) {
+        PendingToolCall call = callWithArguments(arguments);
+
+        assertThat(call.arguments()).isEqualTo(arguments);
+        assertThat(call.argumentsAsMap()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"recipient\":", "[\"Bob\"]"})
+    void fails_to_parse_arguments_that_are_not_a_JSON_object(String arguments) {
+        PendingToolCall call = callWithArguments(arguments);
+
+        assertThat(call.arguments()).isEqualTo(arguments);
+        assertThatThrownBy(call::argumentsAsMap)
+                .isInstanceOf(ToolArgumentsException.class)
+                .hasMessageStartingWith("Tool arguments are not a valid JSON object");
+    }
+
+    private static PendingToolCall callWithArguments(String arguments) {
+        return PendingToolCall.builder()
+                .toolExecutionRequest(ToolExecutionRequest.builder()
+                        .id("1")
+                        .name("transferMoney")
+                        .arguments(arguments)
+                        .build())
+                .outcome(APPROVAL_REQUIRED)
+                .build();
     }
 
     @Test

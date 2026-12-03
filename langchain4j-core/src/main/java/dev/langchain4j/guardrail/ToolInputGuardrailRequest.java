@@ -1,5 +1,6 @@
 package dev.langchain4j.guardrail;
 
+import static dev.langchain4j.internal.ToolArgumentsParser.argumentsAsReadOnlyMap;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
@@ -101,7 +102,7 @@ public final class ToolInputGuardrailRequest implements GuardrailRequest<ToolInp
      * @since 1.25.0
      */
     public Map<String, Object> argumentsAsMap() {
-        return ToolGuardrailArguments.asMap(arguments());
+        return argumentsAsReadOnlyMap(arguments());
     }
 
     /**

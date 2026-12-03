@@ -1,10 +1,13 @@
 package dev.langchain4j.service.tool.policy;
 
+import static dev.langchain4j.internal.ToolArgumentsParser.argumentsAsReadOnlyMap;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.exception.ToolArgumentsException;
+import java.util.Map;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
@@ -88,6 +91,41 @@ public final class PendingToolCall {
      */
     public ToolExecutionRequest toolExecutionRequest() {
         return toolExecutionRequest;
+    }
+
+    /**
+     * Returns the name of the tool the LLM wants to call.
+     */
+    public String toolName() {
+        return toolExecutionRequest.name();
+    }
+
+    /**
+     * Returns the arguments of the call as a JSON string, the ones the call will run with: the tool input guardrails may
+     * have rewritten the ones the LLM wrote. They come from the LLM and are <b>untrusted</b>.
+     *
+     * @return the arguments, or {@code null} when the call has none (see {@link #argumentsAsMap()}, which gives an empty
+     * map for them).
+     */
+    public @Nullable String arguments() {
+        return toolExecutionRequest.arguments();
+    }
+
+    /**
+     * Parses {@link #arguments()} into a read-only map, for example to show them to the person who approves the call.
+     * <p>
+     * It parses the same way as the AI Service does for a local {@code @Tool} method: no arguments, blank arguments and
+     * the JSON literal {@code null} give an empty map; surrounding quotes, escaped quotes and trailing commas are fixed
+     * when the strict parse fails. Nested objects are maps, nested arrays are lists, and JSON {@code null} values are kept
+     * as {@code null} map values. Number types depend on the JSON codec. The map is parsed on every call.
+     *
+     * @return the parsed arguments, never {@code null}.
+     * @throws ToolArgumentsException if the arguments are not a valid JSON object (malformed JSON or a non-object
+     *                                root). The LLM can write such arguments; {@link #arguments()} gives them as they
+     *                                are.
+     */
+    public Map<String, Object> argumentsAsMap() {
+        return argumentsAsReadOnlyMap(arguments());
     }
 
     /**

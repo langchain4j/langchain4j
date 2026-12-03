@@ -955,7 +955,7 @@ public class ToolService {
                     || !response.decisions().get(approval++).isApproved()) {
                 continue;
             }
-            AiServiceTool tool = toolServiceContext.tools().get(call.toolExecutionRequest().name());
+            AiServiceTool tool = toolServiceContext.tools().get(call.toolName());
             String suspendedSource = ToolApprovalMarker.toolSourceOf(call);
             String currentSource = toolSourceId(tool);
             if (suspendedSource != null && !suspendedSource.equals(currentSource)) {
@@ -965,7 +965,7 @@ public class ToolService {
                                         + " tool. Reject the call instead, for example with"
                                         + " ToolApprovalRequest.rejectAll(...)")
                                 .formatted(
-                                        call.toolExecutionRequest().name(),
+                                        call.toolName(),
                                         describeSource(currentSource),
                                         describeSource(suspendedSource)),
                         request);

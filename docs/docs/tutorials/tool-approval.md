@@ -87,8 +87,7 @@ while (result.toolApprovalRequest() != null) {
     ToolApprovalRequest request = result.toolApprovalRequest();
 
     ToolApprovalResponse response = request.decide(call -> {
-        ToolExecutionRequest toolCall = call.toolExecutionRequest();
-        boolean approved = askTheUser("Run " + toolCall.name() + " with " + toolCall.arguments() + "?");
+        boolean approved = askTheUser("Run " + call.toolName() + " with " + call.arguments() + "?");
         return approved
                 ? ToolApprovalDecision.approve()
                 : ToolApprovalDecision.reject("The user did not approve this transfer.");
@@ -123,7 +122,9 @@ On a suspension, the result has:
   `outcome()`: `ALLOWED` or `APPROVED` (by the policy; both run on resume), `DENIED` (does not run, `resultText()`
   says why), `BLOCKED_BY_GUARDRAIL`, or
   `APPROVAL_REQUIRED` (with an optional `approvalReason()` to show to the user). `toolCallsToApprove()` lists only the
-  calls that wait for an answer.
+  calls that wait for an answer. Each call also has `toolName()`, `arguments()` (the arguments as a JSON string, the
+  ones the call will run with) and `argumentsAsMap()` (the same arguments parsed into a read-only map; it throws a
+  `ToolArgumentsException` if the LLM wrote arguments that are not a JSON object).
 - `content()` and `finalResponse()`: `null`, since there is no answer yet. `intermediateResponses()` ends with the
   LLM response that holds the calls.
 

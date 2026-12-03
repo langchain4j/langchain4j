@@ -135,7 +135,7 @@ class ChatModelToolCallPolicyIT {
                 .extracting(PendingToolCall::outcome)
                 .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
         assertThat(result.toolApprovalRequest().toolCallsToApprove())
-                .extracting(call -> call.toolExecutionRequest().arguments())
+                .extracting(PendingToolCall::arguments)
                 .singleElement()
                 .asString()
                 .contains("anna@partner.org");

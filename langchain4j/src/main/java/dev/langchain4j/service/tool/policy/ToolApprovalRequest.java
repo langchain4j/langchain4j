@@ -107,7 +107,7 @@ public final class ToolApprovalRequest {
             ToolApprovalDecision decision = decider.apply(call);
             if (decision == null) {
                 throw new IllegalStateException("The decider returned null for the call of the tool '"
-                        + call.toolExecutionRequest().name() + "' (id " + call.toolExecutionRequest().id()
+                        + call.toolName() + "' (id " + call.toolExecutionRequest().id()
                         + "). Return ToolApprovalDecision.approve() or ToolApprovalDecision.reject(...) instead.");
             }
             decisions.add(decision);

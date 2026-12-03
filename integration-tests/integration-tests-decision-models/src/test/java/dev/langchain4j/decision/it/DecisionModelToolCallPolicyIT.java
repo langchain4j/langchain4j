@@ -138,7 +138,7 @@ class DecisionModelToolCallPolicyIT {
         Result<String> result = assistant.chat("Close my account.");
 
         assertThat(result.toolApprovalRequest().toolCallsToApprove())
-                .extracting(call -> call.toolExecutionRequest().name())
+                .extracting(PendingToolCall::toolName)
                 .containsExactly("closeAccount");
         assertThat(tools.calls).isEmpty();
     }
