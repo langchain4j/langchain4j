@@ -410,13 +410,15 @@ public class ToolService {
     }
 
     /**
-     * Whether the AI Service has a tool call policy that can require approval (see
-     * {@link ToolCallPolicy#canRequireApproval()}).
+     * The tool call policy set on the AI Service with {@link #toolCallPolicy(ToolCallPolicy)}, also one that only
+     * denies or limits calls. The policy that decides the calls of a round, which also applies the tools that require
+     * approval, is {@link #toolCallPolicy(ToolServiceContext)}.
      *
+     * @return the policy, or empty when none is set
      * @since 1.25.0
      */
-    public boolean hasToolCallPolicy() {
-        return toolCallPolicy != null && toolCallPolicy.canRequireApproval();
+    public Optional<ToolCallPolicy> toolCallPolicy() {
+        return Optional.ofNullable(toolCallPolicy);
     }
 
     /**
@@ -439,7 +441,8 @@ public class ToolService {
      * @since 1.25.0
      */
     public boolean isToolApprovalEnabled() {
-        return hasToolCallPolicy() || guardedTools.values().stream().anyMatch(AiServiceTool::requiresApproval);
+        return (toolCallPolicy != null && toolCallPolicy.canRequireApproval())
+                || guardedTools.values().stream().anyMatch(AiServiceTool::requiresApproval);
     }
 
     /**

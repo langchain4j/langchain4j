@@ -79,6 +79,7 @@ import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import dev.langchain4j.data.segment.TextSegment;
 import java.util.Objects;
@@ -331,7 +332,7 @@ class DefaultAiServices<T> extends AiServices<T> {
         String toolsText = tools.isEmpty()
                 ? null
                 : "tools that require approval (" + String.join(", ", tools) + ")";
-        if (context.toolService.hasToolCallPolicy()) {
+        if (context.toolService.toolCallPolicy().filter(ToolCallPolicy::canRequireApproval).isPresent()) {
             return toolsText == null ? "a tool call policy" : "a tool call policy and " + toolsText;
         }
         return toolsText;

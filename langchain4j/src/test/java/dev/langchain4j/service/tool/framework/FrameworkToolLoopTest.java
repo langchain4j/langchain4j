@@ -1,0 +1,136 @@
+package dev.langchain4j.service.tool.framework;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.service.IllegalConfigurationException;
+import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.ToolExecutionResult;
+import dev.langchain4j.service.tool.ToolExecutionRound;
+import dev.langchain4j.service.tool.ToolExecutor;
+import dev.langchain4j.service.tool.ToolService;
+import dev.langchain4j.service.tool.ToolServiceContext;
+import dev.langchain4j.service.tool.policy.PendingToolCall;
+import dev.langchain4j.service.tool.policy.ToolApprovalDecision;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.junit.jupiter.api.Test;
+
+/**
+ * A framework that runs its own tool loop decides, runs and resumes rounds with the public steps of {@link ToolService},
+ * with tools that it gives per invocation in a {@link ToolServiceContext} and never registers on the service.
+ */
+class FrameworkToolLoopTest {
+
+    private static final InvocationContext INVOCATION = InvocationContext.builder()
+            .interfaceName("Assistant")
+            .methodName("chat")
+            .chatMemoryId("conversation-1")
+            .build();
+
+    private static final ToolExecutionRequest LOOKUP_CALL = ToolExecutionRequest.builder()
+            .id("1")
+            .name("lookup")
+            .arguments("{}")
+            .build();
+
+    private static final ToolExecutionRequest TRANSFER_CALL = ToolExecutionRequest.builder()
+            .id("2")
+            .name("transfer")
+            .arguments("{\"to\":\"Bob\"}")
+            .build();
+
+    private final List<String> executedTools = new CopyOnWriteArrayList<>();
+
+    @Test
+    void the_configured_policy_is_returned_also_when_it_cannot_require_approval() {
+        ToolService toolService = new ToolService();
+        assertThat(toolService.toolCallPolicy()).isEmpty();
+
+        ToolCallPolicy limit = ToolCallPolicy.limitCalls("transfer", 1);
+        toolService.toolCallPolicy(limit);
+
+        assertThat(toolService.toolCallPolicy()).containsSame(limit);
+        assertThat(toolService.isToolApprovalEnabled()).isFalse();
+    }
+
+    private ToolApprovalRequest suspend(ToolService toolService, ToolServiceContext context) {
+        ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
+        List<PendingToolCall> decided = decide(
+                toolService, round, toolService.toolCallPolicy(context).orElseThrow(), context, LOOKUP_CALL, TRANSFER_CALL);
+        return ToolService.toolApprovalRequest(decided, context).orElseThrow();
+    }
+
+    private static List<PendingToolCall> decide(
+            ToolService toolService,
+            ToolExecutionRound round,
+            ToolCallPolicy policy,
+            ToolServiceContext context,
+            ToolExecutionRequest... calls) {
+        return toolService.decideRound(
+                round,
+                policy,
+                AiMessage.from(List.of(calls)),
+                List.of(UserMessage.from("Look it up and send Bob the money")),
+                context,
+                INVOCATION,
+                null);
+    }
+
+    /**
+     * The tools a framework gives one invocation, without registering them on the {@link ToolService}.
+     */
+    private ToolServiceContext context(boolean lookupRequiresApproval, boolean transferRequiresApproval) {
+        Map<String, AiServiceTool> tools = new LinkedHashMap<>();
+        tools.put("lookup", tool("lookup", lookupRequiresApproval));
+        tools.put("transfer", tool("transfer", transferRequiresApproval));
+        Map<String, ToolExecutor> executors = new LinkedHashMap<>();
+        tools.forEach((name, tool) -> executors.put(name, tool.toolExecutor()));
+        return ToolServiceContext.builder()
+                .effectiveTools(tools.values().stream()
+                        .map(AiServiceTool::toolSpecification)
+                        .toList())
+                .toolExecutors(executors)
+                .tools(tools)
+                .methodKey("Assistant#chat")
+                .build();
+    }
+
+    private AiServiceTool tool(String name, boolean requiresApproval) {
+        return AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name(name).build())
+                .toolExecutor(executor(name))
+                .requiresApproval(requiresApproval)
+                .build();
+    }
+
+    private ToolExecutor executor(String name) {
+        return new ToolExecutor() {
+            @Override
+            public String execute(ToolExecutionRequest request, Object memoryId) {
+                executedTools.add(name);
+                return name + " done";
+            }
+
+            @Override
+            public CompletableFuture<ToolExecutionResult> executeAsync(
+                    ToolExecutionRequest request, InvocationContext context) {
+                executedTools.add(name);
+                return CompletableFuture.completedFuture(
+                        ToolExecutionResult.builder().resultText(name + " done").build());
+            }
+        };
+    }
+}
