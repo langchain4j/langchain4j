@@ -2,6 +2,7 @@ package dev.langchain4j.service.tool.policy;
 
 import static dev.langchain4j.test.mock.MockChatModel.toolCall;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
 import dev.langchain4j.agent.tool.P;
@@ -16,7 +17,9 @@ import dev.langchain4j.observability.api.event.ToolCallDecidedEvent.DecidedBy;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent.Outcome;
 import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
 import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.Result;
+import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.test.mock.MockChatModel;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -61,6 +64,14 @@ class ToolApprovalAutoApprovalTest {
         String balance() {
             calls.add("balance");
             return "100 EUR";
+        }
+    }
+
+    static class Weather {
+
+        @Tool
+        String weather() {
+            return "sunny";
         }
     }
 
@@ -264,5 +275,65 @@ class ToolApprovalAutoApprovalTest {
                 .havingRootCause()
                 .isInstanceOf(AsyncNotSupportedException.class);
         assertThat(bank.calls).isEmpty();
+    }
+
+    @Test
+    void an_approver_that_no_call_can_reach_fails_the_build() {
+        assertThatThrownBy(() -> AiServices.builder(Assistant.class)
+                        .chatModel(MockChatModel.thatResponds("unused"))
+                        .chatMemory(MessageWindowChatMemory.withMaxMessages(50))
+                        .tools(new Weather())
+                        .toolCallApprover(smallTransfersApproved)
+                        .build())
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("has a tool call approver, but no tool call can require approval")
+                .hasMessageContaining("ToolCallPolicy.requireApprovalForAll()");
+    }
+
+    @Test
+    void an_approver_with_a_policy_that_cannot_require_approval_fails_the_build() {
+        assertThatThrownBy(() -> AiServices.builder(Assistant.class)
+                        .chatModel(MockChatModel.thatResponds("unused"))
+                        .chatMemory(MessageWindowChatMemory.withMaxMessages(50))
+                        .tools(new Weather())
+                        .toolCallPolicy(ToolCallPolicy.limitCalls("weather", 3))
+                        .toolCallApprover(smallTransfersApproved)
+                        .build())
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("no tool call can require approval");
+    }
+
+    @Test
+    void an_approver_with_a_tool_provider_builds_since_the_provider_can_bring_tools_that_require_approval() {
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(MockChatModel.thatResponds("Hi."))
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(50))
+                .toolProvider(request -> ToolProviderResult.builder().build())
+                .toolCallApprover(smallTransfersApproved)
+                .build();
+
+        assertThat(assistant.chat("Hello").content()).isEqualTo("Hi.");
+    }
+
+    @Test
+    void with_require_approval_for_all_the_approver_decides_every_call() {
+        MockChatModel model = MockChatModel.thatResponds(AiMessage.from(toolCall("weather", Map.of())))
+                .thenResponds("It is sunny.");
+        List<String> decided = new CopyOnWriteArrayList<>();
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(model)
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(50))
+                .tools(new Weather())
+                .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
+                .toolCallApprover(ToolCallApprover.forEachCall((call, request) -> {
+                    decided.add(call.toolName());
+                    return ToolCallApproverDecision.approve();
+                }))
+                .build();
+
+        Result<String> result = assistant.chat("How is the weather?");
+
+        assertThat(result.content()).isEqualTo("It is sunny.");
+        assertThat(decided).containsExactly("weather");
     }
 }

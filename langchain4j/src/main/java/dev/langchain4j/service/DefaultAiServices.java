@@ -213,6 +213,15 @@ class DefaultAiServices<T> extends AiServices<T> {
                     });
             return;
         }
+        if (approverIsNeverAsked()) {
+            throw illegalConfiguration(
+                    "The AI Service '%s' has a tool call approver, but no tool call can require approval, so the"
+                            + " approver is never asked: it only decides the calls that must be approved. Set a tool"
+                            + " call policy that can require approval, for example"
+                            + " ToolCallPolicy.requireApprovalForAll() to let the approver decide every call, or"
+                            + " mark tools with @Tool(requiresApproval = true)",
+                    serviceClass.getName());
+        }
         String cause = approvalCause();
         if (!context.hasChatMemory()) {
             throw illegalConfiguration(
@@ -340,6 +349,18 @@ class DefaultAiServices<T> extends AiServices<T> {
             return toolsText == null ? "a tool call approver" : "a tool call approver and " + toolsText;
         }
         return toolsText;
+    }
+
+    /**
+     * Whether the AI Service has a tool call approver that no call can ever reach: no tool call policy that can require
+     * approval, no tool that requires approval, and no tool provider that could bring one.
+     */
+    private boolean approverIsNeverAsked() {
+        ToolService toolService = context.toolService;
+        return toolService.toolCallApprover().isPresent()
+                && toolService.toolCallPolicy().filter(ToolCallPolicy::canRequireApproval).isEmpty()
+                && toolService.toolsRequiringApproval().isEmpty()
+                && toolService.toolProviders().isEmpty();
     }
 
     /**

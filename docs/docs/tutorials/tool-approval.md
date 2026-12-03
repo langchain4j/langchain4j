@@ -344,7 +344,9 @@ ToolCallPolicyDecision.deny("Only administrators can delete accounts.").withAttr
 
 A `ToolCallApprover` approves or rejects, on behalf of a person, the calls that must be approved, before the AI
 Service suspends for them. It gets only these calls: the calls the policy requires approval for, and the calls of
-marked tools. For each, it returns one of three `ToolCallApproverDecision`s:
+marked tools. To let it decide every call, set `ToolCallPolicy.requireApprovalForAll()` as the policy. An approver
+that no call can ever reach (no policy that can require approval, no marked tool, and no tool provider) fails the
+build of the AI Service. For each call, it returns one of three `ToolCallApproverDecision`s:
 
 | Decision | Effect |
 |---|---|

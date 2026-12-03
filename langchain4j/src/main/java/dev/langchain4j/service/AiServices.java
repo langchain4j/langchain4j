@@ -964,9 +964,13 @@ public abstract class AiServices<T> {
      * approved, before the invocation suspends for them. It gets only the calls that the
      * {@link #toolCallPolicy(ToolCallPolicy) tool call policy} requires approval for, and the calls of tools that require
      * approval ({@code @Tool(requiresApproval = true)}). The calls it escalates go to your application, as without an
-     * approver.
+     * approver. To let it decide every call, set {@link ToolCallPolicy#requireApprovalForAll()} as the tool call
+     * policy.
      * <p>
      * The order is always: tool input guardrails, then the tool call policy, then the approver, then your application.
+     * <p>
+     * Building the AI Service fails if no call can ever reach the approver: no tool call policy that can require
+     * approval, no tool that requires approval, and no tool provider, which could bring such tools.
      *
      * @param toolCallApprover the tool call approver; {@code null} for none
      * @return builder
