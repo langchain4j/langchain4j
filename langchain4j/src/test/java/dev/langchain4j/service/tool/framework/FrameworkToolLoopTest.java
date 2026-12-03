@@ -99,6 +99,61 @@ class FrameworkToolLoopTest {
         assertThat(executedTools).isEmpty();
     }
 
+    @Test
+    void a_call_the_policy_denies_does_not_run() {
+        ToolService toolService = new ToolService();
+        toolService.toolCallPolicy(ToolCallPolicy.forEachCall(
+                (call, request) -> ToolCallPolicyDecision.deny("Transfers are not allowed.")));
+        ToolServiceContext context = context(false, false);
+        ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
+        decide(toolService, round, toolService.toolCallPolicy(context).orElseThrow(), context, TRANSFER_CALL);
+
+        assertThat(round.isNotRun(TRANSFER_CALL)).isTrue();
+        assertThat(round.executeTool(TRANSFER_CALL, null, null).result().resultText())
+                .isEqualTo("Transfers are not allowed.");
+        assertThat(executedTools).isEmpty();
+    }
+
+    @Test
+    void a_call_the_application_rejects_does_not_run_and_an_approved_one_runs() {
+        ToolService toolService = new ToolService();
+        toolService.toolApprovalEnabled(true);
+        ToolApprovalRequest request = suspend(toolService, context(false, true));
+        ToolApprovalResponse response = request.decide(call -> ToolApprovalDecision.reject("The user said no."));
+
+        ToolServiceContext resumeContext = context(false, true);
+        ToolExecutionRound round = toolService.startRound(resumeContext, INVOCATION, null);
+        toolService.applyApprovals(round, List.of(LOOKUP_CALL, TRANSFER_CALL), response, INVOCATION, null);
+
+        assertThat(round.isNotRun(LOOKUP_CALL)).isFalse();
+        assertThat(round.isNotRun(TRANSFER_CALL)).isTrue();
+        assertThat(round.executeTool(LOOKUP_CALL, null, null).result().resultText())
+                .isEqualTo("lookup done");
+        assertThat(round.executeTool(TRANSFER_CALL, null, null).result().resultText())
+                .isEqualTo("The user said no.");
+        assertThat(executedTools).containsExactly("lookup");
+    }
+
+    @Test
+    void an_allowed_call_whose_tool_changed_since_it_was_decided_does_not_run() {
+        ToolService toolService = new ToolService();
+        toolService.toolApprovalEnabled(true);
+        ToolApprovalRequest request = suspend(toolService, context(false, true));
+
+        // lookup was allowed without approval when the invocation suspended, but requires approval now
+        ToolServiceContext resumeContext = context(true, true);
+        ToolExecutionRound round = toolService.startRound(resumeContext, INVOCATION, null);
+        toolService.applyApprovals(
+                round, List.of(LOOKUP_CALL, TRANSFER_CALL), request.approveAll(), INVOCATION, null);
+
+        assertThat(round.isNotRun(LOOKUP_CALL)).isTrue();
+        assertThat(round.isNotRun(TRANSFER_CALL)).isFalse();
+        assertThat(round.executeTool(LOOKUP_CALL, null, null).result().resultText())
+                .contains("changed since the call was decided");
+        round.executeTool(TRANSFER_CALL, null, null);
+        assertThat(executedTools).containsExactly("transfer");
+    }
+
     private ToolApprovalRequest suspend(ToolService toolService, ToolServiceContext context) {
         ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
         List<PendingToolCall> decided = decide(

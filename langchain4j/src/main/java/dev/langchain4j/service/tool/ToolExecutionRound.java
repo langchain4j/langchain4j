@@ -636,10 +636,17 @@ public final class ToolExecutionRound {
     }
 
     /**
-     * Whether the call was denied or rejected, so that its tool does not run (see
-     * {@link #recordNotRun(ToolExecutionRequest)}).
+     * Whether the call does not run: the tool call policy denied it, the application rejected it when it resumed the
+     * suspended invocation, or its tool changed since the call was decided (see
+     * {@link ToolService#applyApprovals}). Such a call gets its result text without running its tool or anything around it:
+     * {@link #executeTool(ToolExecutionRequest, Consumer, Consumer)} returns that result, and no
+     * {@link ToolExecutedEvent} is fired for it, so a framework that fires its own events skips it.
+     *
+     * @param call the call of the LLM
+     * @return {@code true} if the call does not run
+     * @since 1.25.0
      */
-    boolean isNotRun(ToolExecutionRequest call) {
+    public boolean isNotRun(ToolExecutionRequest call) {
         return Optional.ofNullable(decidedCalls.get(call))
                 .map(decided -> decided.notRunText() != null)
                 .orElse(false);
