@@ -1422,7 +1422,10 @@ public class ToolService {
             return accumulator;
         }
 
-        resultMessages.forEach(chatMemory::add);
+        // Add the results of the round as one operation: a window that evicts after each message can otherwise
+        // evict the AiMessage that carries the tool calls while only some results have been appended, and the
+        // results appended afterwards are left without it.
+        chatMemory.addAll(new ArrayList<ChatMessage>(resultMessages));
         return resolveMessagesForNextRequest(chatMemory.messages(), context, invocationContext);
     }
 
