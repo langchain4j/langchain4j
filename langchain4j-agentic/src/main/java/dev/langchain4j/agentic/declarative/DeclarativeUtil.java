@@ -485,6 +485,20 @@ public class DeclarativeUtil {
                 .orElse(null);
     }
 
+    /**
+     * Selects a static method of the given type matching the given selector, declared by the type or inherited,
+     * whatever its visibility, and makes it accessible. A method hides the matching ones declared by the supertypes
+     * of its declaring type; when more than one is left, the first one found is returned.
+     *
+     * @deprecated kept for the integrations compiled against a previous version, and going to be removed. Use
+     *             {@link AgentHelpers#select(Class, Predicate)} on {@link AgentHelpers#staticOnly(Class)}, which
+     *             rejects two helpers with the same annotation instead of returning the first one.
+     */
+    @Deprecated(since = "1.25.0", forRemoval = true)
+    public static Optional<Method> selectMethod(Class<?> agentServiceClass, Predicate<Method> methodSelector) {
+        return AgentHelpers.staticMethods(agentServiceClass, methodSelector).stream().findFirst();
+    }
+
     public static Predicate<AgenticScope> agenticScopePredicate(Class<?> agentType, HelperMethod predicateMethod) {
         return agenticScopeFunction(agentType, predicateMethod, boolean.class)::apply;
     }

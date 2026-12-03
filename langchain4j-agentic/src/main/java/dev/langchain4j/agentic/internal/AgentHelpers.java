@@ -206,7 +206,8 @@ public final class AgentHelpers {
      */
     public List<HelperMethod> selectAll(Class<? extends Annotation> annotation, Predicate<Method> filter) {
         List<HelperMethod> helpers = new ArrayList<>();
-        for (Method method : staticMethodsAnnotatedWith(agentType, annotation, filter)) {
+        for (Method method :
+                staticMethods(agentType, method -> method.isAnnotationPresent(annotation) && filter.test(method))) {
             helpers.add(HelperMethod.ofStatic(method));
         }
         helpers.addAll(instanceMethods(annotation, filter));
@@ -214,15 +215,14 @@ public final class AgentHelpers {
     }
 
     /**
-     * The static methods annotated with the given annotation and matching the given filter that the given type
-     * declares, or inherits from its superclasses and its interfaces, made accessible, whatever their visibility.
-     * Such a method hides the ones declared by the supertypes of its declaring type, whatever their names and
-     * parameters, so the methods returned are declared by one type, or by types that are not related.
+     * The static methods matching the given filter that the given type declares, or inherits from its superclasses
+     * and its interfaces, made accessible, whatever their visibility. Such a method hides the ones declared by the
+     * supertypes of its declaring type, whatever their names and parameters, so the methods returned are declared by
+     * one type, or by types that are not related.
      */
-    private static List<Method> staticMethodsAnnotatedWith(
-            Class<?> type, Class<? extends Annotation> annotation, Predicate<Method> filter) {
+    public static List<Method> staticMethods(Class<?> type, Predicate<Method> filter) {
         List<Method> candidates = new ArrayList<>();
-        collectStaticMethodsAnnotatedWith(type, annotation, filter, candidates, new HashSet<>());
+        collectStaticMethods(type, filter, candidates, new HashSet<>());
         List<Method> methods = new ArrayList<>();
         for (Method method : candidates) {
             Class<?> declaringType = method.getDeclaringClass();
@@ -240,27 +240,20 @@ public final class AgentHelpers {
      * Unlike {@link #collectMethodsAnnotatedWith}, it keeps the methods with the same signature declared by two
      * types: for a static method that is a coincidence, not an override.
      */
-    private static void collectStaticMethodsAnnotatedWith(
-            Class<?> type,
-            Class<? extends Annotation> annotation,
-            Predicate<Method> filter,
-            List<Method> methods,
-            Set<Class<?>> visitedTypes) {
+    private static void collectStaticMethods(
+            Class<?> type, Predicate<Method> filter, List<Method> methods, Set<Class<?>> visitedTypes) {
         if (type == null || type == Object.class || !visitedTypes.add(type)) {
             return;
         }
         for (Method method : type.getDeclaredMethods()) {
-            if (Modifier.isStatic(method.getModifiers())
-                    && method.isAnnotationPresent(annotation)
-                    && !method.isSynthetic()
-                    && filter.test(method)) {
+            if (Modifier.isStatic(method.getModifiers()) && !method.isSynthetic() && filter.test(method)) {
                 method.setAccessible(true);
                 methods.add(method);
             }
         }
-        collectStaticMethodsAnnotatedWith(type.getSuperclass(), annotation, filter, methods, visitedTypes);
+        collectStaticMethods(type.getSuperclass(), filter, methods, visitedTypes);
         for (Class<?> interf : type.getInterfaces()) {
-            collectStaticMethodsAnnotatedWith(interf, annotation, filter, methods, visitedTypes);
+            collectStaticMethods(interf, filter, methods, visitedTypes);
         }
     }
 
