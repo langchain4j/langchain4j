@@ -915,7 +915,8 @@ public abstract class AbstractAiServiceWithToolsIT {
         var assistant =
                 AiServices.builder(Assistant.class).chatModel(model).tools(tool).build();
 
-        var text = "How much is 37 plus 87? How much is 73 plus 78? Call 2 tools in parallel (at the same time)!";
+        var text = adaptPrompt3(
+                "How much is 37 plus 87? How much is 73 plus 78? Call 2 tools in parallel (at the same time)!");
 
         // when
         var response = assistant.chat(text);
