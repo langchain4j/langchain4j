@@ -539,6 +539,44 @@ class DoclingDocumentParserTest {
         verify(mockApi, never()).convertSourceAsync(any());
     }
 
+    @Test
+    void parseShouldRunAllParsingWorkOnTheCallingThreadAndNotUseTheExecutor() {
+        // rejects every task, so parse() fails if it submits anything to the executor
+        var executor = Executors.newSingleThreadExecutor();
+        executor.shutdown();
+        var stream = new ThreadRecordingInputStream("data".getBytes());
+        var invocationThread = new AtomicReference<String>();
+        var mappingThread = new AtomicReference<String>();
+
+        when(mockApi.convertSourceAsync(any(ConvertDocumentRequest.class))).thenAnswer(invocation -> {
+            invocationThread.set(Thread.currentThread().getName());
+            var response = new CompletableFuture<InBodyConvertDocumentResponse>();
+            new Thread(
+                            () -> response.complete(InBodyConvertDocumentResponse.builder()
+                                    .document(DocumentResponse.builder()
+                                            .markdownContent("# Content")
+                                            .build())
+                                    .build()),
+                            CLIENT_THREAD)
+                    .start();
+            return response;
+        });
+
+        var parser = DoclingDocumentParser.builder()
+                .doclingClient(mockApi)
+                .executor(executor)
+                .documentTextExtractor(convertResponse -> {
+                    mappingThread.set(Thread.currentThread().getName());
+                    return convertResponse.getDocument().getMarkdownContent();
+                })
+                .build();
+
+        assertThat(parser.parse(stream).text()).isEqualTo("# Content");
+        assertThat(List.of(stream.readThread(), invocationThread.get(), mappingThread.get()))
+                .as("stream read, Docling invocation and response mapping threads")
+                .containsOnly(Thread.currentThread().getName());
+    }
+
     /**
      * Parses a document and reports the thread each stage of {@code parseAsync} ran on: the blocking stream read, the
      * Docling invocation, and the mapping of the response to a {@link Document}. The Docling future is completed from

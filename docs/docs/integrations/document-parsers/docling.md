@@ -185,7 +185,8 @@ DoclingDocumentParser parser = DoclingDocumentParser.builder()
 ### Asynchronous / Reactive Parsing
 
 `DoclingDocumentParser.parse(InputStream)` satisfies the synchronous
-`DocumentParser` contract by blocking on the underlying asynchronous call. For
+`DocumentParser` contract by doing all of its work on the calling thread and
+blocking on the underlying asynchronous call. For
 reactive or non-blocking pipelines, use `parseAsync(InputStream)`, which returns a
 `CompletionStage<Document>`:
 
@@ -209,7 +210,7 @@ Uni.createFrom().completionStage(() -> parser.parseAsync(inputStream));
 
 #### Choosing the Threads
 
-By default, the parser runs its work on the executor that LangChain4j uses for all
+By default, `parseAsync` runs its work on the executor that LangChain4j uses for all
 of its background work: a new virtual thread per task on Java 21 or later, and an
 unbounded thread pool on Java 17 to 20. An application or a framework can replace this executor for all of LangChain4j with
 the `ExecutorProvider` SPI. To use a specific executor for this parser only, set it
@@ -225,6 +226,9 @@ DoclingDocumentParser parser = DoclingDocumentParser.builder()
 ```
 
 The parser never shuts this executor down, so you own its lifecycle.
+
+The executor only applies to `parseAsync`. `parse` runs on the calling thread, so
+it is safe to call it from a thread of the parser's executor.
 
 > **Threading note.** The parser's executor runs the parser's own work. The
 > Docling network call itself runs on threads owned by the `DoclingServeApi`
