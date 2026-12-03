@@ -11,16 +11,18 @@ No separate inference server is needed.
 
 ## Project setup
 
+These examples target LangChain4j 1.25.0-beta35, the release that updates this integration to jitLLM 3.1.0.
+
 ```xml
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-jitllm</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j-jitllm:1.24.1-beta34'
+implementation 'dev.langchain4j:langchain4j-jitllm:1.25.0-beta35'
 ```
 
 ## Requirements
@@ -38,6 +40,17 @@ implementation 'dev.langchain4j:langchain4j-jitllm:1.24.1-beta34'
 
 Only the JVM mode is supported; GraalVM native images are not.
 
+### Breaking Changes
+
+When upgrading from LangChain4j 1.24.1-beta34, install the TornadoVM 8.2.0 SDK for your JDK and GPU backend
+before starting GPU inference. For CPU-only deployments, update the `tornado-api` runtime dependency to the
+matching 8.2.0 build.
+
+jitLLM enables batched prompt processing and vendor libraries by default on supported GPU and model combinations.
+The key/value cache uses FP16 by default. Inference output and memory use can change after the upgrade.
+See the [jitLLM changelog](https://github.com/beehive-lab/jitllm/blob/jitllm-v3.1.0/CHANGELOG.md)
+for changes to individual model families and sampling defaults.
+
 ### Running on JDK 21
 
 jitLLM is published in two builds: `jdk22plus`, which `langchain4j-jitllm` depends on, and `jdk21`.
@@ -48,7 +61,7 @@ because the `jdk21` build uses the Foreign Function & Memory API, which is a pre
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-jitllm</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
     <exclusions>
         <exclusion>
             <groupId>io.github.beehive-lab</groupId>
