@@ -48,8 +48,8 @@ public final class McpToolCallPolicy {
     /**
      * Creates a policy under which a call of an MCP tool must be approved, unless the MCP server marks the tool as
      * read-only, or as a tool that only adds data and does not interact with external entities. So calls of tools that
-     * may delete or overwrite data, and of tools that reach the outside world, such as sending an email or posting a
-     * message, must be approved. Calls of other tools are allowed.
+     * may delete or overwrite data, and of tools that change something in the outside world, such as sending an email
+     * or posting a message, must be approved. Calls of other tools are allowed.
      * <p>
      * An MCP server can describe each of its tools with hints, the tool annotations of the MCP specification.
      * LangChain4j puts them into the {@link ToolSpecification#metadata() metadata} of the tool. This policy reads three
@@ -72,6 +72,14 @@ public final class McpToolCallPolicy {
      *     {@link ToolCallPolicyDecision#approvalReason() approval reason} says that the MCP server does not mark the
      *     tool as read-only, or as non-destructive and closed to external entities.</li>
      * </ul>
+     * A read-only tool runs without approval even when it reaches the outside world, as a web search or fetching a URL
+     * does: it changes nothing, but its arguments can carry data from the conversation to a third party. To require
+     * approval for such tools, combine this policy with one that names them:
+     * <pre>{@code
+     * ToolCallPolicy policy = ToolCallPolicy.strictest(
+     *         McpToolCallPolicy.requireApprovalForSideEffects(),
+     *         ToolCallPolicy.requireApprovalFor("web_search", "fetch_url"));
+     * }</pre>
      * A tool comes from an MCP server when its {@link AiServiceTool#toolSource() source} is a {@link ToolSource.Mcp},
      * as for every tool of a {@link McpToolProvider}. Calls of other tools (for example the {@code @Tool} methods of
      * your application) and of tools the AI Service does not know are allowed: this policy only judges MCP tools.

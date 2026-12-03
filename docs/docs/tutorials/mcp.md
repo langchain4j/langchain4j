@@ -564,13 +564,15 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .build();
 ```
 
-The hints come from the server: use this policy only with servers you trust. With other servers, require approval by
-tool name as well:
+A read-only tool does not wait for approval, even when it reaches external entities, as a web search or fetching a
+URL does: it changes nothing, but its arguments can carry data from the conversation to a third party. Also, the hints
+come from the server: use this policy only with servers you trust. In both cases, require approval by tool name as
+well:
 
 ```java
 ToolCallPolicy policy = ToolCallPolicy.strictest(
         McpToolCallPolicy.requireApprovalForSideEffects(),
-        ToolCallPolicy.requireApprovalFor("delete_file"));
+        ToolCallPolicy.requireApprovalFor("web_search", "delete_file"));
 ```
 
 The synthetic `list_resources` and `get_resource` tools (see [below](#exposing-resources-automatically-via-synthetic-tools))
