@@ -1,5 +1,6 @@
 package dev.langchain4j.data.document.parser.docling;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 
 import ai.docling.serve.api.DoclingServeApi;
@@ -22,6 +23,7 @@ import dev.langchain4j.data.document.DocumentParser;
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.internal.DefaultExecutorProvider;
 import dev.langchain4j.internal.ValidationUtils;
+import dev.langchain4j.spi.ExecutorProvider;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Base64;
@@ -32,6 +34,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,7 +54,7 @@ import org.slf4j.LoggerFactory;
  * {@link #parse(InputStream)} and a non-blocking {@link #parseAsync(InputStream)}.
  * <p>
  * The threads this work runs on are controlled by the {@linkplain Builder#executor(Executor) executor}, which defaults
- * to {@link DefaultExecutorProvider#getDefaultExecutor()} — the same executor LangChain4j uses for its other offloads.
+ * to the executor of the {@link ExecutorProvider} SPI, the same executor LangChain4j uses for its other offloads.
  */
 public class DoclingDocumentParser implements DocumentParser {
 
@@ -87,7 +90,7 @@ public class DoclingDocumentParser implements DocumentParser {
     private final Function<InBodyConvertDocumentResponse, Document> documentExtractor;
     private final Function<ChunkDocumentResponse, Document> chunkExtractor;
     private final DoclingRequestExecutor requestExecutor;
-    private final Executor executor;
+    private final @Nullable Executor executor;
 
     /**
      * @deprecated use {@link #builder()} with {@link Builder#doclingClient(DoclingServeApi)} instead
@@ -121,7 +124,7 @@ public class DoclingDocumentParser implements DocumentParser {
         this.documentRequest = request;
         this.documentExtractor = resolveDocumentExtractor(builder);
         this.chunkExtractor = resolveChunkExtractor(builder);
-        this.executor = getOrDefault(builder.executor, DefaultExecutorProvider::getDefaultExecutor);
+        this.executor = builder.executor;
     }
 
     private static Function<InBodyConvertDocumentResponse, Document> resolveDocumentExtractor(Builder builder) {
@@ -189,8 +192,11 @@ public class DoclingDocumentParser implements DocumentParser {
      * <p>
      * Every step the parser performs — reading the stream, preparing the request, invoking the
      * {@linkplain Builder#requestExecutor(DoclingRequestExecutor) request executor}, and building the {@link Document}
-     * from the response — runs on the {@linkplain Builder#executor(Executor) configured executor}, never on the calling
-     * thread.
+     * from the response — runs on the {@linkplain Builder#executor(Executor) configured executor}. So the calling thread
+     * is not blocked, unless that executor runs tasks on the thread that submits them.
+     * <p>
+     * This method does not throw: every failure, including a task rejected by the executor, completes the returned
+     * stage exceptionally.
      *
      * @param inputStream
      *            the document content to parse; the caller owns its lifecycle and this method does not close it
@@ -198,17 +204,22 @@ public class DoclingDocumentParser implements DocumentParser {
      * @return a stage completing with the parsed {@link Document}
      */
     public CompletionStage<Document> parseAsync(InputStream inputStream) {
-        // Offload the blocking read and request preparation so the caller thread is never blocked and any
-        // failure (null input, empty document, request build) is delivered through the returned stage.
-        return CompletableFuture.supplyAsync(() -> prepareRequest(inputStream), this.executor)
-                // Async continuations throughout: the Docling invocation and the response mapping must land on the
-                // configured executor, not on whichever thread happens to complete the preceding stage.
-                .thenComposeAsync(
-                        prepared -> this.requestExecutor
-                                .execute(this.doclingClient, prepared.request())
-                                .thenApplyAsync(
-                                        response -> buildDocument(response, prepared.sizeBytes()), this.executor),
-                        this.executor);
+        return failOnThrow(
+                () -> parseAsync(inputStream, getOrDefault(this.executor, DefaultExecutorProvider::getDefaultExecutor)));
+    }
+
+    private CompletableFuture<Document> parseAsync(InputStream inputStream, Executor executor) {
+        // Docling can complete on any thread (e.g. its client's I/O thread), so the response is mapped in a new task.
+        return CompletableFuture.supplyAsync(
+                        () -> {
+                            var prepared = prepareRequest(inputStream);
+                            return this.requestExecutor
+                                    .execute(this.doclingClient, prepared.request())
+                                    .thenApplyAsync(
+                                            response -> buildDocument(response, prepared.sizeBytes()), executor);
+                        },
+                        executor)
+                .thenCompose(Function.identity());
     }
 
     private PreparedRequest prepareRequest(InputStream inputStream) {
@@ -319,7 +330,7 @@ public class DoclingDocumentParser implements DocumentParser {
         private Function<ChunkDocumentResponse, Document> chunkExtractor;
         private Function<ChunkDocumentResponse, String> chunkTextExtractor;
         private DoclingRequestExecutor requestExecutor;
-        private Executor executor;
+        private @Nullable Executor executor;
 
         private Builder() {}
 
@@ -472,20 +483,21 @@ public class DoclingDocumentParser implements DocumentParser {
          * Not to be confused with {@link #requestExecutor(DoclingRequestExecutor)}, which controls <em>how</em>
          * Docling is invoked; this controls <em>on which threads</em> that invocation and the work around it happen.
          * <p>
-         * If not set, defaults to {@link DefaultExecutorProvider#getDefaultExecutor()} — the executor LangChain4j
-         * uses for all of its offloads, which a host can supply through the
-         * {@link dev.langchain4j.spi.ExecutorProvider} SPI and which otherwise is a virtual-thread-per-task executor
-         * on Java 21+ (an unbounded platform-thread pool on Java 17-20).
+         * If not set, or set to {@code null}, the parser uses the executor of the {@link ExecutorProvider} SPI, the
+         * executor LangChain4j uses for all of its offloads. It is looked up at every parse, so a provider registered
+         * after the parser was built is used too. Without a registered provider, it is a virtual-thread-per-task
+         * executor on Java 21+ (an unbounded platform-thread pool on Java 17-20).
          * <p>
          * Frameworks like Quarkus and Spring should provide their managed executor here. The supplied executor is
          * never shut down by the parser.
          *
          * @param executor
-         *            the executor to run the parsing work on
+         *            the executor to run the parsing work on, or {@code null} to use the executor of the
+         *            {@link ExecutorProvider} SPI
          *
          * @return this builder
          */
-        public Builder executor(Executor executor) {
+        public Builder executor(@Nullable Executor executor) {
             this.executor = executor;
             return this;
         }

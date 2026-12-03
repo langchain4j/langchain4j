@@ -31,10 +31,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
-import java.util.stream.Stream;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -51,15 +51,9 @@ class DoclingDocumentParserTest {
     @Mock
     private DoclingServeApi mockApi;
 
-    @AfterEach
-    void clearExecutorProvider() {
-        ExecutorProvider.set(null);
-    }
-
     @Test
     void shouldThrowWhenInputStreamIsNull() {
-        DoclingDocumentParser parser =
-                DoclingDocumentParser.builder().doclingClient(mockApi).build();
+        DoclingDocumentParser parser = DoclingDocumentParser.builder().doclingClient(mockApi).build();
 
         assertThatThrownBy(() -> parser.parse(null))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -68,8 +62,7 @@ class DoclingDocumentParserTest {
 
     @Test
     void shouldThrowWhenInputStreamIsEmpty() {
-        DoclingDocumentParser parser =
-                DoclingDocumentParser.builder().doclingClient(mockApi).build();
+        DoclingDocumentParser parser = DoclingDocumentParser.builder().doclingClient(mockApi).build();
 
         assertThatThrownBy(() -> parser.parse(new ByteArrayInputStream(new byte[0])))
                 .isInstanceOf(BlankDocumentException.class);
@@ -97,8 +90,7 @@ class DoclingDocumentParserTest {
         byte[] content = "document content".getBytes();
         mockResponseWithMarkdown("Parsed text");
 
-        DoclingDocumentParser parser =
-                DoclingDocumentParser.builder().doclingClient(mockApi).build();
+        DoclingDocumentParser parser = DoclingDocumentParser.builder().doclingClient(mockApi).build();
         Document document = parser.parse(new ByteArrayInputStream(content));
 
         assertThat(document.metadata().getString("document_size_bytes")).isEqualTo(String.valueOf(content.length));
@@ -107,8 +99,7 @@ class DoclingDocumentParserTest {
     @Test
     void shouldHandleEmptyDocumentWhenApiReturnsEmptyContent() {
         mockResponseWithMarkdown("");
-        DoclingDocumentParser parser =
-                DoclingDocumentParser.builder().doclingClient(mockApi).build();
+        DoclingDocumentParser parser = DoclingDocumentParser.builder().doclingClient(mockApi).build();
 
         assertThatThrownBy(() -> parser.parse(new ByteArrayInputStream("data".getBytes())))
                 .isInstanceOf(BlankDocumentException.class);
@@ -116,8 +107,7 @@ class DoclingDocumentParserTest {
 
     @Test
     void shouldImplementDocumentParserInterface() {
-        assertThat(DoclingDocumentParser.builder().doclingClient(mockApi).build())
-                .isInstanceOf(DocumentParser.class);
+        assertThat(DoclingDocumentParser.builder().doclingClient(mockApi).build()).isInstanceOf(DocumentParser.class);
     }
 
     @Test
@@ -501,11 +491,11 @@ class DoclingDocumentParserTest {
     }
 
     @Test
-    void shouldRunAllParsingWorkOnConfiguredExecutor() {
+    void shouldRunAllParsingWorkOnConfiguredExecutor() throws Exception {
         var executor = namedSingleThreadExecutor(PARSER_THREAD);
 
         try {
-            assertThat(parseRecordingThreads(builder -> builder.executor(executor)))
+            assertThat(parseRecordingThreads(executor, builder -> builder.executor(executor), () -> {}))
                     .as("stream read, Docling invocation and response mapping threads")
                     .containsOnly(PARSER_THREAD);
         } finally {
@@ -514,51 +504,60 @@ class DoclingDocumentParserTest {
     }
 
     @Test
-    void shouldRunOnLangChain4jDefaultExecutorWhenNoneConfigured() {
+    void shouldRunOnExecutorProviderExecutorWhenNoneConfigured() throws Exception {
         var executor = namedSingleThreadExecutor(PROVIDER_THREAD);
-        ExecutorProvider.set(() -> executor);
+        var previousProvider = ExecutorProvider.get();
 
         try {
-            assertThat(parseRecordingThreads(UnaryOperator.identity()))
+            // registered after the parser is built: the parser looks the executor up at every parse
+            Runnable registerProvider = () -> ExecutorProvider.set(() -> executor);
+
+            assertThat(parseRecordingThreads(executor, UnaryOperator.identity(), registerProvider))
                     .as("the ExecutorProvider SPI governs parsing when no executor is configured")
                     .containsOnly(PROVIDER_THREAD);
         } finally {
+            ExecutorProvider.set(previousProvider);
             executor.shutdownNow();
         }
     }
 
     @Test
-    void shouldNotRunAnyParsingWorkOnTheCallingThread() {
-        var executor = namedSingleThreadExecutor(PARSER_THREAD);
+    void parseAsyncShouldFailTheStageWhenTheExecutorRejectsTheTask() {
+        var executor = Executors.newSingleThreadExecutor();
+        executor.shutdown();
+        var parser = DoclingDocumentParser.builder()
+                .doclingClient(mockApi)
+                .executor(executor)
+                .build();
 
-        try {
-            assertThat(parseRecordingThreads(builder -> builder.executor(executor)))
-                    .doesNotContain(Thread.currentThread().getName());
-        } finally {
-            executor.shutdownNow();
-        }
+        var stage = parser.parseAsync(new ByteArrayInputStream("data".getBytes()));
+
+        assertThat(stage.toCompletableFuture())
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseInstanceOf(RejectedExecutionException.class);
+        verify(mockApi, never()).convertSourceAsync(any());
     }
 
     /**
      * Parses a document and reports the thread each stage of {@code parseAsync} ran on: the blocking stream read, the
-     * Docling invocation, and the mapping of the response to a {@link Document}. The Docling future is deliberately
-     * completed from an unrelated thread, so a continuation that is not pinned to the parser's executor shows up.
+     * Docling invocation, and the mapping of the response to a {@link Document}. The Docling future is completed from
+     * an unrelated thread only after the parser has attached its continuation, like a Docling client that completes
+     * on its own I/O thread, so a mapping that is not pinned to the parser's executor always shows up.
      */
-    private List<String> parseRecordingThreads(UnaryOperator<DoclingDocumentParser.Builder> customizer) {
+    private List<String> parseRecordingThreads(
+            ExecutorService parserExecutor,
+            UnaryOperator<DoclingDocumentParser.Builder> customizer,
+            Runnable beforeParse)
+            throws Exception {
         var stream = new ThreadRecordingInputStream("data".getBytes());
         var invocationThread = new AtomicReference<String>();
         var mappingThread = new AtomicReference<String>();
-        var response = InBodyConvertDocumentResponse.builder()
-                .document(
-                        DocumentResponse.builder().markdownContent("# Content").build())
-                .build();
+        var doclingResponse = new CompletableFuture<InBodyConvertDocumentResponse>();
 
         when(mockApi.convertSourceAsync(any(ConvertDocumentRequest.class))).thenAnswer(invocation -> {
             invocationThread.set(Thread.currentThread().getName());
-            var future = new CompletableFuture<InBodyConvertDocumentResponse>();
-            // Complete off any parser thread, mirroring a Docling client that finishes on its own I/O thread.
-            new Thread(() -> future.complete(response), CLIENT_THREAD).start();
-            return future;
+            return doclingResponse;
         });
 
         var parser = customizer
@@ -567,14 +566,28 @@ class DoclingDocumentParserTest {
                     return convertResponse.getDocument().getMarkdownContent();
                 }))
                 .build();
+        beforeParse.run();
 
-        assertThat(parser.parseAsync(stream).toCompletableFuture())
+        var document = parser.parseAsync(stream).toCompletableFuture();
+
+        // single-thread executor: this no-op runs only after the parser's task has attached its continuation
+        parserExecutor.submit(() -> {}).get(5, TimeUnit.SECONDS);
+        var client = new Thread(
+                () -> doclingResponse.complete(InBodyConvertDocumentResponse.builder()
+                        .document(DocumentResponse.builder()
+                                .markdownContent("# Content")
+                                .build())
+                        .build()),
+                CLIENT_THREAD);
+        client.start();
+        client.join();
+
+        assertThat(document)
                 .succeedsWithin(Duration.ofSeconds(5))
                 .extracting(Document::text)
                 .isEqualTo("# Content");
 
-        return Stream.of(stream.readThread(), invocationThread.get(), mappingThread.get())
-                .toList();
+        return List.of(stream.readThread(), invocationThread.get(), mappingThread.get());
     }
 
     private static ExecutorService namedSingleThreadExecutor(String threadName) {
