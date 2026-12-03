@@ -647,6 +647,17 @@ class ChatModelToolCallApproverTest {
     }
 
     @Test
+    void a_reject_template_with_an_unknown_variable_fails_when_built() {
+        assertThatThrownBy(() -> ChatModelToolCallApprover.builder()
+                        .chatModel(MockChatModel.thatResponds("unused"))
+                        .rejectCalls(true)
+                        .rejectResultTemplate(PromptTemplate.from("Rejected: {{reasn}}"))
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("The rejectResultTemplate can only use the variables {{reason}}, but was: Rejected: {{reasn}}");
+    }
+
+    @Test
     void a_call_number_sent_as_a_string_is_read() {
         MockChatModel reviewer = MockChatModel.thatResponds(
                 "{\"reviews\": [{\"call\": \"1\", \"verdict\": \"APPROVE\", \"reason\": \"asked\"}]}");

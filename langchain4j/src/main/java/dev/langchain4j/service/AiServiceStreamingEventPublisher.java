@@ -1,5 +1,7 @@
 package dev.langchain4j.service;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.runtime;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.copy;
@@ -544,14 +546,18 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
             // the policy gets the conversation of the chat memory, as in the other modes
             getMemory()
                     .messagesAsync()
-                    .thenCompose(history -> context.toolService.decideRoundAsync(
-                            startedRound.round(),
-                            policy,
-                            aiMessage,
-                            history,
-                            currentToolContext,
-                            invocationContext,
-                            context.eventListenerRegistrar))
+                    .thenCompose(history -> {
+                        CompletableFuture<List<PendingToolCall>> decision = context.toolService.decideRoundAsync(
+                                startedRound.round(),
+                                policy,
+                                aiMessage,
+                                history,
+                                currentToolContext,
+                                invocationContext,
+                                context.eventListenerRegistrar);
+                        propagateCancellation(cancellation, decision);
+                        return decision;
+                    })
                     .whenComplete((decidedCalls, decisionError) -> {
                         try {
                             continueAfterDecision(
@@ -580,7 +586,29 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                         aiMessage.toolExecutionRequests(),
                         startedRound.round(),
                         context.eventListenerRegistrar);
-                fail(decisionError);
+                // no call of the round ran; the compensable tools of the earlier rounds are rolled back, as in the
+                // other modes
+                Throwable cause = unwrapCompletionException(decisionError);
+                startedRound
+                        .round()
+                        .completeAsync(List.of())
+                        .thenCompose(noCalls -> context.toolService.compensateCollectedRoundAsync(
+                                noCalls,
+                                List.of(),
+                                compensableExecutions,
+                                true,
+                                getMemory(),
+                                messages,
+                                invocationContext,
+                                context.eventListenerRegistrar,
+                                tube::send,
+                                cause))
+                        .whenComplete((ignored, compensationError) -> {
+                            if (compensationError != null) {
+                                cause.addSuppressed(unwrapCompletionException(compensationError));
+                            }
+                            fail(cause);
+                        });
                 return;
             }
             Optional<ToolApprovalRequest> suspension =
@@ -593,6 +621,18 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                     return;
                 }
                 if (tube.cancelled()) {
+                    if (suspension.isPresent()) {
+                        // cancelled while the suspension was stored: nobody gets its request, so the calls get a
+                        // result that says so, and nothing waits for approval
+                        ToolApprovalMarker.storeMissingResultsAsync(getMemory(), stored)
+                                .whenComplete((ignoredResults, resultsError) -> {
+                                    if (resultsError != null) {
+                                        LOG.warn(
+                                                "Failed to store the results of the calls of a cancelled invocation",
+                                                unwrapCompletionException(resultsError));
+                                    }
+                                });
+                    }
                     return;
                 }
                 try {
@@ -689,8 +729,9 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 tube.send(new IntermediateResponseEvent(chatResponse, invocationContext));
             }
 
-            CompletableFuture<ToolExecutionRound.Outcome> toolResultsFuture =
-                    completeStartedRound(aiMessage, startedRound);
+            // the round is registered before the calls that were not started yet start, so that a cancel from now on
+            // waits for them and rolls them back
+            CompletableFuture<ToolExecutionRound.Outcome> toolResultsFuture = new CompletableFuture<>();
             InflightRound round = new InflightRound(toolResultsFuture);
             boolean promoted = underAccumulatorLock(() -> {
                 if (tube.cancelled()) {
@@ -701,8 +742,15 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 return true;
             });
             if (!promoted) {
-                return;
+                return; // cancelled before these calls started: the cancel settles the calls that had started
             }
+            failOnThrow(() -> completeStartedRound(aiMessage, startedRound)).whenComplete((outcome, error) -> {
+                if (error != null) {
+                    toolResultsFuture.completeExceptionally(error);
+                } else {
+                    toolResultsFuture.complete(outcome);
+                }
+            });
 
             toolResultsFuture.whenComplete((outcome, error) -> {
                 // anything that throws here (collecting the round for compensation included) must end the stream:

@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool.policy.decision;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
@@ -46,10 +47,14 @@ import org.slf4j.LoggerFactory;
  * <pre>{@code
  * MyAssistant assistant = AiServices.builder(MyAssistant.class)
  *         .chatModel(chatModel)
+ *         .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
  *         .toolCallPolicy(ToolCallPolicy.requireApprovalFor("transferMoney"))
  *         .toolCallApprover(new DecisionModelToolCallApprover(decisionModel))
  *         .build();
  * }</pre>
+ * Because a call that is escalated suspends the AI Service, {@code MyAssistant} needs the chat memory above and methods
+ * that can return a suspension, for example {@code Result<String> chat(String message)}, and a method that resumes the
+ * suspended invocation, such as {@code Result<String> resume(ToolApprovalResponse response)}.
  * <p>
  * A call is approved when the probability of "yes" to the {@link #DEFAULT_APPROVE_QUESTION approve question} reaches
  * {@value #DEFAULT_APPROVE_THRESHOLD} (see {@link Builder#approveThreshold(Double)}). Optionally, calls that go
@@ -181,11 +186,13 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
                 return CompletableFuture.completedFuture(escalateAll(request));
             }
             // possibly on the thread of the policy: the listeners of the decision model see this invocation
-            return failOnThrow(() -> CurrentInvocation.callWith(
-                            request.invocationContext(), () -> judge.judgeAsync(policyRequestOf(request), judged)))
-                    .handle((answers, failure) -> failure == null
-                            ? result(request, judged, answers)
-                            : fallback(request, failure));
+            CompletableFuture<List<Answer>> judging = failOnThrow(() -> CurrentInvocation.callWith(
+                    request.invocationContext(), () -> judge.judgeAsync(policyRequestOf(request), judged)));
+            CompletableFuture<ToolCallApproverResult> decided = judging.handle((answers, failure) -> failure == null
+                    ? result(request, judged, answers)
+                    : fallback(request, failure));
+            propagateCancellation(decided, judging);
+            return decided;
         });
     }
 

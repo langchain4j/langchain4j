@@ -13,13 +13,12 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.internal.Json;
 import dev.langchain4j.memory.ChatMemory;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import org.jspecify.annotations.Nullable;
@@ -286,17 +285,26 @@ public final class ToolApprovalMarker {
                 || !aiMessage.toolExecutionRequests().equals(calls)) {
             return List.of();
         }
-        Set<String> answered = new HashSet<>();
-        for (ChatMessage result : messages.subList(reply + 1, messages.size())) {
-            answered.add(((ToolExecutionResultMessage) result).id());
-        }
-        List<ChatMessage> missing = new ArrayList<>();
-        for (ToolExecutionRequest call : calls) {
-            if (!answered.contains(call.id())) {
-                missing.add(ToolExecutionResultMessage.from(call, NOT_COMPLETED_RESULT_TEXT));
+        List<ToolExecutionRequest> unanswered = new ArrayList<>(calls);
+        for (ChatMessage message : messages.subList(reply + 1, messages.size())) {
+            ToolExecutionResultMessage result = (ToolExecutionResultMessage) message;
+            for (Iterator<ToolExecutionRequest> call = unanswered.iterator(); call.hasNext(); ) {
+                if (answers(result, call.next())) {
+                    call.remove();
+                    break;
+                }
             }
         }
+        List<ChatMessage> missing = new ArrayList<>();
+        for (ToolExecutionRequest call : unanswered) {
+            missing.add(ToolExecutionResultMessage.from(call, NOT_COMPLETED_RESULT_TEXT));
+        }
         return missing;
+    }
+
+    private static boolean answers(ToolExecutionResultMessage result, ToolExecutionRequest call) {
+        return Objects.equals(result.id(), call.id())
+                && (call.id() != null || Objects.equals(result.toolName(), call.name()));
     }
 
     private static Optional<ToolApprovalRequest> readableSuspendedRound(List<ChatMessage> messages, Object memoryId) {

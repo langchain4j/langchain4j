@@ -80,7 +80,7 @@ public interface ToolCallPolicy {
                 + " (CompletableFuture), streaming (TokenStream) or reactive (Flow.Publisher) AI Service, override"
                 + " decideAsync(). If the policy does not perform blocking I/O, return"
                 + " CompletableFuture.completedFuture(decide(request)), or CompletableFuture.failedFuture(e) if"
-                + " decide(request) throws.");
+                + " decide(request) throws, or create the policy with ToolCallPolicy.forEachCall(..).");
     }
 
     /**
@@ -103,14 +103,19 @@ public interface ToolCallPolicy {
     /**
      * Creates a policy that decides about each call on its own, with a function of the call (a
      * {@link RequestedToolCall}) and of the request (the other calls of the round, the tools, the conversation and the
-     * invocation context). For example, to ask before large transfers:
+     * invocation context). For example, to ask before large transfers, and before a transfer whose amount cannot be
+     * read:
      * <pre>{@code
      * ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) ->
      *         call.toolName().equals("transferMoney")
-     *                         && ((Number) call.argumentsAsMap().get("amount")).doubleValue() > 1_000
+     *                         && !(call.argumentsAsMap().get("amount") instanceof Number amount
+     *                                 && amount.doubleValue() <= 1_000)
      *                 ? ToolCallPolicyDecision.requireApproval("Large transfer")
      *                 : ToolCallPolicyDecision.allow());
      * }</pre>
+     * The arguments come from the LLM, so never assume that one is there or has the type you expect. If the LLM wrote
+     * arguments that are not a JSON object, {@link RequestedToolCall#argumentsAsMap()} throws a
+     * {@code ToolArgumentsException}, and a function that throws fails the invocation.
      * The policy works with every kind of AI Service, including asynchronous, streaming and reactive ones: it calls the
      * function on the thread that decides, so the function must not block (no I/O, no waiting). For a decision that
      * needs I/O, implement {@link #decideAsync(ToolCallPolicyRequest)} in your own policy.

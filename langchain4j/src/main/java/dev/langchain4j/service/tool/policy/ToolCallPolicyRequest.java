@@ -209,6 +209,11 @@ public final class ToolCallPolicyRequest {
         return builder;
     }
 
+    @Override
+    public String toString() {
+        return "ToolCallPolicyRequest{toolCalls=" + toolCalls + "}";
+    }
+
     /**
      * Creates a builder for a {@link ToolCallPolicyRequest}.
      */

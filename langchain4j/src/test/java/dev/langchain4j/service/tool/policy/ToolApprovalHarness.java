@@ -140,6 +140,24 @@ final class ToolApprovalHarness {
         return model(mode, List.of(steps));
     }
 
+    /**
+     * A model that answers with the given whole responses (with their token usage and finish reason), one per request.
+     */
+    static Model modelWithResponses(Mode mode, ChatResponse... responses) {
+        if (mode.isStreaming()) {
+            MockStreamingChatModel streaming = MockStreamingChatModel.thatResponds(responses[0]);
+            for (int i = 1; i < responses.length; i++) {
+                streaming.thenResponds(responses[i]);
+            }
+            return new Model(null, streaming);
+        }
+        MockChatModel blocking = MockChatModel.thatResponds(responses[0]);
+        for (int i = 1; i < responses.length; i++) {
+            blocking.thenResponds(responses[i]);
+        }
+        return new Model(blocking, null);
+    }
+
     static Model model(Mode mode, List<AiMessage> steps) {
         return mode.isStreaming()
                 ? new Model(null, MockStreamingChatModel.thatResponds(steps))

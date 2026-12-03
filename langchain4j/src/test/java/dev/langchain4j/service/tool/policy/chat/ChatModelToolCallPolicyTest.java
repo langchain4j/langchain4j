@@ -258,6 +258,20 @@ class ChatModelToolCallPolicyTest {
                 .hasMessage("denyResultTemplate is only used when the chat model may deny calls: set denyCalls(true)");
         assertThatThrownBy(() -> ChatModelToolCallPolicy.builder()
                         .chatModel(chatModel)
+                        .denyCalls(true)
+                        .denyResultTemplate(PromptTemplate.from("Denied: {{reasn}}"))
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("The denyResultTemplate can only use the variables {{reason}}, but was: Denied: {{reasn}}");
+        assertThatThrownBy(() -> ChatModelToolCallPolicy.builder()
+                        .chatModel(chatModel)
+                        .userMessageTemplate(PromptTemplate.from("{{conversation}} {{toolCalls}} {{tools}}"))
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith(
+                        "The userMessageTemplate can only use the variables {{conversation}}, {{toolCalls}}");
+        assertThatThrownBy(() -> ChatModelToolCallPolicy.builder()
+                        .chatModel(chatModel)
                         .maxMessages(0)
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class);

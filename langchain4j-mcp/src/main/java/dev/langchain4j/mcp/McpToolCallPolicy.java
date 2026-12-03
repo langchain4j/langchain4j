@@ -62,8 +62,9 @@ public final class McpToolCallPolicy {
      *     external entities, as a web search or sending an email does; if {@code false}, it stays inside a closed
      *     domain, as a memory tool does. Default: {@code true}.</li>
      * </ul>
-     * When the server does not send a hint, or sends a value that is not a boolean, the policy uses the default of the
-     * MCP specification given above. So a call of an MCP tool:
+     * A hint that the tool annotations do not have, but that the tool's {@code _meta} has with a boolean value, is used
+     * in the same way. When the server does not send a hint, or sends a value that is not a boolean, the policy uses the
+     * default of the MCP specification given above. So a call of an MCP tool:
      * <ul>
      *     <li>is allowed when {@code readOnlyHint} is {@code true}, whatever the other hints are;</li>
      *     <li>is allowed when {@code destructiveHint} is {@code false} and {@code openWorldHint} is {@code false};</li>
@@ -81,7 +82,8 @@ public final class McpToolCallPolicy {
      * }</pre>
      * A tool comes from an MCP server when its {@link AiServiceTool#toolSource() source} is a {@link ToolSource.Mcp},
      * as for every tool of a {@link McpToolProvider}. Calls of other tools (for example the {@code @Tool} methods of
-     * your application) and of tools the AI Service does not know are allowed: this policy only judges MCP tools.
+     * your application, or MCP tools given to the AI Service as a map of tools, not with a tool provider) and of tools
+     * the AI Service does not know are allowed: this policy only judges MCP tools.
      * Combine it with other policies with {@link ToolCallPolicy#strictest(ToolCallPolicy...)}.
      * <p>
      * <b>Warning:</b> the hints are only what the MCP server says about its own tools. They are not guaranteed to be

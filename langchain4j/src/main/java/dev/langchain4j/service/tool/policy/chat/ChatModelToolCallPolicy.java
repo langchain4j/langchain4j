@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool.policy.chat;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
@@ -196,7 +197,8 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
                 builder.maxMessageLength,
                 builder.messageFilter,
                 VERDICTS);
-        this.denyResultTemplate = getOrDefault(builder.denyResultTemplate, DEFAULT_DENY_RESULT_TEMPLATE);
+        this.denyResultTemplate = ToolCallReviewer.ensureOnlyVariables(
+                getOrDefault(builder.denyResultTemplate, DEFAULT_DENY_RESULT_TEMPLATE), "denyResultTemplate", "reason");
         this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.REQUIRE_APPROVAL);
         this.denyCalls = getOrDefault(builder.denyCalls, false);
         if (!denyCalls && builder.denyResultTemplate != null) {
@@ -227,9 +229,12 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
             if (checked.isEmpty()) {
                 return CompletableFuture.completedFuture(result(request, checked, List.of()));
             }
-            return reviewer.reviewAsync(request, checked)
+            CompletableFuture<List<ToolCallReviewer.Review>> reviewing = reviewer.reviewAsync(request, checked);
+            CompletableFuture<ToolCallPolicyResult> decided = reviewing
                     .handle((reviews, failure) ->
                             failure == null ? result(request, checked, reviews) : fallback(request, failure));
+            propagateCancellation(decided, reviewing);
+            return decided;
         });
     }
 

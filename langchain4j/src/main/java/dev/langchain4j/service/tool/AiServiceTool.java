@@ -328,6 +328,15 @@ public class AiServiceTool {
         /**
          * Sets whether every call of the tool must be approved before it runs (see
          * {@link AiServiceTool#requiresApproval()}). Default: {@code false}.
+         * <p>
+         * A tool whose {@code @Tool} method has {@code requiresApproval = true} always requires approval, whatever is
+         * set here.
+         * <p>
+         * For a tool that a tool provider returns, the AI Service must also be able to suspend: it needs a
+         * {@link ToolCallPolicy} that can require approval (for example {@code ToolCallPolicy.requireApprovalFor(...)}),
+         * a {@link ToolCallApprover}, or one of its own tools (not from a tool provider) that requires approval.
+         * Otherwise, the invocation fails with an {@code IllegalConfigurationException} as soon as the tool provider
+         * returns this tool.
          *
          * @param requiresApproval {@code true} if every call of the tool must be approved before it runs.
          * @return This builder.

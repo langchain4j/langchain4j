@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool.policy.chat;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
@@ -45,10 +46,14 @@ import org.slf4j.LoggerFactory;
  * <pre>{@code
  * MyAssistant assistant = AiServices.builder(MyAssistant.class)
  *         .chatModel(chatModel)
+ *         .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
  *         .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
  *         .toolCallApprover(new ChatModelToolCallApprover(reviewerModel))
  *         .build();
  * }</pre>
+ * Because a call that is escalated suspends the AI Service, {@code MyAssistant} needs the chat memory above and methods
+ * that can return a suspension, for example {@code Result<String> chat(String message)}, and a method that resumes the
+ * suspended invocation, such as {@code Result<String> resume(ToolApprovalResponse response)}.
  * <p>
  * The reviewer gets the {@link Builder#instructions(String) instructions} as a system message, and one user message
  * (see {@link #DEFAULT_USER_MESSAGE_TEMPLATE}) with the conversation as JSON, the calls to review, and the format of
@@ -180,7 +185,10 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
                 builder.maxMessageLength,
                 builder.messageFilter,
                 VERDICTS);
-        this.rejectResultTemplate = getOrDefault(builder.rejectResultTemplate, DEFAULT_REJECT_RESULT_TEMPLATE);
+        this.rejectResultTemplate = ToolCallReviewer.ensureOnlyVariables(
+                getOrDefault(builder.rejectResultTemplate, DEFAULT_REJECT_RESULT_TEMPLATE),
+                "rejectResultTemplate",
+                "reason");
         this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.REQUIRE_APPROVAL);
         this.rejectCalls = getOrDefault(builder.rejectCalls, false);
         if (!rejectCalls && builder.rejectResultTemplate != null) {
@@ -211,10 +219,13 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
             if (reviewed.isEmpty()) {
                 return CompletableFuture.completedFuture(escalateAll(request));
             }
-            return reviewer.reviewAsync(policyRequestOf(request), reviewed)
+            CompletableFuture<List<ToolCallReviewer.Review>> reviewing = reviewer.reviewAsync(policyRequestOf(request), reviewed);
+            CompletableFuture<ToolCallApproverResult> decided = reviewing
                     .handle((reviews, failure) -> failure == null
                             ? result(request, reviewed, reviews)
                             : fallback(request, failure));
+            propagateCancellation(decided, reviewing);
+            return decided;
         });
     }
 

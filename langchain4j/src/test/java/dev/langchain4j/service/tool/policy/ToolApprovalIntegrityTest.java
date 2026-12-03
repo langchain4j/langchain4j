@@ -447,6 +447,78 @@ class ToolApprovalIntegrityTest {
         assertThat(ToolApprovalMarker.suspendedRound(service.memory())).isEmpty();
     }
 
+    // ---------- D3b: a tool call approver that answers wrongly ----------
+
+    /**
+     * How an approver answers wrongly, the same way in {@code decide} and {@code decideAsync}.
+     */
+    enum ApproverFlaw {
+        RETURNS_NULL,
+        RETURNS_TOO_FEW_DECISIONS,
+        RETURNS_TOO_MANY_DECISIONS
+    }
+
+    static final class FlawedApprover implements ToolCallApprover {
+
+        private final ApproverFlaw flaw;
+
+        FlawedApprover(ApproverFlaw flaw) {
+            this.flaw = flaw;
+        }
+
+        @Override
+        public ToolCallApproverResult decide(ToolCallApproverRequest request) {
+            return switch (flaw) {
+                case RETURNS_NULL -> null;
+                case RETURNS_TOO_FEW_DECISIONS -> ToolCallApproverResult.from(ToolCallApproverDecision.approve());
+                case RETURNS_TOO_MANY_DECISIONS ->
+                    ToolCallApproverResult.from(
+                            ToolCallApproverDecision.approve(),
+                            ToolCallApproverDecision.approve(),
+                            ToolCallApproverDecision.approve());
+            };
+        }
+
+        @Override
+        public CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
+            return CompletableFuture.completedFuture(decide(request));
+        }
+    }
+
+    static Stream<Arguments> modesAndApproverFlaws() {
+        return Stream.of(Mode.values())
+                .flatMap(mode -> Stream.of(ApproverFlaw.values()).map(flaw -> Arguments.of(mode, flaw)));
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @MethodSource("modesAndApproverFlaws")
+    void an_approver_that_answers_wrongly_fails_the_invocation_and_no_call_of_the_round_runs(
+            Mode mode, ApproverFlaw flaw) {
+        Model model = balanceAndTransferThen(mode, "unused");
+        Service service = ToolApprovalHarness.service(mode, model, services -> services.tools(bank)
+                .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
+                .toolCallApprover(new FlawedApprover(flaw)));
+
+        End end = service.chat("Pay Bob 5 EUR");
+
+        Throwable failure = end.failure();
+        assertThat(failure).isExactlyInstanceOf(IllegalStateException.class);
+        assertThat(failure).hasMessageContaining(FlawedApprover.class.getName());
+        String method = mode.isBlocking() ? ".decide(" : ".decideAsync(";
+        assertThat(failure).hasMessageContaining(method + "ToolCallApproverRequest)");
+        switch (flaw) {
+            case RETURNS_NULL -> assertThat(failure).hasMessageContaining("returned a null result");
+            case RETURNS_TOO_FEW_DECISIONS ->
+                assertThat(failure).hasMessageContaining("returned 1 decisions for 2 tool calls");
+            case RETURNS_TOO_MANY_DECISIONS ->
+                assertThat(failure).hasMessageContaining("returned 3 decisions for 2 tool calls");
+        }
+        assertThat(end.failedOnCall()).isEqualTo(mode.isBlocking());
+        assertThat(bank.calls).isEmpty();
+        assertThat(model.requests()).hasSize(1);
+        assertThat(ToolApprovalMarker.suspendedRound(service.memory())).isEmpty();
+    }
+
     // ---------- D4 in the streaming modes: decideAsync ----------
 
     @ParameterizedTest

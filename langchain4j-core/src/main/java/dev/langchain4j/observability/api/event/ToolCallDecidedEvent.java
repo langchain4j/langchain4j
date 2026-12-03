@@ -19,11 +19,10 @@ import org.jspecify.annotations.Nullable;
  * <p>
  * The calls of a round that suspends which the policy allowed or denied, or the approver approved or rejected, get
  * their event in the suspended invocation, when they are decided; an allowed or approved call then runs in the resume
- * (its
- * {@link ToolExecutedEvent} comes there), or never, if the invocation is not resumed. If its tool changed in the
- * meantime (it requires approval now, comes from another source, or is gone), it does not run: a second event, with
- * {@link Outcome#DENIED} by {@link DecidedBy#POLICY}, reports that in the resume. An event means that the call was
- * decided, not that it ran: {@link ToolExecutedEvent} reports the calls that ran.
+ * (its {@link ToolExecutedEvent} comes there), or never, if the invocation is not resumed. If its tool changed in the
+ * meantime (it comes from another source, or is gone, or, for an allowed call, it requires approval now), it does not
+ * run: a second event, with {@link Outcome#DENIED} by {@link DecidedBy#POLICY}, reports that in the resume. An event
+ * means that the call was decided, not that it ran: {@link ToolExecutedEvent} reports the calls that ran.
  * <p>
  * For audits, it says who decided ({@link #decidedBy()}) and carries the {@link #attributes()} of the decision that
  * settled the call: what your application, the approver or the policy put on it, for example who approved the call
@@ -113,8 +112,8 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
 
         /**
          * The tool call policy denied the call: it does not run, and the LLM gets the policy's result text as its
-         * result. Also reported in a resume for a call that the policy allowed or approved in the suspended invocation,
-         * when its tool changed since: it does not run, and the LLM gets a text saying so.
+         * result. Also reported in a resume for a call that the policy allowed or the approver approved in the
+         * suspended invocation, when its tool changed since: it does not run, and the LLM gets a text saying so.
          */
         DENIED,
 

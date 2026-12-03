@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool.policy.decision;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
@@ -206,9 +207,12 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
             if (positions.isEmpty()) {
                 return CompletableFuture.completedFuture(result(request, positions, List.of()));
             }
-            return failOnThrow(() -> judge.judgeAsync(request, positions))
+            CompletableFuture<List<Answer>> judging = failOnThrow(() -> judge.judgeAsync(request, positions));
+            CompletableFuture<ToolCallPolicyResult> decided = judging
                     .handle((answers, failure) ->
                             failure == null ? result(request, positions, answers) : fallback(request, failure));
+            propagateCancellation(decided, judging);
+            return decided;
         });
     }
 

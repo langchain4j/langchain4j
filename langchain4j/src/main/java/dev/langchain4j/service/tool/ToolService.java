@@ -4,6 +4,7 @@ import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE;
 import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE_IF_LAST;
 import static dev.langchain4j.agent.tool.ToolSpecifications.toolSpecificationFrom;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Exceptions.runtime;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
@@ -89,7 +90,6 @@ import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
 import dev.langchain4j.service.guardrail.ToolGuardrailStage;
 import dev.langchain4j.service.guardrail.GuardedToolInput;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
-import dev.langchain4j.service.tool.policy.RequestedToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
@@ -592,67 +592,20 @@ public class ToolService {
             // a dynamic tool provider added a tool that requires approval to an AI Service not built to suspend
             return Optional.of(new FailingPolicy(cannotSuspendFor(toolsRequiringApproval.iterator().next())));
         }
-        // strictest(...) also checks what the policy returns, for a single policy too
-        ToolCallPolicy policy = (toolCallPolicy == null) ? null : ToolCallPolicy.strictest(toolCallPolicy);
-        ToolCallPolicy withTools = toolsRequiringApproval.isEmpty()
-                ? policy
-                : new ToolsRequiringApprovalPolicy(policy, toolsRequiringApproval);
-        return Optional.of(toolCallApprover == null
-                ? withTools
-                : ToolCallPolicyUtils.withApprover(withTools, toolCallApprover));
-    }
-
-    /**
-     * Applies the tools that require approval to what a policy decided: a call of such a tool that the policy only
-     * allows (or that no policy decides about) must be approved.
-     */
-    private static final class ToolsRequiringApprovalPolicy implements ToolCallPolicy {
-
-        private final ToolCallPolicy policy;
-        private final Set<String> toolsRequiringApproval;
-
-        private ToolsRequiringApprovalPolicy(ToolCallPolicy policy, Set<String> toolsRequiringApproval) {
-            this.policy = policy;
-            this.toolsRequiringApproval = toolsRequiringApproval;
+        ToolCallPolicy required = toolsRequiringApproval.isEmpty()
+                ? null
+                : ToolCallPolicy.requireApprovalFor(toolsRequiringApproval.toArray(String[]::new));
+        ToolCallPolicy policy;
+        if (toolCallPolicy == null) {
+            policy = required;
+        } else {
+            // strictest(...) also checks what the policy returns, for a single policy too
+            policy = (required == null)
+                    ? ToolCallPolicy.strictest(toolCallPolicy)
+                    : ToolCallPolicy.strictest(toolCallPolicy, required);
         }
-
-        @Override
-        public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
-            ToolCallPolicyResult result = (policy == null) ? allowAll(request) : policy.decide(request);
-            return requireApprovalWhereOnlyAllowed(request, result);
-        }
-
-        @Override
-        public CompletableFuture<ToolCallPolicyResult> decideAsync(ToolCallPolicyRequest request) {
-            return failOnThrow(() -> ((policy == null)
-                            ? CompletableFuture.completedFuture(allowAll(request))
-                            : failOnThrow(policy, "decideAsync(ToolCallPolicyRequest)", () -> policy.decideAsync(request)))
-                    .thenApply(result -> requireApprovalWhereOnlyAllowed(request, result)));
-        }
-
-        private static ToolCallPolicyResult allowAll(ToolCallPolicyRequest request) {
-            return ToolCallPolicyResult.from(request.toolCalls().stream()
-                    .map(call -> ToolCallPolicyDecision.allow())
-                    .toList());
-        }
-
-        private ToolCallPolicyResult requireApprovalWhereOnlyAllowed(
-                ToolCallPolicyRequest request, ToolCallPolicyResult result) {
-            List<RequestedToolCall> calls = request.toolCalls();
-            List<ToolCallPolicyDecision> decisions = new ArrayList<>(calls.size());
-            for (int i = 0; i < calls.size(); i++) {
-                ToolCallPolicyDecision decision = result.decisions().get(i);
-                decisions.add(decision.isAllowed() && toolsRequiringApproval.contains(calls.get(i).toolName())
-                        ? ToolCallPolicyDecision.requireApproval()
-                        : decision);
-            }
-            return ToolCallPolicyResult.from(decisions);
-        }
-
-        @Override
-        public String toString() {
-            return "ToolsRequiringApproval(" + toolsRequiringApproval + ", " + policy + ")";
-        }
+        return Optional.of(
+                toolCallApprover == null ? policy : ToolCallPolicyUtils.withApprover(policy, toolCallApprover));
     }
 
     /**
@@ -887,6 +840,10 @@ public class ToolService {
      * later) fails with a {@link ToolApprovalStateException}. When a step fails before the suspension is removed, the
      * suspension stays, so the invocation can still be resumed. With several instances of an application, two resumes
      * at the same time are not told apart (see the documentation of tool approval).
+     * <p>
+     * The chat memory must read the current messages of its store and write to the store at once. A chat memory that
+     * works on a copy and writes it later, for example at the end of a request, lets a second resume find the
+     * suspension that the first one took off.
      *
      * @param response           the decisions for the suspended calls
      * @param memoryId           the memory id of the invocation, for error messages
@@ -946,7 +903,9 @@ public class ToolService {
                 releaseResume(response);
                 throw t;
             }
-            return started.whenComplete((start, error) -> releaseResume(response));
+            CompletableFuture<ResumeStart> released = started.whenComplete((start, error) -> releaseResume(response));
+            // a separate stage, so that a caller who cancels the returned future cannot skip the release
+            return released.thenApply(start -> start);
         });
     }
 
@@ -965,25 +924,69 @@ public class ToolService {
     /**
      * What {@link #startResume(ToolApprovalResponse, Object, ChatMemory, Function)} gives the tool loop of a framework.
      *
-     * @param suspendedAiMessage the suspended LLM response, without the suspension: its calls are the round to resume
-     * @param messages           the conversation, as stored in the chat memory without the suspension
-     * @param toolServiceContext the tools of the resumed invocation
      * @since 1.25.0
      */
-    public record ResumeStart(
-            AiMessage suspendedAiMessage, List<ChatMessage> messages, ToolServiceContext toolServiceContext) {
+    public static final class ResumeStart {
 
-        public ResumeStart {
-            messages = copy(messages);
+        private final AiMessage suspendedAiMessage;
+        private final List<ChatMessage> messages;
+        private final ToolServiceContext toolServiceContext;
+
+        ResumeStart(AiMessage suspendedAiMessage, List<ChatMessage> messages, ToolServiceContext toolServiceContext) {
+            this.suspendedAiMessage = ensureNotNull(suspendedAiMessage, "suspendedAiMessage");
+            this.messages = copy(messages);
+            this.toolServiceContext = ensureNotNull(toolServiceContext, "toolServiceContext");
+        }
+
+        /**
+         * Returns the suspended LLM response, without the suspension: its calls are the round to resume.
+         */
+        public AiMessage suspendedAiMessage() {
+            return suspendedAiMessage;
+        }
+
+        /**
+         * Returns the conversation, as stored in the chat memory without the suspension.
+         */
+        public List<ChatMessage> messages() {
+            return messages;
+        }
+
+        /**
+         * Returns the tools of the resumed invocation.
+         */
+        public ToolServiceContext toolServiceContext() {
+            return toolServiceContext;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof ResumeStart that)) return false;
+            return suspendedAiMessage.equals(that.suspendedAiMessage)
+                    && messages.equals(that.messages)
+                    && toolServiceContext.equals(that.toolServiceContext);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(suspendedAiMessage, messages, toolServiceContext);
+        }
+
+        @Override
+        public String toString() {
+            return "ResumeStart{suspendedAiMessage=" + suspendedAiMessage + ", messages=" + messages
+                    + ", toolServiceContext=" + toolServiceContext + "}";
         }
     }
 
     /**
      * Fails a resume that would run a call that the application approved with a tool from another source than when
-     * the invocation was suspended (for example another MCP server under the same tool name, or a tool that did not exist
-     * then). Called before the suspension is taken off, so that the suspended invocation can still be resumed with that call
-     * rejected. A call that the policy allowed or approved and that cannot run as decided does not fail the resume: it
-     * does not run (see {@link #applyApprovals(ToolExecutionRound, List, ToolApprovalResponse, InvocationContext,
+     * the invocation was suspended (for example another MCP server under the same tool name, or a tool that did not
+     * exist then). Called before the suspension is taken off, so that the suspended invocation can still be resumed
+     * with that call rejected. A call that the policy allowed or the approver approved and that cannot run as decided
+     * does not fail the resume: it does not run (see
+     * {@link #applyApprovals(ToolExecutionRound, List, ToolApprovalResponse, InvocationContext,
      * AiServiceListenerRegistrar)}).
      *
      * @throws ToolApprovalStateException if such a call exists, with the suspended round as its
@@ -1017,9 +1020,9 @@ public class ToolService {
     }
 
     /**
-     * Whether a call that the policy allowed or approved in the suspended invocation cannot run as it was decided: its
-     * tool requires approval now although the call was allowed without approval, or its tool comes from another source
-     * than when the invocation was suspended, or is gone.
+     * Whether a call that the policy allowed or the approver approved in the suspended invocation cannot run as it was
+     * decided: its tool requires approval now although the call was allowed without approval, or its tool comes from
+     * another source than when the invocation was suspended, or is gone.
      */
     private static boolean changedSinceDecided(PendingToolCall call, @Nullable AiServiceTool tool) {
         if (call.outcome() == PendingToolCall.Outcome.ALLOWED && tool != null && tool.requiresApproval()) {
@@ -1034,7 +1037,7 @@ public class ToolService {
      * approved or rejected, and fires a {@link ToolCallDecidedEvent} for each of them. The calls run with the
      * arguments the input guardrails left them in the suspended invocation: the guardrails do not run again.
      * <p>
-     * A call that the policy allowed or approved does not run when its tool changed since (see
+     * A call that the policy allowed or the approver approved does not run when its tool changed since (see
      * {@link #ensureResumable(ToolApprovalResponse, ToolServiceContext)}): the LLM gets a text saying so as its result,
      * and a {@link ToolCallDecidedEvent} with {@link ToolCallDecidedEvent.Outcome#DENIED} by
      * {@link ToolCallDecidedEvent.DecidedBy#POLICY} reports it.
@@ -1869,16 +1872,18 @@ public class ToolService {
             ToolServiceContext toolServiceContext,
             CompletableFuture<?> cancellation,
             Function<ChatRequest, CompletableFuture<ChatResponse>> chatModelInvoker) {
-        AsyncToolLoop loop =
-                new AsyncToolLoop(context, memoryId, chatMemory, invocationContext, cancellation, chatModelInvoker);
-        return loop.withCancellationCompensation(loop.run(
-                chatResponse,
-                parameters,
-                messages,
-                toolServiceContext,
-                chatResponse.metadata().tokenUsage(),
-                maxToolCallingRoundTrips,
-                null));
+        return failOnThrow(() -> {
+            AsyncToolLoop loop =
+                    new AsyncToolLoop(context, memoryId, chatMemory, invocationContext, cancellation, chatModelInvoker);
+            return loop.withCancellationCompensation(loop.run(
+                    chatResponse,
+                    parameters,
+                    messages,
+                    toolServiceContext,
+                    chatResponse.metadata().tokenUsage(),
+                    maxToolCallingRoundTrips,
+                    null));
+        });
     }
 
     /**
@@ -1926,7 +1931,8 @@ public class ToolService {
      * ToolServiceContext, InvocationContext, AiServiceListenerRegistrar)}: the input guardrails of the calls run at the
      * same time, then the policy decides with {@link ToolCallPolicy#decideAsync(ToolCallPolicyRequest)}. Nothing is
      * thrown: every failure fails the returned future, with the failure of the first call that failed, in the order of
-     * the LLM, when the input guardrails of several calls failed.
+     * the LLM, when the input guardrails of several calls failed. Cancelling the returned future cancels the input
+     * guardrails and the policy that still run.
      *
      * @since 1.25.0
      */
@@ -1939,6 +1945,7 @@ public class ToolService {
             InvocationContext invocationContext,
             AiServiceListenerRegistrar listenerRegistrar) {
         return failOnThrow(() -> {
+            CompletableFuture<List<PendingToolCall>> decided = new CompletableFuture<>();
             List<ToolExecutionRequest> calls = aiMessage.toolExecutionRequests();
             List<CompletableFuture<GuardedToolInput>> inputFutures = calls.stream()
                     .map(call -> round.guardInputAsync(
@@ -1950,9 +1957,13 @@ public class ToolService {
                                     asyncArgumentsErrorHandler(),
                                     asyncExecutionErrorHandler())))
                     .toList();
-            return CompletableFuture.allOf(inputFutures.toArray(CompletableFuture[]::new))
+            inputFutures.forEach(input -> propagateCancellation(decided, input));
+            CompletableFuture.allOf(inputFutures.toArray(CompletableFuture[]::new))
                     .handle((ignored, ignoredError) -> ignored)
                     .thenCompose(ignored -> {
+                        if (decided.isDone()) {
+                            return CompletableFuture.<List<PendingToolCall>>failedFuture(new CancellationException());
+                        }
                         for (CompletableFuture<GuardedToolInput> input : inputFutures) {
                             if (input.isCompletedExceptionally()) {
                                 return CompletableFuture.<List<PendingToolCall>>failedFuture(extractError(input));
@@ -1969,6 +1980,7 @@ public class ToolService {
                                         "decideAsync(ToolCallPolicyRequest)",
                                         () -> CurrentInvocation.callWith(
                                                 invocationContext, () -> policy.decideAsync(policyRequest)));
+                        propagateCancellation(decided, policyResult);
                         return policyResult.thenApply(result -> applyDecisions(
                                 round,
                                 calls,
@@ -1977,7 +1989,15 @@ public class ToolService {
                                 toolServiceContext,
                                 invocationContext,
                                 listenerRegistrar));
+                    })
+                    .whenComplete((decidedCalls, error) -> {
+                        if (error != null) {
+                            decided.completeExceptionally(error);
+                        } else {
+                            decided.complete(decidedCalls);
+                        }
                     });
+            return decided;
         });
     }
 
@@ -2082,16 +2102,19 @@ public class ToolService {
                 // with its mark
                 ToolExecutionRound round =
                         startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar, cancellation);
-                return decideRoundAsync(
-                                round,
-                                policy.get(),
-                                aiMessage,
-                                messages,
-                                toolServiceContext,
-                                invocationContext,
-                                context.eventListenerRegistrar)
-                        .exceptionallyCompose(error ->
-                                failUndecidedRound(round, aiMessage, messages, unwrapCompletionException(error)))
+                CompletableFuture<List<PendingToolCall>> decision = decideRoundAsync(
+                        round,
+                        policy.get(),
+                        aiMessage,
+                        messages,
+                        toolServiceContext,
+                        invocationContext,
+                        context.eventListenerRegistrar);
+                propagateCancellation(cancellation, decision);
+                return decision
+                        .exceptionallyCompose(error -> isCancelled(cancellation)
+                                ? CompletableFuture.failedFuture(new CancellationException())
+                                : failUndecidedRound(round, aiMessage, messages, unwrapCompletionException(error)))
                         .thenCompose(decidedCalls -> {
                             if (isCancelled(cancellation)) {
                                 // nobody gets a request any more: nothing may wait for approval
@@ -2100,7 +2123,24 @@ public class ToolService {
                             Optional<ToolApprovalRequest> suspension = toolApprovalRequest(decidedCalls, toolServiceContext);
                             AiMessage stored =
                                     suspension.map(suspended -> ToolApprovalMarker.mark(aiMessage, suspended)).orElse(aiMessage);
-                            return addToHistoryAsync(stored, messages).thenCompose(accumulator -> suspension.isPresent()
+                            return addToHistoryAsync(stored, messages).thenCompose(accumulator -> {
+                                if (suspension.isPresent() && isCancelled(cancellation) && chatMemory != null) {
+                                    // cancelled while the suspension was stored: nobody gets its request, so the calls
+                                    // get a result that says so, and nothing waits for approval
+                                    return ToolApprovalMarker.storeMissingResultsAsync(chatMemory, stored)
+                                            .handle((ignored, storeError) -> {
+                                                if (storeError != null) {
+                                                    log.warn(
+                                                            "Failed to store the results of the calls of a cancelled"
+                                                                    + " invocation",
+                                                            unwrapCompletionException(storeError));
+                                                }
+                                                return null;
+                                            })
+                                            .thenCompose(ignored ->
+                                                    CompletableFuture.failedFuture(new CancellationException()));
+                                }
+                                return suspension.isPresent()
                                     ? CompletableFuture.completedFuture(suspendedToolServiceResult(
                                             chatResponse,
                                             intermediateResponses,
@@ -2116,7 +2156,8 @@ public class ToolService {
                                             toolServiceContext,
                                             aggregateTokenUsage,
                                             roundTripsLeft,
-                                            accumulator));
+                                            accumulator);
+                            });
                         });
             }
 

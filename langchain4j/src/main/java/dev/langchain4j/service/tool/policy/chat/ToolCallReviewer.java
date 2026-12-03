@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool.policy.chat;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
@@ -35,6 +36,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -88,8 +90,11 @@ final class ToolCallReviewer {
             List<String> verdicts) {
         this.chatModel = ensureNotNull(chatModel, "chatModel");
         this.instructions = ensureNotBlank(instructions, "instructions");
-        this.userMessageTemplate =
-                ensureVariables(userMessageTemplate, "userMessageTemplate", "conversation", "toolCalls");
+        this.userMessageTemplate = ensureOnlyVariables(
+                ensureVariables(userMessageTemplate, "userMessageTemplate", "conversation", "toolCalls"),
+                "userMessageTemplate",
+                "conversation",
+                "toolCalls");
         this.toolCallTemplate = ensureOnlyToolCallVariables(ensureVariables(
                 getOrDefault(toolCallTemplate, DEFAULT_TOOL_CALL_TEMPLATE),
                 "toolCallTemplate",
@@ -121,9 +126,11 @@ final class ToolCallReviewer {
      */
     CompletableFuture<List<Review>> reviewAsync(ToolCallPolicyRequest request, List<Integer> reviewed) {
         // possibly on the thread of a wrapped policy: the listeners of the chat model see this invocation
-        return failOnThrow(() -> CurrentInvocation.callWith(
-                        request.invocationContext(), () -> chatModel.chatAsync(chatRequest(request, reviewed))))
-                .thenApply(response -> reviews(response, request, reviewed));
+        CompletableFuture<ChatResponse> response = failOnThrow(() -> CurrentInvocation.callWith(
+                request.invocationContext(), () -> chatModel.chatAsync(chatRequest(request, reviewed))));
+        CompletableFuture<List<Review>> reviews = response.thenApply(answer -> reviews(answer, request, reviewed));
+        propagateCancellation(reviews, response);
+        return reviews;
     }
 
     private ChatRequest chatRequest(ToolCallPolicyRequest request, List<Integer> reviewed) {
@@ -288,6 +295,29 @@ final class ToolCallReviewer {
         } catch (RuntimeException e) {
             throw new IllegalArgumentException(
                     "The toolCallTemplate can only use the variables " + TOOL_CALL_VARIABLES + ", but was: "
+                            + template.template(),
+                    e);
+        }
+        return template;
+    }
+
+    /**
+     * Fails when {@code template} uses a variable other than {@code variables}, so that a typo fails when the policy or
+     * the approver is built, not later, when a decision would fall back.
+     */
+    static PromptTemplate ensureOnlyVariables(PromptTemplate template, String name, String... variables) {
+        Map<String, Object> values = new HashMap<>();
+        for (String variable : variables) {
+            values.put(variable, "");
+        }
+        try {
+            template.apply(values);
+        } catch (RuntimeException e) {
+            List<String> allowed = Stream.of(variables)
+                    .map(variable -> "{{" + variable + "}}")
+                    .toList();
+            throw new IllegalArgumentException(
+                    "The " + name + " can only use the variables " + String.join(", ", allowed) + ", but was: "
                             + template.template(),
                     e);
         }

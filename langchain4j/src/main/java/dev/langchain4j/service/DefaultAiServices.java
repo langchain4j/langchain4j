@@ -1852,7 +1852,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                             ? exception
                                                             : new RuntimeException(cause));
                                         }
-                                        result.completeExceptionally(cause);
+                                        completeExceptionallyAsFailure(result, cause);
                                     } else {
                                         result.complete(value);
                                     }

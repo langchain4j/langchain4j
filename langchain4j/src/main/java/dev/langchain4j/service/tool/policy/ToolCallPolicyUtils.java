@@ -197,7 +197,7 @@ public final class ToolCallPolicyUtils {
     private static final Set<String> RETRIEVED_CONTENT_VARIABLES = Set.of("userMessage", "documents");
 
     private static final Pattern RETRIEVED_CONTENT_TAG =
-            Pattern.compile("(?i)<\\s*/?\\s*(retrieved_content|document)\\b[^>]*>");
+            Pattern.compile("(?i)<\\s*+/?+\\s*+(retrieved_content|document)\\b[^>]*+>");
 
     /**
      * The user message that reviewers get in a turn with retrieved content (RAG): the template with

@@ -1,5 +1,6 @@
 package dev.langchain4j.service.tool.policy.decision;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -109,7 +110,7 @@ final class ToolCallJudge {
         for (List<Integer> batch : batches) {
             responses.add(decisionModel.decideAsync(decisionRequest(request, input, batch)));
         }
-        return CompletableFuture.allOf(responses.toArray(CompletableFuture[]::new))
+        CompletableFuture<List<Answer>> answered = CompletableFuture.allOf(responses.toArray(CompletableFuture[]::new))
                 .thenApply(ignored -> {
                     List<Answer> answers = new ArrayList<>();
                     for (int i = 0; i < batches.size(); i++) {
@@ -117,6 +118,8 @@ final class ToolCallJudge {
                     }
                     return answers;
                 });
+        responses.forEach(response -> propagateCancellation(answered, response));
+        return answered;
     }
 
     private List<List<Integer>> batches(List<Integer> positions) {

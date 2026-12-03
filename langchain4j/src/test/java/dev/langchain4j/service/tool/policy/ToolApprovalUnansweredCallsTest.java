@@ -177,4 +177,23 @@ class ToolApprovalUnansweredCallsTest {
         assertThat(ToolApprovalMarker.missingResults(List.of(user, reply), AiMessage.from("No calls")))
                 .isEmpty();
     }
+
+    @Test
+    void every_call_without_an_id_or_with_a_repeated_id_needs_its_own_result() {
+        AiMessage reply = AiMessage.from(
+                call(null, "transfer", "{\"to\":\"Bob\"}"),
+                call(null, "transfer", "{\"to\":\"Alice\"}"),
+                call(null, "balance", "{}"),
+                call("call-1", "lookup", "{\"name\":\"Bob\"}"),
+                call("call-1", "lookup", "{\"name\":\"Alice\"}"));
+        UserMessage user = UserMessage.from("Pay Bob and Alice");
+        ToolExecutionResultMessage firstTransfer = ToolExecutionResultMessage.from(null, "transfer", "sent");
+        ToolExecutionResultMessage firstLookup = ToolExecutionResultMessage.from("call-1", "lookup", "IBAN 1");
+
+        assertThat(ToolApprovalMarker.missingResults(List.of(user, reply, firstTransfer, firstLookup), reply))
+                .containsExactly(
+                        ToolExecutionResultMessage.from(null, "transfer", NOT_COMPLETED),
+                        ToolExecutionResultMessage.from(null, "balance", NOT_COMPLETED),
+                        ToolExecutionResultMessage.from("call-1", "lookup", NOT_COMPLETED));
+    }
 }

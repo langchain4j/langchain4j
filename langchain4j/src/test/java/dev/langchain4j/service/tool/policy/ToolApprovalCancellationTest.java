@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -208,14 +209,18 @@ class ToolApprovalCancellationTest {
         assertThat(bank.transferEnded.await(TIMEOUT.toMillis(), MILLISECONDS)).isTrue();
 
         assertThat(resume).isCancelled();
-        assertThat(model.requests()).hasSize(1);
         assertTheCallGetsAResult();
+        assertThat(model.requests()).hasSize(1);
 
-        // the approved call ran once: a second resume with the same answer must not run it again
-        assistant.resume("default", approval, new InvocationParameters())
-                .handle((result, error) -> null)
-                .get(TIMEOUT.toMillis(), MILLISECONDS);
+        // the approved call ran once: a second resume with the same answer finds nothing to resume
+        assertThat(assistant.resume("default", approval, new InvocationParameters()))
+                .failsWithin(TIMEOUT)
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isExactlyInstanceOf(ToolApprovalStateException.class)
+                .withMessageContaining("Nothing to resume");
         assertThat(bank.calls).containsExactly("transfer Bob");
+        assertThat(model.requests()).hasSize(1);
     }
 
     @Test
@@ -236,14 +241,18 @@ class ToolApprovalCancellationTest {
         bank.transferMayEnd.countDown();
         assertThat(bank.transferEnded.await(TIMEOUT.toMillis(), MILLISECONDS)).isTrue();
 
-        assertThat(model.requests()).hasSize(1);
         assertTheCallGetsAResult();
+        assertThat(model.requests()).hasSize(1);
 
-        // the approved call ran once: a second resume with the same answer must not run it again
-        lastEvent(assistant.resume("default", approval, new InvocationParameters()), null)
-                .handle((event, error) -> null)
-                .get(TIMEOUT.toMillis(), MILLISECONDS);
+        // the approved call ran once: a second resume with the same answer finds nothing to resume
+        assertThat(lastEvent(assistant.resume("default", approval, new InvocationParameters()), null))
+                .failsWithin(TIMEOUT)
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isExactlyInstanceOf(ToolApprovalStateException.class)
+                .withMessageContaining("Nothing to resume");
         assertThat(bank.calls).containsExactly("transfer Bob");
+        assertThat(model.requests()).hasSize(1);
     }
 
     @Test

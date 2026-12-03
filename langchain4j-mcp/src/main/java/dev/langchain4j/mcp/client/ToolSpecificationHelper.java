@@ -16,6 +16,7 @@ import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -419,7 +420,7 @@ class ToolSpecificationHelper {
                         "Ignoring the '{}' annotation of the MCP tool '{}': it must be true or false, but was {}",
                         hint,
                         toolName,
-                        jsonText(value));
+                        jsonType(value));
             }
         }
         // note that the TITLE_ANNOTATION constant doesn't contain 'title' to disambiguate it with the other title that
@@ -440,8 +441,20 @@ class ToolSpecificationHelper {
         });
     }
 
-    private static String jsonText(Object value) {
-        return (value instanceof String text) ? "\"" + text + "\"" : String.valueOf(value);
+    // the type only: the value comes from the MCP server and is not written to the log
+    private static String jsonType(Object value) {
+        if (value == null) {
+            return "null";
+        } else if (value instanceof String) {
+            return "a string";
+        } else if (value instanceof Number) {
+            return "a number";
+        } else if (value instanceof Map) {
+            return "an object";
+        } else if (value instanceof Collection) {
+            return "an array";
+        }
+        return "a " + value.getClass().getSimpleName();
     }
 
     private record McpParamHeaders(Map<List<String>, String> headers) {}

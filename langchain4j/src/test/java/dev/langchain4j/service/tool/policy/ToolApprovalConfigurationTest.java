@@ -152,6 +152,15 @@ class ToolApprovalConfigurationTest {
         Result<String> resume(ToolApprovalResponse response);
     }
 
+    interface MemoryIdAndPlainSuspendingAssistant {
+
+        Result<String> chat(@MemoryId String userId, @UserMessage String message);
+
+        Result<String> other(@UserMessage String message);
+
+        Result<String> resume(ToolApprovalResponse response);
+    }
+
     static class HarmlessTools {
 
         @Tool
@@ -191,6 +200,19 @@ class ToolApprovalConfigurationTest {
                         .build())
                 .isExactlyInstanceOf(IllegalConfigurationException.class)
                 .hasMessageContaining("without a @MemoryId parameter");
+    }
+
+    @Test
+    void a_method_that_suspends_with_a_memory_id_needs_a_resume_method_with_a_memory_id() {
+        assertThatThrownBy(() -> AiServices.builder(MemoryIdAndPlainSuspendingAssistant.class)
+                        .chatModel(MockChatModel.thatResponds("unused"))
+                        .chatMemoryProvider(memoryId -> MessageWindowChatMemory.withMaxMessages(10))
+                        .tools(new Tools())
+                        .build())
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("'chat' can suspend, but no method of the AI Service can resume it")
+                .hasMessageContaining("takes a ToolApprovalResponse and a @MemoryId")
+                .hasMessageContaining("java.lang.String");
     }
 
     @Test

@@ -26,6 +26,8 @@ import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
+import dev.langchain4j.store.memory.chat.ChatMemoryStore;
+import dev.langchain4j.store.memory.chat.InMemoryChatMemoryStore;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,6 +40,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -282,6 +285,33 @@ class FrameworkToolLoopTest {
     }
 
     @Test
+    void a_canceled_asynchronous_resume_releases_its_claim() {
+        ToolService toolService = new ToolService();
+        toolService.toolApprovalEnabled(true);
+        ToolApprovalRequest request = suspend(toolService, context(false, true));
+        CompletableFuture<List<ChatMessage>> heldRead = new CompletableFuture<>();
+        AtomicBoolean holdReads = new AtomicBoolean(true);
+        ChatMemory chatMemory = suspendedConversation(request, new InMemoryChatMemoryStore() {
+            @Override
+            public CompletableFuture<List<ChatMessage>> getMessagesAsync(Object memoryId) {
+                return holdReads.get() ? heldRead : super.getMessagesAsync(memoryId);
+            }
+        });
+
+        CompletableFuture<ToolService.ResumeStart> canceled = toolService.startResumeAsync(
+                request.approveAll(), MEMORY_ID, chatMemory, messages -> context(false, true));
+        canceled.cancel(false);
+        holdReads.set(false);
+        heldRead.completeExceptionally(new IllegalStateException("store unavailable"));
+
+        assertThat(ToolApprovalMarker.suspendedRound(chatMemory.messages())).contains(request);
+        assertThat(toolService.startResumeAsync(
+                        request.approveAll(), MEMORY_ID, chatMemory, messages -> context(false, true)))
+                .succeedsWithin(TIMEOUT);
+        assertThat(ToolApprovalMarker.suspendedRound(chatMemory.messages())).isEmpty();
+    }
+
+    @Test
     void a_failure_before_the_suspension_is_taken_off_keeps_it_and_releases_the_claim() {
         ToolService toolService = new ToolService();
         toolService.toolApprovalEnabled(true);
@@ -335,9 +365,14 @@ class FrameworkToolLoopTest {
     }
 
     private static ChatMemory suspendedConversation(ToolApprovalRequest request) {
+        return suspendedConversation(request, new InMemoryChatMemoryStore());
+    }
+
+    private static ChatMemory suspendedConversation(ToolApprovalRequest request, ChatMemoryStore store) {
         ChatMemory chatMemory = MessageWindowChatMemory.builder()
                 .id(MEMORY_ID)
                 .maxMessages(10)
+                .chatMemoryStore(store)
                 .build();
         chatMemory.add(UserMessage.from("Look it up and send Bob the money"));
         chatMemory.add(ToolApprovalMarker.mark(AiMessage.from(List.of(LOOKUP_CALL, TRANSFER_CALL)), request));

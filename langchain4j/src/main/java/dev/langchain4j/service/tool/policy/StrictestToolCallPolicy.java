@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool.policy;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.ensureValid;
@@ -39,13 +40,19 @@ final class StrictestToolCallPolicy implements ToolCallPolicy {
         if (request == null) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("request cannot be null"));
         }
+        List<CompletableFuture<ToolCallPolicyResult>> decisions = new ArrayList<>(policies.size());
         List<CompletableFuture<ToolCallPolicyResult>> futures = new ArrayList<>(policies.size());
         for (ToolCallPolicy policy : policies) {
-            futures.add(failOnThrow(policy, "decideAsync(ToolCallPolicyRequest)", () -> policy.decideAsync(request))
-                    .thenApply(result -> ensureValid(result, policy, "decideAsync", request)));
+            CompletableFuture<ToolCallPolicyResult> decision =
+                    failOnThrow(policy, "decideAsync(ToolCallPolicyRequest)", () -> policy.decideAsync(request));
+            decisions.add(decision);
+            futures.add(decision.thenApply(result -> ensureValid(result, policy, "decideAsync", request)));
         }
-        return CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new))
+        CompletableFuture<ToolCallPolicyResult> combined = CompletableFuture.allOf(
+                        futures.toArray(CompletableFuture[]::new))
                 .thenApply(ignored -> combine(futures.stream().map(CompletableFuture::join).toList(), request));
+        decisions.forEach(decision -> propagateCancellation(combined, decision));
+        return combined;
     }
 
     private static ToolCallPolicyResult combine(List<ToolCallPolicyResult> results, ToolCallPolicyRequest request) {

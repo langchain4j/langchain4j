@@ -1,9 +1,11 @@
 package dev.langchain4j.service.tool.policy;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.ensureValid;
 
+import dev.langchain4j.internal.CurrentInvocation;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -35,16 +37,30 @@ final class ApproverStage implements ToolCallPolicy {
 
     @Override
     public CompletableFuture<ToolCallPolicyResult> decideAsync(ToolCallPolicyRequest request) {
-        return failOnThrow(() -> policy.decideAsync(request))
+        CompletableFuture<ToolCallPolicyResult> decided = new CompletableFuture<>();
+        CompletableFuture<ToolCallPolicyResult> policyResult = failOnThrow(() -> policy.decideAsync(request));
+        propagateCancellation(decided, policyResult);
+        policyResult
                 .thenApply(result -> ensureValid(result, policy, "decideAsync", request))
                 .thenCompose(result -> {
                     ToolCallApproverRequest approverRequest = approverRequest(request, result);
-                    if (approverRequest == null) {
+                    if (approverRequest == null || decided.isDone()) {
                         return CompletableFuture.completedFuture(result);
                     }
-                    return failOnThrow(() -> approver.decideAsync(approverRequest))
-                            .thenApply(approved -> merge(result, approverRequest, approved, "decideAsync"));
+                    // possibly on the thread that completed the policy: the approver still sees this invocation
+                    CompletableFuture<ToolCallApproverResult> approved = failOnThrow(() -> CurrentInvocation.callWith(
+                            approverRequest.invocationContext(), () -> approver.decideAsync(approverRequest)));
+                    propagateCancellation(decided, approved);
+                    return approved.thenApply(answer -> merge(result, approverRequest, answer, "decideAsync"));
+                })
+                .whenComplete((result, error) -> {
+                    if (error != null) {
+                        decided.completeExceptionally(error);
+                    } else {
+                        decided.complete(result);
+                    }
                 });
+        return decided;
     }
 
     private static @Nullable ToolCallApproverRequest approverRequest(

@@ -23,9 +23,12 @@ import org.jspecify.annotations.Nullable;
  *     return rejected.toolApprovalRequest() == null ? assistant.chat(memoryId, userMessage) : rejected;
  * }
  * }</pre>
- * When {@link #toolApprovalRequest()} is {@code null}, the suspended calls cannot be resumed (for example because a call
- * the policy allowed would now run another tool): remove the suspended LLM response, the last message, from the chat
- * memory to go on with the conversation.
+ * When {@link #toolApprovalRequest()} is {@code null}, there are no suspended calls that can be answered: nothing waits
+ * for approval (for example because a resume was sent twice), another resume of the suspension is running, or the
+ * suspended calls cannot be resumed (for example because the chat memory was changed, or another version of LangChain4j
+ * wrote them). Only in the last case, remove the suspended LLM response from the chat memory to go on with the
+ * conversation, and remove the last message only when it is the LLM response with the tool calls and no answer follows
+ * it.
  *
  * @since 1.25.0
  */
@@ -54,8 +57,8 @@ public class ToolApprovalStateException extends LangChain4jException {
      * Returns the tool calls of the conversation that wait for approval, so that your application can resume them, for
      * example with {@link ToolApprovalRequest#rejectAll(String)} to drop the suspension.
      *
-     * @return the suspended calls, or {@code null} when nothing waits for approval or the suspended calls cannot be resumed
-     * (for example because the chat memory was changed).
+     * @return the suspended calls, or {@code null} when nothing waits for approval, another resume of the suspension is
+     * running, or the suspended calls cannot be resumed (for example because the chat memory was changed).
      */
     public @Nullable ToolApprovalRequest toolApprovalRequest() {
         return toolApprovalRequest;

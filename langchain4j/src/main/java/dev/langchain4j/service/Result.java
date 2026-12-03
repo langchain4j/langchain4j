@@ -9,6 +9,7 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.model.output.TokenUsage;
+import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
@@ -110,6 +111,9 @@ public class Result<T> {
 
     /**
      * Returns all tool executions that happened during AI Service invocation.
+     * <p>
+     * A call that the tool call policy denied, that the tool call approver or your application rejected, or that
+     * still waits for approval is not listed. The {@link ToolCallDecidedEvent} reports the calls that were decided.
      */
     public List<ToolExecution> toolExecutions() {
         return toolExecutions;

@@ -173,4 +173,27 @@ class ToolApprovalCompensationTest {
 
         assertThat(bank.log).containsExactly("credit 10", "transfer Bob", "withdraw", "untransfer");
     }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_policy_that_fails_rolls_back_the_calls_of_the_earlier_rounds(Mode mode) {
+        Model model = model(
+                mode,
+                AiMessage.from(toolCall("credit", Map.of("amount", 10))),
+                AiMessage.from(toolCall("withdraw", Map.of())),
+                AiMessage.from("Not reached."));
+        Service service = service(mode, model, policy(call -> {
+            if (call.name().equals("withdraw")) {
+                throw new IllegalStateException("The policy failed");
+            }
+            return ToolCallPolicyDecision.allow();
+        }));
+
+        assertThat(service.chat("Credit, then withdraw").failure()).hasMessageContaining("The policy failed");
+
+        assertThat(bank.log).containsExactly("credit 10", "uncredit {\"amount\":10}");
+        assertThat(compensatedEvents)
+                .extracting(event -> event.request().arguments())
+                .containsExactly("{\"amount\":10}");
+    }
 }
