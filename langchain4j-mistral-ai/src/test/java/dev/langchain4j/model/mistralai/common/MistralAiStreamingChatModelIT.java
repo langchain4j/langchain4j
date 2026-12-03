@@ -14,6 +14,7 @@ import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.mistralai.MistralAiChatResponseMetadata;
 import dev.langchain4j.model.mistralai.MistralAiStreamingChatModel;
+import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.mockito.InOrder;
@@ -38,7 +39,8 @@ class MistralAiStreamingChatModelIT extends AbstractStreamingChatModelIT {
     static final StreamingChatModel MISTRAL_LARGE_STREAMING_CHAT_MODEL = MistralAiStreamingChatModel.builder()
             .apiKey(System.getenv("MISTRAL_AI_API_KEY"))
             .modelName(MISTRAL_LARGE_LATEST)
-            .maxTokens(2000)
+            .maxTokens(8000) // mistral-large-latest reasons first, and the reasoning counts toward max_tokens
+            .timeout(Duration.ofSeconds(120))
             .temperature(0.0)
             .topP(1.0) // Mistral rejects temperature 0 (greedy sampling) on mistral-large-latest unless top_p is 1
             .logRequests(false) // images are huge in logs
