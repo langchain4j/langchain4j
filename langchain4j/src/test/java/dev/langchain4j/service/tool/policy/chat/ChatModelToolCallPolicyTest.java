@@ -463,6 +463,11 @@ class ChatModelToolCallPolicyTest {
                 .decide(request);
         ChatModelToolCallPolicy.builder()
                 .chatModel(chatModel)
+                .markRetrievedContent(false)
+                .build()
+                .decide(request);
+        ChatModelToolCallPolicy.builder()
+                .chatModel(chatModel)
                 .retrievedContentTemplate(null)
                 .build()
                 .decide(request);
@@ -478,5 +483,6 @@ class ChatModelToolCallPolicyTest {
                 .contains("Answer using the following information")
                 .doesNotContain("<retrieved_content>")
                 .doesNotContain("<document>");
+        assertThat(sent.get(3)).isEqualTo(sent.get(0));
     }
 }

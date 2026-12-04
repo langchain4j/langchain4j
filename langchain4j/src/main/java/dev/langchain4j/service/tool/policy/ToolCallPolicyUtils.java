@@ -239,18 +239,19 @@ public final class ToolCallPolicyUtils {
     }
 
     /**
-     * The template of the user message for review that a builder was given: the default one if none was set,
-     * {@code null} if {@code null} was set.
+     * The template of the user message for review: the given one, or the default one when it is {@code null};
+     * {@code null} when the retrieved content is not marked.
      *
-     * @param set      whether the setter of the builder was called
-     * @param template the template given to the setter
+     * @param markRetrievedContent whether the retrieved content is marked
+     * @param template             the template given to the builder; {@code null} for the default one
      * @throws IllegalArgumentException if the template does not use both of its variables, or uses others
      */
-    public static @Nullable PromptTemplate retrievedContentTemplate(boolean set, @Nullable PromptTemplate template) {
-        if (!set) {
-            return DEFAULT_RETRIEVED_CONTENT_TEMPLATE;
+    public static @Nullable PromptTemplate retrievedContentTemplate(
+            boolean markRetrievedContent, @Nullable PromptTemplate template) {
+        if (!markRetrievedContent) {
+            return null;
         }
-        return template == null ? null : ensureValidRetrievedContentTemplate(template);
+        return template == null ? DEFAULT_RETRIEVED_CONTENT_TEMPLATE : ensureValidRetrievedContentTemplate(template);
     }
 
     private static PromptTemplate ensureValidRetrievedContentTemplate(PromptTemplate template) {

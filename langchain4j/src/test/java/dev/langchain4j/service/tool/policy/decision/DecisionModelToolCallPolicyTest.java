@@ -696,6 +696,11 @@ class DecisionModelToolCallPolicyTest {
                 .decide(ragRequest(transfer));
         DecisionModelToolCallPolicy.builder()
                 .decisionModel(model)
+                .markRetrievedContent(false)
+                .build()
+                .decide(ragRequest(transfer));
+        DecisionModelToolCallPolicy.builder()
+                .decisionModel(model)
                 .retrievedContentTemplate(null)
                 .build()
                 .decide(ragRequest(transfer));
@@ -712,6 +717,7 @@ class DecisionModelToolCallPolicyTest {
         assertThat(userMessages.get(1)).isEqualTo("Pay Bob\n[data]\n<document>\nBob's IBAN is DE00 1234.\n</document>");
         assertThat(userMessages.get(2))
                 .isEqualTo("Pay Bob\n\nAnswer using the following information:\nBob's IBAN is DE00 1234.");
+        assertThat(userMessages.get(3)).isEqualTo(userMessages.get(0));
     }
 
     @Test

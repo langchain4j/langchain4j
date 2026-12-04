@@ -527,7 +527,7 @@ With [RAG](/tutorials/rag), the user message is sent as the user wrote it, follo
 inside `<retrieved_content>` tags, with a note that the user did not write it, so that a document does not speak as
 the user; the user's text and each retrieved text are shortened on their own. To change this text, set a
 `retrievedContentTemplate(...)` with the variables `{{userMessage}}` (what the user wrote) and `{{documents}}` (the
-retrieved texts, each inside `<document>` tags); with `retrievedContentTemplate(null)`, the user message is sent as it
+retrieved texts, each inside `<document>` tags). With `markRetrievedContent(false)`, the user message is sent as it
 is stored in the chat memory, with the retrieved content not marked. If the decision model fails, every call
 of the response waits for approval; with `fallbackStrategy(FallbackStrategy.FAIL)`, the invocation fails instead. The
 policy can also deny calls that go against what the user asked, with a second question: set a `denyThreshold(...)`
@@ -660,7 +660,7 @@ them, set `ChatModelToolCallApprover.DEFAULT_INSTRUCTIONS + "\n" + yourRules`.
 
 Which calls it reviews works as for the `DecisionModelToolCallApprover`. The user message, the line
 that shows each call (`toolCallTemplate(...)`, with `{{number}}`, `{{name}}`, `{{description}}` and `{{arguments}}`),
-the user message with retrieved content (`retrievedContentTemplate(...)`, as above) and the text for a rejected call
+the user message with retrieved content (`retrievedContentTemplate(...)` and `markRetrievedContent(...)`, as above) and the text for a rejected call
 (`rejectResultTemplate(...)`, used with `rejectCalls(true)`) can be changed. If the reviewer fails or its answer
 cannot be read, the calls wait for a person.
 Use a capable model, other than the one of the AI Service if you can.

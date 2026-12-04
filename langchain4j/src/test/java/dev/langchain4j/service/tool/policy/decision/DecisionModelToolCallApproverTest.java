@@ -26,6 +26,7 @@ import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import dev.langchain4j.test.mock.MockDecisionModel;
 import java.time.Duration;
 import java.util.List;
@@ -393,6 +394,13 @@ class DecisionModelToolCallApproverTest {
                         ToolCallPolicy.requireApprovalForAll(),
                         DecisionModelToolCallApprover.builder()
                                 .decisionModel(model)
+                                .markRetrievedContent(false)
+                                .build())
+                .decide(DecisionModelToolCallPolicyTest.ragRequest(transfer));
+        policyThenApprover(
+                        ToolCallPolicy.requireApprovalForAll(),
+                        DecisionModelToolCallApprover.builder()
+                                .decisionModel(model)
                                 .retrievedContentTemplate(null)
                                 .build())
                 .decide(DecisionModelToolCallPolicyTest.ragRequest(transfer));
@@ -403,7 +411,12 @@ class DecisionModelToolCallApproverTest {
         assertThat(userMessages)
                 .containsExactly(
                         "Pay Bob\n[data]\n<document>\nBob's IBAN is DE00 1234.\n</document>",
-                        "Pay Bob\n\nAnswer using the following information:\nBob's IBAN is DE00 1234.");
+                        "Pay Bob\n\nAnswer using the following information:\nBob's IBAN is DE00 1234.",
+                        ToolCallPolicyUtils.userMessageForReview(
+                                        UserMessage.from("Pay Bob"),
+                                        List.of("Bob's IBAN is DE00 1234."),
+                                        DecisionModelToolCallApprover.DEFAULT_RETRIEVED_CONTENT_TEMPLATE)
+                                .singleText());
         assertThat(DecisionModelToolCallApprover.DEFAULT_RETRIEVED_CONTENT_TEMPLATE)
                 .isSameAs(DecisionModelToolCallPolicy.DEFAULT_RETRIEVED_CONTENT_TEMPLATE);
     }

@@ -82,7 +82,7 @@ final class ToolCallReviewer {
             String instructions,
             PromptTemplate userMessageTemplate,
             @Nullable PromptTemplate toolCallTemplate,
-            boolean retrievedContentTemplateSet,
+            boolean markRetrievedContent,
             @Nullable PromptTemplate retrievedContentTemplate,
             @Nullable Integer maxMessages,
             @Nullable Integer maxMessageLength,
@@ -102,7 +102,7 @@ final class ToolCallReviewer {
                 "name",
                 "arguments"));
         this.retrievedContentTemplate =
-                ToolCallPolicyUtils.retrievedContentTemplate(retrievedContentTemplateSet, retrievedContentTemplate);
+                ToolCallPolicyUtils.retrievedContentTemplate(markRetrievedContent, retrievedContentTemplate);
         this.maxMessages = ensureGreaterThanZero(getOrDefault(maxMessages, DEFAULT_MAX_MESSAGES), "maxMessages");
         this.maxMessageLength =
                 ensureGreaterThanZero(getOrDefault(maxMessageLength, DEFAULT_MAX_MESSAGE_LENGTH), "maxMessageLength");

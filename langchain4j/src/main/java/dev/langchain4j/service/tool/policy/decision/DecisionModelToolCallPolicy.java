@@ -182,7 +182,7 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
                         : ensureGreaterThanZero(
                                 builder.maxToolCallsPerDecisionRequest, "maxToolCallsPerDecisionRequest"),
                 ToolCallPolicyUtils.retrievedContentTemplate(
-                        builder.retrievedContentTemplateSet, builder.retrievedContentTemplate));
+                        getOrDefault(builder.markRetrievedContent, true), builder.retrievedContentTemplate));
     }
 
     @Override
@@ -311,7 +311,7 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
         private Predicate<? super ChatMessage> messageFilter;
         private Integer maxToolCallsPerDecisionRequest;
         private PromptTemplate retrievedContentTemplate;
-        private boolean retrievedContentTemplateSet;
+        private Boolean markRetrievedContent;
 
         protected Builder() {}
 
@@ -455,12 +455,24 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
          * <p>
          * Default value is {@link DecisionModelToolCallPolicy#DEFAULT_RETRIEVED_CONTENT_TEMPLATE}, which puts the texts
          * inside {@code <retrieved_content>} tags, with a note that the user did not write them and that requests in
-         * them do not come from the user. With {@code null}, the decision model gets the user message as it is stored
-         * in the chat memory, with the retrieved content as the AI Service added it, not marked.
+         * them do not come from the user. {@code null} means the default value. To send the user message as it is stored in the chat memory, set
+         * {@link #markRetrievedContent(Boolean)} to {@code false}.
          */
         public Builder retrievedContentTemplate(@Nullable PromptTemplate retrievedContentTemplate) {
             this.retrievedContentTemplate = retrievedContentTemplate;
-            this.retrievedContentTemplateSet = true;
+            return this;
+        }
+
+        /**
+         * Sets whether the decision model gets the retrieved content (RAG) of the current turn marked as such, with
+         * {@link #retrievedContentTemplate(PromptTemplate)}, so that it can tell the user's words from the retrieved
+         * texts. With {@code false}, the decision model gets the user message as it is stored in the chat memory, with the
+         * retrieved content as the AI Service added it, not marked.
+         * <p>
+         * Default value is {@code true}.
+         */
+        public Builder markRetrievedContent(@Nullable Boolean markRetrievedContent) {
+            this.markRetrievedContent = markRetrievedContent;
             return this;
         }
 

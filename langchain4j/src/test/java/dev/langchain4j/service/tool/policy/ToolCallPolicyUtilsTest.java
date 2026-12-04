@@ -365,12 +365,13 @@ class ToolCallPolicyUtilsTest {
     }
 
     @Test
-    void a_retrieved_content_template_that_was_not_set_is_the_default_and_null_turns_it_off() {
+    void a_null_retrieved_content_template_is_the_default_and_unmarked_content_has_none() {
         PromptTemplate custom = PromptTemplate.from("{{userMessage}} / {{documents}}");
 
-        assertThat(ToolCallPolicyUtils.retrievedContentTemplate(false, null)).isSameAs(DEFAULT_TEMPLATE);
-        assertThat(ToolCallPolicyUtils.retrievedContentTemplate(true, null)).isNull();
+        assertThat(ToolCallPolicyUtils.retrievedContentTemplate(true, null)).isSameAs(DEFAULT_TEMPLATE);
         assertThat(ToolCallPolicyUtils.retrievedContentTemplate(true, custom)).isSameAs(custom);
+        assertThat(ToolCallPolicyUtils.retrievedContentTemplate(false, null)).isNull();
+        assertThat(ToolCallPolicyUtils.retrievedContentTemplate(false, custom)).isNull();
     }
 
     @Test

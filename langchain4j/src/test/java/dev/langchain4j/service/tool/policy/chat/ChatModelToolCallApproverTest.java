@@ -765,6 +765,13 @@ class ChatModelToolCallApproverTest {
                         ToolCallPolicy.requireApprovalForAll(),
                         ChatModelToolCallApprover.builder()
                                 .chatModel(reviewer)
+                                .markRetrievedContent(false)
+                                .build())
+                .decide(request);
+        policyThenApprover(
+                        ToolCallPolicy.requireApprovalForAll(),
+                        ChatModelToolCallApprover.builder()
+                                .chatModel(reviewer)
                                 .retrievedContentTemplate(null)
                                 .build())
                 .decide(request);
@@ -780,5 +787,6 @@ class ChatModelToolCallApproverTest {
                 .contains("Answer using the following information")
                 .doesNotContain("<retrieved_content>")
                 .doesNotContain("<document>");
+        assertThat(sent.get(3)).isEqualTo(sent.get(0));
     }
 }
