@@ -3,11 +3,12 @@ package dev.langchain4j.internal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.fasterxml.jackson.core.JsonParseException;
 import java.util.List;
 import java.util.Map;
-import com.fasterxml.jackson.core.JsonParseException;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Comprehensive unit tests for JsonParsingUtils.extractAndParseJson method.
@@ -77,8 +78,7 @@ class JsonParsingUtilsTest {
     @Test
     void extract_array() throws Exception {
         String json = "[{\"name\":\"A\",\"age\":1},{\"name\":\"B\",\"age\":2}]";
-        JsonParsingUtils.ParsedJson<MyPojo[]> result =
-                JsonParsingUtils.extractAndParseJson(json, MyPojo[].class);
+        JsonParsingUtils.ParsedJson<MyPojo[]> result = JsonParsingUtils.extractAndParseJson(json, MyPojo[].class);
         assertThat(result).isNotNull();
         assertThat(result.value().length).isEqualTo(2);
         assertThat(result.value()[0].name).isEqualTo("A");
@@ -93,8 +93,7 @@ class JsonParsingUtilsTest {
     @Test
     void extract_array_with_noise() throws Exception {
         String json = "abc [{\"name\":\"A\",\"age\":1},{\"name\":\"B\",\"age\":2}] xyz";
-        JsonParsingUtils.ParsedJson<MyPojo[]> result =
-                JsonParsingUtils.extractAndParseJson(json, MyPojo[].class);
+        JsonParsingUtils.ParsedJson<MyPojo[]> result = JsonParsingUtils.extractAndParseJson(json, MyPojo[].class);
         assertThat(result).isNotNull();
         assertThat(result.value().length).isEqualTo(2);
     }
@@ -108,8 +107,7 @@ class JsonParsingUtilsTest {
     @Test
     void extract_nested_array() throws Exception {
         String json = "[[{\"name\":\"A\",\"age\":1}],[{\"name\":\"B\",\"age\":2}]]";
-        JsonParsingUtils.ParsedJson<MyPojo[][]> result =
-                JsonParsingUtils.extractAndParseJson(json, MyPojo[][].class);
+        JsonParsingUtils.ParsedJson<MyPojo[][]> result = JsonParsingUtils.extractAndParseJson(json, MyPojo[][].class);
         assertThat(result).isNotNull();
         assertThat(result.value().length).isEqualTo(2);
         assertThat(result.value()[0][0].name).isEqualTo("A");
@@ -194,8 +192,7 @@ class JsonParsingUtilsTest {
     void extract_json_array_with_nested_objects_and_arrays() throws Exception {
         String json =
                 "[{\"name\":\"Tom\",\"age\":18,\"tags\":[\"a\",\"b\"]},{\"name\":\"Jerry\",\"age\":20,\"tags\":[\"x\",\"y\"]}]";
-        JsonParsingUtils.ParsedJson<MyPojo[]> result =
-                JsonParsingUtils.extractAndParseJson(json, MyPojo[].class);
+        JsonParsingUtils.ParsedJson<MyPojo[]> result = JsonParsingUtils.extractAndParseJson(json, MyPojo[].class);
         assertThat(result).isNotNull();
         assertThat(result.value()[1].tags).containsExactly("x", "y");
     }
@@ -211,8 +208,7 @@ class JsonParsingUtilsTest {
                 {"log":"Unexpected character '}' at position 42"}
                 """;
 
-        JsonParsingUtils.ParsedJson<LogEntry> result =
-                JsonParsingUtils.extractAndParseJson(text, LogEntry.class);
+        JsonParsingUtils.ParsedJson<LogEntry> result = JsonParsingUtils.extractAndParseJson(text, LogEntry.class);
 
         assertThat(result.value().log).isEqualTo("Unexpected character '}' at position 42");
     }
@@ -224,8 +220,7 @@ class JsonParsingUtilsTest {
                 {"log":"Error: unexpected ']' found"}
                 """;
 
-        JsonParsingUtils.ParsedJson<LogEntry> result =
-                JsonParsingUtils.extractAndParseJson(text, LogEntry.class);
+        JsonParsingUtils.ParsedJson<LogEntry> result = JsonParsingUtils.extractAndParseJson(text, LogEntry.class);
 
         assertThat(result.value().log).isEqualTo("Error: unexpected ']' found");
     }
@@ -237,11 +232,45 @@ class JsonParsingUtilsTest {
                 [{"log":"missing '}'"},{"log":"ok"}]
                 """;
 
-        JsonParsingUtils.ParsedJson<LogEntry[]> result =
-                JsonParsingUtils.extractAndParseJson(text, LogEntry[].class);
+        JsonParsingUtils.ParsedJson<LogEntry[]> result = JsonParsingUtils.extractAndParseJson(text, LogEntry[].class);
 
         assertThat(result.value()).hasSize(2);
         assertThat(result.value()[0].log).isEqualTo("missing '}'");
         assertThat(result.value()[1].log).isEqualTo("ok");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "Here is the person: {\"name\":\"Klaus\",\"age\":42}. The confidence is in the range (0, 1].",
+                "Sure! {\"name\":\"Klaus\",\"age\":42} Hope that helps :]",
+                "Sure!\n```json\n{\"name\":\"Klaus\",\"age\":42}\n```\nConfidence (0, 1]",
+                "Here you go: {\"name\":\"Klaus\",\"age\":42} }",
+                "Here you go: {\"name\":\"Klaus\",\"age\":42} ] } ]"
+            })
+    void extract_object_with_prefix_and_unmatched_closing_bracket_after_it(String text) throws Exception {
+        JsonParsingUtils.ParsedJson<MyPojo> result = JsonParsingUtils.extractAndParseJson(text, MyPojo.class);
+
+        assertThat(result.value()).isEqualTo(new MyPojo("Klaus", 42));
+        assertThat(result.json()).isEqualTo("{\"name\":\"Klaus\",\"age\":42}");
+    }
+
+    @Test
+    void extract_array_with_prefix_and_unmatched_closing_bracket_after_it() throws Exception {
+        String text = "The results are: [{\"log\":\"ok\"}] (scores in the range (0, 1])";
+
+        JsonParsingUtils.ParsedJson<LogEntry[]> result = JsonParsingUtils.extractAndParseJson(text, LogEntry[].class);
+
+        assertThat(result.value()).hasSize(1);
+        assertThat(result.value()[0].log).isEqualTo("ok");
+    }
+
+    @Test
+    void extract_fails_when_text_has_only_unmatched_closing_brackets() {
+        String text = "no JSON here } ]";
+
+        assertThatThrownBy(() -> JsonParsingUtils.extractAndParseJson(text, MyPojo.class))
+                .isExactlyInstanceOf(RuntimeException.class)
+                .hasRootCauseInstanceOf(JsonParseException.class);
     }
 }
