@@ -53,6 +53,9 @@ import dev.langchain4j.service.guardrail.InputGuardrails;
 import dev.langchain4j.service.guardrail.OutputGuardrails;
 import dev.langchain4j.service.guardrail.ToolInputGuardrails;
 import dev.langchain4j.service.guardrail.ToolOutputGuardrails;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.DefaultToolExecutor;
@@ -917,6 +920,67 @@ public abstract class AiServices<T> {
      */
     public AiServices<T> toolSearchStrategy(ToolSearchStrategy toolSearchStrategy) {
         context.toolService.toolSearchStrategy(toolSearchStrategy);
+        return this;
+    }
+
+    /**
+     * Configures a tool call policy, which decides for each tool call the LLM makes whether it runs, is denied, or
+     * must be approved first, for example by a person.
+     * <p>
+     * The policy decides about all calls of one LLM response at once, after the tool input guardrails ran and before
+     * any of the calls runs. When a call must be approved, no call of that response runs: the invocation suspends and
+     * ends with a {@link Result} whose {@link Result#toolApprovalRequest()} holds the pending calls. Your application
+     * approves or rejects them and continues the conversation with a resume method of the AI Service: a method with a
+     * {@link ToolApprovalResponse} parameter. A denied or rejected call does not run, and the LLM gets its result text
+     * as the result of the call.
+     * <p>
+     * Tools annotated with {@code @Tool(requiresApproval = true)} always require approval: the policy can deny their
+     * calls, but allowing them is not enough. To approve calls on behalf of a person, without suspending, configure a
+     * {@link #toolCallApprover(ToolCallApprover)}.
+     * <p>
+     * With a policy that can require approval (see {@link ToolCallPolicy#canRequireApproval()}; a call limit cannot),
+     * or with a tool that requires approval, an invocation can suspend. The AI Service then needs a {@link ChatMemory},
+     * which keeps the suspended LLM response until it is resumed, every method must return a type that can carry a suspension
+     * ({@code Result<T>}, {@code CompletableFuture<Result<T>>}, {@link TokenStream}, or a publisher of
+     * {@link AiServiceStreamingEvent}s), and it needs a resume method: a method that takes a
+     * {@code ToolApprovalResponse}. Building the AI Service fails otherwise.
+     * <p>
+     * This is enforced by AI Services built with {@code AiServices}. A framework that builds AI Services with its own
+     * tool loop may not apply the policy yet: check its documentation.
+     *
+     * @param toolCallPolicy the tool call policy; {@code null} for none
+     * @return builder
+     * @see ToolCallPolicy#requireApprovalFor(String...)
+     * @since 1.25.0
+     */
+    @Experimental
+    public AiServices<T> toolCallPolicy(@Nullable ToolCallPolicy toolCallPolicy) {
+        context.toolService.toolCallPolicy(toolCallPolicy);
+        return this;
+    }
+
+    /**
+     * Configures a tool call approver, which approves or rejects, on behalf of a person, the tool calls that must be
+     * approved, before the invocation suspends for them. It decides only about the calls that the
+     * {@link #toolCallPolicy(ToolCallPolicy) tool call policy} requires approval for, and the calls of tools that require
+     * approval ({@code @Tool(requiresApproval = true)}). It also sees the other calls of the LLM response, with what was
+     * decided about them (allowed, denied, or blocked by a tool input guardrail). The calls it escalates go to your application, as without an
+     * approver. To let it decide every call, set {@link ToolCallPolicy#requireApprovalForAll()} as the tool call
+     * policy.
+     * <p>
+     * The order is always: tool input guardrails, then the tool call policy, then the approver, then your application.
+     * <p>
+     * Building the AI Service fails if no call can ever reach the approver: no tool call policy that can require
+     * approval, no tool that requires approval, and no tool provider, which could bring such tools.
+     *
+     * @param toolCallApprover the tool call approver; {@code null} for none
+     * @return builder
+     * @see ToolCallApprover#forEachToolCall(BiFunction)
+     * @since 1.25.0
+     */
+    @Experimental
+    public AiServices<T> toolCallApprover(@Nullable ToolCallApprover toolCallApprover) {
+        context.toolService.toolCallApprover(toolCallApprover);
         return this;
     }
 

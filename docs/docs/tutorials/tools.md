@@ -760,6 +760,9 @@ The `@Tool` annotation has these fields:
 - `value`: alias of `description`, convenient for the shorthand form `@Tool("...")`.
   Use one or the other, but not both: setting both causes an `IllegalArgumentException` at AI Service creation time.
 - `returnBehavior`: see [this](/tutorials/tools#returning-immediately-the-result-of-a-tool-execution-request) for more details
+- `requiresApproval`: when `true`, each call of the tool must be approved, for example by the user, before it runs;
+see [Tool Approval](/tutorials/tool-approval). It is enforced by AI Services built with `AiServices`; the Quarkus
+extension does not support it yet and runs such tools without approval.
 - `metadata`: a valid JSON string that contains LLM-provider-specific tool metadata entries.
 By default, it is not sent to the LLM provider, you must explicitly specify which metadata keys should be sent
 when creating a `ChatModel`.
@@ -1164,6 +1167,13 @@ class WebTools {
     }
 }
 ```
+
+### Approving Tool Calls
+
+[Tool approval](/tutorials/tool-approval) lets your application decide, before a tool call runs, whether it may run,
+must not run, or must first be approved, for example by the user. Mark a tool with `@Tool(requiresApproval = true)`,
+or configure a `ToolCallPolicy`. When a call must be approved, the AI Service suspends and returns the calls to approve,
+and your application resumes it with the answers.
 
 ### Specifying Tools Programmatically
 

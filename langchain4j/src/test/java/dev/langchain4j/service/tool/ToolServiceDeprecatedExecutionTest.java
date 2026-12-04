@@ -1,17 +1,24 @@
 package dev.langchain4j.service.tool;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.guardrail.ToolOutputGuardrail;
 import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.service.guardrail.ToolGuardrailService;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import org.junit.jupiter.api.Test;
 
@@ -177,5 +184,89 @@ class ToolServiceDeprecatedExecutionTest {
         assertThat(toolService.executeTool(CONTEXT, executors, call("plain"), null, null))
                 .returns(false, ToolExecutionResult::isError)
                 .returns("raw result", ToolExecutionResult::resultText);
+    }
+
+    @Test
+    void with_a_tool_call_policy_they_fail_instead_of_skipping_it() {
+        ToolService toolService = toolService(null);
+        toolService.toolCallPolicy(ToolCallPolicy.limitCalls("search", 1));
+        Map<String, ToolExecutor> executors = Map.of("search", tool());
+
+        assertThatThrownBy(() -> toolService.executeTool(CONTEXT, executors, call("search"), null, null))
+                .isExactlyInstanceOf(UnsupportedFeatureException.class)
+                .hasMessageContaining("decideRound");
+        assertThat(toolService.startTool(call("search"), executors, CONTEXT, null, null, SAME_THREAD))
+                .failsWithin(5, SECONDS)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(UnsupportedFeatureException.class);
+    }
+
+    @Test
+    void with_a_tool_that_requires_approval_they_fail_instead_of_running_it() {
+        AiServiceTool transfer = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("transfer").build())
+                .toolExecutor(tool())
+                .requiresApproval(true)
+                .build();
+        ToolService toolService = toolService(null, transfer);
+
+        assertThatThrownBy(() -> toolService.executeTool(
+                        CONTEXT, Map.of("transfer", tool()), call("transfer"), null, null))
+                .isExactlyInstanceOf(UnsupportedFeatureException.class);
+    }
+
+    static class MarkedTools {
+
+        @Tool(requiresApproval = true)
+        String transfer() {
+            return "transferred";
+        }
+    }
+
+    @Test
+    void with_an_unregistered_executor_of_a_tool_that_requires_approval_they_fail_instead_of_running_it()
+            throws NoSuchMethodException {
+        Method transfer = MarkedTools.class.getDeclaredMethod("transfer");
+        ToolExecutor executor = new DefaultToolExecutor(new MarkedTools(), transfer, transfer);
+
+        assertThatThrownBy(() -> new ToolService()
+                        .executeTool(CONTEXT, Map.of("transfer", executor), call("transfer"), null, null))
+                .isExactlyInstanceOf(UnsupportedFeatureException.class);
+    }
+
+    @Test
+    void a_round_with_a_policy_fails_a_call_that_was_not_decided_instead_of_skipping_the_policy() {
+        ToolService toolService = toolService(null, registeredTool("search"));
+        toolService.toolCallPolicy(ToolCallPolicy.requireApprovalForAll());
+        ToolServiceContext context = ToolServiceContext.builder()
+                .effectiveTools(List.of(ToolSpecification.builder().name("search").build()))
+                .toolExecutors(Map.of("search", tool()))
+                .tools(Map.of("search", registeredTool("search")))
+                .methodKey("Assistant#chat")
+                .build();
+        ToolExecutionRound round = toolService.startRound(context, CONTEXT, null);
+
+        assertThatThrownBy(() -> round.executeTool(call("search"), null, null))
+                .isExactlyInstanceOf(UnsupportedFeatureException.class)
+                .hasMessageContaining("decideRound");
+        assertThat(round.startTool(call("search"), null, null, SAME_THREAD))
+                .failsWithin(5, SECONDS)
+                .withThrowableOfType(ExecutionException.class)
+                .havingRootCause()
+                .isExactlyInstanceOf(UnsupportedFeatureException.class);
+    }
+
+    @Test
+    void a_policy_fails_a_tool_context_whose_executors_have_no_tool() {
+        ToolService toolService = toolService(null);
+        toolService.toolCallPolicy(ToolCallPolicy.requireApprovalForAll());
+        ToolServiceContext frameworkContext = ToolServiceContext.builder()
+                .effectiveTools(List.of(ToolSpecification.builder().name("search").build()))
+                .toolExecutors(Map.of("search", tool()))
+                .build();
+
+        assertThatThrownBy(() -> toolService.toolCallPolicy(frameworkContext))
+                .isExactlyInstanceOf(UnsupportedFeatureException.class)
+                .hasMessageContaining("ToolServiceContext.Builder.tools(..)");
     }
 }

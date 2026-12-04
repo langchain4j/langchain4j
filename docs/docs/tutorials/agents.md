@@ -4034,6 +4034,10 @@ Note that `completePendingResponse` both completes the in-memory future (unblock
 
 An `AgentMonitor` that was listening when the system was suspended continues the recorded invocations on resume, as explained in the [monitoring](#monitoring) section. A monitor created later, for instance after a restart, records the resumed call as a new execution.
 
+To let a person approve or reject the tool calls of an LLM before they run, in a single AI Service, see
+[Tool Approval](/tutorials/tool-approval). Agents whose tools require approval are not supported yet: building such
+an agent fails.
+
 ## Agents Registry
 
 The `langchain4j-agentic` module provides an SPI (Service Provider Interface) for an `AgentsRegistry`, allowing external providers to register agents that can be discovered by name and wired into any agentic pattern. This is especially useful for integrating agents provided by external systems, such as remote A2A protocol agents, into locally defined agentic workflows.

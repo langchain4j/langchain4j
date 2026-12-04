@@ -240,6 +240,23 @@ public class DefaultMcpClientTest {
     }
 
     @Test
+    public void has_an_explicit_key_only_when_one_was_set() throws Exception {
+        try (DefaultMcpClient withKey = new DefaultMcpClient.Builder()
+                        .transport(getMinimalMcpTransportMock())
+                        .key("github")
+                        .build();
+                DefaultMcpClient withoutKey = new DefaultMcpClient.Builder()
+                        .transport(getMinimalMcpTransportMock())
+                        .build()) {
+
+            assertThat(withKey.hasExplicitKey()).isTrue();
+            assertThat(withKey.key()).isEqualTo("github");
+            assertThat(withoutKey.hasExplicitKey()).isFalse();
+            assertThat(withoutKey.key()).isNotBlank();
+        }
+    }
+
+    @Test
     public void should_throw_from_build_when_there_is_no_transport() {
         // given
         final DefaultMcpClient.Builder clientBuilder = new DefaultMcpClient.Builder();

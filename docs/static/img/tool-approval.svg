@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1000" width="1200" height="1000" role="img" aria-labelledby="title">
+<title id="title">Tool approval in an AI Service: the tool calls of an LLM response go through the tool input guardrails, the tool call policy (allow, deny or require approval) and the tool call approver (approve, reject or escalate). If a call waits for a person, the invocation suspends and no call runs; the chat memory keeps the suspension. Your application asks a person and resumes with a ToolApprovalResponse. Then the allowed and approved calls run, blocked, denied and rejected calls get a result text, and everything goes back to the LLM.</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#202124"/></marker></defs>
+<rect x="4" y="4" width="1192" height="992" rx="30" fill="#FFFFFF" stroke="#4285F4" stroke-width="4"/>
+<text x="600.0" y="44.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="central">Tool approval in an AI Service</text>
+<rect x="40.0" y="80.0" width="360.0" height="80.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="220.0" y="105.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">LLM response</text>
+<text x="220.0" y="135.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">with tool calls</text>
+<rect x="40.0" y="220.0" width="360.0" height="80.0" rx="14" fill="#4285F4"/>
+<text x="220.0" y="260.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Tool input guardrails</text>
+<rect x="40.0" y="360.0" width="360.0" height="80.0" rx="14" fill="#4285F4"/>
+<text x="220.0" y="400.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Tool call policy</text>
+<rect x="40.0" y="500.0" width="360.0" height="80.0" rx="14" fill="#4285F4"/>
+<text x="220.0" y="540.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Tool call approver</text>
+<rect x="40.0" y="640.0" width="360.0" height="80.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="220.0" y="665.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">Does a call wait</text>
+<text x="220.0" y="695.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">for a person?</text>
+<rect x="40.0" y="780.0" width="360.0" height="80.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="220.0" y="806.2" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">Suspend:</text>
+<text x="220.0" y="833.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">no call runs yet</text>
+<path d="M220.0,160.0 L220.0,220.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M220.0,300.0 L220.0,360.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="191.8" y="313.9" width="56.4" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="220.0" y="330.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">pass</text>
+<path d="M220.0,440.0 L220.0,500.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="80.5" y="453.9" width="279.0" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="220.0" y="470.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">allow or require approval</text>
+<path d="M220.0,580.0 L220.0,640.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="112.3" y="593.9" width="215.4" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="220.0" y="610.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">approve or escalate</text>
+<path d="M220.0,720.0 L220.0,780.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="197.1" y="733.9" width="45.8" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="220.0" y="750.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">yes</text>
+<rect x="500.0" y="220.0" width="300.0" height="360.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="650.0" y="358.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">Does not run:</text>
+<text x="650.0" y="386.2" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">the LLM gets</text>
+<text x="650.0" y="413.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">a result text</text>
+<text x="650.0" y="441.2" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">instead</text>
+<path d="M400.0,260.0 L500.0,260.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="416.5" y="219.9" width="67.0" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="450.0" y="236.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">block</text>
+<path d="M400.0,400.0 L500.0,400.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="421.8" y="359.9" width="56.4" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="450.0" y="376.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">deny</text>
+<path d="M400.0,540.0 L500.0,540.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="411.2" y="499.9" width="77.6" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="450.0" y="516.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">reject</text>
+<rect x="500.0" y="640.0" width="300.0" height="80.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="650.0" y="665.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">Allowed and</text>
+<text x="650.0" y="695.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">approved calls run</text>
+<path d="M400.0,680.0 L500.0,680.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="432.4" y="639.9" width="35.2" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="450.0" y="656.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">no</text>
+<rect x="500.0" y="780.0" width="300.0" height="80.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="650.0" y="806.2" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">Your application</text>
+<text x="650.0" y="833.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">asks a person</text>
+<path d="M400.0,820.0 L500.0,820.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M800.0,840.0 L900.0,840.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="811.2" y="799.9" width="77.6" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="850.0" y="816.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">reject</text>
+<path d="M650.0,780.0 L650.0,720.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="676.0" y="733.9" width="88.0" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="720.0" y="750.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">approve</text>
+<rect x="900.0" y="220.0" width="260.0" height="640.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="1030.0" y="510.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">Back to the LLM:</text>
+<text x="1030.0" y="540.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">results and</text>
+<text x="1030.0" y="570.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">result texts</text>
+<path d="M800.0,400.0 L900.0,400.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M800.0,680.0 L900.0,680.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M1030.0,220.0 L1030.0,120.0 L400.0,120.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="522.5" y="103.9" width="385.0" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="715.0" y="120.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">the LLM answers or calls more tools</text>
+<text x="600.0" y="905.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#5F6368" text-anchor="middle" dominant-baseline="central">No call of the LLM response runs before the person decides. The chat memory keeps the suspension.</text>
+<text x="600.0" y="933.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#5F6368" text-anchor="middle" dominant-baseline="central">Your application gets it as Result.toolApprovalRequest(), TokenStream.onToolApprovalRequested(..)</text>
+<text x="600.0" y="961.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#5F6368" text-anchor="middle" dominant-baseline="central">or a ToolApprovalRequestedEvent, and resumes the invocation with a ToolApprovalResponse.</text>
+</svg>

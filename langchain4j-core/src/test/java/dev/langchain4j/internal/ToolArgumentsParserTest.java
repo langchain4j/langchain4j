@@ -1,7 +1,9 @@
 package dev.langchain4j.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.exception.ToolArgumentsException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +14,39 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 class ToolArgumentsParserTest {
+
+    @Test
+    void should_parse_arguments_into_a_deep_read_only_map() {
+        Map<String, Object> arguments =
+                ToolArgumentsParser.argumentsAsReadOnlyMap("{\"a\":{\"b\":[\"x\",{\"c\":null}]},\"d\":\"e\",}");
+
+        assertThat(arguments).containsEntry("d", "e");
+        Map<?, ?> a = (Map<?, ?>) arguments.get("a");
+        List<?> b = (List<?>) a.get("b");
+        Map<?, ?> c = (Map<?, ?>) b.get(1);
+        assertThat(c.containsKey("c")).isTrue();
+        assertThat(c.get("c")).isNull();
+        assertThatThrownBy(arguments::clear).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(a::clear).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(b::clear).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(c::clear).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void should_give_an_empty_read_only_map_for_no_arguments() {
+        assertThat(ToolArgumentsParser.argumentsAsReadOnlyMap(null)).isEmpty();
+        assertThat(ToolArgumentsParser.argumentsAsReadOnlyMap(" ")).isEmpty();
+        assertThat(ToolArgumentsParser.argumentsAsReadOnlyMap("null")).isEmpty();
+    }
+
+    @Test
+    void should_fail_with_tool_arguments_exception_for_arguments_that_are_not_a_JSON_object() {
+        for (String arguments : List.of("{\"a\":", "[1,2]")) {
+            assertThatThrownBy(() -> ToolArgumentsParser.argumentsAsReadOnlyMap(arguments))
+                    .isInstanceOf(ToolArgumentsException.class)
+                    .hasMessageStartingWith("Tool arguments are not a valid JSON object");
+        }
+    }
 
     @Test
     void null_and_blank_give_empty_map() {

@@ -2,14 +2,21 @@ package dev.langchain4j.service;
 
 import static dev.langchain4j.internal.Utils.copy;
 
+import dev.langchain4j.Experimental;
+import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.model.output.TokenUsage;
+import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.tool.ToolExecution;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Represents the result of an AI Service invocation.
@@ -36,6 +43,7 @@ public class Result<T> {
     private final List<ToolExecution> toolExecutions;
     private final List<ChatResponse> intermediateResponses;
     private final ChatResponse finalResponse;
+    private final ToolApprovalRequest toolApprovalRequest;
 
     /**
      * @since 1.2.0
@@ -48,6 +56,7 @@ public class Result<T> {
         this.toolExecutions = copy(builder.toolExecutions);
         this.intermediateResponses = copy(builder.intermediateResponses);
         this.finalResponse = builder.finalResponse;
+        this.toolApprovalRequest = builder.toolApprovalRequest;
     }
 
     public Result(
@@ -63,12 +72,17 @@ public class Result<T> {
         this.toolExecutions = copy(toolExecutions);
         this.intermediateResponses = List.of();
         this.finalResponse = null;
+        this.toolApprovalRequest = null;
     }
 
     public static <T> ResultBuilder<T> builder() {
         return new ResultBuilder<>();
     }
 
+    /**
+     * Returns the answer of the AI Service, as the method's return type asks for it. {@code null} when the invocation
+     * was suspended because tool calls wait for approval (see {@link #toolApprovalRequest()}).
+     */
     public T content() {
         return content;
     }
@@ -88,7 +102,8 @@ public class Result<T> {
     }
 
     /**
-     * Returns finish reason of the final {@link ChatModel} response (taken from {@link #finalResponse()}).
+     * Returns finish reason of the final {@link ChatModel} response (taken from {@link #finalResponse()}). When the
+     * invocation suspended because tool calls wait for approval, it is {@link FinishReason#TOOL_EXECUTION}.
      */
     public FinishReason finishReason() {
         return finishReason;
@@ -96,6 +111,9 @@ public class Result<T> {
 
     /**
      * Returns all tool executions that happened during AI Service invocation.
+     * <p>
+     * A call that the tool call policy denied, that the tool call approver or your application rejected, or that
+     * still waits for approval is not listed. The {@link ToolCallDecidedEvent} reports the calls that were decided.
      */
     public List<ToolExecution> toolExecutions() {
         return toolExecutions;
@@ -114,11 +132,34 @@ public class Result<T> {
     /**
      * Returns final chat response returned by the {@link ChatModel}.
      * This response does not contain {@link ToolExecutionRequest}s.
+     * <p>
+     * It is {@code null} when the invocation was suspended because a tool call requires approval (see
+     * {@link #toolApprovalRequest()}): there is no final answer yet, and the response with the tool calls is the last
+     * of the {@link #intermediateResponses()}.
      *
      * @since 1.2.0
      */
     public ChatResponse finalResponse() {
         return finalResponse;
+    }
+
+    /**
+     * Returns the tool calls that wait for approval when the invocation was suspended.
+     * <p>
+     * When the LLM calls a tool that requires approval (see {@link Tool#requiresApproval()} and
+     * {@link AiServices#toolCallPolicy(ToolCallPolicy)}), the AI Service does not run the calls of that LLM response.
+     * It ends the invocation with this result instead: {@link #content()} and {@link #finalResponse()} are
+     * {@code null}, {@link #finishReason()} is {@link FinishReason#TOOL_EXECUTION}, the response with the tool calls is
+     * the last of the {@link #intermediateResponses()}, and this method returns the pending calls. Let
+     * your application approve or reject them, then continue the conversation with the resume method of the AI
+     * Service, which takes the {@link ToolApprovalResponse}.
+     *
+     * @return the calls that wait for approval, or {@code null} when the invocation did not suspend.
+     * @since 1.25.0
+     */
+    @Experimental
+    public @Nullable ToolApprovalRequest toolApprovalRequest() {
+        return toolApprovalRequest;
     }
 
     public static class ResultBuilder<T> {
@@ -130,6 +171,7 @@ public class Result<T> {
         private List<ToolExecution> toolExecutions;
         private List<ChatResponse> intermediateResponses;
         private ChatResponse finalResponse;
+        private ToolApprovalRequest toolApprovalRequest;
 
         ResultBuilder() {}
 
@@ -171,6 +213,19 @@ public class Result<T> {
          */
         public ResultBuilder<T> finalResponse(ChatResponse finalResponse) {
             this.finalResponse = finalResponse;
+            return this;
+        }
+
+        /**
+         * Sets the tool calls that wait for approval (see {@link Result#toolApprovalRequest()}).
+         *
+         * @param toolApprovalRequest the calls that wait for approval; {@code null} when the invocation did not suspend.
+         * @return this builder
+         * @since 1.25.0
+         */
+        @Experimental
+        public ResultBuilder<T> toolApprovalRequest(@Nullable ToolApprovalRequest toolApprovalRequest) {
+            this.toolApprovalRequest = toolApprovalRequest;
             return this;
         }
 

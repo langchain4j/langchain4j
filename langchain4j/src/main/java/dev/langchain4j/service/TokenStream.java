@@ -1,6 +1,10 @@
 package dev.langchain4j.service;
 
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.Experimental;
+import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.PartialResponse;
@@ -14,6 +18,7 @@ import dev.langchain4j.rag.RetrievalAugmentor;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolExecution;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -218,6 +223,30 @@ public interface TokenStream {
     TokenStream onCompleteResponse(Consumer<ChatResponse> completeResponseHandler);
 
     /**
+     * The provided consumer will be invoked when the invocation suspends because a tool call the LLM made requires
+     * approval (see {@link Tool#requiresApproval()} and
+     * {@link AiServices#toolCallPolicy(ToolCallPolicy)}). It is invoked <i>instead of</i>
+     * {@link #onCompleteResponse(Consumer)}: no tool call of that LLM response ran. Let your application approve or
+     * reject the calls, then continue the conversation with the resume method of the AI Service, which takes the
+     * {@link ToolApprovalResponse}.
+     * <p>
+     * It must be set when an invocation can suspend: when the AI Service has a tool call policy that can require approval
+     * (see {@link ToolCallPolicy#canRequireApproval()}) or a tool that requires approval. {@link #start()} throws an
+     * {@link IllegalConfigurationException} otherwise.
+     *
+     * @param toolApprovalRequestedHandler lambda that consumes the tool calls that wait for approval
+     * @return token stream instance used to configure or start stream processing
+     * @throws IllegalArgumentException if {@code toolApprovalRequestedHandler} is {@code null}.
+     * @since 1.25.0
+     * @implSpec The default implementation throws an {@link UnsupportedOperationException}.
+     */
+    @Experimental
+    default TokenStream onToolApprovalRequested(Consumer<ToolApprovalRequest> toolApprovalRequestedHandler) {
+        throw new UnsupportedOperationException(
+                getClass().getName() + " does not support tool approval: it does not implement onToolApprovalRequested");
+    }
+
+    /**
      * The provided consumer will be invoked when an error occurs, before or during streaming. A failure of the model
      * call, including an invalid request, is passed to this consumer and is not thrown from {@link #start()}. The
      * consumer can be called before {@link #start()} returns.
@@ -233,7 +262,9 @@ public interface TokenStream {
 
     /**
      * Every failure that would be passed to {@link #onError(Consumer)}, before or during streaming, including an
-     * invalid request, is ignored and logged with the WARN level. It is not thrown from {@link #start()}. After a
+     * invalid request, is ignored and logged with the WARN level. It is not thrown from {@link #start()}, except a
+     * {@link ToolApprovalStateException} when the invocation cannot start because of tool approval (for example a new
+     * message while tool calls wait for approval): {@link #start()} throws it. After a
      * failure of the model call, no other callback is called, so code that waits for
      * {@link #onCompleteResponse(Consumer)} would wait forever: to also finish on a failure, use
      * {@link #onError(Consumer)} instead.
@@ -250,8 +281,9 @@ public interface TokenStream {
      * A failure of the model call, including an invalid request, is passed to {@link #onError(Consumer)} (possibly
      * before this method returns) and is not thrown from this method. This method throws an
      * {@link IllegalConfigurationException} if this token stream is not configured correctly, for example if neither
-     * or both of {@link #onError(Consumer)} and {@link #ignoreErrors()} were called. It also throws what the
-     * {@link #onRetrieved(Consumer)} callback or the chat request transformer of the AI Service throws.
+     * or both of {@link #onError(Consumer)} and {@link #ignoreErrors()} were called. With {@link #ignoreErrors()}, it
+     * throws a {@link ToolApprovalStateException} when the invocation cannot start because of tool approval. It also
+     * throws what the {@link #onRetrieved(Consumer)} callback or the chat request transformer of the AI Service throws.
      * <p>
      * Each call is a separate AI Service invocation with its own invocation id. A second call reuses the retrieved
      * contents, the result of the input guardrails and the messages prepared when the AI Service method was called:

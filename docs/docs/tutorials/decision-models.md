@@ -445,6 +445,7 @@ needed. They work with any `DecisionModel` implementation.
 | `DecisionModelInputGuardrail`, `DecisionModelOutputGuardrail` | `langchain4j-guardrails` |
 | `DecisionScoringModel`, `DecisionModelQueryRouter`, `RoutingChatModel` + `DecisionModelChatModelRouter` | `langchain4j-core` |
 | `DecisionModelToolSearchStrategy`, `DecisionModelFilteringToolProvider` | `langchain4j` |
+| `DecisionModelToolCallPolicy`, `DecisionModelToolCallApprover` (see [Tool Approval](/tutorials/tool-approval#letting-a-model-decide)) | `langchain4j` |
 | `AgenticServices.decisionAgentBuilder` | `langchain4j-agentic` |
 | `DecisionRouterPlanner`, `ConfidenceCascadePlanner`, `DecisionSchedulerPlanner` | `langchain4j-agentic-patterns` |
 
@@ -465,8 +466,7 @@ and `relevanceQuestionTemplate(...)`, and for the decision scheduler, with `goal
 `usefulnessQuestionTemplate(...)`. The defaults are available as `DEFAULT_QUESTION_TEMPLATE` constants
 (`DEFAULT_QUESTION` for the chat model router and the confidence cascade, `DEFAULT_CHOICE_QUESTION` and
 `DEFAULT_RELEVANCE_QUESTION_TEMPLATE` for the decision router, `DEFAULT_GOAL_QUESTION_TEMPLATE` and
-`DEFAULT_USEFULNESS_QUESTION_TEMPLATE` for the decision scheduler).
-For example:
+`DEFAULT_USEFULNESS_QUESTION_TEMPLATE` for the decision scheduler). For example:
 
 ```java
 ScoringModel scoringModel = DecisionScoringModel.builder()
@@ -474,6 +474,12 @@ ScoringModel scoringModel = DecisionScoringModel.builder()
         .questionTemplate(PromptTemplate.from("Does this passage contain the answer to the question?\n{{document}}"))
         .build();
 ```
+
+The [tool call policy and approver](/tutorials/tool-approval#letting-a-model-decide) take a whole `YesNoQuestion` whose
+texts can use variables such as `{{call}}`: `requireApprovalQuestion(...)` and `denyQuestion(...)` of the
+`DecisionModelToolCallPolicy`, with the defaults `DEFAULT_REQUIRE_APPROVAL_QUESTION` and `DEFAULT_DENY_QUESTION`, and
+`approveQuestion(...)` and `rejectQuestion(...)` of the `DecisionModelToolCallApprover`, with the defaults
+`DecisionModelToolCallApprover.DEFAULT_APPROVE_QUESTION` and `DecisionModelToolCallPolicy.DEFAULT_DENY_QUESTION`.
 
 ### Guardrails
 
