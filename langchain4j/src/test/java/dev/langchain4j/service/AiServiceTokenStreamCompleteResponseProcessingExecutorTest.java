@@ -339,8 +339,11 @@ class AiServiceTokenStreamCompleteResponseProcessingExecutorTest {
                 .chatMemoryId("default")
                 .userMessage(userMessage)
                 .build();
-        ToolServiceContext toolServiceContext =
-                context.toolService.createContext(invocationContext, userMessage, messages);
+        ToolServiceContext toolServiceContext = context.toolService
+                .createContext(invocationContext, userMessage, messages)
+                .toBuilder()
+                .methodKey("Assistant#chat")
+                .build();
 
         return new AiServiceTokenStream(AiServiceTokenStreamParameters.builder()
                 .messages(messages)

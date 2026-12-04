@@ -12,6 +12,7 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.service.IllegalConfigurationException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutionRound;
@@ -122,6 +123,56 @@ class FrameworkToolLoopTest {
                 .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
         assertThat(ToolService.toolApprovalRequest(decided, context)).isPresent();
         assertThat(executedTools).isEmpty();
+    }
+
+    @Test
+    void with_tool_approval_on_every_round_fails_when_the_context_has_no_method_key() {
+        ToolService toolService = new ToolService();
+        toolService.toolApprovalEnabled(true);
+        ToolServiceContext context = context(false, true).toBuilder().methodKey(null).build();
+
+        for (int round = 1; round <= 2; round++) {
+            assertThatThrownBy(() -> toolService.toolCallPolicy(context))
+                    .isInstanceOf(UnsupportedFeatureException.class)
+                    .hasMessageContaining("no method key")
+                    .hasMessageContaining("ToolServiceContext.Builder.methodKey(..)");
+        }
+        assertThat(executedTools).isEmpty();
+    }
+
+    @Test
+    void with_tool_approval_on_an_asynchronous_round_fails_before_it_starts_when_the_context_has_no_method_key() {
+        ToolService toolService = new ToolService();
+        toolService.toolCallApprover(ToolCallApprover.forEachCall((call, request) -> ToolCallApproverDecision.approve()));
+        ToolServiceContext context = context(false, true).toBuilder().methodKey(null).build();
+        List<String> guardedCalls = new CopyOnWriteArrayList<>();
+
+        // the asynchronous round of a framework starts as the blocking one: it gets the policy of the context first
+        assertThatThrownBy(() -> {
+                    ToolCallPolicy policy = toolService.toolCallPolicy(context).orElseThrow();
+                    guardedCalls.add("decided");
+                    toolService.decideRoundAsync(
+                            toolService.startRound(context, INVOCATION, null),
+                            policy,
+                            AiMessage.from(List.of(LOOKUP_CALL, TRANSFER_CALL)),
+                            List.of(UserMessage.from("Look it up and send Bob the money")),
+                            context,
+                            INVOCATION,
+                            null);
+                })
+                .isInstanceOf(UnsupportedFeatureException.class)
+                .hasMessageContaining("no method key");
+        assertThat(guardedCalls).isEmpty();
+        assertThat(executedTools).isEmpty();
+    }
+
+    @Test
+    void without_tool_approval_a_context_without_a_method_key_is_fine() {
+        ToolService toolService = new ToolService();
+        toolService.toolCallPolicy(ToolCallPolicy.limitCalls("transfer", 1));
+        ToolServiceContext context = context(false, false).toBuilder().methodKey(null).build();
+
+        assertThat(toolService.toolCallPolicy(context)).isPresent();
     }
 
     @Test

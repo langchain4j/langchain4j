@@ -554,6 +554,18 @@ public class ToolService {
     }
 
     /**
+     * Fails a tool context without a method key, as a framework can build one: an invocation with it could not
+     * suspend, and would fail only when a call first requires approval.
+     */
+    private static void ensureMethodKey(ToolServiceContext toolServiceContext) {
+        if (!(toolServiceContext instanceof ToolServiceContext.Empty) && toolServiceContext.methodKey() == null) {
+            throw new UnsupportedFeatureException("Tool approval is on, but the tool context has no method key to"
+                    + " suspend the invocation with: set the key of the AI Service method with"
+                    + " ToolServiceContext.Builder.methodKey(..)");
+        }
+    }
+
+    /**
      * A policy that fails every decision, so that the round fails like with any failing policy: no call runs, and
      * nothing waits for approval.
      */
@@ -578,11 +590,18 @@ public class ToolService {
      * {@link #decideRound(ToolExecutionRound, ToolCallPolicy, AiMessage, List, ToolServiceContext, InvocationContext,
      * AiServiceListenerRegistrar)} asks it after the policy.
      *
+     * @throws UnsupportedFeatureException if a tool of the context has an executor but no {@link AiServiceTool}
+     *                                     ({@link ToolServiceContext.Builder#tools(Map)}), or if tool approval is on
+     *                                     and the context has no method key
+     *                                     ({@link ToolServiceContext.Builder#methodKey(String)})
      * @since 1.25.0
      */
     public Optional<ToolCallPolicy> toolCallPolicy(ToolServiceContext toolServiceContext) {
         if (toolCallPolicy != null || isToolApprovalEnabled()) {
             ensureToolsAreKnown(toolServiceContext);
+        }
+        if (isToolApprovalEnabled()) {
+            ensureMethodKey(toolServiceContext);
         }
         Set<String> toolsRequiringApproval = toolServiceContext.tools().values().stream()
                 .filter(AiServiceTool::requiresApproval)

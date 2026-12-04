@@ -154,6 +154,7 @@ class ToolGuardrailStepsOverrideTest {
         ToolSpecification lookup = ToolSpecification.builder().name("lookup").build();
         ToolExecutor executor = lookup();
         return ToolServiceContext.builder()
+                .methodKey("Assistant#chat")
                 .effectiveTools(List.of(lookup))
                 .toolExecutors(Map.of("lookup", executor))
                 .tools(Map.of(

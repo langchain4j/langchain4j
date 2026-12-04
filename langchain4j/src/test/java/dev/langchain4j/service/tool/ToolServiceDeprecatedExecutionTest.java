@@ -242,6 +242,7 @@ class ToolServiceDeprecatedExecutionTest {
                 .effectiveTools(List.of(ToolSpecification.builder().name("search").build()))
                 .toolExecutors(Map.of("search", tool()))
                 .tools(Map.of("search", registeredTool("search")))
+                .methodKey("Assistant#chat")
                 .build();
         ToolExecutionRound round = toolService.startRound(context, CONTEXT, null);
 

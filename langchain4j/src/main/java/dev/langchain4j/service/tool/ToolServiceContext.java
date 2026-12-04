@@ -462,8 +462,10 @@ public class ToolServiceContext {
 
         /**
          * Sets the key of the AI service method of the invocation (see {@link ToolServiceContext#methodKey()}).
+         * Required when tool approval is on ({@code ToolService.isToolApprovalEnabled()}): without it,
+         * {@code ToolService.toolCallPolicy(ToolServiceContext)} fails in every round.
          *
-         * @param methodKey the key; may be {@code null}
+         * @param methodKey the key; may be {@code null} when tool approval is off
          * @return this builder
          * @since 1.25.0
          */
