@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 530" width="1200" height="530" role="img" aria-labelledby="title">
+<title id="title">Workflows and agents: in a workflow the code defines the path; an agent lets the LLM decide in a loop which tool or sub-agent to call until it is done</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#202124"/></marker></defs>
+<rect x="4" y="4" width="1192" height="522" rx="30" fill="#FFFFFF" stroke="#4285F4" stroke-width="4"/>
+<rect x="30.0" y="30.0" width="555.0" height="470.0" rx="22" fill="#E8F0FE" stroke="#4285F4" stroke-width="2"/>
+<text x="307.0" y="72.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="central">Workflow</text>
+<text x="307.0" y="110.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#5F6368" text-anchor="middle" dominant-baseline="central">Your code defines the path</text>
+<rect x="150.0" y="145.0" width="200.0" height="64.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="250.0" y="177.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">Input</text>
+<rect x="150.0" y="265.0" width="200.0" height="64.0" rx="14" fill="#4285F4"/>
+<text x="250.0" y="297.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Agent A</text>
+<rect x="150.0" y="385.0" width="200.0" height="64.0" rx="14" fill="#4285F4"/>
+<text x="250.0" y="417.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Agent B</text>
+<path d="M250.0,209.0 L250.0,265.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M250.0,329.0 L250.0,385.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="420.0" y="385.0" width="130.0" height="64.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="485.0" y="417.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">Output</text>
+<path d="M350.0,417.0 L420.0,417.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="615.0" y="30.0" width="555.0" height="470.0" rx="22" fill="#E8F0FE" stroke="#4285F4" stroke-width="2"/>
+<text x="892.0" y="72.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="central">Agent</text>
+<text x="892.0" y="110.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#5F6368" text-anchor="middle" dominant-baseline="central">The LLM decides what to do next</text>
+<rect x="730.0" y="145.0" width="200.0" height="64.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="830.0" y="177.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">Input</text>
+<rect x="700.0" y="265.0" width="260.0" height="80.0" rx="14" fill="#4285F4"/>
+<text x="830.0" y="290.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">LLM decides</text>
+<text x="830.0" y="320.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">the next action</text>
+<rect x="700.0" y="410.0" width="260.0" height="72.0" rx="14" fill="#4285F4"/>
+<text x="830.0" y="431.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Tools and</text>
+<text x="830.0" y="461.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">sub-agents</text>
+<path d="M830.0,209.0 L830.0,265.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M770.0,345.0 L770.0,410.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="700.9" y="361.4" width="58.2" height="32.2" rx="6" fill="#E8F0FE"/>
+<text x="730.0" y="377.5" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">call</text>
+<path d="M890.0,410.0 L890.0,345.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="903.4" y="361.4" width="81.3" height="32.2" rx="6" fill="#E8F0FE"/>
+<text x="944.0" y="377.5" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">result</text>
+<rect x="1015.0" y="273.0" width="130.0" height="64.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="1080.0" y="305.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">Output</text>
+<path d="M960.0,305.0 L1015.0,305.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="1080.0" y="364.9" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#5F6368" text-anchor="middle" dominant-baseline="central">when</text>
+<text x="1080.0" y="391.1" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#5F6368" text-anchor="middle" dominant-baseline="central">done</text>
+</svg>

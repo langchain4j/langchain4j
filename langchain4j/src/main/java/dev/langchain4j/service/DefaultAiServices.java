@@ -3,6 +3,7 @@ package dev.langchain4j.service;
 import dev.langchain4j.exception.AsyncNotSupportedException;
 import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE;
 import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE_IF_LAST;
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.illegalArgument;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
@@ -197,7 +198,9 @@ class DefaultAiServices<T> extends AiServices<T> {
 
     public T build() {
         validate();
+        context.toolService.toolGuardrailService(context.toolGuardrailService());
         ToolErrorHandlingNotice.logOnceIfNeeded(context, this::hasBlockingMethod);
+        ToolGuardrailAnnotationCheck.check(context.aiServiceClass);
 
         context.streamingBufferSize = ensureGreaterThanZero(
                 getOrDefault(context.streamingBufferSize, AiServiceStreamingEventPublisher.DEFAULT_BUFFER_SIZE),
@@ -299,12 +302,11 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 subscriber.onSubscribe(NOOP_SUBSCRIPTION);
                                 subscriber.onError(error);
                             };
+                            // No text to hold back for output guardrails, and the guardrail lookup may be what failed
                             Flow.Publisher<?> mapped = elementType == AiServiceStreamingEvent.class
                                     ? failingEvents
                                     : AiServiceStreamingEventPublisher.toTextPublisher(
-                                            failingEvents,
-                                            context.guardrailService().hasOutputGuardrails(method),
-                                            context.streamingBufferSize);
+                                            failingEvents, false, context.streamingBufferSize);
                             return Optional.of(
                                     publisherAdapter != null ? publisherAdapter.fromPublisher(returnType, mapped) : mapped);
                         }
@@ -664,7 +666,8 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                                         context.toolService.createContext(
                                                                                 guardedInput.invocationContext(),
                                                                                 guardedInput.userMessage(),
-                                                                                assembledMessages);
+                                                                                assembledMessages,
+                                                                                commonGuardrailParam);
                                                                 var streamingEventStreamParameters =
                                                                         AiServiceTokenStreamParameters.builder()
                                                                                 .messages(assembledMessages)
@@ -796,8 +799,8 @@ class DefaultAiServices<T> extends AiServices<T> {
                         CompletableFuture<Moderation> moderationFuture =
                                 triggerModerationIfNeeded(method, messages, invocationContext);
 
-                        ToolServiceContext toolServiceContext =
-                                context.toolService.createContext(invocationContext, userMessage, messages);
+                        ToolServiceContext toolServiceContext = context.toolService.createContext(
+                                invocationContext, userMessage, messages, commonGuardrailParam);
 
                         if (streaming) {
                             var tokenStreamParameters = AiServiceTokenStreamParameters.builder()
@@ -987,8 +990,8 @@ class DefaultAiServices<T> extends AiServices<T> {
                             return;
                         }
 
-                        ToolServiceContext toolServiceContext =
-                                context.toolService.createContext(invocationContext, userMessage, messages);
+                        ToolServiceContext toolServiceContext = context.toolService.createContext(
+                                invocationContext, userMessage, messages, commonGuardrailParam);
                         ChatRequestParameters parameters =
                                 chatRequestParameters(method, args, toolServiceContext, responseFormat);
                         ChatRequest chatRequest = transformChatRequest(
@@ -1389,12 +1392,13 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 .allMatch(returnBehavior -> returnBehavior == ReturnBehavior.IMMEDIATE
                                         || returnBehavior == ReturnBehavior.IMMEDIATE_IF_LAST)) {
                             int numNullResults = 0;
-                            ToolExecution lastNonNull = null;
+                            Object lastNonNull = null;
                             for (ToolExecution execution : toolServiceResult.toolExecutions()) {
-                                if (execution.resultObject() == null) {
+                                Object value = immediateResult(execution, returnType, method);
+                                if (value == null) {
                                     numNullResults++;
                                 } else {
-                                    lastNonNull = execution;
+                                    lastNonNull = value;
                                 }
                             }
                             if (numNullResults
@@ -1404,8 +1408,8 @@ class DefaultAiServices<T> extends AiServices<T> {
                                             == toolServiceResult
                                                     .toolExecutions()
                                                     .size()
-                                    && resolvesToType(lastNonNull.resultObject(), returnType)) {
-                                return fireEventAndReturn(invocationContext, lastNonNull.resultObject());
+                                    && resolvesToType(lastNonNull, returnType)) {
+                                return fireEventAndReturn(invocationContext, lastNonNull);
                             }
                             throw illegalConfiguration(
                                     "AI Service method '%s' call cannot resolve return type from tool executions with ReturnBehavior.%s/%s. Use %s as your return type.",
@@ -1604,6 +1608,33 @@ class DefaultAiServices<T> extends AiServices<T> {
         return o != null && returnType instanceof Class && ((Class) returnType).isAssignableFrom(o.getClass());
     }
 
+    /**
+     * What an execution of a tool with an immediate {@link ReturnBehavior} returns from a method whose return type is
+     * not {@link Result}: the object the tool returned. When a tool output guardrail rewrote the result, that object is
+     * gone (it no longer matches what the LLM sees, and returning it would bypass the rewrite), so a {@code String}
+     * method gets the text of the rewritten result, and any other return type fails.
+     */
+    private static Object immediateResult(ToolExecution execution, Type returnType, Method method) {
+        if (!execution.isResultReplaced()) {
+            return execution.resultObject();
+        }
+        if (returnType != String.class) {
+            throw illegalConfiguration(
+                    "AI Service method '%s' cannot return the result of tool '%s' with ReturnBehavior.%s/%s: a tool output guardrail rewrote the result, so there is no object returned by the tool. Use %s as your return type.",
+                    method.getName(), execution.request().name(), IMMEDIATE, IMMEDIATE_IF_LAST, Result.class.getName());
+        }
+        var texts = execution.resultContents().stream()
+                .filter(TextContent.class::isInstance)
+                .map(content -> ((TextContent) content).text())
+                .toList();
+        if (texts.isEmpty()) {
+            throw illegalConfiguration(
+                    "AI Service method '%s' cannot return the result of tool '%s' with ReturnBehavior.%s/%s as a String: a tool output guardrail rewrote the result to contents without text. Use %s as your return type.",
+                    method.getName(), execution.request().name(), IMMEDIATE, IMMEDIATE_IF_LAST, Result.class.getName());
+        }
+        return String.join("\n", texts);
+    }
+
     private UserMessage invokeInputGuardrails(
             GuardrailService guardrailService,
             Method method,
@@ -1628,15 +1659,17 @@ class DefaultAiServices<T> extends AiServices<T> {
             UserMessage userMessage,
             GuardrailRequestParams commonGuardrailParams) {
 
-        if (guardrailService.hasInputGuardrails(method)) {
-            var inputGuardrailRequest = InputGuardrailRequest.builder()
-                    .userMessage(userMessage)
-                    .commonParams(commonGuardrailParams)
-                    .build();
-            return guardrailService.executeGuardrailsAsync(method, inputGuardrailRequest);
-        }
+        return failOnThrow(() -> {
+            if (guardrailService.hasInputGuardrails(method)) {
+                var inputGuardrailRequest = InputGuardrailRequest.builder()
+                        .userMessage(userMessage)
+                        .commonParams(commonGuardrailParams)
+                        .build();
+                return guardrailService.executeGuardrailsAsync(method, inputGuardrailRequest);
+            }
 
-        return CompletableFuture.completedFuture(userMessage);
+            return CompletableFuture.completedFuture(userMessage);
+        });
     }
 
     /**
@@ -1698,17 +1731,19 @@ class DefaultAiServices<T> extends AiServices<T> {
             ChatExecutor chatExecutor,
             GuardrailRequestParams commonGuardrailParams) {
 
-        if (guardrailService.hasOutputGuardrails(method)) {
-            var outputGuardrailRequest = OutputGuardrailRequest.builder()
-                    .responseFromLLM(responseFromLLM)
-                    .chatExecutor(chatExecutor)
-                    .requestParams(commonGuardrailParams)
-                    .chatRequest(chatRequest)
-                    .build();
-            return guardrailService.executeGuardrailsAsync(method, outputGuardrailRequest);
-        }
+        return failOnThrow(() -> {
+            if (guardrailService.hasOutputGuardrails(method)) {
+                var outputGuardrailRequest = OutputGuardrailRequest.builder()
+                        .responseFromLLM(responseFromLLM)
+                        .chatExecutor(chatExecutor)
+                        .requestParams(commonGuardrailParams)
+                        .chatRequest(chatRequest)
+                        .build();
+                return guardrailService.executeGuardrailsAsync(method, outputGuardrailRequest);
+            }
 
-        return CompletableFuture.completedFuture((T) responseFromLLM);
+            return CompletableFuture.completedFuture((T) responseFromLLM);
+        });
     }
 
     private Optional<SystemMessage> prepareSystemMessage(

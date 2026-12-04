@@ -16,7 +16,7 @@ https://ai.google.dev/gemini-api/docs/embeddings
     - [Output Dimensionality](#output-dimensionality)
     - [Batch Processing](#batch-processing)
 - [Batch Embedding Processing](#batch-embedding-processing)
-    - [GoogleAiGeminiBatchEmbeddingModel](#googleaigeminibatchembeddingmodel)
+    - [Batch Embedding Processing](#batch-embedding-processing)
     - [Creating Batch Embedding Jobs](#creating-batch-embedding-jobs)
     - [Handling Batch Responses](#handling-batch-responses)
     - [Polling for Results](#polling-for-results)
@@ -29,7 +29,7 @@ https://ai.google.dev/gemini-api/docs/embeddings
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-google-ai-gemini</artifactId>
-    <version>1.24.0</version>
+    <version>1.24.1</version>
 </dependency>
 ```
 

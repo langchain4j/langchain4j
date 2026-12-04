@@ -1,5 +1,6 @@
 ---
 sidebar_position: 5
+description: "Stream LLM responses token by token with StreamingChatModel and StreamingChatResponseHandler, using the low-level API."
 ---
 
 # Response Streaming
