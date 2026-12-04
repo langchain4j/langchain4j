@@ -29,6 +29,7 @@ class OllamaChatModelTest {
                         .minP(0.05)
                         .keepAlive(300)
                         .think(true)
+                        .thinkingLevel("medium")
                         .truncate(false)
                         .build())
                 .build();
@@ -46,6 +47,7 @@ class OllamaChatModelTest {
         assertThat(parameters.minP()).isEqualTo(0.05);
         assertThat(parameters.keepAlive()).isEqualTo(300);
         assertThat(parameters.think()).isTrue();
+        assertThat(parameters.thinkingLevel()).isEqualTo("medium");
         assertThat(parameters.truncate()).isFalse();
 
         // Parameters that were previously dropped by init()
@@ -56,5 +58,30 @@ class OllamaChatModelTest {
         assertThat(parameters.numGPU()).isEqualTo(1);
         assertThat(parameters.mainGPU()).isEqualTo(0);
         assertThat(parameters.useMmap()).isTrue();
+    }
+
+    @Test
+    void thinking_level_from_model_builder_should_be_used_in_default_request_parameters() {
+        OllamaChatModel model = OllamaChatModel.builder()
+                .baseUrl("http://localhost:11434")
+                .modelName("gpt-oss")
+                .defaultRequestParameters(OllamaChatRequestParameters.builder()
+                        .thinkingLevel("low")
+                        .build())
+                .thinkingLevel("high")
+                .build();
+
+        assertThat(model.defaultRequestParameters().thinkingLevel()).isEqualTo("high");
+    }
+
+    @Test
+    void thinking_level_should_be_supported_by_streaming_model_builder() {
+        OllamaStreamingChatModel model = OllamaStreamingChatModel.builder()
+                .baseUrl("http://localhost:11434")
+                .modelName("gpt-oss")
+                .thinkingLevel("medium")
+                .build();
+
+        assertThat(model.defaultRequestParameters().thinkingLevel()).isEqualTo("medium");
     }
 }

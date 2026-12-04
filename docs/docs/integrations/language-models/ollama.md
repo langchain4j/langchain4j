@@ -289,6 +289,7 @@ params with the builder pattern:
 | `minP`                     |                                                                                                                                                                                   | `Double`                  |                             |
 | `responseFormat`           | The desired format for the generated output. TEXT or JSON with optional JSON Schema definition                                                                                    | `ResponseFormat`          |                             |
 | `think`                    | Controls [thinking](https://ollama.com/blog/thinking).                                                                                                                            | `Boolean`                 |                             |
+| `thinkingLevel`            | How much the LLM thinks, e.g. `low`, `medium` or `high`, for models that support thinking levels. See below.                                                                      | `String`                  |                             |
 | `truncate`                 | Controls what the server does with a prompt that does not fit the context window. See below.                                                                                       | `Boolean`                 | `true` (server default)     |
 | `returnThinking`           |                                                                                                                                                                                   | `Boolean`                 |                             |
 | `timeout`                  | The maximum time allowed for the API call to complete.                                                                                                                            | `Duration`                | PT60S                       |
@@ -456,6 +457,8 @@ parameters:
   - `true`: the LLM thinks and returns thoughts in a separate `thinking` field
   - `false`: the LLM does not think
   - `null` (not set): reasoning LLMs (e.g., DeepSeek R1) will prepend thoughts, delimited by `<think>` and `</think>`, to the actual response
+- `thinkingLevel`: for models that support thinking levels, how much the LLM thinks, e.g. `"low"`, `"medium"` or `"high"`.
+The supported levels depend on the model. The level is sent instead of `true`. If `think` is `false`, thinking stays disabled.
 - `returnThinking`: controls whether `thinking` field from the API response is parsed
 and returned in the `AiMessage.thinking()` and whether to invoke the `StreamingChatResponseHandler.onPartialThinking()`
 and `TokenStream.onPartialThinking()` callbacks when using `OllamaStreamingChatModel`. Disabled by default.
@@ -466,6 +469,16 @@ ChatModel model = OllamaChatModel.builder()
         .baseUrl("http://localhost:11434")
         .modelName("qwen3:0.6b")
         .think(true)
+        .returnThinking(true)
+        .build();
+```
+
+To set a thinking level:
+```java
+ChatModel model = OllamaChatModel.builder()
+        .baseUrl("http://localhost:11434")
+        .modelName("gpt-oss:20b")
+        .thinkingLevel("high")
         .returnThinking(true)
         .build();
 ```
