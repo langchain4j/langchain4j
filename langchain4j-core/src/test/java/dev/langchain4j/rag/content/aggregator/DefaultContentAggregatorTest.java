@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class DefaultContentAggregatorTest {
 
@@ -261,5 +262,83 @@ class DefaultContentAggregatorTest {
 
         // then
         assertThat(aggregated).containsExactly(content1, content2, content3);
+    }
+
+    // "a" is ranked first in one list only, "c" is ranked fourth in both lists.
+    // With k = 60 shared presence dominates (2/64 > 1/61), with k = 1 the top rank dominates (1/2 > 2/5).
+    static final Content A = Content.from("a");
+    static final Content X1 = Content.from("x1");
+    static final Content X2 = Content.from("x2");
+    static final Content C = Content.from("c");
+    static final Content Y1 = Content.from("y1");
+    static final Content Y2 = Content.from("y2");
+    static final Content Y3 = Content.from("y3");
+
+    @Test
+    void should_use_rrf_k_60_by_default() {
+
+        // given
+        Map<Query, Collection<List<Content>>> queryToContents =
+                singletonMap(Query.from("query"), asList(asList(A, X1, X2, C), asList(Y1, Y2, Y3, C)));
+
+        // when
+        List<Content> aggregated = new DefaultContentAggregator().aggregate(queryToContents);
+
+        // then
+        assertThat(aggregated).containsExactly(C, A, Y1, X1, Y2, X2, Y3);
+    }
+
+    @Test
+    void should_use_custom_rrf_k_when_fusing_contents_of_single_query() {
+
+        // given
+        Map<Query, Collection<List<Content>>> queryToContents =
+                singletonMap(Query.from("query"), asList(asList(A, X1, X2, C), asList(Y1, Y2, Y3, C)));
+
+        // when
+        List<Content> aggregated = new DefaultContentAggregator(1).aggregate(queryToContents);
+
+        // then
+        assertThat(aggregated).containsExactly(A, Y1, C, X1, Y2, X2, Y3);
+    }
+
+    @Test
+    void should_use_custom_rrf_k_when_fusing_contents_of_multiple_queries() {
+
+        // given
+        Map<Query, Collection<List<Content>>> queryToContents = new LinkedHashMap<>();
+        queryToContents.put(Query.from("query 1"), singletonList(asList(A, X1, X2, C)));
+        queryToContents.put(Query.from("query 2"), singletonList(asList(Y1, Y2, Y3, C)));
+
+        // when
+        List<Content> aggregatedWithK1 = new DefaultContentAggregator(1).aggregate(queryToContents);
+        List<Content> aggregatedWithK60 = new DefaultContentAggregator(60).aggregate(queryToContents);
+
+        // then
+        assertThat(aggregatedWithK1).containsExactly(A, Y1, C, X1, Y2, X2, Y3);
+        assertThat(aggregatedWithK60).containsExactly(C, A, Y1, X1, Y2, X2, Y3);
+    }
+
+    @Test
+    void aggregateAsync_should_use_custom_rrf_k() throws Exception {
+
+        // given
+        Map<Query, Collection<List<Content>>> queryToContents =
+                singletonMap(Query.from("query"), asList(asList(A, X1, X2, C), asList(Y1, Y2, Y3, C)));
+
+        // when
+        List<Content> aggregated =
+                new DefaultContentAggregator(1).aggregateAsync(queryToContents).get();
+
+        // then
+        assertThat(aggregated).containsExactly(A, Y1, C, X1, Y2, X2, Y3);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, -1, Integer.MIN_VALUE})
+    void should_fail_when_rrf_k_is_not_positive(int rrfK) {
+        assertThatThrownBy(() -> new DefaultContentAggregator(rrfK))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("rrfK must be greater than zero, but is: " + rrfK);
     }
 }
