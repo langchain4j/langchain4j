@@ -614,6 +614,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
          * was loaded from the store since then: their responses are not part of a saved scope, so the agents reading
          * them would otherwise find nothing. A scope that is still the one that submitted them holds their responses,
          * and nothing is submitted. The planner is not notified, since it had already moved past them.
+         * <p>
+         * Only the subagents of this planner are known here. The asynchronous agents of a nested system that
+         * completed before them, whose state went with it, and the instances of a parallel mapper, which are not
+         * subagents, are not submitted again, and an agent submitted again reads its arguments from the scope as
+         * it is now, not as it was when it was first invoked.
          */
         private void resubmitPendingAsyncAgents(Map<String, Object> savedState) {
             if (savedState.get(PENDING_ASYNC_AGENTS_KEY) instanceof List<?> pendingAgentIds) {

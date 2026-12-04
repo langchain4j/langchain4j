@@ -776,7 +776,7 @@ The `AgenticScope` and the later root calls behave as follows:
 
 Also note that:
 
-- asynchronous agents run on the default executor of LangChain4j, so their pending work is lost when the JVM exits. The one exception is a call interrupted while it was still running, with a persistent `AgenticScope`: when that call is [resumed](#agenticscope-and-agentic-systems-recoverability) from the saved scope, the asynchronous agents that were running are submitted again, since the agents after them may read their results.
+- asynchronous agents run on the default executor of LangChain4j, so their pending work is lost when the JVM exits. The one exception is a call interrupted while it was still running, with a persistent `AgenticScope`: when that call is [resumed](#agenticscope-and-agentic-systems-recoverability) from the saved scope, the asynchronous agents that were running are submitted again, since the agents after them may read their results. This only covers the asynchronous agents that are direct subagents of the agentic system that was invoked: the ones of a nested agentic system and the instances of a parallel mapper are not submitted again, as described in that section.
 - when the root call ends while some asynchronous agents are still running, the `AgenticScope` logs their output keys at debug level. This tells whether the root call was blocked by an asynchronous agent or returned without waiting for it.
 - the `output` function or the output key of the root agent reads the `AgenticScope` like any other agent does: an asynchronous agent whose result they read is awaited before the root call returns, as in the evening planner example above.
 
@@ -3886,7 +3886,7 @@ For instance, stateful planners like the sequential and the loop ones implement 
 
 - which subagents of the action being executed have completed, so that on resume only the ones that haven't finished are re-dispatched. These are the subagents of that action only: when the planner calls the same subagents again in a later action, like the debaters of a new round, all of them run;
 - that the planner has completed, with its result, once its last subagent is done. A call resuming from the scope saved at that point returns that result without asking the planner again and without invoking any subagent. This is not recorded when the result is not in the saved scope, because the last subagent returned a `TokenStream` or is waiting for a human: the planner is then asked again when the call is resumed;
-- which asynchronous subagents were still running. Their pending results are not part of a saved scope, so when the scope is loaded from the store and the call is resumed, they are submitted again before the planner goes on.
+- which asynchronous subagents were still running. Their pending results are not part of a saved scope, so when the scope is loaded from the store and the call is resumed, they are submitted again before the planner goes on. Only the direct subagents of the agentic system that was invoked are tracked in this way.
 
 All of this is kept in the state of the `AgenticScope`, under keys reserved to the framework that start with `__planner_state_`, from the first step of a call until it ends. An agent reading the state of the scope can see them, but they are not part of the input map that an untyped agent receives, so they are not recorded with its invocation either.
 
@@ -3907,6 +3907,12 @@ Resuming is at-least-once: a subagent that was running when the scope was last s
 | Decision router, confidence cascade, decision scheduler | Go on from the decision already made, without asking the decision model again, as described in their sections. |
 
 A pattern that asks a model can decide differently, in the steps that follow, from what it would have decided without the interruption, so a resumed run is not a replay. One case is not covered: a peer-to-peer system interrupted while several subagents were running, one of which had completed and had its input written again by another, fails when resumed, with the error of a planner that cannot make progress.
+
+Asynchronous agents are submitted again only when they are direct subagents of the agentic system that was invoked, which leaves three other cases not covered:
+
+- an asynchronous agent of a nested agentic system is not submitted again. The nested system completes without waiting for it, so nothing records that it was still running, and when the call is resumed an agent reading its output fails for a missing argument;
+- the instances of a parallel mapper whose agent is asynchronous are not submitted again either: the resumed mapper returns `null` in place of the results that were still pending;
+- an agent that is submitted again reads its arguments from the `AgenticScope` as it is when the call is resumed. If one of them was written again after the agent was first invoked, it now runs on the new value.
 
 Only a call that was interrupted, by a crash or a restart, or [suspended](#human-in-the-loop) is resumed. A call that fails with an exception is over: the [compensating actions](#cross-agent-compensation) of the tools that its agents called, when they are enabled, have run, and the position of its planners is discarded. The next call with the same memory id is then a new call, which starts from the first subagent with its own arguments, also when they are the ones of the failed call, and so does a nested agentic system retried by the [error handler](#error-handling). To retry only the agent that failed, without invoking again the ones before it, use the error handler. What the failed call wrote stays in the `AgenticScope`, as after a call that completed.
 
