@@ -300,6 +300,40 @@ class GoogleGenAiTimeoutTest {
         assertThat(handler.partialResponses).containsExactly("Hel");
     }
 
+    @Test
+    void should_fail_when_stream_takes_longer_than_timeout_although_data_keeps_coming() throws Exception {
+        server.createContext("/", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, 0);
+            OutputStream body = exchange.getResponseBody();
+            try {
+                for (int i = 0; i < 20; i++) {
+                    body.write(("data: " + PARTIAL_RESPONSE.strip() + "\n\n").getBytes(UTF_8));
+                    body.flush();
+                    Thread.sleep(200);
+                }
+            } catch (IOException e) {
+                // the client closed the connection after the timeout
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        StreamingChatModel model = GoogleGenAiStreamingChatModel.builder()
+                .apiKey("test-key")
+                .apiEndpoint(baseUrl)
+                .modelName("gemini-test")
+                .timeout(ofSeconds(1))
+                .build();
+        StreamingHandler handler = new StreamingHandler();
+
+        model.chat("Hi", handler);
+
+        // a new chunk arrives every 200 ms, so only a limit for the whole stream can end it after 1 s, not after 4 s
+        assertThat(handler.error.get(30, SECONDS)).isExactlyInstanceOf(TimeoutException.class);
+        assertThat(handler.partialResponses).hasSizeBetween(1, 10);
+    }
+
     private void respondWithError() {
         server.createContext("/", exchange -> {
             serverTimeoutHeader.set(exchange.getRequestHeaders().getFirst("X-Server-Timeout"));
