@@ -2,6 +2,7 @@ package dev.langchain4j.service.tool.policy;
 
 import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.ALLOWED;
 import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.APPROVAL_REQUIRED;
+import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL;
 import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.DENIED;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.INVOCATION_CONTEXT;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.aiServiceTool;
@@ -73,6 +74,38 @@ class ToolCallApproverRequestTest {
         assertThat(request.toolCalls()).containsExactly(ALLOWED_CALL, APPROVAL_CALL_1, DENIED_CALL, APPROVAL_CALL_2);
         assertThat(request.toolCallsToApprove()).containsExactly(APPROVAL_CALL_1, APPROVAL_CALL_2);
         assertThat(request.positionsToApprove()).containsExactly(1, 3);
+    }
+
+    @Test
+    void a_call_a_guardrail_blocked_is_seen_but_not_part_of_the_policy_request() {
+        PendingToolCall blocked = PendingToolCall.builder()
+                .toolExecutionRequest(BALANCE)
+                .outcome(BLOCKED_BY_GUARDRAIL)
+                .resultText("Balances are not shown here.")
+                .build();
+
+        ToolCallApproverRequest request = builder(List.of(blocked, APPROVAL_CALL_1, DENIED_CALL))
+                .build();
+
+        assertThat(request.toolCalls()).containsExactly(blocked, APPROVAL_CALL_1, DENIED_CALL);
+        assertThat(request.toolCallsToApprove()).containsExactly(APPROVAL_CALL_1);
+        assertThat(ToolCallPolicyUtils.policyRequestOf(request).toolCalls())
+                .extracting(RequestedToolCall::toolExecutionRequest)
+                .containsExactly(TRANSFER, DELETE);
+        assertThat(request.positionsToApprove()).containsExactly(0);
+    }
+
+    @Test
+    void fails_when_every_call_was_blocked_by_a_guardrail() {
+        PendingToolCall blocked = PendingToolCall.builder()
+                .toolExecutionRequest(BALANCE)
+                .outcome(BLOCKED_BY_GUARDRAIL)
+                .resultText("Balances are not shown here.")
+                .build();
+
+        assertThatThrownBy(() -> builder(List.of(blocked)).build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("toolCalls must contain at least one call whose outcome is APPROVAL_REQUIRED");
     }
 
     @Test

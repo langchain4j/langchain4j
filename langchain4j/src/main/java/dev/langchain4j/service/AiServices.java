@@ -961,9 +961,10 @@ public abstract class AiServices<T> {
 
     /**
      * Configures a tool call approver, which approves or rejects, on behalf of a person, the tool calls that must be
-     * approved, before the invocation suspends for them. It gets only the calls that the
+     * approved, before the invocation suspends for them. It decides only about the calls that the
      * {@link #toolCallPolicy(ToolCallPolicy) tool call policy} requires approval for, and the calls of tools that require
-     * approval ({@code @Tool(requiresApproval = true)}). The calls it escalates go to your application, as without an
+     * approval ({@code @Tool(requiresApproval = true)}). It also sees the other calls of the LLM response, with what was
+     * decided about them (allowed, denied, or blocked by a tool input guardrail). The calls it escalates go to your application, as without an
      * approver. To let it decide every call, set {@link ToolCallPolicy#requireApprovalForAll()} as the tool call
      * policy.
      * <p>

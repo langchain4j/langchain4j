@@ -634,7 +634,8 @@ public class ToolService {
      * the input guardrails of every call, in the order of the LLM (once: the calls run later without them), asks
      * {@code policy} about the calls that passed them (calls of a tool search tool skip it: they only search for
      * tools), then the tool call approver of the AI Service, if any, about the calls the policy requires approval
-     * for, and sets in {@code round} how each call runs. Fires a {@link ToolCallDecidedEvent} for each call the policy
+     * for (it sees every call of the LLM response, with what was decided so far), and sets in {@code round} how each
+     * call runs. Fires a {@link ToolCallDecidedEvent} for each call the policy
      * allowed or denied, and for each call the approver approved or rejected. A fatal guardrail failure, a failure of
      * the policy or the approver and an invalid answer of them are thrown, and the round records a failure of a call,
      * so that the caller fails the round as it would without a policy.
@@ -675,11 +676,16 @@ public class ToolService {
                 policy,
                 "decide",
                 policyRequest);
-        Map<Integer, ToolCallApproverDecision> approverDecisions = (toolCallApprover == null)
-                ? Map.of()
-                : CurrentInvocation.callWith(
-                        invocationContext,
-                        () -> ToolCallPolicyUtils.askApprover(toolCallApprover, policyRequest, policyResult));
+        Map<Integer, ToolCallApproverDecision> approverDecisions;
+        if (toolCallApprover == null) {
+            approverDecisions = Map.of();
+        } else {
+            CallsSoFar callsSoFar = callsSoFar(calls, inputs, policyResult, toolServiceContext);
+            approverDecisions = CurrentInvocation.callWith(
+                    invocationContext,
+                    () -> ToolCallPolicyUtils.askApprover(
+                            toolCallApprover, policyRequest, callsSoFar.calls(), callsSoFar.positionsInPolicyRequest()));
+        }
         return applyDecisions(
                 round,
                 calls,
@@ -750,9 +756,7 @@ public class ToolService {
         for (int i = 0; i < calls.size(); i++) {
             ToolExecutionRequest call = calls.get(i);
             GuardedToolInput input = inputs.get(i);
-            AiServiceTool tool = toolServiceContext.tools().get(call.name());
-            PendingToolCall.Builder pending = ToolApprovalMarker.toolSource(
-                    PendingToolCall.builder().toolExecutionRequest(input.request()), toolSourceId(tool));
+            PendingToolCall.Builder pending = pendingCall(call, input, toolServiceContext);
             if (!input.passed()) {
                 round.decide(call, ToolExecutionRound.DecidedCall.blocked(input.failure()));
                 pending.outcome(PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL)
@@ -761,9 +765,8 @@ public class ToolService {
                 round.decide(call, ToolExecutionRound.DecidedCall.run(input.request()));
                 pending.outcome(PendingToolCall.Outcome.ALLOWED);
             } else {
-                int position = decision++;
-                ToolCallPolicyDecision policyDecision = policyResult.decisions().get(position);
-                ToolCallApproverDecision approverDecision = approverDecisions.get(position);
+                ToolCallPolicyDecision policyDecision = policyResult.decisions().get(decision++);
+                ToolCallApproverDecision approverDecision = approverDecisions.get(i);
                 if (policyDecision.isAllowed()) {
                     round.decide(call, ToolExecutionRound.DecidedCall.run(input.request()));
                     pending.outcome(PendingToolCall.Outcome.ALLOWED);
@@ -831,6 +834,56 @@ public class ToolService {
         }
         recordCallsOfTheTurn(toolServiceContext, calls);
         return pendingCalls;
+    }
+
+    /**
+     * Every call of an LLM response with what was decided about it before the approver: what the person gets when the
+     * invocation suspends, without the decisions of the approver.
+     */
+    private record CallsSoFar(List<PendingToolCall> calls, List<@Nullable Integer> positionsInPolicyRequest) {}
+
+    private CallsSoFar callsSoFar(
+            List<ToolExecutionRequest> calls,
+            List<GuardedToolInput> inputs,
+            ToolCallPolicyResult policyResult,
+            ToolServiceContext toolServiceContext) {
+        List<PendingToolCall> pendingCalls = new ArrayList<>(calls.size());
+        List<Integer> positions = new ArrayList<>(calls.size());
+        int decision = 0;
+        for (int i = 0; i < calls.size(); i++) {
+            ToolExecutionRequest call = calls.get(i);
+            GuardedToolInput input = inputs.get(i);
+            PendingToolCall.Builder pending = pendingCall(call, input, toolServiceContext);
+            if (!input.passed()) {
+                pending.outcome(PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL)
+                        .resultText(textOf(input.failure().result()));
+                positions.add(null);
+            } else if (!isAskedAbout(call, input, toolServiceContext)) {
+                pending.outcome(PendingToolCall.Outcome.ALLOWED);
+                positions.add(null);
+            } else {
+                int position = decision++;
+                ToolCallPolicyDecision policyDecision = policyResult.decisions().get(position);
+                if (policyDecision.isAllowed()) {
+                    pending.outcome(PendingToolCall.Outcome.ALLOWED);
+                } else if (policyDecision.isDenied()) {
+                    pending.outcome(PendingToolCall.Outcome.DENIED).resultText(policyDecision.resultText());
+                } else {
+                    pending.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED)
+                            .approvalReason(policyDecision.approvalReason());
+                }
+                positions.add(position);
+            }
+            pendingCalls.add(pending.build());
+        }
+        return new CallsSoFar(pendingCalls, positions);
+    }
+
+    private static PendingToolCall.Builder pendingCall(
+            ToolExecutionRequest call, GuardedToolInput input, ToolServiceContext toolServiceContext) {
+        AiServiceTool tool = toolServiceContext.tools().get(call.name());
+        return ToolApprovalMarker.toolSource(
+                PendingToolCall.builder().toolExecutionRequest(input.request()), toolSourceId(tool));
     }
 
     /**
@@ -2053,13 +2106,19 @@ public class ToolService {
                                         new CancellationException());
                             }
                             // possibly on the thread that completed the policy: the approver still sees this invocation
-                            CompletableFuture<Map<Integer, ToolCallApproverDecision>> approverDecisions =
-                                    (toolCallApprover == null)
-                                            ? CompletableFuture.completedFuture(Map.of())
-                                            : CurrentInvocation.callWith(
-                                                    invocationContext,
-                                                    () -> ToolCallPolicyUtils.askApproverAsync(
-                                                            toolCallApprover, policyRequest, validResult));
+                            CompletableFuture<Map<Integer, ToolCallApproverDecision>> approverDecisions;
+                            if (toolCallApprover == null) {
+                                approverDecisions = CompletableFuture.completedFuture(Map.of());
+                            } else {
+                                CallsSoFar callsSoFar = callsSoFar(calls, inputs, validResult, toolServiceContext);
+                                approverDecisions = CurrentInvocation.callWith(
+                                        invocationContext,
+                                        () -> ToolCallPolicyUtils.askApproverAsync(
+                                                toolCallApprover,
+                                                policyRequest,
+                                                callsSoFar.calls(),
+                                                callsSoFar.positionsInPolicyRequest()));
+                            }
                             propagateCancellation(decided, approverDecisions);
                             return approverDecisions.thenApply(approved -> applyDecisions(
                                     round,

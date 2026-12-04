@@ -14,8 +14,9 @@ import java.util.function.BiFunction;
  * <ol>
  *     <li>the tool input guardrails;</li>
  *     <li>the {@link ToolCallPolicy}: it allows a call, denies it, or decides that it must be approved;</li>
- *     <li>the {@code ToolCallApprover}: it gets only the calls that must be approved (also the calls of tools that
- *     require approval), and approves each one, rejects it, or escalates it to a person;</li>
+ *     <li>the {@code ToolCallApprover}: it sees every call of the LLM response with what was decided about it so far,
+ *     and decides only about the calls that must be approved (also the calls of tools that require approval): it
+ *     approves each one, rejects it, or escalates it to a person;</li>
  *     <li>your application: if a call was escalated, the AI Service suspends, and your application approves or rejects
  *     the call, for example by asking a person (see {@link ToolApprovalRequest}).</li>
  * </ol>

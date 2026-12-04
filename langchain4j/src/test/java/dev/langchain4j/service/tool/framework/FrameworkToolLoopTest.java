@@ -2,16 +2,22 @@ package dev.langchain4j.service.tool.framework;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolInputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.service.IllegalConfigurationException;
+import dev.langchain4j.service.guardrail.ToolGuardrailService;
+import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecutionResult;
@@ -123,6 +129,65 @@ class FrameworkToolLoopTest {
                 .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
         assertThat(ToolService.toolApprovalRequest(decided, context)).isPresent();
         assertThat(executedTools).isEmpty();
+    }
+
+    @Test
+    void the_approver_sees_a_call_a_guardrail_of_the_context_blocked_but_does_not_decide_about_it() {
+        ToolService toolService = new ToolService();
+        List<ToolCallApproverRequest> approverRequests = new CopyOnWriteArrayList<>();
+        toolService.toolCallApprover(ToolCallApprover.forEachCall((call, request) -> {
+            approverRequests.add(request);
+            return ToolCallApproverDecision.approve();
+        }));
+        ToolServiceContext context = withGuardrailBlockingLookups(context(false, true));
+        ToolCallPolicy policy = toolService.toolCallPolicy(context).orElseThrow();
+        ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
+
+        List<PendingToolCall> decided = decide(toolService, round, policy, context, LOOKUP_CALL, TRANSFER_CALL);
+
+        assertThat(approverRequests).hasSize(1);
+        assertThat(approverRequests.get(0).toolCalls())
+                .extracting(PendingToolCall::toolName, PendingToolCall::outcome, PendingToolCall::resultText)
+                .containsExactly(
+                        tuple("lookup", PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL, "Lookups are not possible here."),
+                        tuple("transfer", PendingToolCall.Outcome.APPROVAL_REQUIRED, null));
+        assertThat(approverRequests.get(0).toolCallsToApprove())
+                .extracting(PendingToolCall::toolName)
+                .containsExactly("transfer");
+        assertThat(decided)
+                .extracting(PendingToolCall::outcome)
+                .containsExactly(PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL, PendingToolCall.Outcome.APPROVED);
+    }
+
+    @Test
+    void asynchronously_the_approver_sees_a_call_a_guardrail_of_the_context_blocked() {
+        ToolService toolService = new ToolService();
+        List<ToolCallApproverRequest> approverRequests = new CopyOnWriteArrayList<>();
+        toolService.toolCallApprover(ToolCallApprover.forEachCall((call, request) -> {
+            approverRequests.add(request);
+            return ToolCallApproverDecision.reject("The approver said no.");
+        }));
+        ToolServiceContext context = withGuardrailBlockingLookups(context(false, true));
+        ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
+
+        CompletableFuture<List<PendingToolCall>> decided = toolService.decideRoundAsync(
+                round,
+                toolService.toolCallPolicy(context).orElseThrow(),
+                AiMessage.from(List.of(LOOKUP_CALL, TRANSFER_CALL)),
+                List.of(UserMessage.from("Look it up and send Bob the money")),
+                context,
+                INVOCATION,
+                null);
+
+        assertThat(decided)
+                .succeedsWithin(TIMEOUT)
+                .asInstanceOf(InstanceOfAssertFactories.list(PendingToolCall.class))
+                .extracting(PendingToolCall::outcome)
+                .containsExactly(PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL, PendingToolCall.Outcome.REJECTED);
+        assertThat(approverRequests).hasSize(1);
+        assertThat(approverRequests.get(0).toolCalls())
+                .extracting(PendingToolCall::outcome)
+                .containsExactly(PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL, PendingToolCall.Outcome.APPROVAL_REQUIRED);
     }
 
     @Test
@@ -537,6 +602,32 @@ class FrameworkToolLoopTest {
                 context,
                 INVOCATION,
                 null);
+    }
+
+    /**
+     * The context with a tool input guardrail that blocks every call of the lookup tool, as a framework can set one.
+     */
+    private static ToolServiceContext withGuardrailBlockingLookups(ToolServiceContext context) {
+        ToolInputGuardrail noLookups = new ToolInputGuardrail() {
+            @Override
+            public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
+                return request.toolName().equals("lookup") ? failure("Lookups are not possible here.") : success();
+            }
+
+            @Override
+            public CompletableFuture<ToolInputGuardrailResult> validateAsync(ToolInputGuardrailRequest request) {
+                return CompletableFuture.completedFuture(validate(request));
+            }
+        };
+        ToolGuardrailService guardrails = ToolGuardrailService.builder(FrameworkToolLoopTest.class)
+                .inputGuardrails(noLookups)
+                .build();
+        Map<String, ToolKey> keys = new LinkedHashMap<>();
+        context.tools().forEach((name, tool) -> keys.put(name, guardrails.bind(tool)));
+        return context.toBuilder()
+                .toolGuardrailService(guardrails)
+                .toolGuardrailKeys(keys)
+                .build();
     }
 
     /**

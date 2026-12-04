@@ -3,7 +3,6 @@ package dev.langchain4j.service.tool.policy;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,70 +18,72 @@ final class ApproverStage {
     private ApproverStage() {}
 
     static Map<Integer, ToolCallApproverDecision> decide(
-            ToolCallApprover approver, ToolCallPolicyRequest request, ToolCallPolicyResult policyResult) {
-        ToolCallApproverRequest approverRequest = approverRequest(request, policyResult);
+            ToolCallApprover approver,
+            ToolCallPolicyRequest policyRequest,
+            List<PendingToolCall> toolCalls,
+            List<@Nullable Integer> positionsInPolicyRequest) {
+        ToolCallApproverRequest approverRequest = approverRequest(policyRequest, toolCalls, positionsInPolicyRequest);
         return approverRequest == null
                 ? Map.of()
-                : byPosition(approver, approverRequest, approver.decide(approverRequest), "decide");
+                : byPosition(approver, approverRequest, toolCalls, approver.decide(approverRequest), "decide");
     }
 
     /**
      * Cancelling the returned future cancels the pending decision of the approver.
      */
     static CompletableFuture<Map<Integer, ToolCallApproverDecision>> decideAsync(
-            ToolCallApprover approver, ToolCallPolicyRequest request, ToolCallPolicyResult policyResult) {
+            ToolCallApprover approver,
+            ToolCallPolicyRequest policyRequest,
+            List<PendingToolCall> toolCalls,
+            List<@Nullable Integer> positionsInPolicyRequest) {
         return failOnThrow(() -> {
-            ToolCallApproverRequest approverRequest = approverRequest(request, policyResult);
+            ToolCallApproverRequest approverRequest =
+                    approverRequest(policyRequest, toolCalls, positionsInPolicyRequest);
             if (approverRequest == null) {
                 return CompletableFuture.completedFuture(Map.of());
             }
             CompletableFuture<ToolCallApproverResult> approved = failOnThrow(
                     approver, "decideAsync(ToolCallApproverRequest)", () -> approver.decideAsync(approverRequest));
-            CompletableFuture<Map<Integer, ToolCallApproverDecision>> decided =
-                    approved.thenApply(result -> byPosition(approver, approverRequest, result, "decideAsync"));
+            CompletableFuture<Map<Integer, ToolCallApproverDecision>> decided = approved.thenApply(
+                    result -> byPosition(approver, approverRequest, toolCalls, result, "decideAsync"));
             propagateCancellation(decided, approved);
             return decided;
         });
     }
 
     private static @Nullable ToolCallApproverRequest approverRequest(
-            ToolCallPolicyRequest request, ToolCallPolicyResult result) {
-        List<PendingToolCall> calls = new ArrayList<>();
-        boolean anyToApprove = false;
-        for (int i = 0; i < result.decisions().size(); i++) {
-            ToolCallPolicyDecision decision = result.decisions().get(i);
-            PendingToolCall.Builder call =
-                    PendingToolCall.builder().toolExecutionRequest(request.toolCalls().get(i).toolExecutionRequest());
-            if (decision.isApprovalRequired()) {
-                call.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED).approvalReason(decision.approvalReason());
-                anyToApprove = true;
-            } else if (decision.isDenied()) {
-                call.outcome(PendingToolCall.Outcome.DENIED).resultText(decision.resultText());
-            } else {
-                call.outcome(PendingToolCall.Outcome.ALLOWED);
-            }
-            calls.add(call.build());
-        }
-        return anyToApprove ? ToolCallApproverRequest.from(request, calls) : null;
+            ToolCallPolicyRequest policyRequest,
+            List<PendingToolCall> toolCalls,
+            List<@Nullable Integer> positionsInPolicyRequest) {
+        boolean anyToApprove =
+                toolCalls.stream().anyMatch(call -> call.outcome() == PendingToolCall.Outcome.APPROVAL_REQUIRED);
+        return anyToApprove ? ToolCallApproverRequest.from(policyRequest, toolCalls, positionsInPolicyRequest) : null;
     }
 
+    /**
+     * What the approver decided, by the position of the call in {@code toolCalls}.
+     */
     private static Map<Integer, ToolCallApproverDecision> byPosition(
             ToolCallApprover approver,
             ToolCallApproverRequest approverRequest,
+            List<PendingToolCall> toolCalls,
             @Nullable ToolCallApproverResult approved,
             String method) {
-        List<Integer> positions = approverRequest.positionsToApprove();
+        int expected = approverRequest.toolCallsToApprove().size();
         if (approved == null) {
             throw new IllegalStateException(approver.getClass().getName() + "." + method
                     + "(ToolCallApproverRequest) returned a null result");
         }
-        if (approved.decisions().size() != positions.size()) {
+        if (approved.decisions().size() != expected) {
             throw new IllegalStateException("%s.%s(ToolCallApproverRequest) returned %s decisions for %s tool calls"
-                    .formatted(approver.getClass().getName(), method, approved.decisions().size(), positions.size()));
+                    .formatted(approver.getClass().getName(), method, approved.decisions().size(), expected));
         }
         Map<Integer, ToolCallApproverDecision> decisions = new LinkedHashMap<>();
-        for (int i = 0; i < positions.size(); i++) {
-            decisions.put(positions.get(i), approved.decisions().get(i));
+        int decision = 0;
+        for (int i = 0; i < toolCalls.size(); i++) {
+            if (toolCalls.get(i).outcome() == PendingToolCall.Outcome.APPROVAL_REQUIRED) {
+                decisions.put(i, approved.decisions().get(decision++));
+            }
         }
         return decisions;
     }

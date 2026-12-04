@@ -39,25 +39,36 @@ public final class ToolCallPolicyUtils {
     private ToolCallPolicyUtils() {}
 
     /**
-     * Asks {@code approver} about the calls that {@code policyResult} requires approval for, if any.
+     * Asks {@code approver} about the calls of {@code toolCalls} that must be approved, if any.
      *
-     * @return what the approver decided, by the position of the call in {@code request}; empty when no call requires
-     *         approval
+     * @param policyRequest            the request the tool call policy got
+     * @param toolCalls                every call of the LLM response, in the order of the LLM, each with what was
+     *                                 decided about it so far
+     * @param positionsInPolicyRequest for each call of {@code toolCalls}, its position in the calls of
+     *                                 {@code policyRequest}; {@code null} for a call the policy was not asked about
+     * @return what the approver decided, by the position of the call in {@code toolCalls}; empty when no call must be
+     *         approved
      * @throws IllegalStateException if the approver returns {@code null} or a different number of decisions
      */
     public static Map<Integer, ToolCallApproverDecision> askApprover(
-            ToolCallApprover approver, ToolCallPolicyRequest request, ToolCallPolicyResult policyResult) {
-        return ApproverStage.decide(approver, request, policyResult);
+            ToolCallApprover approver,
+            ToolCallPolicyRequest policyRequest,
+            List<PendingToolCall> toolCalls,
+            List<@Nullable Integer> positionsInPolicyRequest) {
+        return ApproverStage.decide(approver, policyRequest, toolCalls, positionsInPolicyRequest);
     }
 
     /**
-     * Non-blocking counterpart of {@link #askApprover(ToolCallApprover, ToolCallPolicyRequest, ToolCallPolicyResult)}:
-     * nothing is thrown, every failure fails the returned future. Cancelling the returned future cancels the pending
-     * decision of the approver.
+     * Non-blocking counterpart of
+     * {@link #askApprover(ToolCallApprover, ToolCallPolicyRequest, List, List)}: nothing is thrown, every failure fails
+     * the returned future. Cancelling the returned future cancels the pending decision of the approver.
      */
     public static CompletableFuture<Map<Integer, ToolCallApproverDecision>> askApproverAsync(
-            ToolCallApprover approver, ToolCallPolicyRequest request, ToolCallPolicyResult policyResult) {
-        return ApproverStage.decideAsync(approver, request, policyResult);
+            ToolCallApprover approver,
+            ToolCallPolicyRequest policyRequest,
+            List<PendingToolCall> toolCalls,
+            List<@Nullable Integer> positionsInPolicyRequest) {
+        return ApproverStage.decideAsync(approver, policyRequest, toolCalls, positionsInPolicyRequest);
     }
 
     /**

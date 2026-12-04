@@ -238,6 +238,45 @@ class ToolApprovalInputGuardrailsTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
+    void the_approver_sees_a_call_a_guardrail_blocked_but_does_not_decide_about_it(Mode mode) {
+        Model model = model(
+                mode,
+                calls(toolCall("deleteAccount", Map.of()), toolCall("transfer", Map.of("to", "Bob", "amount", 5))));
+        ToolInputGuardrail noDeletes = inputGuardrail(request -> request.toolName().equals("deleteAccount")
+                ? INPUT.failure("Deleting accounts is not possible here.")
+                : INPUT.success());
+        List<ToolCallApproverRequest> approverRequests = new CopyOnWriteArrayList<>();
+        ToolCallApprover approver = ToolCallApprover.forEachCall((call, request) -> {
+            approverRequests.add(request);
+            return ToolCallApproverDecision.escalate();
+        });
+        Service service = service(mode, model, approver, noDeletes);
+
+        ToolApprovalRequest suspended = service.chat("Delete my account and pay Bob 5 EUR").suspension();
+
+        assertThat(approverRequests).hasSize(1);
+        ToolCallApproverRequest approverRequest = approverRequests.get(0);
+        assertThat(approverRequest.toolCalls())
+                .extracting(PendingToolCall::toolName, PendingToolCall::outcome, PendingToolCall::resultText)
+                .containsExactly(
+                        tuple(
+                                "deleteAccount",
+                                PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL,
+                                "Deleting accounts is not possible here."),
+                        tuple("transfer", PendingToolCall.Outcome.APPROVAL_REQUIRED, null));
+        assertThat(approverRequest.toolCallsToApprove())
+                .extracting(PendingToolCall::toolName)
+                .containsExactly("transfer");
+        assertThat(approverRequest.toolCalls())
+                .extracting(PendingToolCall::toolExecutionRequest, PendingToolCall::outcome)
+                .containsExactlyElementsOf(suspended.toolCalls().stream()
+                        .map(call -> tuple(call.toolExecutionRequest(), call.outcome()))
+                        .toList());
+        assertThat(toolCalls()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
     void when_the_guardrails_block_every_call_the_policy_is_not_asked_and_the_invocation_does_not_suspend(Mode mode) {
         Model model = model(
                 mode,

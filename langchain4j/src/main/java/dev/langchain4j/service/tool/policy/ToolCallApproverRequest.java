@@ -16,7 +16,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * What a {@link ToolCallApprover} gets to decide about the calls of one LLM response that must be approved: these
- * calls, the other calls the tool call policy decided about, the tools and the conversation so far.
+ * calls, every other call of the LLM response with what was decided about it (also the calls a tool input guardrail
+ * blocked), the tools and the conversation so far.
  * <p>
  * AI Services create it for you. Build one yourself with {@link #builder()}, for example to unit-test your own
  * approver.
@@ -31,7 +32,14 @@ public final class ToolCallApproverRequest {
     private final List<PendingToolCall> toolCallsToApprove;
     private final List<Integer> positionsToApprove;
 
-    private ToolCallApproverRequest(ToolCallPolicyRequest policyRequest, List<PendingToolCall> toolCalls) {
+    /**
+     * @param positionsInPolicyRequest for each call of {@code toolCalls}, its position in the calls of
+     *                                 {@code policyRequest}; {@code null} for a call the policy was not asked about
+     */
+    private ToolCallApproverRequest(
+            ToolCallPolicyRequest policyRequest,
+            List<PendingToolCall> toolCalls,
+            List<@Nullable Integer> positionsInPolicyRequest) {
         this.policyRequest = policyRequest;
         this.toolCalls = List.copyOf(toolCalls);
         List<PendingToolCall> toApprove = new ArrayList<>();
@@ -39,7 +47,7 @@ public final class ToolCallApproverRequest {
         for (int i = 0; i < this.toolCalls.size(); i++) {
             if (this.toolCalls.get(i).outcome() == PendingToolCall.Outcome.APPROVAL_REQUIRED) {
                 toApprove.add(this.toolCalls.get(i));
-                positions.add(i);
+                positions.add(ensureNotNull(positionsInPolicyRequest.get(i), "positionsInPolicyRequest[%s]", i));
             }
         }
         if (toApprove.isEmpty()) {
@@ -51,10 +59,15 @@ public final class ToolCallApproverRequest {
     }
 
     /**
-     * The request of an AI Service: the calls of {@code policyRequest}, each with what the policy decided.
+     * The request of an AI Service: every call of the LLM response, each with what was decided about it, and the
+     * position of each call in the calls of {@code policyRequest} ({@code null} for a call the policy was not asked
+     * about).
      */
-    static ToolCallApproverRequest from(ToolCallPolicyRequest policyRequest, List<PendingToolCall> toolCalls) {
-        return new ToolCallApproverRequest(policyRequest, toolCalls);
+    static ToolCallApproverRequest from(
+            ToolCallPolicyRequest policyRequest,
+            List<PendingToolCall> toolCalls,
+            List<@Nullable Integer> positionsInPolicyRequest) {
+        return new ToolCallApproverRequest(policyRequest, toolCalls, positionsInPolicyRequest);
     }
 
     /**
@@ -65,15 +78,18 @@ public final class ToolCallApproverRequest {
     }
 
     /**
-     * The positions of {@link #toolCallsToApprove()} in {@link #toolCalls()} (and in the policy request).
+     * The positions of {@link #toolCallsToApprove()} in the calls of the policy request.
      */
     List<Integer> positionsToApprove() {
         return positionsToApprove;
     }
 
     /**
-     * Returns every call of the LLM response that the tool call policy decided about, in the order of the LLM, each
-     * with what the policy decided. Calls that a tool input guardrail blocked are not included.
+     * Returns every call of the LLM response, in the order of the LLM, each with what was decided about it so far: a
+     * tool input guardrail blocked it ({@link PendingToolCall.Outcome#BLOCKED_BY_GUARDRAIL}), or the tool call policy
+     * allowed it, denied it or requires approval for it. These are the same calls, in the same order, as the ones of
+     * the {@link ToolApprovalRequest} your application gets when the AI Service suspends. A call of a tool search tool
+     * is {@link PendingToolCall.Outcome#ALLOWED}: it only searches for tools.
      *
      * @return the calls; the list cannot be modified.
      */
@@ -151,8 +167,8 @@ public final class ToolCallApproverRequest {
         private Builder() {}
 
         /**
-         * Sets the calls the tool call policy decided about, in the order of the LLM. Required; at least one call must
-         * have the outcome {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}.
+         * Sets every call of the LLM response, in the order of the LLM, each with what was decided about it. Required; at
+         * least one call must have the outcome {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}.
          */
         public Builder toolCalls(List<PendingToolCall> toolCalls) {
             this.toolCalls = toolCalls;
@@ -199,11 +215,22 @@ public final class ToolCallApproverRequest {
         public ToolCallApproverRequest build() {
             ensureNotEmpty(toolCalls, "toolCalls");
             List<ToolExecutionRequest> calls = new ArrayList<>(toolCalls.size());
+            List<@Nullable Integer> positions = new ArrayList<>(toolCalls.size());
             for (int i = 0; i < toolCalls.size(); i++) {
-                calls.add(ensureNotNull(toolCalls.get(i), "toolCalls[%s] cannot be null", i)
-                        .toolExecutionRequest());
+                PendingToolCall call = ensureNotNull(toolCalls.get(i), "toolCalls[%s] cannot be null", i);
+                // as in an AI Service, the policy is not asked about a call that a guardrail blocked
+                if (call.outcome() == PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL) {
+                    positions.add(null);
+                } else {
+                    positions.add(calls.size());
+                    calls.add(call.toolExecutionRequest());
+                }
             }
-            return new ToolCallApproverRequest(policyRequest.toolExecutionRequests(calls).build(), toolCalls);
+            if (calls.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "toolCalls must contain at least one call whose outcome is APPROVAL_REQUIRED");
+            }
+            return new ToolCallApproverRequest(policyRequest.toolExecutionRequests(calls).build(), toolCalls, positions);
         }
     }
 }
