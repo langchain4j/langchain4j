@@ -52,7 +52,9 @@ import java.util.function.Predicate;
  * <p>
  * For one annotation an agent can have a single helper, unless the annotation is allowed several times: two static
  * methods that do not hide each other, so declared by the same type or by two unrelated supertypes, a static method
- * together with an instance method on a helper object, or two instance methods, are a configuration error.
+ * together with an instance method on a helper object, or two instance methods, are a configuration error. When the
+ * static helpers have already been applied to a builder, as by the constructor of a workflow builder, the instance
+ * given by {@link #instanceOnly} still detects the conflicts but only returns the instance helpers.
  * <p>
  * A helper declared by the agent type itself that is not static needs one of the helper objects to be invoked on,
  * an instance of its declaring class, typically the agent bean of a container: {@link #checkNonStaticHelpers}
@@ -98,17 +100,19 @@ public final class AgentHelpers {
 
     private final Class<?> agentType;
     private final List<Object> helperObjects;
+    private final boolean staticsApplied;
 
-    private AgentHelpers(Class<?> agentType, List<Object> helperObjects) {
+    private AgentHelpers(Class<?> agentType, List<Object> helperObjects, boolean staticsApplied) {
         this.agentType = agentType;
         this.helperObjects = distinct(agentType, helperObjects);
+        this.staticsApplied = staticsApplied;
     }
 
     /**
      * The helpers of an agent without helper objects: its static methods only.
      */
     public static AgentHelpers staticOnly(Class<?> agentType) {
-        return new AgentHelpers(agentType, List.of());
+        return new AgentHelpers(agentType, List.of(), false);
     }
 
     /**
@@ -116,9 +120,19 @@ public final class AgentHelpers {
      * all the ones of the agent, so a non-static helper of the type without an object to be invoked on is rejected.
      */
     public static AgentHelpers of(Class<?> agentType, List<Object> helperObjects) {
-        AgentHelpers helpers = new AgentHelpers(agentType, helperObjects);
+        AgentHelpers helpers = new AgentHelpers(agentType, helperObjects, false);
         checkNonStaticHelpers(agentType, helpers.helperObjects);
         return helpers;
+    }
+
+    /**
+     * The helpers of an agent whose static methods have already been applied: {@link #select} returns the instance
+     * methods of the given helper objects only, but a conflict with a static method is still an error. The builders
+     * using it check the non-static helpers of the type with {@link #checkNonStaticHelpers} when they build the
+     * agent.
+     */
+    public static AgentHelpers instanceOnly(Class<?> agentType, List<Object> helperObjects) {
+        return new AgentHelpers(agentType, helperObjects, true);
     }
 
     /**
@@ -178,6 +192,14 @@ public final class AgentHelpers {
     }
 
     /**
+     * @return whether the given helper has to be applied: a static helper is not, when the static helpers have
+     *         already been applied
+     */
+    public boolean isApplicable(HelperMethod helper) {
+        return !staticsApplied || !helper.isStatic();
+    }
+
+    /**
      * Selects the single helper method annotated with the given annotation.
      *
      * @throws AgenticSystemConfigurationException if there is more than one such method
@@ -196,13 +218,15 @@ public final class AgentHelpers {
         if (helpers.size() > 1) {
             throw conflict(annotation, helpers.get(0), helpers.get(1));
         }
-        return helpers.stream().findFirst();
+        return helpers.stream().findFirst().filter(this::isApplicable);
     }
 
     /**
      * Selects all the helper methods annotated with the given annotation and matching the given filter, for the
      * annotations allowed several times on one agent: the static methods of the agent type, without the inherited
-     * ones hidden by another of them, and the instance methods of the helper objects.
+     * ones hidden by another of them, and the instance methods of the helper objects. The static methods are included
+     * also when they have already been applied, so that the caller can check them against the instance ones:
+     * {@link #isApplicable} tells which ones have to be applied.
      */
     public List<HelperMethod> selectAll(Class<? extends Annotation> annotation, Predicate<Method> filter) {
         List<HelperMethod> helpers = new ArrayList<>();

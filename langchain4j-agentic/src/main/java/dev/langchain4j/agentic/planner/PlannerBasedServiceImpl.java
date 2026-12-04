@@ -19,7 +19,8 @@ public class PlannerBasedServiceImpl<T> extends AbstractServiceBuilder<T, Planne
     private Supplier<Planner> plannerSupplier;
 
     public PlannerBasedServiceImpl(Class<T> agentServiceClass, Method agenticMethod) {
-        this(agentServiceClass, agenticMethod, List.of());
+        super(agentServiceClass, agenticMethod);
+        configurePlanner(AgentHelpers.staticOnly(agentServiceClass));
     }
 
     /**
@@ -27,8 +28,13 @@ public class PlannerBasedServiceImpl<T> extends AbstractServiceBuilder<T, Planne
      *        with the static methods of its type
      */
     public PlannerBasedServiceImpl(Class<T> agentServiceClass, Method agenticMethod, List<Object> helperObjects) {
-        super(agentServiceClass, agenticMethod);
-        configurePlanner(AgentHelpers.of(agentServiceClass, helperObjects));
+        this(agentServiceClass, agenticMethod);
+        helperObjects(helperObjects);
+    }
+
+    @Override
+    protected void applyHelperObjects(List<Object> helperObjects) {
+        configurePlanner(AgentHelpers.instanceOnly(agentServiceClass, helperObjects));
     }
 
     public static <T> PlannerBasedService<T> builder(Class<T> agentServiceClass) {
