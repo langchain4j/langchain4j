@@ -103,8 +103,9 @@ jobs:
 
       - name: Authenticate to AWS
         # Required for Bedrock module
-        # The IAM role trusts only main and release/**; if this step fails or is skipped, only the Bedrock ITs are skipped
-        if: ${{ env.AWS_CI_ROLE_ARN != '' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) }}
+        # Only the shard with the Bedrock module gets AWS credentials. The IAM role trusts only main and release/**.
+        # If this step fails or is skipped, only the Bedrock ITs are skipped
+        if: ${{ env.AWS_CI_ROLE_ARN != '' && contains(matrix.modules, 'langchain4j-bedrock') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) }}
         continue-on-error: true
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
