@@ -269,9 +269,8 @@ class GoogleGenAiTimeoutTest {
                 .build();
 
         // the tests above show that the timeout reaches the Google GenAI SDK, this one shows that the SDK enforces it.
-        // after the timeout, the SDK still retries the cancelled call a few times with a backoff
-        // (about 15 s in total) before it gives up
-        assertTimeoutPreemptively(ofSeconds(60), () -> assertThatThrownBy(() -> model.chat("Hi"))
+        // the SDK does not retry a request that timed out, so the call fails soon after the timeout
+        assertTimeoutPreemptively(ofSeconds(10), () -> assertThatThrownBy(() -> model.chat("Hi"))
                 .isExactlyInstanceOf(TimeoutException.class));
     }
 
