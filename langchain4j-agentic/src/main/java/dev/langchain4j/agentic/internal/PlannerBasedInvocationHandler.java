@@ -33,6 +33,8 @@ import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
+import dev.langchain4j.agentic.scope.PersistedDecisionAnswers;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.agentic.workflow.impl.ParallelMapperServiceImpl;
 import dev.langchain4j.internal.DefaultExecutorProvider;
@@ -534,7 +536,9 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             resubmitPendingAsyncAgents(savedState);
             if (Boolean.TRUE.equals(savedState.get(DONE_KEY))) {
                 // the planner had completed when this state was saved: its result is returned without asking it again
-                nextAction = savedState.containsKey(RESULT_KEY) ? planner.done(savedState.get(RESULT_KEY)) : planner.done();
+                nextAction = savedState.containsKey(RESULT_KEY)
+                        ? planner.done(PersistedDecisionAnswers.fromPersisted(savedState.get(RESULT_KEY)))
+                        : planner.done();
             } else {
                 if (!savedState.isEmpty()) {
                     restoreCompletedAgents(savedState);
@@ -697,6 +701,29 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             return result;
         }
 
+        /**
+         * Tells whether the given result of the planner, saved with its completion, can be read back from a saved
+         * scope. A value of a type that is not registered with the {@link AgenticScopeSerializer} would make the
+         * saved scope impossible to load, and one that cannot be written at all, like a map containing itself, would
+         * fail the invocation when the scope is saved. So the result is taken through the serializer, in the place
+         * it is saved in: nested in the execution state, where the answers of decision agents are not converted
+         * as the values of the state are, which is why they are converted here.
+         */
+        private boolean canBeReadBack(Object result) {
+            if (result == null || result instanceof String || result instanceof Number || result instanceof Boolean) {
+                return true;
+            }
+            DefaultAgenticScope scratchScope = DefaultAgenticScope.ephemeralAgenticScope();
+            scratchScope.writeState(
+                    executionStateId(), Map.of(RESULT_KEY, PersistedDecisionAnswers.toPersisted(result)));
+            try {
+                AgenticScopeSerializer.fromJson(AgenticScopeSerializer.toJson(scratchScope));
+                return true;
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
+
         private void saveExecutionState() {
             Map<String, Object> execState = new HashMap<>();
             Action action = nextAction;
@@ -705,7 +732,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 // the planner completed: a call resuming from this state returns its result without asking it again
                 execState.put(DONE_KEY, true);
                 if (output == null && action.result() != null) {
-                    execState.put(RESULT_KEY, action.result());
+                    execState.put(RESULT_KEY, PersistedDecisionAnswers.toPersisted(action.result()));
                 }
             } else {
                 execState.putAll(planner.executionState());
@@ -735,7 +762,10 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 return false;
             }
             Object result = action.result();
-            if (output == null && (result instanceof DelayedResponse<?> || !DefaultAgenticScope.isSerializable(result))) {
+            if (output == null
+                    && (result instanceof DelayedResponse<?>
+                            || !DefaultAgenticScope.isSerializable(result)
+                            || !canBeReadBack(result))) {
                 return false;
             }
             for (AgentInstance subagent : subagents) {

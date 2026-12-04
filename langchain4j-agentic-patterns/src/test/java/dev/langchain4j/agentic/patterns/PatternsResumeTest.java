@@ -360,6 +360,47 @@ class PatternsResumeTest {
                 .run(MEMORY_ID, "in"));
     }
 
+    public interface AnswerWorkflow {
+
+        @Agent
+        YesNoAnswer run(@MemoryId String memoryId, @V("input") String input);
+    }
+
+    @Test
+    void voting_on_answers_of_decision_agents() {
+        // neither the votes nor the result, both saved in the execution state, are of a type the scope can read back
+        // as it is: they are saved in the persistable form of the answers
+        assertSoundResume(runs -> AgenticServices.plannerBuilder(AnswerWorkflow.class)
+                .subAgents(
+                        voter(runs, "voter1", YesNoAnswer.from(0.1), 0),
+                        voter(runs, "voter2", YesNoAnswer.from(0.9), 300),
+                        voter(runs, "voter3", YesNoAnswer.from(0.9), 600))
+                .planner(VotingPlanner::new)
+                .build()
+                .run(MEMORY_ID, "in"));
+    }
+
+    /** A result of a type that is not registered with the serializer of the scope, which cannot read it back. */
+    public record Tally(int votes) {}
+
+    public interface TallyWorkflow {
+
+        @Agent
+        Tally run(@MemoryId String memoryId, @V("input") String input);
+    }
+
+    @Test
+    void voting_whose_result_cannot_be_saved_with_its_completion() {
+        // the copy saved once the last voter voted holds the votes, without the result: the voting resumed from it
+        // has no voter left to invoke, and returns the result from its votes
+        assertSoundResume(runs -> AgenticServices.plannerBuilder(TallyWorkflow.class)
+                .subAgents(
+                        voter(runs, "voter1", "A", 0), voter(runs, "voter2", "B", 300), voter(runs, "voter3", "B", 600))
+                .planner(() -> new VotingPlanner(votes -> new Tally(votes.size())))
+                .build()
+                .run(MEMORY_ID, "in"));
+    }
+
     // ── Debate ──
 
     private static Object debater(AgentRuns runs, String name, String position, long firstRunDelay) {

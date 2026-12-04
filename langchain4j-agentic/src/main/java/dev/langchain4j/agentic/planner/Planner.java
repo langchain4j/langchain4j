@@ -47,6 +47,11 @@ public interface Planner {
      * Restores the planner's execution state from a previously saved map.
      * Called by the execution loop before {@link #firstAction(PlanningContext)} when recovering
      * from a persisted scope.
+     * <p>
+     * The state restored can be the one of a planner whose agents had all completed: its completion is recorded
+     * with its result only when that result can be read back from a saved scope. A planner that computes its result
+     * itself then has to return it from {@link #firstAction(PlanningContext)} with {@link #done(Object)}, since an
+     * action calling agents that all completed is completed by the execution loop without a result.
      *
      * @param state the previously saved execution state
      */
