@@ -87,6 +87,7 @@ import dev.langchain4j.service.AiServiceStreamingEvent;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.guardrail.GuardedToolExecution;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
+import dev.langchain4j.observability.api.event.ToolCallEscalatedEvent;
 import dev.langchain4j.service.guardrail.ToolGuardrailStage;
 import dev.langchain4j.service.guardrail.GuardedToolInput;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
@@ -636,7 +637,8 @@ public class ToolService {
      * tools), then the tool call approver of the AI Service, if any, about the calls the policy requires approval
      * for (it sees every call of the LLM response, with what was decided so far), and sets in {@code round} how each
      * call runs. Fires a {@link ToolCallDecidedEvent} for each call the policy
-     * allowed or denied, and for each call the approver approved or rejected. A fatal guardrail failure, a failure of
+     * allowed or denied, and for each call the approver approved or rejected, and a {@link ToolCallEscalatedEvent} for
+     * each call the policy requires approval for, and for each call the approver escalates. A fatal guardrail failure, a failure of
      * the policy or the approver and an invalid answer of them are thrown, and the round records a failure of a call,
      * so that the caller fails the round as it would without a policy.
      *
@@ -792,42 +794,65 @@ public class ToolService {
                             policyDecision.attributes(),
                             invocationContext,
                             listenerRegistrar);
-                } else if (approverDecision != null && approverDecision.isApproved()) {
-                    round.decide(call, ToolExecutionRound.DecidedCall.run(input.request()));
-                    pending.outcome(PendingToolCall.Outcome.APPROVED);
-                    fireToolCallDecidedEvent(
-                            input.request(),
-                            ToolCallDecidedEvent.Outcome.APPROVED,
-                            null,
-                            null,
-                            ToolCallDecidedEvent.DecidedBy.APPROVER,
-                            approverDecision.attributes(),
-                            invocationContext,
-                            listenerRegistrar);
-                } else if (approverDecision != null && approverDecision.isRejected()) {
-                    round.decide(
-                            call, ToolExecutionRound.DecidedCall.notRun(input.request(), approverDecision.toolResultText()));
-                    pending.outcome(PendingToolCall.Outcome.REJECTED).toolResultText(approverDecision.toolResultText());
-                    fireToolCallDecidedEvent(
-                            input.request(),
-                            ToolCallDecidedEvent.Outcome.REJECTED,
-                            approverDecision.toolResultText(),
-                            null,
-                            ToolCallDecidedEvent.DecidedBy.APPROVER,
-                            approverDecision.attributes(),
-                            invocationContext,
-                            listenerRegistrar);
                 } else {
-                    if (!isToolApprovalEnabled()) {
+                    if (approverDecision == null && !isToolApprovalEnabled()) {
                         throw new IllegalStateException(("The tool call policy %s requires approval for a call of the"
                                         + " tool '%s', but its canRequireApproval() returns false, so the AI Service was"
                                         + " not built for suspended invocations")
                                 .formatted(toolCallPolicy, call.name()));
                     }
-                    String approvalRequiredReason = (approverDecision != null && approverDecision.approvalRequiredReason() != null)
-                            ? approverDecision.approvalRequiredReason()
-                            : policyDecision.approvalRequiredReason();
-                    pending.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED).approvalRequiredReason(approvalRequiredReason);
+                    fireToolCallEscalatedEvent(
+                            input.request(),
+                            ToolCallEscalatedEvent.EscalatedBy.POLICY,
+                            policyDecision.approvalRequiredReason(),
+                            policyDecision.attributes(),
+                            invocationContext,
+                            listenerRegistrar);
+                    if (approverDecision != null && approverDecision.isApproved()) {
+                        round.decide(call, ToolExecutionRound.DecidedCall.run(input.request()));
+                        pending.outcome(PendingToolCall.Outcome.APPROVED);
+                        fireToolCallDecidedEvent(
+                                input.request(),
+                                ToolCallDecidedEvent.Outcome.APPROVED,
+                                null,
+                                null,
+                                ToolCallDecidedEvent.DecidedBy.APPROVER,
+                                approverDecision.attributes(),
+                                invocationContext,
+                                listenerRegistrar);
+                    } else if (approverDecision != null && approverDecision.isRejected()) {
+                        round.decide(
+                                call,
+                                ToolExecutionRound.DecidedCall.notRun(
+                                        input.request(), approverDecision.toolResultText()));
+                        pending.outcome(PendingToolCall.Outcome.REJECTED)
+                                .toolResultText(approverDecision.toolResultText());
+                        fireToolCallDecidedEvent(
+                                input.request(),
+                                ToolCallDecidedEvent.Outcome.REJECTED,
+                                approverDecision.toolResultText(),
+                                null,
+                                ToolCallDecidedEvent.DecidedBy.APPROVER,
+                                approverDecision.attributes(),
+                                invocationContext,
+                                listenerRegistrar);
+                    } else {
+                        String approvalRequiredReason = policyDecision.approvalRequiredReason();
+                        if (approverDecision != null) {
+                            fireToolCallEscalatedEvent(
+                                    input.request(),
+                                    ToolCallEscalatedEvent.EscalatedBy.APPROVER,
+                                    approverDecision.approvalRequiredReason(),
+                                    approverDecision.attributes(),
+                                    invocationContext,
+                                    listenerRegistrar);
+                            if (approverDecision.approvalRequiredReason() != null) {
+                                approvalRequiredReason = approverDecision.approvalRequiredReason();
+                            }
+                        }
+                        pending.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED)
+                                .approvalRequiredReason(approvalRequiredReason);
+                    }
                 }
             }
             pendingCalls.add(pending.build());
@@ -1221,6 +1246,24 @@ public class ToolService {
                     }
                 }
             }
+        }
+    }
+
+    private static void fireToolCallEscalatedEvent(
+            ToolExecutionRequest request,
+            ToolCallEscalatedEvent.EscalatedBy escalatedBy,
+            @Nullable String approvalRequiredReason,
+            Map<String, Object> attributes,
+            InvocationContext invocationContext,
+            AiServiceListenerRegistrar listenerRegistrar) {
+        if (listenerRegistrar != null) {
+            listenerRegistrar.fireEvent(ToolCallEscalatedEvent.builder()
+                    .invocationContext(invocationContext)
+                    .request(request)
+                    .escalatedBy(escalatedBy)
+                    .approvalRequiredReason(approvalRequiredReason)
+                    .attributes(attributes)
+                    .build());
         }
     }
 

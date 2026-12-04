@@ -15,6 +15,9 @@ import dev.langchain4j.guardrail.ToolInputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
+import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
+import dev.langchain4j.observability.api.listener.ToolCallEscalatedEventListener;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
@@ -55,6 +58,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A framework that runs its own tool loop decides, runs and resumes rounds with the public steps of {@link ToolService},
@@ -85,6 +90,19 @@ class FrameworkToolLoopTest {
             .build();
 
     private final List<String> executedTools = new CopyOnWriteArrayList<>();
+
+    private final List<String> route = new CopyOnWriteArrayList<>();
+
+    private final AiServiceListenerRegistrar registrar = routeRegistrar();
+
+    private AiServiceListenerRegistrar routeRegistrar() {
+        AiServiceListenerRegistrar registrar = AiServiceListenerRegistrar.newInstance();
+        registrar.register((ToolCallEscalatedEventListener) event ->
+                route.add("escalated by " + event.escalatedBy() + " (" + event.approvalRequiredReason() + ")"));
+        registrar.register((ToolCallDecidedEventListener) event ->
+                route.add("decided " + event.outcome() + " by " + event.decidedBy()));
+        return registrar;
+    }
 
     @Test
     void the_configured_policy_is_returned_also_when_it_cannot_require_approval() {
@@ -553,6 +571,145 @@ class FrameworkToolLoopTest {
                 .failsWithin(TIMEOUT)
                 .withThrowableOfType(ExecutionException.class)
                 .withCauseInstanceOf(IllegalArgumentException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void an_allowed_call_reports_only_its_final_decision(boolean async) {
+        ToolService toolService = new ToolService();
+        toolService.toolCallPolicy(ToolCallPolicy.forEachToolCall((call, request) -> ToolCallPolicyDecision.allow()));
+        ToolServiceContext context = context(false, false);
+
+        decideRoute(async, toolService, context, LOOKUP_CALL);
+
+        assertThat(route).containsExactly("decided ALLOWED by POLICY");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void a_denied_call_reports_only_its_final_decision(boolean async) {
+        ToolService toolService = new ToolService();
+        toolService.toolCallPolicy(
+                ToolCallPolicy.forEachToolCall((call, request) -> ToolCallPolicyDecision.deny("No lookups.")));
+        ToolServiceContext context = context(false, false);
+
+        decideRoute(async, toolService, context, LOOKUP_CALL);
+
+        assertThat(route).containsExactly("decided DENIED by POLICY");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void a_call_the_policy_requires_approval_for_and_the_approver_approves_reports_the_whole_route(boolean async) {
+        ToolService toolService = new ToolService();
+        toolService.toolCallPolicy(ToolCallPolicy.requireApprovalFor("transfer"));
+        toolService.toolCallApprover(ToolCallApprover.forEachToolCall((call, request) -> ToolCallApproverDecision.approve()));
+        ToolServiceContext context = context(false, false);
+
+        decideRoute(async, toolService, context, TRANSFER_CALL);
+
+        assertThat(route).containsExactly("escalated by POLICY (null)", "decided APPROVED by APPROVER");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void a_call_the_policy_requires_approval_for_and_the_approver_rejects_reports_the_whole_route(boolean async) {
+        ToolService toolService = new ToolService();
+        toolService.toolCallPolicy(ToolCallPolicy.forEachToolCall(
+                (call, request) -> ToolCallPolicyDecision.requireApproval("A payment.")));
+        toolService.toolCallApprover(
+                ToolCallApprover.forEachToolCall((call, request) -> ToolCallApproverDecision.reject("No.")));
+        ToolServiceContext context = context(false, false);
+
+        decideRoute(async, toolService, context, TRANSFER_CALL);
+
+        assertThat(route).containsExactly("escalated by POLICY (A payment.)", "decided REJECTED by APPROVER");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void a_call_the_approver_escalates_reports_the_whole_route_until_the_application_approves(boolean async) {
+        ToolService toolService = new ToolService();
+        toolService.toolCallPolicy(ToolCallPolicy.forEachToolCall(
+                (call, request) -> ToolCallPolicyDecision.requireApproval("A payment.")));
+        toolService.toolCallApprover(ToolCallApprover.forEachToolCall(
+                (call, request) -> ToolCallApproverDecision.escalate("Large amount")));
+        ToolServiceContext context = context(false, false);
+
+        ToolApprovalRequest request = ToolService.toolApprovalRequest(
+                        decideRoute(async, toolService, context, TRANSFER_CALL), context)
+                .orElseThrow();
+
+        assertThat(route).containsExactly("escalated by POLICY (A payment.)", "escalated by APPROVER (Large amount)");
+
+        ToolExecutionRound resumed = toolService.startRound(context, INVOCATION, null);
+        toolService.applyApprovals(resumed, List.of(TRANSFER_CALL), request.approveAll(), INVOCATION, registrar);
+
+        assertThat(route)
+                .containsExactly(
+                        "escalated by POLICY (A payment.)",
+                        "escalated by APPROVER (Large amount)",
+                        "decided APPROVED by APPLICATION");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void a_call_the_approver_escalates_reports_the_whole_route_until_the_application_rejects(boolean async) {
+        ToolService toolService = new ToolService();
+        toolService.toolCallPolicy(ToolCallPolicy.forEachToolCall(
+                (call, request) -> ToolCallPolicyDecision.requireApproval("A payment.")));
+        toolService.toolCallApprover(
+                ToolCallApprover.forEachToolCall((call, request) -> ToolCallApproverDecision.escalate()));
+        ToolServiceContext context = context(false, false);
+
+        ToolApprovalRequest request = ToolService.toolApprovalRequest(
+                        decideRoute(async, toolService, context, TRANSFER_CALL), context)
+                .orElseThrow();
+        ToolExecutionRound resumed = toolService.startRound(context, INVOCATION, null);
+        toolService.applyApprovals(resumed, List.of(TRANSFER_CALL), request.rejectAll("No."), INVOCATION, registrar);
+
+        assertThat(route)
+                .containsExactly(
+                        "escalated by POLICY (A payment.)",
+                        "escalated by APPROVER (null)",
+                        "decided REJECTED by APPLICATION");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void a_tool_that_requires_approval_without_a_policy_reports_the_requirement_then_the_application(boolean async) {
+        ToolService toolService = new ToolService();
+        toolService.toolApprovalEnabled(true);
+        ToolServiceContext context = context(false, true);
+
+        ToolApprovalRequest request = ToolService.toolApprovalRequest(
+                        decideRoute(async, toolService, context, TRANSFER_CALL), context)
+                .orElseThrow();
+
+        assertThat(route).containsExactly("escalated by POLICY (null)");
+
+        ToolExecutionRound resumed = toolService.startRound(context, INVOCATION, null);
+        toolService.applyApprovals(resumed, List.of(TRANSFER_CALL), request.approveAll(), INVOCATION, registrar);
+
+        assertThat(route).containsExactly("escalated by POLICY (null)", "decided APPROVED by APPLICATION");
+    }
+
+    /**
+     * Decides a round the blocking or the asynchronous way, with the effective policy of the context, and reports the
+     * escalated and decided events of the calls in {@link #route}.
+     */
+    private List<PendingToolCall> decideRoute(
+            boolean async, ToolService toolService, ToolServiceContext context, ToolExecutionRequest... calls) {
+        ToolCallPolicy policy = toolService.toolCallPolicy(context).orElseThrow();
+        ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
+        if (!async) {
+            return toolService.decideRound(
+                    round, policy, AiMessage.from(List.of(calls)), List.of(UserMessage.from("Pay")), context, INVOCATION, registrar);
+        }
+        CompletableFuture<List<PendingToolCall>> decided = toolService.decideRoundAsync(
+                round, policy, AiMessage.from(List.of(calls)), List.of(UserMessage.from("Pay")), context, INVOCATION, registrar);
+        assertThat(decided).succeedsWithin(TIMEOUT);
+        return decided.join();
     }
 
     private static ChatMemory suspendedConversation(ToolApprovalRequest request) {

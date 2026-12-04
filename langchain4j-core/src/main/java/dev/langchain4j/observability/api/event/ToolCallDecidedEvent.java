@@ -11,6 +11,10 @@ import org.jspecify.annotations.Nullable;
  * Invoked when it is settled whether a tool call the LLM made runs: a tool call policy allowed or denied it, or the
  * tool call approver or your application approved or rejected a call that had to be approved.
  * <p>
+ * Only final decisions are reported here. A {@link ToolCallEscalatedEvent} reports the steps before: a policy that
+ * requires approval, and an approver that escalates a call. Together, the two events give an audit log the whole route
+ * of a call.
+ * <p>
  * A call that must be approved gets its event only once it is approved or rejected, when your application resumes
  * the suspended invocation. The suspension itself ends the invocation with an {@link AiServiceCompletedEvent}, whose result is
  * the suspended result (a {@code Result} whose {@code toolApprovalRequest()} is set, or, for streaming, the LLM response
@@ -55,11 +59,14 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
     @Nullable String toolResultText();
 
     /**
-     * Returns why the call had to be approved, as given by the tool call policy. It went to whoever approved the call
-     * and was never sent to the LLM.
+     * Returns why the call had to be approved. It went to whoever approved the call and was never sent to the LLM.
+     * It is the reason given by the tool call policy ({@code ToolCallPolicyDecision.requireApproval(reason)}), or,
+     * when the tool call approver escalated the call with a reason ({@code ToolCallApproverDecision.escalate(reason)}),
+     * the reason of the approver, which replaces the one of the policy.
      *
-     * @return the approval reason of an {@link Outcome#APPROVED} or {@link Outcome#REJECTED} call, or {@code null}
-     * when the policy gave none or the call did not need approval.
+     * @return the approval reason of an {@link Outcome#APPROVED} or {@link Outcome#REJECTED} call decided by
+     * {@link DecidedBy#APPLICATION}, or {@code null} when nobody gave one, the call did not need approval, or the
+     * call was decided by the policy or the approver.
      */
     @Nullable String approvalRequiredReason();
 

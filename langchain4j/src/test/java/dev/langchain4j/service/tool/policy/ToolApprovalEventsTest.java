@@ -13,11 +13,13 @@ import dev.langchain4j.observability.api.event.AiServiceCompletedEvent;
 import dev.langchain4j.observability.api.event.AiServiceErrorEvent;
 import dev.langchain4j.observability.api.event.AiServiceStartedEvent;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
+import dev.langchain4j.observability.api.event.ToolCallEscalatedEvent;
 import dev.langchain4j.observability.api.event.ToolExecutedEvent;
 import dev.langchain4j.observability.api.listener.AiServiceCompletedListener;
 import dev.langchain4j.observability.api.listener.AiServiceErrorListener;
 import dev.langchain4j.observability.api.listener.AiServiceStartedListener;
 import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
+import dev.langchain4j.observability.api.listener.ToolCallEscalatedEventListener;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
 import dev.langchain4j.service.AiServiceStreamingEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.AfterToolExecutionEvent;
@@ -78,6 +80,7 @@ class ToolApprovalEventsTest {
 
     final Bank bank = new Bank();
     final List<ToolCallDecidedEvent> decided = new CopyOnWriteArrayList<>();
+    final List<ToolCallEscalatedEvent> escalated = new CopyOnWriteArrayList<>();
     final List<ToolExecutedEvent> executed = new CopyOnWriteArrayList<>();
     final List<AiServiceStartedEvent> started = new CopyOnWriteArrayList<>();
     final List<AiServiceCompletedEvent> completed = new CopyOnWriteArrayList<>();
@@ -93,6 +96,7 @@ class ToolApprovalEventsTest {
                 .toolCallApprover(approver)
                 .registerListeners(
                         (ToolCallDecidedEventListener) decided::add,
+                        (ToolCallEscalatedEventListener) escalated::add,
                         (ToolExecutedEventListener) executed::add,
                         (AiServiceStartedListener) started::add,
                         (AiServiceCompletedListener) completed::add,
@@ -256,6 +260,158 @@ class ToolApprovalEventsTest {
         assertThat(errors)
                 .singleElement()
                 .satisfies(error -> assertThat(error.error()).isExactlyInstanceOf(ToolApprovalStateException.class));
+    }
+
+    /**
+     * The whole route of the calls, in order: the escalations (who escalated, why) and the final decisions (outcome,
+     * who decided, the tool result text).
+     */
+    private final List<String> route = new CopyOnWriteArrayList<>();
+
+    private Service routedService(Mode mode, Model model, ToolCallPolicy policy, ToolCallApprover approver) {
+        return ToolApprovalHarness.service(mode, model, services -> services.tools(bank)
+                .toolCallPolicy(policy)
+                .toolCallApprover(approver)
+                .registerListeners(
+                        (ToolCallEscalatedEventListener) event -> {
+                            escalated.add(event);
+                            route.add("escalated by " + event.escalatedBy() + " (" + event.approvalRequiredReason() + ")");
+                        },
+                        (ToolCallDecidedEventListener) event -> {
+                            decided.add(event);
+                            route.add("decided " + event.outcome() + " by " + event.decidedBy()
+                                    + (event.toolResultText() == null ? "" : " (" + event.toolResultText() + ")"));
+                        }));
+    }
+
+    private Model transferModel(Mode mode) {
+        return model(mode, AiMessage.from(toolCall("transfer", Map.of("to", "Ann"))), AiMessage.from("Done."));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void an_allowed_call_reports_one_decision_and_no_escalation(Mode mode) {
+        Model model = model(mode, AiMessage.from(toolCall("balance", Map.of())), AiMessage.from("Done."));
+        Service service = routedService(mode, model, policy(call -> ToolCallPolicyDecision.allow()), null);
+
+        assertThat(service.chat("Balance?").answer()).isEqualTo("Done.");
+
+        assertThat(route).containsExactly("decided ALLOWED by POLICY");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_denied_call_reports_one_decision_and_no_escalation(Mode mode) {
+        Model model = model(mode, AiMessage.from(toolCall("deleteAccount", Map.of())), AiMessage.from("Done."));
+        Service service = routedService(
+                mode, model, policy(call -> ToolCallPolicyDecision.deny("No deletes.")), null);
+
+        assertThat(service.chat("Delete it").answer()).isEqualTo("Done.");
+
+        assertThat(route).containsExactly("decided DENIED by POLICY (No deletes.)");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_call_the_policy_requires_approval_for_and_the_approver_approves_reports_the_whole_route(Mode mode) {
+        Service service = routedService(
+                mode,
+                transferModel(mode),
+                policy(call -> ToolCallPolicyDecision.requireApproval("A payment.")),
+                ToolCallApprover.forEachToolCall((call, request) -> ToolCallApproverDecision.approve()));
+
+        assertThat(service.chat("Pay Ann").answer()).isEqualTo("Done.");
+
+        assertThat(route).containsExactly("escalated by POLICY (A payment.)", "decided APPROVED by APPROVER");
+        assertThat(bank.calls).containsExactly("transfer Ann");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_call_the_policy_requires_approval_for_and_the_approver_rejects_reports_the_whole_route(Mode mode) {
+        Service service = routedService(
+                mode,
+                transferModel(mode),
+                policy(call -> ToolCallPolicyDecision.requireApproval("A payment.")),
+                ToolCallApprover.forEachToolCall((call, request) -> ToolCallApproverDecision.reject("Not Ann.")));
+
+        assertThat(service.chat("Pay Ann").answer()).isEqualTo("Done.");
+
+        assertThat(route)
+                .containsExactly("escalated by POLICY (A payment.)", "decided REJECTED by APPROVER (Not Ann.)");
+        assertThat(bank.calls).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_call_the_approver_escalates_reports_the_whole_route_until_the_application_approves(Mode mode) {
+        Service service = routedService(
+                mode,
+                transferModel(mode),
+                policy(call -> ToolCallPolicyDecision.requireApproval("A payment.")),
+                ToolCallApprover.forEachToolCall((call, request) ->
+                        ToolCallApproverDecision.escalate("Large amount").withAttributes(Map.of("score", 0.7))));
+
+        ToolApprovalRequest suspended = service.chat("Pay Ann").suspension();
+
+        assertThat(route).containsExactly("escalated by POLICY (A payment.)", "escalated by APPROVER (Large amount)");
+        assertThat(escalated).extracting(ToolCallEscalatedEvent::attributes).containsExactly(Map.of(), Map.of("score", 0.7));
+
+        service.resume(suspended.approveAll()).answer();
+
+        assertThat(route)
+                .containsExactly(
+                        "escalated by POLICY (A payment.)",
+                        "escalated by APPROVER (Large amount)",
+                        "decided APPROVED by APPLICATION");
+        assertThat(decided).extracting(ToolCallDecidedEvent::approvalRequiredReason).containsExactly("Large amount");
+        assertThat(bank.calls).containsExactly("transfer Ann");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_call_the_approver_escalates_reports_the_whole_route_until_the_application_rejects(Mode mode) {
+        Service service = routedService(
+                mode,
+                transferModel(mode),
+                policy(call -> ToolCallPolicyDecision.requireApproval("A payment.")),
+                ToolCallApprover.forEachToolCall((call, request) -> ToolCallApproverDecision.escalate()));
+
+        ToolApprovalRequest suspended = service.chat("Pay Ann").suspension();
+        service.resume(suspended.rejectAll("The user said no.")).answer();
+
+        assertThat(route)
+                .containsExactly(
+                        "escalated by POLICY (A payment.)",
+                        "escalated by APPROVER (null)",
+                        "decided REJECTED by APPLICATION (The user said no.)");
+        assertThat(bank.calls).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_tool_that_requires_approval_without_a_policy_reports_the_requirement_then_the_application(Mode mode) {
+        Service service = routedService(mode, transferModel(mode), null, null);
+
+        ToolApprovalRequest suspended = service.chat("Pay Ann").suspension();
+
+        assertThat(route).containsExactly("escalated by POLICY (null)");
+
+        service.resume(suspended.approveAll()).answer();
+
+        assertThat(route).containsExactly("escalated by POLICY (null)", "decided APPROVED by APPLICATION");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_tool_that_requires_approval_without_a_policy_reports_the_requirement_then_the_rejection(Mode mode) {
+        Service service = routedService(mode, transferModel(mode), null, null);
+
+        ToolApprovalRequest suspended = service.chat("Pay Ann").suspension();
+        service.resume(suspended.rejectAll("No.")).answer();
+
+        assertThat(route).containsExactly("escalated by POLICY (null)", "decided REJECTED by APPLICATION (No.)");
+        assertThat(bank.calls).isEmpty();
     }
 
     @Test

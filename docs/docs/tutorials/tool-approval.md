@@ -393,7 +393,8 @@ is not stored in the chat memory, so that a new message can follow. A policy tha
 approval (it only allows or denies calls) can say so by returning `false` from `canRequireApproval()`: the AI
 Service then does not need what a suspension needs, such as a resume method.
 
-For audits, a decision can carry attributes, which the `ToolCallDecidedEvent` of the call reports (see
+For audits, a decision can carry attributes, which the `ToolCallDecidedEvent` of the call reports (or the
+`ToolCallEscalatedEvent`, for a decision that requires approval; see
 [Observability](#observability)):
 
 ```java
@@ -688,7 +689,7 @@ probability of the
 answer (`DecisionModelToolCallPolicy.REQUIRE_APPROVAL_PROBABILITY_ATTRIBUTE`,
 `DecisionModelToolCallApprover.APPROVE_PROBABILITY_ATTRIBUTE`) or the reviewer's reason
 (`ChatModelToolCallPolicy.REVIEWER_REASON_ATTRIBUTE`, `ChatModelToolCallApprover.REVIEWER_REASON_ATTRIBUTE`). The
-`ToolCallDecidedEvent` of an allowed, denied, approved or rejected call reports them.
+`ToolCallDecidedEvent` of an allowed, denied, approved or rejected call reports them, and the `ToolCallEscalatedEvent` of a call the policy requires approval for or the approver escalates.
 
 All four work with every kind of AI Service; asynchronous, streaming (`TokenStream`) and reactive AI Services call
 the model without blocking, which the model must support (see the providers in
@@ -1248,20 +1249,37 @@ by HTTP session, or use a lock. Otherwise, two instances can run the same approv
 
 ## Observability
 
-A `ToolCallDecidedEvent` is fired for every decided call, with an `outcome()`: `ALLOWED` and `DENIED` (by the policy),
-and `APPROVED` and `REJECTED` (by the approver, or by your application on resume). The calls of a round that suspends
-which the policy or the approver settled get their event in the suspended invocation; the allowed and approved ones run
-in the resume, so an event means that a call was decided, not that it ran (see `ToolExecutedEvent`).
-`decidedBy()` says who decided (`POLICY`, `APPROVER` or `APPLICATION`), and `attributes()` holds the attributes of the
-decision that settled the call:
+Two events report what happens to the tool calls, so that an audit log gets the whole route of each call:
+
+- A `ToolCallEscalatedEvent` is fired when a call is not settled yet and goes on to the next to decide: the policy
+  requires approval for it (also for a tool marked with `@Tool(requiresApproval = true)`), or the approver escalates it.
+  `escalatedBy()` says who (`POLICY` or `APPROVER`), `approvalRequiredReason()` why (`null` when no reason was given), and
+  `attributes()` holds the attributes of the decision that escalated the call.
+- A `ToolCallDecidedEvent` is fired when the call is settled, with an `outcome()`: `ALLOWED` and `DENIED` (by the
+  policy), and `APPROVED` and `REJECTED` (by the approver, or by your application on resume). `decidedBy()` says who
+  decided (`POLICY`, `APPROVER` or `APPLICATION`), and `attributes()` holds the attributes of the decision that settled
+  the call.
+
+For example, a call can go: the policy requires approval (`ToolCallEscalatedEvent`, `POLICY`), the approver escalates it
+(`ToolCallEscalatedEvent`, `APPROVER`), and your application approves it on resume (`ToolCallDecidedEvent`, `APPROVED`
+by `APPLICATION`). A call that the policy allows or denies has only a `ToolCallDecidedEvent`.
+
+The events of a round that suspends which the policy or the approver took get their event in the suspended invocation;
+the allowed and approved calls run in the resume, so an event means that a call was escalated or decided, not that it
+ran (see `ToolExecutedEvent`):
 
 ```java
 Assistant assistant = AiServices.builder(Assistant.class)
         .chatModel(chatModel)
         .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
         .tools(new BankTools())
-        .registerListeners((ToolCallDecidedEventListener) event -> System.out.println(
-                event.request().name() + ": " + event.outcome() + " by " + event.decidedBy() + " " + event.attributes()))
+        .registerListeners(
+                (ToolCallEscalatedEventListener) event -> System.out.println(
+                        event.request().name() + ": escalated by " + event.escalatedBy() + " because "
+                                + event.approvalRequiredReason() + " " + event.attributes()),
+                (ToolCallDecidedEventListener) event -> System.out.println(
+                        event.request().name() + ": " + event.outcome() + " by " + event.decidedBy() + " "
+                                + event.attributes()))
         .build();
 ```
 
@@ -1272,8 +1290,9 @@ ToolApprovalResponse response = request.decide(call -> ToolApprovalDecision.appr
         .withAttributes(Map.of("approvedBy", userId, "approvedAt", Instant.now().toString())));
 ```
 
-The attributes a policy puts on a decision that requires approval are not kept while the invocation waits; the event
-of such a call carries the attributes of your application's decision.
+The attributes a policy or an approver puts on a decision that requires approval or escalates a call are in the
+`ToolCallEscalatedEvent`; the `ToolCallDecidedEvent` of such a call carries the attributes of the decision that settled
+it, for example the ones of your application's decision.
 
 A `ToolExecutedEvent` is fired only for calls that ran. A suspended invocation ends with an `AiServiceCompletedEvent`
 whose result is the suspended result; the resume is a new invocation, with its own `AiServiceStartedEvent`. See
