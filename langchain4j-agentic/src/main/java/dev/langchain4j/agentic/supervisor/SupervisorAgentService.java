@@ -20,6 +20,19 @@ public interface SupervisorAgentService<T> {
 
     SupervisorAgentService<T> chatModel(ChatModel chatModel);
 
+    /**
+     * Sets the provider of the chat memory in which the supervisor keeps its planning conversation, in place of the
+     * default one, which keeps its messages in memory.
+     * <p>
+     * This also decides what a supervisor resumed after a restart remembers of the steps it already did. With the
+     * default chat memory the supervisor saves its conversation with its execution state, in its
+     * {@link AgenticScope}. With a provider set here it does not: the provider is what has to keep the messages, so
+     * it should return chat memories backed by a persistent {@code ChatMemoryStore} if the supervisor has to be
+     * resumed after a restart.
+     *
+     * @param chatMemoryProvider the provider of the chat memory of the supervisor
+     * @return this builder
+     */
     SupervisorAgentService<T> chatMemoryProvider(ChatMemoryProvider chatMemoryProvider);
 
     SupervisorAgentService<T> name(String name);
