@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.validateAgentClass;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -36,6 +37,7 @@ import dev.langchain4j.agentic.declarative.SupplierParameterResolver;
 import dev.langchain4j.agentic.declarative.SystemMessageProviderSupplier;
 import dev.langchain4j.agentic.declarative.ToolsSupplier;
 import dev.langchain4j.agentic.declarative.UserMessageProviderSupplier;
+import dev.langchain4j.agentic.internal.AbstractServiceBuilder;
 import dev.langchain4j.agentic.internal.AgenticScopeOwner;
 import dev.langchain4j.agentic.internal.InternalAgent;
 import dev.langchain4j.agentic.internal.PlannerBasedInvocationHandler;
@@ -51,6 +53,7 @@ import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.supervisor.SupervisorResponseStrategy;
+import dev.langchain4j.agentic.workflow.SequentialAgentService;
 import dev.langchain4j.agentic.workflow.impl.SequentialPlanner;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -1911,5 +1914,38 @@ class HelperObjectsTest {
         assertThatThrownBy(() -> AgenticServices.createAgenticSystem(CountingLoop.class, configurator))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("The helperObjectsResolver returned a null helper object for the agent");
+    }
+
+    // ── A builder extending AbstractServiceBuilder directly has to apply the helper objects itself ──
+
+    /** Shaped like the builder of an integration that does not extend the default builder of its kind. */
+    static class BareSequenceBuilder<T> extends AbstractServiceBuilder<T, SequentialAgentService<T>>
+            implements SequentialAgentService<T> {
+
+        BareSequenceBuilder(Class<T> agentServiceClass) {
+            super(agentServiceClass, validateAgentClass(agentServiceClass, false, SequenceAgent.class));
+        }
+
+        @Override
+        public T build() {
+            return build(SequentialPlanner::new);
+        }
+
+        @Override
+        public String serviceType() {
+            return "Sequential";
+        }
+    }
+
+    @Test
+    void builder_not_applying_the_helper_objects_rejects_them() {
+        BareSequenceBuilder<Story> builder = new BareSequenceBuilder<>(Story.class);
+
+        // they would otherwise be ignored silently
+        assertThatThrownBy(() -> builder.helperObjects(List.of(new StoryHelpers())))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining(BareSequenceBuilder.class.getName())
+                .hasMessageContaining(Story.class.getName())
+                .hasMessageContaining("it has to override applyHelperObjects");
     }
 }
