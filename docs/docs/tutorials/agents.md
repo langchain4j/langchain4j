@@ -886,7 +886,7 @@ record ErrorContext(String agentName, AgenticScope agenticScope, AgentInvocation
 into an `ErrorRecoveryResult` that can be any of 3 possibilities:
 
 1. `ErrorRecoveryResult.throwException()` which is the default behavior and simply propagates the `Exception` causing the problem up to the root caller
-2. `ErrorRecoveryResult.retry()` that retries the agent invocation, possibly after having taken some corrective actions
+2. `ErrorRecoveryResult.retry()` that retries the agent invocation, possibly after having taken some corrective actions. An agent that is itself an agentic system, like a nested workflow, is retried from its first subagent
 3. `ErrorRecoveryResult.result(Object result)` that ignores the problems and returns the provided result as outcome of the failing agent.
 
 For instance, if a necessary argument is omitted from the very first example of the sequential workflow
@@ -3903,6 +3903,10 @@ Resuming is at-least-once: a subagent that was running when the scope was last s
 | Decision router, confidence cascade, decision scheduler | Go on from the decision already made, without asking the decision model again, as described in their sections. |
 
 A pattern that asks a model can decide differently, in the steps that follow, from what it would have decided without the interruption, so a resumed run is not a replay. One case is not covered: a peer-to-peer system interrupted while several subagents were running, one of which had completed and had its input written again by another, fails when resumed, with the error of a planner that cannot make progress.
+
+Only a call that was interrupted, by a crash or a restart, or [suspended](#human-in-the-loop) is resumed. A call that fails with an exception is over: the [compensating actions](#cross-agent-compensation) of the tools that its agents called, when they are enabled, have run, and the position of its planners is discarded. The next call with the same memory id is then a new call, which starts from the first subagent with its own arguments, also when they are the ones of the failed call, and so does a nested agentic system retried by the [error handler](#error-handling). To retry only the agent that failed, without invoking again the ones before it, use the error handler. What the failed call wrote stays in the `AgenticScope`, as after a call that completed.
+
+After a crash, instead, the saved scope is all that is left of the interrupted call, and nothing tells whether the next call with that memory id is meant to continue it. That call resumes it, whatever its arguments: they are written to the scope, and the subagents that had completed are not invoked again on them. A caller that wants a new call instead has to [evict](#agenticscope-registry-and-persistence) the `AgenticScope` first, or to use another memory id.
 
 To give a practical example of how this works, consider an order processing workflow where a large order must be reviewed by a human before it is fulfilled. The workflow has three steps: validate the order, wait for human approval, and ship the order.
 

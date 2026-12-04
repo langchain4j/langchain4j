@@ -2,6 +2,7 @@ package dev.langchain4j.agentic.resume;
 
 import static dev.langchain4j.agentic.resume.ResumeConformance.assertSoundResume;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
@@ -22,6 +23,7 @@ import dev.langchain4j.service.memory.ChatMemoryAccess;
 import dev.langchain4j.test.mock.MockChatModel;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -222,5 +224,45 @@ class SupervisorResumeTest {
         } finally {
             AgenticScopePersister.setStore(null);
         }
+    }
+
+    @Test
+    void supervisor_called_after_a_failed_call_asks_its_model_again() {
+        List<String> invoked = new CopyOnWriteArrayList<>();
+        AtomicBoolean secondFails = new AtomicBoolean(true);
+        Supervisor supervisor = AgenticServices.supervisorBuilder(Supervisor.class)
+                .chatModel(plannerModel())
+                .responseStrategy(SupervisorResponseStrategy.LAST)
+                .contextGenerationStrategy(SupervisorContextStrategy.CHAT_MEMORY)
+                .subAgents(
+                        AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                                    invoked.add("first");
+                                    return "first-done";
+                                })
+                                .name("first")
+                                .description("Does the first part of the work")
+                                .outputKey("firstOut")
+                                .build(),
+                        AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                                    if (secondFails.compareAndSet(true, false)) {
+                                        throw new IllegalStateException("second failed");
+                                    }
+                                    invoked.add("second");
+                                    return "second-done";
+                                })
+                                .name("second")
+                                .description("Does the second part of the work")
+                                .outputKey("secondOut")
+                                .build())
+                .agenticScopeStore(new JsonInMemoryAgenticScopeStore())
+                .build();
+
+        // the model chose the agent "second", which is what a resumed supervisor would invoke without asking it
+        assertThatThrownBy(() -> supervisor.invoke(MEMORY_ID, "do the work")).hasRootCauseMessage("second failed");
+        assertThat(invoked).containsExactly("first");
+
+        // a failed call is not resumed: the model is asked what to do for this request, from its first step
+        assertThat(supervisor.invoke(MEMORY_ID, "do the work again")).isEqualTo("second-done");
+        assertThat(invoked).containsExactly("first", "first", "second");
     }
 }

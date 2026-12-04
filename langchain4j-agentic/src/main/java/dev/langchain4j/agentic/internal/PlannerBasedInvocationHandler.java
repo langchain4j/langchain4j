@@ -312,6 +312,9 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             result = new PlannerLoop(planner, currentScope, registry).loop();
         } catch (Exception e) {
             currentScope.compensateAll();
+            // a failed call is over, and what its agents did was just compensated: its position is not kept, so that
+            // the next call on this scope is a new one, whatever its arguments, instead of a resume of this one
+            currentScope.writeState(PlannerLoop.EXECUTION_STATE_PREFIX + agentId(), null);
             if (isRootCall()) {
                 agentError(agentListener, currentScope, this, namedArgs, e);
                 currentScope.rootCallEnded(registry, agentListener, true);

@@ -29,6 +29,8 @@ public interface Planner {
      * Returns the planner's current execution state as a map of serializable values.
      * This state is persisted to the {@link dev.langchain4j.agentic.scope.AgenticScope} after each
      * agent invocation, enabling the planner to resume from the correct position after a crash.
+     * The state of an invocation that fails with an exception is discarded instead, so that the next invocation on
+     * that scope is a new one, starting from {@link #firstAction(PlanningContext)} with no state to restore.
      * <p>
      * The returned state must be such that, when passed to {@link #restoreExecutionState(Map)} and
      * {@link #firstAction(PlanningContext)} is called, the planner produces the correct resume action.
