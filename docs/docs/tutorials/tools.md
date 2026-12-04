@@ -2175,14 +2175,14 @@ cancel the subscription to the `Flow.Publisher`, or call `cancel()` on the `Stre
 (see [Streaming Cancellation](/tutorials/ai-services#streaming-cancellation)).
 This also applies to a "stop" button that cancels the call while the final answer is streaming:
 the tool calls that already ran are undone, even though only the answer was stopped.
-Tool calls that are already running are allowed to finish (for a `TokenStream`, all the tool calls of a response
-that is already being processed), and then every successful tool call that has a
+Tool calls that are already running are allowed to finish, and then every successful tool call that has a
 compensating action is undone. So the rollback can still be running after the cancellation has returned.
-With a `CompletableFuture` or a `Flow.Publisher`, a tool call that has not started yet when you cancel (for example,
-one that is still waiting for a thread of the tool executor) does not start at all: its tool does not run,
-`beforeToolExecution` and `afterToolExecution` are not called, and it fires no `ToolExecutedEvent` or
-`ToolCompensatedEvent`, since there is nothing to undo. A `TokenStream` still runs such a call, and undoes it if it
-has a compensating action.
+A tool call that has not started yet when you cancel (for example, one that is still waiting for a thread of the
+tool executor) does not start at all: its tool does not run, `beforeToolExecution` and `afterToolExecution` are
+not called, and it fires no `ToolExecutedEvent` or `ToolCompensatedEvent`, since there is nothing to undo. The
+rule is the same with a `CompletableFuture`, a `Flow.Publisher` and a `TokenStream`. Tool calls that are executed
+one after the other (without `executeToolsConcurrently(..)`) never wait for a thread of an executor, so the
+remaining tool calls of a response that is being processed still run.
 For a `TokenStream`, the rollback runs on the thread that calls `cancel()` when no tool call is running
 and no response is being processed, so `cancel()` then returns only after the compensating actions have run.
 When tool calls are still running, it runs on the thread that finishes the last of them.

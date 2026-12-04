@@ -7,12 +7,14 @@ import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.response.StreamingHandle;
 import dev.langchain4j.observability.api.event.ToolCompensatedEvent;
 import dev.langchain4j.observability.api.event.ToolExecutedEvent;
 import dev.langchain4j.observability.api.listener.ToolCompensatedEventListener;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
 import dev.langchain4j.service.AiServiceStreamingEvent;
 import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
@@ -42,7 +44,8 @@ class ToolCancellationBeforeStartTest {
 
     enum Mode {
         COMPLETABLE_FUTURE,
-        REACTIVE
+        REACTIVE,
+        TOKEN_STREAM
     }
 
     interface FutureAssistant {
@@ -53,6 +56,11 @@ class ToolCancellationBeforeStartTest {
     interface ReactiveAssistant {
 
         Flow.Publisher<AiServiceStreamingEvent> chat(@UserMessage String message);
+    }
+
+    interface TokenStreamAssistant {
+
+        TokenStream chat(@UserMessage String message);
     }
 
     /** A bank whose credit tool waits until {@link #release} is released, so a test can cancel while it runs. */
@@ -114,6 +122,7 @@ class ToolCancellationBeforeStartTest {
      * Completed by the compensation listener, so a test can wait for the last thing a rollback does.
      */
     private final CompletableFuture<ToolCompensatedEvent> firstCompensatedEvent = new CompletableFuture<>();
+
     private final List<String> callbacks = new CopyOnWriteArrayList<>();
 
     @BeforeEach
@@ -127,12 +136,15 @@ class ToolCancellationBeforeStartTest {
     }
 
     private static List<AiMessage> responsesCallingCredit() {
+        // the text comes before the tool call, so that a TokenStream gets a StreamingHandle before the call starts
         return List.of(
-                AiMessage.from(ToolExecutionRequest.builder()
-                        .id("1")
-                        .name("credit")
-                        .arguments("{\"arg0\": \"Mario\"}")
-                        .build()),
+                AiMessage.from(
+                        "Crediting",
+                        List.of(ToolExecutionRequest.builder()
+                                .id("1")
+                                .name("credit")
+                                .arguments("{\"arg0\": \"Mario\"}")
+                                .build())),
                 AiMessage.from("done"));
     }
 
@@ -173,6 +185,19 @@ class ToolCancellationBeforeStartTest {
                         });
                 cancel = () -> subscription.join().cancel();
             }
+            case TOKEN_STREAM -> {
+                var model = MockStreamingChatModel.thatResponds(responsesCallingCredit());
+                modelCalled[0] = () -> !model.requests().isEmpty();
+                var streamingHandle = new CompletableFuture<StreamingHandle>();
+                configure(AiServices.builder(TokenStreamAssistant.class).streamingChatModel(model), bank)
+                        .build()
+                        .chat("hello")
+                        .onPartialResponseWithContext(
+                                (partialResponse, context) -> streamingHandle.complete(context.streamingHandle()))
+                        .onError(ignored -> {})
+                        .start();
+                cancel = () -> streamingHandle.join().cancel();
+            }
             default -> throw new IllegalArgumentException(mode.name());
         }
         return cancel;
@@ -183,8 +208,10 @@ class ToolCancellationBeforeStartTest {
                 .tools(bank)
                 .compensateOnToolErrors(true)
                 .executeToolsConcurrently(executor)
-                .beforeToolExecution(before -> callbacks.add("before " + before.request().name()))
-                .afterToolExecution(after -> callbacks.add("after " + after.request().name()))
+                .beforeToolExecution(
+                        before -> callbacks.add("before " + before.request().name()))
+                .afterToolExecution(
+                        after -> callbacks.add("after " + after.request().name()))
                 .registerListener((ToolExecutedEventListener) executedEvents::add)
                 .registerListener((ToolCompensatedEventListener) event -> {
                     compensatedEvents.add(event);

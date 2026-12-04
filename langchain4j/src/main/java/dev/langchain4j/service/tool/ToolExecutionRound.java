@@ -1,7 +1,7 @@
 package dev.langchain4j.service.tool;
 
-import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
@@ -19,12 +19,16 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.event.CompensationReason;
+import dev.langchain4j.observability.api.event.ToolExecutedEvent;
 import dev.langchain4j.service.guardrail.GuardedToolExecution;
+import dev.langchain4j.service.guardrail.ToolGuardrailService;
+import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
 import dev.langchain4j.service.guardrail.ToolGuardrailStage;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -36,13 +40,10 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import dev.langchain4j.observability.api.event.ToolExecutedEvent;
-import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
-import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * One round of tool execution: the tool calls of one {@link AiMessage}, in every AI service mode (blocking,
@@ -50,9 +51,11 @@ import java.util.stream.Stream;
  * {@link ToolService#startRound(ToolServiceContext, InvocationContext, AiServiceListenerRegistrar)} and is the single
  * way in and out of executing its calls:
  * <ul>
- *     <li><b>in:</b> {@link #executeTool(ToolExecutionRequest, Consumer, Consumer)} (blocking, on the calling thread or
- *     on an executor) or {@link #startTool(ToolExecutionRequest, Consumer, Consumer, Executor)} (non-blocking)
- *     executes a call, through the tool guardrails of its tool if it has any;</li>
+ *     <li><b>in:</b> {@link #executeTool(ToolExecutionRequest, Consumer, Consumer)} (blocking, on the calling thread),
+ *     {@link #executeToolAsync(ToolExecutionRequest, Consumer, Consumer, Executor)} (blocking a thread of an executor)
+ *     or {@link #startTool(ToolExecutionRequest, Consumer, Consumer, Executor)} (non-blocking) executes a call,
+ *     through the tool guardrails of its tool if it has any; the two that take an executor do not start a call that
+ *     is still waiting for one of its threads when the round is canceled;</li>
  *     <li><b>out:</b> once every call has run, {@link #complete(List)} or {@link #completeAsync(List)} (also for a
  *     canceled round) reports the round: the calls as they were executed and their results
  *     ({@link #failBeforeRethrow(List, Throwable, List, ChatMemory, List)} for a blocking round that fails with an
@@ -93,6 +96,12 @@ public final class ToolExecutionRound {
      * The future of each call started without blocking, which settles once its failure is recorded.
      */
     private final Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> futures = new ConcurrentHashMap<>();
+    /**
+     * The calls that did not start because the round was canceled, so that a caller that executes the calls itself
+     * can tell them apart from the ones that ran and failed.
+     */
+    private final Set<ToolExecutionRequest> skippedCalls = ConcurrentHashMap.newKeySet();
+
     private final Map<String, ToolKey> onDemandKeys = new ConcurrentHashMap<>();
 
     private ToolExecutionRound(
@@ -162,6 +171,11 @@ public final class ToolExecutionRound {
      * {@code executor} rejects the call, the call fails with the rejection, so the round reports it like a call that
      * threw.
      *
+     * <p>
+     * Once the round is canceled, a call that has not started - it may have waited in the queue of {@code executor} -
+     * does not start: neither its tool nor its callbacks run, the round fails it with a {@link CancellationException}
+     * and records it among {@link #skippedOnCancellation()}. A call whose tool has started is never interrupted.
+     *
      * @return the future of the request the call was executed with, and its result
      */
     public CompletableFuture<GuardedToolExecution> executeToolAsync(
@@ -172,21 +186,50 @@ public final class ToolExecutionRound {
         return failOnThrow(() -> {
             ensureNotNull(call, "call");
             var execution = new CompletableFuture<GuardedToolExecution>();
+            // claimed by the task when it starts the tool, or by a cancellation while the task waits in the queue
+            var claimed = new AtomicBoolean();
+            Runnable skipIfQueued = () -> {
+                if (claimed.compareAndSet(false, true)) {
+                    var canceled = new CancellationException();
+                    // recorded before the future settles, so that whoever waits for the call sees it as skipped
+                    skippedCalls.add(call);
+                    errors.put(call, canceled);
+                    execution.completeExceptionally(canceled);
+                }
+            };
+            if (isCancelled()) {
+                // a call announced after the cancellation never reaches the executor
+                skipIfQueued.run();
+                return execution;
+            }
             try {
                 executor.execute(() -> {
+                    if (isCancelled() || !claimed.compareAndSet(false, true)) {
+                        skipIfQueued.run();
+                        return;
+                    }
                     try {
                         execution.complete(executeTool(call, beforeToolExecution, afterToolExecution));
                     } catch (Throwable failure) {
                         execution.completeExceptionally(failure);
                     }
                 });
-                return execution;
             } catch (VirtualMachineError e) {
                 throw e;
             } catch (RuntimeException | Error rejected) {
                 errors.put(call, rejected);
                 throw rejected;
             }
+            if (cancellation != null) {
+                // an executor may never run a queued task (one that is shut down, for example), and what waits for
+                // the call must not wait for that
+                cancellation.whenComplete((ignored, error) -> {
+                    if (cancellation.isCancelled()) {
+                        skipIfQueued.run();
+                    }
+                });
+            }
+            return execution;
         });
     }
 
@@ -300,8 +343,7 @@ public final class ToolExecutionRound {
         try {
             execution = binding(call.name())
                     .map(binding -> binding.service()
-                            .executeGuardrails(
-                                    binding.key(), call, guardrailRequestParams(), recordingTool))
+                            .executeGuardrails(binding.key(), call, guardrailRequestParams(), recordingTool))
                     .orElseGet(() -> unguarded(call, recordingTool.apply(call)));
         } catch (ToolArgumentsException e) {
             // once the tool has started, its own error handling already ran
@@ -554,8 +596,20 @@ public final class ToolExecutionRound {
         return result;
     }
 
-    boolean isCancelled() {
+    /**
+     * Whether the invocation of this round was canceled, so that no call of it starts any more.
+     */
+    public boolean isCancelled() {
         return (cancellation != null) && cancellation.isCancelled();
+    }
+
+    /**
+     * The calls that did not start because the round was canceled, for a caller that executes the calls itself and
+     * has to tell them apart from the calls that ran and failed: a call that is in here ran nothing, fired no event
+     * and called no callback, and the round failed it with a {@link CancellationException}.
+     */
+    public Set<ToolExecutionRequest> skippedOnCancellation() {
+        return Set.copyOf(skippedCalls);
     }
 
     /**
@@ -610,8 +664,7 @@ public final class ToolExecutionRound {
     public CompletableFuture<Outcome> completeAsync(List<ToolExecutionRequest> calls) {
         return failOnThrow(() -> {
             var callFutures = calls.stream().map(this::future).toArray(CompletableFuture[]::new);
-            return CompletableFuture.allOf(callFutures)
-                    .handle((ignored, ignoredError) -> settled(calls));
+            return CompletableFuture.allOf(callFutures).handle((ignored, ignoredError) -> settled(calls));
         });
     }
 
@@ -645,7 +698,8 @@ public final class ToolExecutionRound {
                         .get(i)
                         .withRequest(aiMessageCall(roundCalls.get(i).request(), calls.get(i), aiMessageCalls.get(i))))
                 .toList();
-        return new DefaultToolExecutionRoundOutcome(reportedCalls, outcome.firstError().orElse(null));
+        return new DefaultToolExecutionRoundOutcome(
+                reportedCalls, outcome.firstError().orElse(null));
     }
 
     private static ToolExecutionRequest aiMessageCall(
@@ -790,11 +844,13 @@ public final class ToolExecutionRound {
      * for a tool that the context has no executor for (a tool name that the LLM made up).
      */
     private Optional<Binding> binding(String toolName) {
-        return Optional.ofNullable(toolServiceContext).flatMap(context -> context.toolGuardrailService()
-                .flatMap(service -> Optional.ofNullable(context.toolGuardrailKeys().get(toolName))
-                        .or(() -> Optional.ofNullable(
-                                onDemandKeys.computeIfAbsent(toolName, name -> bindOnDemand(context, service, name))))
-                        .map(key -> new Binding(service, key))));
+        return Optional.ofNullable(toolServiceContext)
+                .flatMap(context -> context.toolGuardrailService()
+                        .flatMap(service -> Optional.ofNullable(
+                                        context.toolGuardrailKeys().get(toolName))
+                                .or(() -> Optional.ofNullable(onDemandKeys.computeIfAbsent(
+                                        toolName, name -> bindOnDemand(context, service, name))))
+                                .map(key -> new Binding(service, key))));
     }
 
     /**
@@ -805,8 +861,7 @@ public final class ToolExecutionRound {
     private boolean isBound(String toolName) {
         return (toolServiceContext != null)
                 && toolServiceContext.toolGuardrailService().isPresent()
-                && (toolServiceContext.toolGuardrailKeys().containsKey(toolName)
-                        || onDemandKeys.containsKey(toolName));
+                && (toolServiceContext.toolGuardrailKeys().containsKey(toolName) || onDemandKeys.containsKey(toolName));
     }
 
     /**
