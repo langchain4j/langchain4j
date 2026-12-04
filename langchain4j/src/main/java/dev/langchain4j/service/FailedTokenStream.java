@@ -19,13 +19,14 @@ import java.util.function.Consumer;
 
 /**
  * The {@link TokenStream} of an invocation that cannot start because the conversation waits for tool call approvals:
- * {@link #start()} gives the failure to the error handler, the same way a stream reports a failure while it runs.
+ * {@link #start()} gives the failure to the error handler, the same way a stream reports a failure while it runs. With
+ * {@link #ignoreErrors()}, or without an error handler, {@link #start()} throws it: the AI Service is used in a wrong
+ * way, which is not a failure during streaming.
  */
 final class FailedTokenStream implements TokenStream {
 
     private final RuntimeException failure;
     private Consumer<Throwable> errorHandler;
-    private boolean ignoreErrors;
 
     FailedTokenStream(RuntimeException failure) {
         this.failure = ensureNotNull(failure, "failure");
@@ -100,23 +101,20 @@ final class FailedTokenStream implements TokenStream {
     @Override
     public TokenStream onError(Consumer<Throwable> errorHandler) {
         this.errorHandler = errorHandler;
-        this.ignoreErrors = false;
         return this;
     }
 
     @Override
     public TokenStream ignoreErrors() {
         this.errorHandler = null;
-        this.ignoreErrors = true;
         return this;
     }
 
     @Override
     public void start() {
-        if (errorHandler != null) {
-            errorHandler.accept(failure);
-        } else if (!ignoreErrors) {
-            throw failure; // no handler can take it
+        if (errorHandler == null) {
+            throw failure;
         }
+        errorHandler.accept(failure);
     }
 }

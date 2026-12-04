@@ -187,13 +187,32 @@ class ToolApprovalTokenStreamTest {
     }
 
     @Test
-    void a_new_message_while_calls_wait_for_approval_is_dropped_when_errors_are_ignored() throws Exception {
+    void a_new_message_while_calls_wait_for_approval_is_thrown_by_start_also_when_errors_are_ignored() throws Exception {
         Assistant assistant = assistant(balanceAndTransferThen("unused"));
         run(assistant.chat("Pay Bob 5 EUR"));
         List<ChatMessage> before = memory.messages();
 
-        assistant.chat("Hello?").onToolApprovalRequested(ignored -> {}).ignoreErrors().start();
+        TokenStream stream = assistant.chat("Hello?").onToolApprovalRequested(ignored -> {}).ignoreErrors();
 
+        assertThatThrownBy(stream::start).isExactlyInstanceOf(ToolApprovalStateException.class);
+        assertThat(memory.messages()).isEqualTo(before);
+        assertThat(bank.calls).isEmpty();
+    }
+
+    @Test
+    void a_stream_started_again_after_its_own_suspension_throws_from_start_also_when_errors_are_ignored()
+            throws Exception {
+        Assistant assistant = assistant(balanceAndTransferThen("unused"));
+        CompletableFuture<ToolApprovalRequest> suspended = new CompletableFuture<>();
+        TokenStream stream = assistant.chat("Pay Bob 5 EUR")
+                .onPartialResponse(ignored -> {})
+                .onToolApprovalRequested(suspended::complete)
+                .ignoreErrors();
+        stream.start();
+        suspended.get(10, SECONDS);
+        List<ChatMessage> before = memory.messages();
+
+        assertThatThrownBy(stream::start).isExactlyInstanceOf(ToolApprovalStateException.class);
         assertThat(memory.messages()).isEqualTo(before);
         assertThat(bank.calls).isEmpty();
     }

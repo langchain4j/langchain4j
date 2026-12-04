@@ -18,6 +18,7 @@ import dev.langchain4j.rag.RetrievalAugmentor;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolExecution;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -261,7 +262,9 @@ public interface TokenStream {
 
     /**
      * Every failure that would be passed to {@link #onError(Consumer)}, before or during streaming, including an
-     * invalid request, is ignored and logged with the WARN level. It is not thrown from {@link #start()}. After a
+     * invalid request, is ignored and logged with the WARN level. It is not thrown from {@link #start()}, except a
+     * {@link ToolApprovalStateException} when the invocation cannot start because of tool approval (for example a new
+     * message while tool calls wait for approval): {@link #start()} throws it. After a
      * failure of the model call, no other callback is called, so code that waits for
      * {@link #onCompleteResponse(Consumer)} would wait forever: to also finish on a failure, use
      * {@link #onError(Consumer)} instead.
@@ -278,8 +281,9 @@ public interface TokenStream {
      * A failure of the model call, including an invalid request, is passed to {@link #onError(Consumer)} (possibly
      * before this method returns) and is not thrown from this method. This method throws an
      * {@link IllegalConfigurationException} if this token stream is not configured correctly, for example if neither
-     * or both of {@link #onError(Consumer)} and {@link #ignoreErrors()} were called. It also throws what the
-     * {@link #onRetrieved(Consumer)} callback or the chat request transformer of the AI Service throws.
+     * or both of {@link #onError(Consumer)} and {@link #ignoreErrors()} were called. With {@link #ignoreErrors()}, it
+     * throws a {@link ToolApprovalStateException} when the invocation cannot start because of tool approval. It also
+     * throws what the {@link #onRetrieved(Consumer)} callback or the chat request transformer of the AI Service throws.
      * <p>
      * Each call is a separate AI Service invocation with its own invocation id. A second call reuses the retrieved
      * contents, the result of the input guardrails and the messages prepared when the AI Service method was called:

@@ -713,7 +713,9 @@ for example if neither or both of `onError(...)` and `ignoreErrors()` are called
 or if your `onRetrieved` callback or the chat request transformer of the AI Service throws.
 If your `onError` callback throws an exception, it is logged and not thrown from `start()`,
 but an `Error` that it throws on the calling thread before `start()` returns comes out of `start()`.
-If you call `ignoreErrors()` instead of `onError(...)`, failures are only logged,
+If you call `ignoreErrors()` instead of `onError(...)`, failures are only logged
+(except a [tool approval](/tutorials/tool-approval) `ToolApprovalStateException`, for example for a new message while
+tool calls wait for approval, which `start()` throws),
 and after a failure of the model call no other callback is called,
 so code that waits for `onCompleteResponse` (like the `futureResponse.join()` above) would wait forever.
 

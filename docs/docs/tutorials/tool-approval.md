@@ -709,7 +709,8 @@ interface AsyncAssistant {
 **`TokenStream`**: register `onToolApprovalRequested(...)`. It is called instead of `onCompleteResponse(...)` when
 the invocation suspends, and it is required when calls may need approval. A failure of the suspension checks (for example a
 new message while calls wait for approval) reaches `onError(...)` when the stream starts, like any other failure of the
-stream:
+stream. With `ignoreErrors()`, `start()` throws the `ToolApprovalStateException` instead, so that the message is not
+lost without a trace:
 
 ```java
 interface StreamingAssistant {
