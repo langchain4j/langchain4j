@@ -190,6 +190,12 @@ public class DefaultMcpClient implements McpClient {
     private volatile Map<String, Object> discoveredCapabilities = Map.of();
     private static final Duration DEFAULT_TASK_TIMEOUT = Duration.ofMinutes(10);
     private static final Duration DEFAULT_TASK_POLL_INTERVAL = Duration.ofSeconds(1);
+    /**
+     * How long {@link #close()} waits for in-flight {@code tasks/cancel} requests before closing the
+     * transport. This is long enough for the request to be written, and short enough that shutdown
+     * does not block for the full per-request timeout.
+     */
+    private static final Duration TASK_CANCELLATION_CLOSE_TIMEOUT = Duration.ofSeconds(5);
 
     public DefaultMcpClient(Builder builder) {
         transport = ensureNotNull(builder.transport, "transport");
@@ -2157,8 +2163,13 @@ public class DefaultMcpClient implements McpClient {
     public void close() {
         // Cancel while the client is still open, so a known remote task can receive
         // a best-effort tasks/cancel request.
-        List.copyOf(activeTaskRuns).forEach(run -> run.result().cancel(false));
+        List<CompletableFuture<Void>> remoteCancellations = new ArrayList<>();
+        for (TaskRun run : List.copyOf(activeTaskRuns)) {
+            run.result().cancel(false);
+            remoteCancellations.add(run.remoteCancellation());
+        }
         releaseResources();
+        awaitTaskCancellations(remoteCancellations);
         try {
             transport.close();
         } catch (Exception e) {
@@ -2190,6 +2201,22 @@ public class DefaultMcpClient implements McpClient {
         }
         if (ownsTaskScheduler && taskScheduler != null) {
             taskScheduler.shutdownNow();
+        }
+    }
+
+    private void awaitTaskCancellations(List<CompletableFuture<Void>> cancellations) {
+        if (cancellations.isEmpty()) {
+            return;
+        }
+        try {
+            CompletableFuture.allOf(cancellations.toArray(CompletableFuture[]::new))
+                    .get(TASK_CANCELLATION_CLOSE_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException ignored) {
+            log.debug("MCP task cancellation did not finish before the client closed");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+            log.debug("MCP task cancellation failed while closing the client", e.getCause());
         }
     }
 
@@ -2857,6 +2884,8 @@ public class DefaultMcpClient implements McpClient {
         private final AtomicReference<ScheduledFuture<?>> scheduledPoll = new AtomicReference<>();
         private final AtomicReference<ScheduledFuture<?>> scheduledTimeout = new AtomicReference<>();
         private final Set<String> answeredInputRequestKeys = ConcurrentHashMap.newKeySet();
+        private final AtomicReference<CompletableFuture<Void>> remoteCancellation =
+                new AtomicReference<>(CompletableFuture.completedFuture(null));
         private final CompletableFuture<ToolExecutionResult> result =
                 new CompletableFuture<>() {
                     @Override
@@ -2882,6 +2911,10 @@ public class DefaultMcpClient implements McpClient {
 
         private CompletableFuture<ToolExecutionResult> result() {
             return result;
+        }
+
+        private CompletableFuture<Void> remoteCancellation() {
+            return remoteCancellation.get();
         }
 
         private void start() {
@@ -2935,29 +2968,33 @@ public class DefaultMcpClient implements McpClient {
         }
 
         private void poll() {
-            if (finished.get()) {
-                return;
-            }
-            String currentTaskId = taskId.get();
-            if (currentTaskId == null) {
-                fail(new IllegalStateException(
-                        "Cannot poll an MCP task before receiving its taskId"));
-                return;
-            }
-
-            CompletableFuture<McpTaskSnapshot> poll = getTask(currentTaskId, invocationContext);
-            track(poll);
-            poll.whenComplete((snapshot, error) -> {
-                clearInFlight(poll);
+            try {
                 if (finished.get()) {
                     return;
                 }
-                if (error != null) {
-                    fail(unwrapCompletionException(error));
+                String currentTaskId = taskId.get();
+                if (currentTaskId == null) {
+                    fail(new IllegalStateException(
+                            "Cannot poll an MCP task before receiving its taskId"));
                     return;
                 }
-                handleSnapshot(snapshot, false);
-            });
+
+                CompletableFuture<McpTaskSnapshot> poll = getTask(currentTaskId, invocationContext);
+                track(poll);
+                poll.whenComplete((snapshot, error) -> runCallback(() -> {
+                    clearInFlight(poll);
+                    if (finished.get()) {
+                        return;
+                    }
+                    if (error != null) {
+                        fail(unwrapCompletionException(error));
+                        return;
+                    }
+                    handleSnapshot(snapshot, false);
+                }));
+            } catch (Throwable error) {
+                fail(unwrapCompletionException(error));
+            }
         }
 
         private void handleSnapshot(McpTaskSnapshot snapshot, boolean creationSnapShot) {
@@ -3033,7 +3070,7 @@ public class DefaultMcpClient implements McpClient {
 
             CompletableFuture<Map<String, Object>> inputFuture = stage.toCompletableFuture();
             track(inputFuture);
-            inputFuture.whenComplete((responses, error) -> {
+            inputFuture.whenComplete((responses, error) -> runCallback(() -> {
                 clearInFlight(inputFuture);
                 if (finished.get()) {
                     return;
@@ -3043,7 +3080,7 @@ public class DefaultMcpClient implements McpClient {
                     return;
                 }
                 sendInputResponses(snapshot, unseen.keySet(), responses);
-            });
+            }));
         }
 
         private void sendInputResponses(
@@ -3071,7 +3108,7 @@ public class DefaultMcpClient implements McpClient {
                             responses,
                             invocationContext);
             track(update);
-            update.whenComplete((ignored, error) -> {
+            update.whenComplete((ignored, error) -> runCallback(() -> {
                 clearInFlight(update);
                 if (finished.get()) {
                     return;
@@ -3081,7 +3118,7 @@ public class DefaultMcpClient implements McpClient {
                     return;
                 }
                 schedulePoll(snapshot);
-            });
+            }));
         }
 
         private void schedulePoll(McpTaskSnapshot snapshot) {
@@ -3155,14 +3192,16 @@ public class DefaultMcpClient implements McpClient {
                 return;
             }
             try {
-                cancelTask(currentTaskId, invocationContext)
-                        .exceptionally(error -> {
-                            log.debug(
-                                    "Unable to cancel MCP task {}",
-                                    currentTaskId,
-                                    unwrapCompletionException(error));
-                            return null;
-                        });
+                CompletableFuture<Void> cancellation =
+                        cancelTask(currentTaskId, invocationContext)
+                                .exceptionally(error -> {
+                                    log.debug(
+                                            "Unable to cancel MCP task {}",
+                                            currentTaskId,
+                                            unwrapCompletionException(error));
+                                    return null;
+                                });
+                remoteCancellation.set(cancellation);
             } catch (Throwable error) {
                 log.debug(
                         "Unable to start cancellation of MCP task {}",
@@ -3179,6 +3218,18 @@ public class DefaultMcpClient implements McpClient {
             cancelInFlight(mayInterruptIfRunning);
             activeTaskRuns.remove(this);
             bestEffortCancelRemoteTask();
+        }
+
+        /**
+         * {@code whenComplete} discards the future it returns, so an exception from the
+         * callback would otherwise leave this task running until the total timeout.
+         */
+        private void runCallback(Runnable action) {
+            try {
+                action.run();
+            } catch (Throwable error) {
+                fail(unwrapCompletionException(error));
+            }
         }
 
         private void track(CompletableFuture<?> future) {
