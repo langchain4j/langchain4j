@@ -958,7 +958,9 @@ public class ToolService {
     }
 
     /**
-     * Starts the resume of a suspended invocation, for a framework with its own tool loop: claims the suspension, reads
+     * Removes the suspension from the chat memory, and can succeed only once per suspension (a second resume fails with
+     * a {@link ToolApprovalStateException}); no tool runs in this step. It is the first step of the resume of a
+     * suspended invocation, for a framework with its own tool loop: it claims the suspension, reads
      * the conversation, checks that it ends with the suspended round that {@code response} answers and that its calls
      * can still run as decided ({@link #ensureResumable(ToolApprovalResponse, ToolServiceContext)}), then removes the
      * suspension from the chat memory. Then the framework runs the round with
@@ -1006,9 +1008,10 @@ public class ToolService {
     }
 
     /**
-     * Non-blocking counterpart of {@link #startResume(ToolApprovalResponse, Object, ChatMemory, Function)}, with the
-     * same guarantees: nothing is thrown, every failure (also another resume of the suspension that is running) fails
-     * the returned future.
+     * Removes the suspension from the chat memory, and can succeed only once per suspension (a second resume fails with
+     * a {@link ToolApprovalStateException}); no tool runs in this step. It is the non-blocking counterpart of
+     * {@link #startResume(ToolApprovalResponse, Object, ChatMemory, Function)}, with the same guarantees: nothing is
+     * thrown, every failure (also another resume of the suspension that is running) fails the returned future.
      *
      * @since 1.25.0
      */
