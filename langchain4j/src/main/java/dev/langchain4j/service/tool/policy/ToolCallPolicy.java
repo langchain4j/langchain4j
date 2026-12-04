@@ -18,10 +18,10 @@ import java.util.function.BiFunction;
  * <pre>{@code
  * ToolCallPolicy policy = ToolCallPolicy.requireApprovalFor("transferMoney", "deleteAccount");
  * }</pre>
- * Your own policy can look at each call (its {@link RequestedToolCall#argumentsAsMap() arguments}; never search the
+ * Your own policy can look at each call (its {@link RequestedToolCall#toolArgumentsAsMap() arguments}; never search the
  * JSON string), the tools and the conversation:
  * <pre>{@code
- * ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) -> isAdminAccount(call.argumentsAsMap())
+ * ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) -> isAdminAccount(call.toolArgumentsAsMap())
  *         ? ToolCallPolicyDecision.deny("Changing admin accounts is not allowed.")
  *         : ToolCallPolicyDecision.allow());
  * }</pre>
@@ -108,13 +108,13 @@ public interface ToolCallPolicy {
      * <pre>{@code
      * ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) ->
      *         call.toolName().equals("transferMoney")
-     *                         && !(call.argumentsAsMap().get("amount") instanceof Number amount
+     *                         && !(call.toolArgumentsAsMap().get("amount") instanceof Number amount
      *                                 && amount.doubleValue() <= 1_000)
      *                 ? ToolCallPolicyDecision.requireApproval("Large transfer")
      *                 : ToolCallPolicyDecision.allow());
      * }</pre>
      * The arguments come from the LLM, so never assume that one is there or has the type you expect. If the LLM wrote
-     * arguments that are not a JSON object, {@link RequestedToolCall#argumentsAsMap()} throws a
+     * arguments that are not a JSON object, {@link RequestedToolCall#toolArgumentsAsMap()} throws a
      * {@code ToolArgumentsException}, and a function that throws fails the invocation.
      * The policy works with every kind of AI Service, including asynchronous, streaming and reactive ones: it calls the
      * function on the thread that decides, so the function must not block (no I/O, no waiting). For a decision that

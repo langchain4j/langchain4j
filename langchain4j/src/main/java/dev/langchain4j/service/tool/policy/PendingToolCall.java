@@ -107,15 +107,15 @@ public final class PendingToolCall {
      * Returns the arguments of the call as a JSON string, the ones the call will run with: the tool input guardrails may
      * have rewritten the ones the LLM wrote. They come from the LLM and are <b>untrusted</b>.
      *
-     * @return the arguments, or {@code null} when the call has none (see {@link #argumentsAsMap()}, which gives an empty
+     * @return the arguments, or {@code null} when the call has none (see {@link #toolArgumentsAsMap()}, which gives an empty
      * map for them).
      */
-    public @Nullable String arguments() {
+    public @Nullable String toolArguments() {
         return toolExecutionRequest.arguments();
     }
 
     /**
-     * Parses {@link #arguments()} into a read-only map, for example to show them to the person who approves the call.
+     * Parses {@link #toolArguments()} into a read-only map, for example to show them to the person who approves the call.
      * <p>
      * It parses the same way as the AI Service does for a local {@code @Tool} method: no arguments, blank arguments and
      * the JSON literal {@code null} give an empty map; surrounding quotes, escaped quotes and trailing commas are fixed
@@ -124,11 +124,11 @@ public final class PendingToolCall {
      *
      * @return the parsed arguments, never {@code null}.
      * @throws ToolArgumentsException if the arguments are not a valid JSON object (malformed JSON or a non-object
-     *                                root). The LLM can write such arguments; {@link #arguments()} gives them as they
+     *                                root). The LLM can write such arguments; {@link #toolArguments()} gives them as they
      *                                are.
      */
-    public Map<String, Object> argumentsAsMap() {
-        return argumentsAsReadOnlyMap(arguments());
+    public Map<String, Object> toolArgumentsAsMap() {
+        return argumentsAsReadOnlyMap(toolArguments());
     }
 
     /**

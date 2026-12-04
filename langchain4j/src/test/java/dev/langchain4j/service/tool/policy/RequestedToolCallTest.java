@@ -37,9 +37,9 @@ class RequestedToolCallTest {
         RequestedToolCall call = toolCalls(List.of(transferMoney), TRANSFER).get(0);
 
         assertThat(call.toolName()).isEqualTo("transferMoney");
-        assertThat(call.arguments()).isEqualTo("{\"to\": \"Bob\", \"amount\": 50}");
-        assertThat(call.argumentsAsMap()).containsEntry("to", "Bob").containsKey("amount");
-        assertThat(((Number) call.argumentsAsMap().get("amount")).intValue()).isEqualTo(50);
+        assertThat(call.toolArguments()).isEqualTo("{\"to\": \"Bob\", \"amount\": 50}");
+        assertThat(call.toolArgumentsAsMap()).containsEntry("to", "Bob").containsKey("amount");
+        assertThat(((Number) call.toolArgumentsAsMap().get("amount")).intValue()).isEqualTo(50);
         assertThat(call.tool()).isSameAs(transferMoney);
         assertThat(call.toolExecutionRequest()).isSameAs(TRANSFER);
     }
@@ -52,8 +52,8 @@ class RequestedToolCallTest {
         RequestedToolCall call = toolCalls(List.of(aiServiceTool("transferMoney")), madeUp).get(0);
 
         assertThat(call.tool()).isNull();
-        assertThat(call.arguments()).isNull();
-        assertThat(call.argumentsAsMap()).isEmpty();
+        assertThat(call.toolArguments()).isNull();
+        assertThat(call.toolArgumentsAsMap()).isEmpty();
     }
 
     @Test
@@ -66,8 +66,8 @@ class RequestedToolCallTest {
 
         RequestedToolCall call = toolCalls(List.of(), broken).get(0);
 
-        assertThat(call.arguments()).isEqualTo("[1, 2]");
-        assertThatThrownBy(call::argumentsAsMap).isInstanceOf(ToolArgumentsException.class);
+        assertThat(call.toolArguments()).isEqualTo("[1, 2]");
+        assertThatThrownBy(call::toolArgumentsAsMap).isInstanceOf(ToolArgumentsException.class);
     }
 
     @Test
@@ -87,7 +87,7 @@ class RequestedToolCallTest {
     void a_policy_for_each_call_reads_the_arguments_and_the_tool() {
         AiServiceTool transferMoney = aiServiceTool("transferMoney");
         ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) -> call.tool() == transferMoney
-                        && ((Number) call.argumentsAsMap().get("amount")).doubleValue() > 10
+                        && ((Number) call.toolArgumentsAsMap().get("amount")).doubleValue() > 10
                 ? ToolCallPolicyDecision.requireApproval("Over 10 EUR")
                 : ToolCallPolicyDecision.allow());
         ToolCallPolicyRequest request = ToolCallPolicyRequest.builder()

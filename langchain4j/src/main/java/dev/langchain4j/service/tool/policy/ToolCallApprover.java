@@ -31,7 +31,7 @@ import java.util.function.BiFunction;
  *         .tools(new BankTools())
  *         .toolCallPolicy(ToolCallPolicy.requireApprovalFor("transferMoney"))
  *         .toolCallApprover(ToolCallApprover.forEachToolCall((call, request) ->
- *                 call.argumentsAsMap().get("amount") instanceof Number amount && amount.doubleValue() <= 50
+ *                 call.toolArgumentsAsMap().get("amount") instanceof Number amount && amount.doubleValue() <= 50
  *                         ? ToolCallApproverDecision.approve()
  *                         : ToolCallApproverDecision.escalate("Transfer over 50 EUR, or of an unknown amount")))
  *         .build();
@@ -43,7 +43,7 @@ import java.util.function.BiFunction;
  * {@link DecisionModelToolCallApprover} and {@link ChatModelToolCallApprover} let a model approve calls.
  * <p>
  * The arguments come from the LLM, so approve only what you could read: a missing amount, or one that is not a number,
- * goes to a person. If the LLM wrote arguments that are not a JSON object, {@link PendingToolCall#argumentsAsMap()}
+ * goes to a person. If the LLM wrote arguments that are not a JSON object, {@link PendingToolCall#toolArgumentsAsMap()}
  * throws a {@code ToolArgumentsException}, and an approver that throws fails the invocation.
  * <p>
  * One approver instance is shared by every invocation of the AI Service and can be called by several invocations at

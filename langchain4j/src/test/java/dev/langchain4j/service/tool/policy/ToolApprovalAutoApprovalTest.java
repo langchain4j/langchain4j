@@ -84,7 +84,7 @@ class ToolApprovalAutoApprovalTest {
      */
     final ToolCallApprover smallTransfersApproved = ToolCallApprover.forEachToolCall((call, request) -> {
         approverRequests.add(request);
-        int amount = ((Number) call.argumentsAsMap().get("amount")).intValue();
+        int amount = ((Number) call.toolArgumentsAsMap().get("amount")).intValue();
         return amount <= 50
                 ? ToolCallApproverDecision.approve()
                 : ToolCallApproverDecision.escalate("More than 50 EUR");
@@ -190,7 +190,7 @@ class ToolApprovalAutoApprovalTest {
                         toolCall("transfer", Map.of("to", "Eve", "amount", 5000))))
                 .thenResponds("Done.");
         ToolCallApprover noMallory = ToolCallApprover.forEachToolCall((call, request) ->
-                call.argumentsAsMap().get("to").equals("Mallory")
+                call.toolArgumentsAsMap().get("to").equals("Mallory")
                         ? ToolCallApproverDecision.reject("Transfers to Mallory are not allowed.")
                         : ToolCallApproverDecision.escalate());
         Assistant assistant = assistant(model, null, noMallory);

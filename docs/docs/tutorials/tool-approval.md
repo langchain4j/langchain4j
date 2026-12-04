@@ -91,7 +91,7 @@ while (result.toolApprovalRequest() != null) {
     ToolApprovalRequest request = result.toolApprovalRequest();
 
     ToolApprovalResponse response = request.decide(call -> {
-        boolean approved = askTheUser("Run " + call.toolName() + " with " + call.arguments() + "?");
+        boolean approved = askTheUser("Run " + call.toolName() + " with " + call.toolArguments() + "?");
         return approved
                 ? ToolApprovalDecision.approve()
                 : ToolApprovalDecision.reject("The user did not approve this transfer.");
@@ -142,8 +142,8 @@ On a suspension, the result has:
   `outcome()`: `ALLOWED` (by the policy) or `APPROVED` (by the approver; both run on resume), `DENIED` (by the policy)
   or `REJECTED` (by the approver; both do not run, `toolResultText()` says why), `BLOCKED_BY_GUARDRAIL`, or
   `APPROVAL_REQUIRED` (with an optional `approvalReason()` to show to the user). `toolCallsToApprove()` lists only the
-  calls that wait for an answer. Each call also has `toolName()`, `arguments()` (the arguments as a JSON string, the
-  ones the call will run with) and `argumentsAsMap()` (the same arguments parsed into a read-only map; it throws a
+  calls that wait for an answer. Each call also has `toolName()`, `toolArguments()` (the arguments as a JSON string, the
+  ones the call will run with) and `toolArgumentsAsMap()` (the same arguments parsed into a read-only map; it throws a
   `ToolArgumentsException` if the LLM wrote arguments that are not a JSON object).
 - `content()` and `finalResponse()`: `null`, since there is no answer yet. `intermediateResponses()` ends with the
   LLM response that holds the calls.
@@ -349,16 +349,16 @@ The simplest way to write your own policy is to decide each call on its own with
 ```java
 ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) ->
         call.toolName().equals("transferMoney")
-                && !(call.argumentsAsMap().get("amount") instanceof Number amount && amount.doubleValue() <= 1_000)
+                && !(call.toolArgumentsAsMap().get("amount") instanceof Number amount && amount.doubleValue() <= 1_000)
                 ? ToolCallPolicyDecision.requireApproval("Large transfer, or an amount that cannot be read")
                 : ToolCallPolicyDecision.allow());
 ```
 
 The `call` is a `RequestedToolCall`: a call the LLM requested in its response, before any decision about it. It has
-`toolName()`, `arguments()` (the arguments as a JSON string), `argumentsAsMap()` (the same arguments parsed into a
+`toolName()`, `toolArguments()` (the arguments as a JSON string), `toolArgumentsAsMap()` (the same arguments parsed into a
 read-only map) and `tool()` (the tool, or `null` when the LLM made up a tool name). The arguments come from the LLM:
 a value can be missing or have another type, so the policy above requires approval for an amount that is not a
-number. Never search the JSON string. `argumentsAsMap()` throws a `ToolArgumentsException` when the LLM wrote arguments
+number. Never search the JSON string. `toolArgumentsAsMap()` throws a `ToolArgumentsException` when the LLM wrote arguments
 that are not a JSON object, and a policy that throws fails the invocation (see below). A tool input guardrail is the
 place to validate or rewrite one call; a policy decides what may run, also by looking at several calls or at the
 conversation.
@@ -425,14 +425,14 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .tools(new BankTools())
         .toolCallPolicy(ToolCallPolicy.requireApprovalFor("transferMoney"))
         .toolCallApprover(ToolCallApprover.forEachToolCall((call, request) ->
-                call.argumentsAsMap().get("amount") instanceof Number amount && amount.doubleValue() <= 50
+                call.toolArgumentsAsMap().get("amount") instanceof Number amount && amount.doubleValue() <= 50
                         ? ToolCallApproverDecision.approve()
                         : ToolCallApproverDecision.escalate("Transfer over 50 EUR, or of an unknown amount")))
         .build();
 ```
 
 The arguments come from the LLM, so this approver approves only a transfer with an amount it could read: a missing
-amount, or one that is not a number, goes to a person. `argumentsAsMap()` throws a `ToolArgumentsException` when the
+amount, or one that is not a number, goes to a person. `toolArgumentsAsMap()` throws a `ToolArgumentsException` when the
 LLM wrote arguments that are not a JSON object, and an approver that throws fails the invocation.
 
 The call is a `PendingToolCall`, the same type your application gets in a `ToolApprovalRequest`, so the code that
@@ -460,7 +460,7 @@ class LargeTransferPolicy implements ToolCallPolicy {
     public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
         return ToolCallPolicyResult.from(request.toolCalls().stream()
                 .map(call -> call.toolName().equals("transferMoney")
-                        && !(call.argumentsAsMap().get("amount") instanceof Number amount
+                        && !(call.toolArgumentsAsMap().get("amount") instanceof Number amount
                                 && amount.doubleValue() <= 1_000)
                         ? ToolCallPolicyDecision.requireApproval("Large transfer, or an amount that cannot be read")
                         : ToolCallPolicyDecision.allow())
@@ -830,7 +830,7 @@ amount of at most 100 EUR. The application passes the saved payees in the `Invoc
 ToolCallApprover approver = ToolCallApprover.forEachToolCall((call, request) -> {
     Set<String> savedPayees =
             request.invocationContext().invocationParameters().getOrDefault("savedPayees", Set.of());
-    Map<String, Object> arguments = call.argumentsAsMap();
+    Map<String, Object> arguments = call.toolArgumentsAsMap();
     boolean savedPayee = arguments.get("recipient") instanceof String recipient && savedPayees.contains(recipient);
     boolean small = arguments.get("amount") instanceof Number amount && amount.doubleValue() <= 100;
     return savedPayee && small
@@ -871,7 +871,7 @@ ToolCallApprover approver = ToolCallApprover.forEachToolCall((call, request) -> 
     if (anotherCallWasBlocked) {
         return ToolCallApproverDecision.escalate("A guardrail blocked another call of the same response");
     }
-    return call.argumentsAsMap().get("amount") instanceof Number amount && amount.doubleValue() <= 50
+    return call.toolArgumentsAsMap().get("amount") instanceof Number amount && amount.doubleValue() <= 50
             ? ToolCallApproverDecision.approve()
             : ToolCallApproverDecision.escalate("Transfer over 50 EUR, or of an unknown amount");
 });
@@ -963,7 +963,7 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .toolCallPolicy(new DecisionModelToolCallPolicy(decisionModel))
         .toolCallApprover(ToolCallApprover.forEachToolCall((call, request) ->
                 call.toolName().equals("transferMoney")
-                        && call.argumentsAsMap().get("amount") instanceof Number amount
+                        && call.toolArgumentsAsMap().get("amount") instanceof Number amount
                         && amount.doubleValue() <= 10
                         ? ToolCallApproverDecision.approve()
                         : ToolCallApproverDecision.escalate()))

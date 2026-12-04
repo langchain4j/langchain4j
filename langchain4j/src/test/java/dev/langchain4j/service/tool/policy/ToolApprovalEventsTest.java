@@ -169,7 +169,7 @@ class ToolApprovalEventsTest {
                 ToolCallPolicyDecision.deny("No deletes.").withAttributes(Map.of("rule", "no deletes"));
             default -> ToolCallPolicyDecision.requireApproval().withAttributes(Map.of("score", 0.9));
         });
-        ToolCallApprover approver = ToolCallApprover.forEachToolCall((call, request) -> call.arguments().contains("Ann")
+        ToolCallApprover approver = ToolCallApprover.forEachToolCall((call, request) -> call.toolArguments().contains("Ann")
                 ? ToolCallApproverDecision.approve().withAttributes(Map.of("rule", "known payee"))
                 : ToolCallApproverDecision.escalate());
         Service service = service(mode, model, policy, approver);

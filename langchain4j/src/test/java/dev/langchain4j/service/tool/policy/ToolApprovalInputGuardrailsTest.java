@@ -170,7 +170,7 @@ class ToolApprovalInputGuardrailsTest {
         ToolCallPolicyRequest asked = policy.requests.get(0);
         assertThat(asked.toolCalls())
                 .singleElement()
-                .satisfies(call -> assertThat(call.arguments()).contains("\"amount\":50").doesNotContain("5000"));
+                .satisfies(call -> assertThat(call.toolArguments()).contains("\"amount\":50").doesNotContain("5000"));
         assertThat(asked.aiMessage().toolExecutionRequests())
                 .singleElement()
                 .satisfies(call -> assertThat(call.arguments()).contains("5000"));

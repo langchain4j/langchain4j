@@ -40,9 +40,9 @@ class PendingToolCallTest {
         PendingToolCall call = callWithArguments("{\"recipient\":\"Bob\",\"note\":{\"text\":\"Rent\"}}");
 
         assertThat(call.toolName()).isEqualTo("transferMoney");
-        assertThat(call.arguments()).isEqualTo("{\"recipient\":\"Bob\",\"note\":{\"text\":\"Rent\"}}");
-        assertThat(call.argumentsAsMap()).containsExactly(entry("recipient", "Bob"), entry("note", Map.of("text", "Rent")));
-        assertThatThrownBy(() -> call.argumentsAsMap().clear()).isInstanceOf(UnsupportedOperationException.class);
+        assertThat(call.toolArguments()).isEqualTo("{\"recipient\":\"Bob\",\"note\":{\"text\":\"Rent\"}}");
+        assertThat(call.toolArgumentsAsMap()).containsExactly(entry("recipient", "Bob"), entry("note", Map.of("text", "Rent")));
+        assertThatThrownBy(() -> call.toolArgumentsAsMap().clear()).isInstanceOf(UnsupportedOperationException.class);
     }
 
     @ParameterizedTest
@@ -51,8 +51,8 @@ class PendingToolCallTest {
     void gives_an_empty_map_for_a_call_without_arguments(String arguments) {
         PendingToolCall call = callWithArguments(arguments);
 
-        assertThat(call.arguments()).isEqualTo(arguments);
-        assertThat(call.argumentsAsMap()).isEmpty();
+        assertThat(call.toolArguments()).isEqualTo(arguments);
+        assertThat(call.toolArgumentsAsMap()).isEmpty();
     }
 
     @ParameterizedTest
@@ -60,8 +60,8 @@ class PendingToolCallTest {
     void fails_to_parse_arguments_that_are_not_a_JSON_object(String arguments) {
         PendingToolCall call = callWithArguments(arguments);
 
-        assertThat(call.arguments()).isEqualTo(arguments);
-        assertThatThrownBy(call::argumentsAsMap)
+        assertThat(call.toolArguments()).isEqualTo(arguments);
+        assertThatThrownBy(call::toolArgumentsAsMap)
                 .isInstanceOf(ToolArgumentsException.class)
                 .hasMessageStartingWith("Tool arguments are not a valid JSON object");
     }
