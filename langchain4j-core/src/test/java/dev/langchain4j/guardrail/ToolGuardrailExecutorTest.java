@@ -4,8 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.ImageContent;
@@ -20,6 +20,7 @@ import dev.langchain4j.observability.api.event.ToolOutputGuardrailExecutedEvent;
 import dev.langchain4j.observability.api.listener.ToolInputGuardrailExecutedListener;
 import dev.langchain4j.observability.api.listener.ToolOutputGuardrailExecutedListener;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -30,7 +31,6 @@ import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import java.util.Arrays;
 
 class ToolGuardrailExecutorTest {
 
@@ -89,6 +89,24 @@ class ToolGuardrailExecutorTest {
 
     private static ToolOutputGuardrailExecutor output(ToolOutputGuardrail... guardrails) {
         return ToolOutputGuardrailExecutor.builder().guardrails(guardrails).build();
+    }
+
+    private static ToolInputGuardrailExecutor inputStoppingOnFirstFailure(ToolInputGuardrail... guardrails) {
+        return ToolInputGuardrailExecutor.builder()
+                .config(ToolInputGuardrailsConfig.builder()
+                        .stopOnFirstFailure(true)
+                        .build())
+                .guardrails(guardrails)
+                .build();
+    }
+
+    private static ToolOutputGuardrailExecutor outputStoppingOnFirstFailure(ToolOutputGuardrail... guardrails) {
+        return ToolOutputGuardrailExecutor.builder()
+                .config(ToolOutputGuardrailsConfig.builder()
+                        .stopOnFirstFailure(true)
+                        .build())
+                .guardrails(guardrails)
+                .build();
     }
 
     private static ToolInputGuardrail async(ToolInputGuardrail delegate) {
@@ -211,8 +229,8 @@ class ToolGuardrailExecutorTest {
 
     @Test
     void input_rewrite_with_a_value_without_a_json_representation_is_fatal() {
-        ToolInputGuardrail unserializable =
-                r -> ToolInputGuardrailResult.successWithArguments(Map.of("q", new ToolGuardrailResultTest.Unserializable()));
+        ToolInputGuardrail unserializable = r -> ToolInputGuardrailResult.successWithArguments(
+                Map.of("q", new ToolGuardrailResultTest.Unserializable()));
 
         assertThatThrownBy(() -> input(unserializable).execute(inputRequest()))
                 .isExactlyInstanceOf(ToolInputGuardrailException.class);
@@ -297,6 +315,66 @@ class ToolGuardrailExecutorTest {
     }
 
     @Test
+    void input_stop_on_first_failure_skips_later_guardrails() {
+        var calls = new AtomicInteger();
+        ToolInputGuardrail f1 = r -> {
+            calls.incrementAndGet();
+            return new ToolInputGuardrailResult(new ToolInputGuardrailResult.Failure("one"), false);
+        };
+        ToolInputGuardrail f2 = r -> {
+            calls.incrementAndGet();
+            return new ToolInputGuardrailResult(new ToolInputGuardrailResult.Failure("two"), false);
+        };
+
+        var result = inputStoppingOnFirstFailure(f1, f2).execute(inputRequest());
+
+        assertThat(calls).hasValue(1);
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.failureMessage()).isEqualTo("one");
+    }
+
+    @Test
+    void input_stop_on_first_failure_still_runs_guardrails_after_a_success() {
+        var calls = new AtomicInteger();
+        ToolInputGuardrail ok = r -> {
+            calls.incrementAndGet();
+            return ToolInputGuardrailResult.success();
+        };
+        ToolInputGuardrail fail = r -> {
+            calls.incrementAndGet();
+            return new ToolInputGuardrailResult(new ToolInputGuardrailResult.Failure("no"), false);
+        };
+        ToolInputGuardrail never = r -> {
+            calls.incrementAndGet();
+            return ToolInputGuardrailResult.success();
+        };
+
+        var result = inputStoppingOnFirstFailure(ok, fail, never).execute(inputRequest());
+
+        assertThat(calls).hasValue(2);
+        assertThat(result.failureMessage()).isEqualTo("no");
+    }
+
+    @Test
+    void input_async_stop_on_first_failure_skips_later_guardrails() {
+        var calls = new AtomicInteger();
+        ToolInputGuardrail f1 = r -> {
+            calls.incrementAndGet();
+            return new ToolInputGuardrailResult(new ToolInputGuardrailResult.Failure("one"), false);
+        };
+        ToolInputGuardrail f2 = r -> {
+            calls.incrementAndGet();
+            return new ToolInputGuardrailResult(new ToolInputGuardrailResult.Failure("two"), false);
+        };
+
+        var future = inputStoppingOnFirstFailure(async(f1), async(f2)).executeAsync(inputRequest());
+
+        assertThat(catchThrowableOf(future)).isNull();
+        assertThat(future.join().failureMessage()).isEqualTo("one");
+        assertThat(calls).hasValue(1);
+    }
+
+    @Test
     void input_fatal_throws_and_short_circuits() {
         var calls = new AtomicInteger();
         ToolInputGuardrail fatal = r -> new ToolInputGuardrailResult(
@@ -324,7 +402,8 @@ class ToolGuardrailExecutorTest {
                 .hasMessageNotContaining("\"q\"")
                 .asInstanceOf(InstanceOfAssertFactories.type(ToolInputGuardrailException.class))
                 .extracting(ToolInputGuardrailException::toolExecutionRequest)
-                .isEqualTo(Optional.of(EXEC.toBuilder().arguments("{\"q\":\"b\"}").build()));
+                .isEqualTo(
+                        Optional.of(EXEC.toBuilder().arguments("{\"q\":\"b\"}").build()));
     }
 
     @Test
@@ -349,7 +428,8 @@ class ToolGuardrailExecutorTest {
                 .asInstanceOf(InstanceOfAssertFactories.type(ToolInputGuardrailException.class))
                 .returns("Tool 'search': boom", ToolInputGuardrailException::getMessage)
                 .extracting(ToolInputGuardrailException::toolExecutionRequest)
-                .isEqualTo(Optional.of(EXEC.toBuilder().arguments("{\"q\":\"b\"}").build()));
+                .isEqualTo(
+                        Optional.of(EXEC.toBuilder().arguments("{\"q\":\"b\"}").build()));
     }
 
     @Test
@@ -369,7 +449,8 @@ class ToolGuardrailExecutorTest {
                         .hasMessageStartingWith("Tool 'search': ")
                         .asInstanceOf(InstanceOfAssertFactories.type(ToolInputGuardrailException.class))
                         .extracting(ToolInputGuardrailException::toolExecutionRequest)
-                        .isEqualTo(Optional.of(EXEC.toBuilder().arguments("{\"q\":\"b\"}").build())));
+                        .isEqualTo(Optional.of(
+                                EXEC.toBuilder().arguments("{\"q\":\"b\"}").build())));
     }
 
     @Test
@@ -411,8 +492,10 @@ class ToolGuardrailExecutorTest {
 
     @Test
     void exceptions_created_outside_the_executors_have_no_call() {
-        assertThat(new ToolInputGuardrailException("stop").toolExecutionRequest()).isEmpty();
-        assertThat(new ToolOutputGuardrailException("stop", null).toolExecutionRequest()).isEmpty();
+        assertThat(new ToolInputGuardrailException("stop").toolExecutionRequest())
+                .isEmpty();
+        assertThat(new ToolOutputGuardrailException("stop", null).toolExecutionRequest())
+                .isEmpty();
     }
 
     @Test
@@ -767,6 +850,45 @@ class ToolGuardrailExecutorTest {
         assertThat(calls).hasValue(2);
         assertThat(result.isSuccess()).isFalse();
         assertThat(result.failureMessage()).isEqualTo("one\ntwo");
+    }
+
+    @Test
+    void output_stop_on_first_failure_skips_later_guardrails() {
+        var calls = new AtomicInteger();
+        ToolOutputGuardrail f1 = r -> {
+            calls.incrementAndGet();
+            return new ToolOutputGuardrailResult(new ToolOutputGuardrailResult.Failure("one"), false);
+        };
+        ToolOutputGuardrail f2 = r -> {
+            calls.incrementAndGet();
+            return new ToolOutputGuardrailResult(new ToolOutputGuardrailResult.Failure("two"), false);
+        };
+
+        var result = outputStoppingOnFirstFailure(f1, f2).execute(outputRequest(false, new TextContent("x")));
+
+        assertThat(calls).hasValue(1);
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.failureMessage()).isEqualTo("one");
+    }
+
+    @Test
+    void output_async_stop_on_first_failure_skips_later_guardrails() throws Exception {
+        var calls = new AtomicInteger();
+        ToolOutputGuardrail f1 = r -> {
+            calls.incrementAndGet();
+            return new ToolOutputGuardrailResult(new ToolOutputGuardrailResult.Failure("one"), false);
+        };
+        ToolOutputGuardrail f2 = r -> {
+            calls.incrementAndGet();
+            return new ToolOutputGuardrailResult(new ToolOutputGuardrailResult.Failure("two"), false);
+        };
+
+        var result = outputStoppingOnFirstFailure(async(f1), async(f2))
+                .executeAsync(outputRequest(false, new TextContent("x")))
+                .get();
+
+        assertThat(calls).hasValue(1);
+        assertThat(result.failureMessage()).isEqualTo("one");
     }
 
     @Test

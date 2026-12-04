@@ -13,12 +13,14 @@ final class DefaultToolInputGuardrailsConfig implements ToolInputGuardrailsConfi
 
     private final boolean isArgumentsRewriteNoteEnabled;
     private final PromptTemplate argumentsRewriteNoteTemplate;
+    private final boolean stopOnFirstFailure;
 
     DefaultToolInputGuardrailsConfig(Builder builder) {
         ensureNotNull(builder, "builder");
         this.isArgumentsRewriteNoteEnabled = getOrDefault(builder.isArgumentsRewriteNoteEnabled, true);
         this.argumentsRewriteNoteTemplate =
                 getOrDefault(builder.argumentsRewriteNoteTemplate, DEFAULT_ARGUMENTS_REWRITE_NOTE_TEMPLATE);
+        this.stopOnFirstFailure = getOrDefault(builder.stopOnFirstFailure, false);
     }
 
     @Override
@@ -32,10 +34,16 @@ final class DefaultToolInputGuardrailsConfig implements ToolInputGuardrailsConfi
     }
 
     @Override
+    public boolean stopOnFirstFailure() {
+        return stopOnFirstFailure;
+    }
+
+    @Override
     public boolean equals(Object o) {
         return (this == o)
                 || ((o instanceof DefaultToolInputGuardrailsConfig that)
                         && (isArgumentsRewriteNoteEnabled == that.isArgumentsRewriteNoteEnabled)
+                        && (stopOnFirstFailure == that.stopOnFirstFailure)
                         && argumentsRewriteNoteTemplate
                                 .template()
                                 .equals(that.argumentsRewriteNoteTemplate.template()));
@@ -43,14 +51,14 @@ final class DefaultToolInputGuardrailsConfig implements ToolInputGuardrailsConfi
 
     @Override
     public int hashCode() {
-        return Objects.hash(isArgumentsRewriteNoteEnabled, argumentsRewriteNoteTemplate.template());
+        return Objects.hash(isArgumentsRewriteNoteEnabled, argumentsRewriteNoteTemplate.template(), stopOnFirstFailure);
     }
 
     @Override
     @JacocoIgnoreCoverageGenerated
     public String toString() {
-        return "DefaultToolInputGuardrailsConfig{isArgumentsRewriteNoteEnabled=%s, argumentsRewriteNoteTemplate='%s'}"
-                .formatted(isArgumentsRewriteNoteEnabled, argumentsRewriteNoteTemplate.template());
+        return "DefaultToolInputGuardrailsConfig{isArgumentsRewriteNoteEnabled=%s, argumentsRewriteNoteTemplate='%s', stopOnFirstFailure=%s}"
+                .formatted(isArgumentsRewriteNoteEnabled, argumentsRewriteNoteTemplate.template(), stopOnFirstFailure);
     }
 
     static Builder builder() {
@@ -61,6 +69,7 @@ final class DefaultToolInputGuardrailsConfig implements ToolInputGuardrailsConfi
 
         private @Nullable Boolean isArgumentsRewriteNoteEnabled;
         private @Nullable PromptTemplate argumentsRewriteNoteTemplate;
+        private @Nullable Boolean stopOnFirstFailure;
 
         @Override
         public Builder argumentsRewriteNoteEnabled(boolean isEnabled) {
@@ -71,6 +80,12 @@ final class DefaultToolInputGuardrailsConfig implements ToolInputGuardrailsConfi
         @Override
         public Builder argumentsRewriteNoteTemplate(PromptTemplate template) {
             this.argumentsRewriteNoteTemplate = ArgumentsRewriteNoteTemplates.ensureValid(template);
+            return this;
+        }
+
+        @Override
+        public Builder stopOnFirstFailure(boolean stopOnFirstFailure) {
+            this.stopOnFirstFailure = stopOnFirstFailure;
             return this;
         }
 

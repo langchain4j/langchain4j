@@ -5,6 +5,8 @@ import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.guardrail.config.GuardrailsConfig;
+import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
+import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
 import dev.langchain4j.internal.CancellationChain;
 import dev.langchain4j.observability.api.event.GuardrailExecutedEvent;
 import java.util.List;
@@ -16,8 +18,11 @@ import java.util.concurrent.CompletionException;
  * Base class of the {@link GuardrailExecutor}s of tool guardrails, which share the same semantics:
  * <ul>
  *     <li>the guardrails run once, with no retry or reprompt;</li>
- *     <li>a non-fatal failure does not stop the chain and is <strong>returned</strong>, not thrown, so that the
- *     caller can turn it into an error tool result;</li>
+ *     <li>a non-fatal failure is <strong>returned</strong>, not thrown, so that the caller can turn it into an
+ *     error tool result. By default the chain keeps running and the failures are aggregated. When
+ *     {@link ToolInputGuardrailsConfig#stopOnFirstFailure()} or
+ *     {@link ToolOutputGuardrailsConfig#stopOnFirstFailure()} is enabled, the chain stops after the first
+ *     non-fatal failure;</li>
  *     <li>a fatal failure stops the chain and is thrown (async: fails the future) as the
  *     {@link GuardrailException} created by {@link #createGuardrailException(String, Throwable)}, which names the
  *     tool in its message and carries the tool call it stopped ({@code toolExecutionRequest()}). This covers a fatal
@@ -51,6 +56,18 @@ public abstract sealed class AbstractToolGuardrailExecutor<
 
     protected AbstractToolGuardrailExecutor(C config, List<G> guardrails) {
         super(config, guardrails);
+    }
+
+    @Override
+    protected boolean stopAfterNonFatalFailure() {
+        var config = config();
+        if (config instanceof ToolInputGuardrailsConfig inputConfig) {
+            return inputConfig.stopOnFirstFailure();
+        }
+        if (config instanceof ToolOutputGuardrailsConfig outputConfig) {
+            return outputConfig.stopOnFirstFailure();
+        }
+        return false;
     }
 
     /**
@@ -140,7 +157,8 @@ public abstract sealed class AbstractToolGuardrailExecutor<
     static GuardrailException withToolCall(GuardrailException exception, ToolExecutionRequest call) {
         var message = "Tool '%s': %s".formatted(call.name(), exception.getMessage());
         GuardrailException withCall = exception;
-        if ((exception instanceof ToolInputGuardrailException input) && input.toolExecutionRequest().isEmpty()) {
+        if ((exception instanceof ToolInputGuardrailException input)
+                && input.toolExecutionRequest().isEmpty()) {
             withCall = input.withToolExecutionRequest(message, call);
         } else if ((exception instanceof ToolOutputGuardrailException output)
                 && output.toolExecutionRequest().isEmpty()) {
