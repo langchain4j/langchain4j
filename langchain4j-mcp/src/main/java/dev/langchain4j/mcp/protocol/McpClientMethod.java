@@ -40,5 +40,10 @@ public enum McpClientMethod {
     @JsonProperty("server/discover")
     SERVER_DISCOVER,
     @JsonProperty("subscriptions/listen")
-    SUBSCRIPTIONS_LISTEN
+    SUBSCRIPTIONS_LISTEN,
+    // Tasks extension (io.modelcontextprotocol/tasks), modern protocol only
+    @JsonProperty("tasks/get")
+    TASKS_GET,
+    @JsonProperty("tasks/cancel")
+    TASKS_CANCEL
 }

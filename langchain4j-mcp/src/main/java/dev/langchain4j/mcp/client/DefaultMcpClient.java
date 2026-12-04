@@ -24,6 +24,7 @@ import dev.langchain4j.mcp.client.transport.McpOperationHandler;
 import dev.langchain4j.mcp.client.transport.McpTransport;
 import dev.langchain4j.mcp.protocol.McpCallToolParams;
 import dev.langchain4j.mcp.protocol.McpCallToolRequest;
+import dev.langchain4j.mcp.protocol.McpCancelTaskRequest;
 import dev.langchain4j.mcp.protocol.McpCancellationNotification;
 import dev.langchain4j.mcp.protocol.McpClientMessage;
 import dev.langchain4j.mcp.protocol.McpClientNotification;
@@ -32,6 +33,7 @@ import dev.langchain4j.mcp.protocol.McpClientRequest;
 import dev.langchain4j.mcp.protocol.McpErrorResponse;
 import dev.langchain4j.mcp.protocol.McpGetPromptParams;
 import dev.langchain4j.mcp.protocol.McpGetPromptRequest;
+import dev.langchain4j.mcp.protocol.McpGetTaskRequest;
 import dev.langchain4j.mcp.protocol.McpImplementation;
 import dev.langchain4j.mcp.protocol.McpInitializeParams;
 import dev.langchain4j.mcp.protocol.McpInitializeRequest;
@@ -92,6 +94,8 @@ public class DefaultMcpClient implements McpClient {
 
     private static final Logger log = LoggerFactory.getLogger(DefaultMcpClient.class);
     private static final int DEFAULT_MULTI_ROUND_TRIP_MAX_RETRIES = 3;
+    private static final String TASKS_EXTENSION = "io.modelcontextprotocol/tasks";
+    private static final long DEFAULT_TASK_POLL_INTERVAL_MILLIS = 1000;
     private static final int JSON_RPC_METHOD_NOT_FOUND = -32601;
 
     /**
@@ -153,6 +157,7 @@ public class DefaultMcpClient implements McpClient {
     private volatile @Nullable McpInitializeResult initializeResult;
     private final int multiRoundTripMaxRetries;
     private final int maxToolSchemaSize;
+    private final boolean tasksExtensionEnabled;
     private final boolean subscribeToToolListChanges;
     private final boolean subscribeToPromptListChanges;
     private final boolean subscribeToResourceListChanges;
@@ -209,6 +214,7 @@ public class DefaultMcpClient implements McpClient {
             toolResultConverter = getOrDefault(builder.toolResultConverter, DefaultMcpToolResultConverter::new);
             multiRoundTripMaxRetries =
                     getOrDefault(builder.multiRoundTripMaxRetries, DEFAULT_MULTI_ROUND_TRIP_MAX_RETRIES);
+            tasksExtensionEnabled = getOrDefault(builder.tasksExtensionEnabled, Boolean.FALSE);
             subscribeToToolListChanges = getOrDefault(builder.subscribeToToolListChanges, Boolean.TRUE);
             subscribeToPromptListChanges = getOrDefault(builder.subscribeToPromptListChanges, Boolean.TRUE);
             subscribeToResourceListChanges = getOrDefault(builder.subscribeToResourceListChanges, Boolean.TRUE);
@@ -551,7 +557,9 @@ public class DefaultMcpClient implements McpClient {
         clientInfoMap.put("name", clientName);
         clientInfoMap.put("version", clientVersion);
         meta.put("io.modelcontextprotocol/clientInfo", clientInfoMap);
-        meta.put("io.modelcontextprotocol/clientCapabilities", Map.of());
+        meta.put(
+                "io.modelcontextprotocol/clientCapabilities",
+                tasksExtensionEnabled ? Map.of("extensions", Map.of(TASKS_EXTENSION, Map.of())) : Map.of());
         params.setMeta(meta);
     }
 
@@ -834,10 +842,139 @@ public class DefaultMcpClient implements McpClient {
             retryCount++;
         }
         String resultType = resultTypeOf(parsed);
-        if (!"complete".equals(resultType)) {
+        boolean taskHandle = "task".equals(resultType) && tasksExtensionEnabled && "tools/call".equals(operationName);
+        if (!"complete".equals(resultType) && !taskHandle) {
             throw new RuntimeException("Unexpected resultType for " + operationName + ": " + resultType);
         }
         return result;
+    }
+
+    /**
+     * If {@code response} is a task handle ({@code resultType: "task"}, Tasks extension), polls
+     * {@code tasks/get} until the task reaches a terminal status and returns the task's outcome as a
+     * regular {@code tools/call} response (a JSON-RPC result, or a JSON-RPC error for a failed task).
+     * Any other response is returned as is.
+     * <p>
+     * The wait is bounded by {@code timeoutMillis}. On timeout or interruption the task is cancelled
+     * with {@code tasks/cancel}.
+     */
+    private String awaitTaskResult(String response, long timeoutMillis, McpCallContext originalContext)
+            throws ExecutionException, InterruptedException, TimeoutException {
+        if (!tasksExtensionEnabled || !"task".equals(getResultType(response))) {
+            return response;
+        }
+        Map<String, Object> handle = McpJson.toMap(response);
+        Map<String, Object> handleResult = asMap(handle.get("result"));
+        String taskId = handleResult.get("taskId") instanceof String id ? id : null;
+        if (taskId == null) {
+            throw new RuntimeException("Server returned a task without a taskId");
+        }
+        Object requestId = handle.get("id");
+        long pollIntervalMillis = pollIntervalMillisOf(handleResult, DEFAULT_TASK_POLL_INTERVAL_MILLIS);
+        long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        InvocationContext invocationContext = originalContext.invocationContext();
+
+        try {
+            while (true) {
+                long remainingMillis = remainingMillis(deadlineNanos);
+                if (remainingMillis <= 0) {
+                    throw new McpTaskTimeoutException("Timed out waiting for task " + taskId);
+                }
+                String taskResponse = getTask(taskId, remainingMillis, originalContext);
+                Map<String, Object> taskMessage = McpJson.toMap(taskResponse);
+                if (taskMessage.get("error") != null) {
+                    // e.g. -32602 for an unknown task: surfaced like any protocol error of the tool call
+                    return taskResponse;
+                }
+                Map<String, Object> task = asMap(taskMessage.get("result"));
+                Object status = task.get("status");
+                if ("completed".equals(status)) {
+                    return jsonRpcResponse(requestId, "result", task.get("result"));
+                } else if ("failed".equals(status)) {
+                    return jsonRpcResponse(requestId, "error", task.get("error"));
+                } else if ("cancelled".equals(status)) {
+                    throw new RuntimeException("Task " + taskId + " was cancelled by the server");
+                } else if ("input_required".equals(status)) {
+                    cancelTask(taskId, invocationContext);
+                    throw new RuntimeException("Task " + taskId + " requires client input, which is not supported");
+                } else if (!"working".equals(status)) {
+                    cancelTask(taskId, invocationContext);
+                    throw new RuntimeException("Unexpected status of task " + taskId + ": " + status);
+                }
+                pollIntervalMillis = pollIntervalMillisOf(task, pollIntervalMillis);
+                long sleepMillis = Math.min(pollIntervalMillis, remainingMillis(deadlineNanos));
+                if (sleepMillis > 0) {
+                    Thread.sleep(sleepMillis);
+                }
+            }
+        } catch (TimeoutException | InterruptedException e) {
+            cancelTask(taskId, invocationContext);
+            throw e;
+        }
+    }
+
+    private String getTask(String taskId, long timeoutMillis, McpCallContext originalContext)
+            throws ExecutionException, InterruptedException, TimeoutException {
+        long operationId = idGenerator.getAndIncrement();
+        McpGetTaskRequest request = new McpGetTaskRequest(operationId, taskId);
+        McpCallContext context =
+                new McpCallContext(originalContext.invocationContext(), request, originalContext.mcpParamHeaders());
+        applyMeta(request, context);
+        CompletableFuture<String> future = executeViaTransport(context);
+        try {
+            return future.get(timeoutMillis, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException timeout) {
+            throw new McpOperationTimeoutException(operationId, future, timeout);
+        } finally {
+            pendingOperations.remove(operationId);
+        }
+    }
+
+    /** Best effort: cancellation is cooperative, and a failure here must not mask the original error. */
+    private void cancelTask(String taskId, @Nullable InvocationContext invocationContext) {
+        try {
+            long operationId = idGenerator.getAndIncrement();
+            McpCancelTaskRequest request = new McpCancelTaskRequest(operationId, taskId);
+            McpCallContext context = new McpCallContext(invocationContext, request);
+            applyMeta(request, context);
+            executeViaTransport(context).whenComplete((ignored, error) -> {
+                pendingOperations.remove(operationId);
+                if (error != null) {
+                    log.debug("Cancelling task {} failed", taskId, error);
+                }
+            });
+        } catch (RuntimeException e) {
+            log.debug("Cancelling task {} failed", taskId, e);
+        }
+    }
+
+    private static long remainingMillis(long deadlineNanos) {
+        return TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+    }
+
+    private static long pollIntervalMillisOf(Map<String, Object> task, long fallback) {
+        return task.get("pollIntervalMs") instanceof Number n && n.longValue() >= 0 ? n.longValue() : fallback;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object value) {
+        return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+    }
+
+    private static String jsonRpcResponse(Object id, String key, Object value) {
+        Map<String, Object> message = new LinkedHashMap<>();
+        message.put("jsonrpc", "2.0");
+        message.put("id", id);
+        message.put(key, value);
+        return McpJson.serialize(message);
+    }
+
+    /** Signals that a task did not reach a terminal status in time; it has already been cancelled. */
+    private static class McpTaskTimeoutException extends TimeoutException {
+
+        private McpTaskTimeoutException(String message) {
+            super(message);
+        }
     }
 
     private void cancelTimedOutOperation(
@@ -855,6 +992,11 @@ public class DefaultMcpClient implements McpClient {
             timedOutResultFuture.cancel(true);
         }
         pendingOperations.remove(timedOutOperationId);
+        if (timeout instanceof McpTaskTimeoutException) {
+            // the tools/call itself already completed with a task handle, and the task has been
+            // cancelled with tasks/cancel: notifications/cancelled must not be used for tasks
+            return;
+        }
         sendCancellationNotification(timedOutOperationId, "Timeout", invocationContext);
     }
 
@@ -958,6 +1100,7 @@ public class DefaultMcpClient implements McpClient {
                         return retryOp;
                     },
                     "tools/call");
+            result = awaitTaskResult(result, timeoutMillis, context);
         } catch (TimeoutException timeout) {
             return handleToolTimeout(context, operationId, resultFuture, timeout);
         } catch (ExecutionException e) {
@@ -2065,6 +2208,7 @@ public class DefaultMcpClient implements McpClient {
 
         private Integer multiRoundTripMaxRetries;
         private Integer maxToolSchemaSize;
+        private Boolean tasksExtensionEnabled;
         private Boolean subscribeToToolListChanges;
         private Boolean subscribeToPromptListChanges;
         private Boolean subscribeToResourceListChanges;
@@ -2461,6 +2605,24 @@ public class DefaultMcpClient implements McpClient {
          */
         public Builder maxToolSchemaSize(Integer maxToolSchemaSize) {
             this.maxToolSchemaSize = maxToolSchemaSize;
+            return this;
+        }
+
+        /**
+         * Sets whether the client advertises the MCP Tasks extension
+         * ({@code io.modelcontextprotocol/tasks}) to the server, so that a server can answer a
+         * {@code tools/call} with a task handle instead of a final result (MCP protocol 2026-07-28
+         * or later). The default is false.
+         * <p>
+         * When enabled, {@link #executeTool(dev.langchain4j.agent.tool.ToolExecutionRequest)}
+         * polls {@code tasks/get} until the task reaches a terminal status, honouring the
+         * server-provided {@code pollIntervalMs} and {@code toolExecutionTimeout}; on timeout or
+         * interruption it sends {@code tasks/cancel}. Tasks that need client input
+         * ({@code input_required}) are not supported yet and fail the tool call.
+         * This option has no effect on servers using an older protocol version.
+         */
+        public Builder tasksExtension(boolean enabled) {
+            this.tasksExtensionEnabled = enabled;
             return this;
         }
 
