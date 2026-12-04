@@ -64,8 +64,8 @@ public final class ToolApprovalDecision {
     }
 
     /**
-     * @return for a rejected call, the text the LLM gets as the tool result of the call, instead of running it;
-     * {@code null} if the call is approved.
+     * @return for a decision made with {@link #reject(String)}, the text the LLM gets as the tool result of the call,
+     * instead of running it; {@code null} for an approved call.
      */
     public @Nullable String toolResultText() {
         return toolResultText;

@@ -126,16 +126,17 @@ public final class ToolCallPolicyDecision {
     }
 
     /**
-     * @return for a denied call, the text the LLM gets as the tool result of the call, instead of running it;
-     * {@code null} for a call that is allowed or must be approved.
+     * @return for a decision made with {@link #deny(String)}, the text the LLM gets as the tool result of the call,
+     * instead of running it; {@code null} for an allowed call, and for a call that must be approved.
      */
     public @Nullable String toolResultText() {
         return toolResultText;
     }
 
     /**
-     * @return for a call that must be approved, why; it goes to whoever approves the call and is never sent to the
-     * LLM. {@code null} if the call does not need approval or no reason was given.
+     * @return for a decision made with {@link #requireApproval(String)}, why the call must be approved; it goes to
+     * whoever approves the call and is never sent to the LLM. {@code null} for an allowed or a denied call, and for a
+     * decision made with {@link #requireApproval()}, which gives no reason.
      */
     public @Nullable String approvalRequiredReason() {
         return approvalRequiredReason;

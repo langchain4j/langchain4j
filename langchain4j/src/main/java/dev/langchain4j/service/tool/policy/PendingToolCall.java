@@ -150,11 +150,12 @@ public final class PendingToolCall {
     }
 
     /**
-     * Returns why the call must be approved, as given by the tool call policy. It is meant for whoever approves the
-     * call and is never sent to the LLM.
+     * Returns why the call must be approved. It is meant for whoever approves the call and is never sent to the LLM.
+     * It is the reason of the tool call policy, or, when the tool call approver escalated the call with a reason, the
+     * reason of the approver, which replaces the one of the policy.
      *
-     * @return the reason for an {@link Outcome#APPROVAL_REQUIRED} call; {@code null} if the policy gave none, or for
-     * the other outcomes.
+     * @return for an {@link Outcome#APPROVAL_REQUIRED} call, its reason; {@code null} if neither the policy nor the
+     * approver gave one, and for the other outcomes.
      */
     public @Nullable String approvalRequiredReason() {
         return approvalRequiredReason;

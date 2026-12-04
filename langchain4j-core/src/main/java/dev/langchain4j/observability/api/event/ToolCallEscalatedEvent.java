@@ -160,6 +160,9 @@ public interface ToolCallEscalatedEvent extends AiServiceEvent {
             return escalatedBy;
         }
 
+        /**
+         * @return why the call must be approved; {@code null} when whoever escalated the call gave no reason.
+         */
         public @Nullable String approvalRequiredReason() {
             return approvalRequiredReason;
         }

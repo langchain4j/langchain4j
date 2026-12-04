@@ -53,8 +53,8 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
     /**
      * Returns the text the LLM gets as the tool result of the call, instead of running it.
      *
-     * @return the tool result text of a {@link Outcome#DENIED} or {@link Outcome#REJECTED} call, or {@code null} for
-     * the other outcomes.
+     * @return the tool result text of a {@link Outcome#DENIED} or {@link Outcome#REJECTED} call; {@code null} for an
+     * {@link Outcome#ALLOWED} or {@link Outcome#APPROVED} call.
      */
     @Nullable String toolResultText();
 
@@ -64,9 +64,9 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
      * when the tool call approver escalated the call with a reason ({@code ToolCallApproverDecision.escalate(reason)}),
      * the reason of the approver, which replaces the one of the policy.
      *
-     * @return the approval reason of an {@link Outcome#APPROVED} or {@link Outcome#REJECTED} call decided by
-     * {@link DecidedBy#APPLICATION}, or {@code null} when nobody gave one, the call did not need approval, or the
-     * call was decided by the policy or the approver.
+     * @return for an {@link Outcome#APPROVED} or {@link Outcome#REJECTED} call decided by
+     * {@link DecidedBy#APPLICATION}, the reason that was shown to your application; {@code null} when nobody gave one,
+     * and for a call decided by the policy or the approver, whose reason is in the {@link ToolCallEscalatedEvent}.
      */
     @Nullable String approvalRequiredReason();
 
@@ -253,10 +253,16 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
             return outcome;
         }
 
+        /**
+         * @return the tool result text of a denied or rejected call; {@code null} otherwise.
+         */
         public @Nullable String toolResultText() {
             return toolResultText;
         }
 
+        /**
+         * @return why the call had to be approved, for a call decided by your application; {@code null} otherwise.
+         */
         public @Nullable String approvalRequiredReason() {
             return approvalRequiredReason;
         }
