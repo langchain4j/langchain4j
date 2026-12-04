@@ -47,6 +47,7 @@ class ToolApprovalCancelRollbackTest {
     public static class Bank {
 
         final List<String> log = new CopyOnWriteArrayList<>();
+        final CompletableFuture<Void> uncredited = new CompletableFuture<>();
 
         @Tool
         String credit(@P(name = "amount") int amount) {
@@ -57,6 +58,7 @@ class ToolApprovalCancelRollbackTest {
         @CompensateFor("credit")
         void uncredit(ToolExecution execution) {
             log.add("uncredit " + execution.request().arguments());
+            uncredited.complete(null);
         }
 
         @Tool
@@ -129,6 +131,7 @@ class ToolApprovalCancelRollbackTest {
         policy.secondRoundAsked.get(TIMEOUT.toMillis(), MILLISECONDS);
         handle.get().cancel();
         policy.secondRound.complete(SecondRoundPendingPolicy.allowAll(policy.secondRoundAsked.get()));
+        bank.uncredited.get(TIMEOUT.toMillis(), MILLISECONDS); // the rollback runs on the response executor
 
         assertThat(bank.log).containsExactly("credit 10", "uncredit {\"amount\":10}");
         assertThat(model.requests()).hasSize(2);
