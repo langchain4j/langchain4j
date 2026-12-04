@@ -5,12 +5,14 @@ import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.genai.Client;
+import com.google.genai.types.ClientOptions;
 import com.google.genai.types.HttpOptions;
 import com.google.genai.types.HttpRetryOptions;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Function;
+import okhttp3.OkHttpClient;
 import org.jspecify.annotations.Nullable;
 
 class GoogleGenAiClientFactory {
@@ -97,6 +99,11 @@ class GoogleGenAiClientFactory {
         }
 
         Client.Builder clientBuilder = Client.builder().httpOptions(httpOptions.build());
+        if (timeout != null) {
+            clientBuilder.clientOptions(ClientOptions.builder()
+                    .customHttpClient(httpClientWithCallTimeout(timeout))
+                    .build());
+        }
 
         if (isVertex) {
             clientBuilder.vertexAI(true);
@@ -112,6 +119,20 @@ class GoogleGenAiClientFactory {
         }
 
         return clientBuilder.build();
+    }
+
+    /**
+     * The SDK applies {@link HttpOptions#timeout()} to connecting, reading and writing only, so a response that keeps
+     * streaming never times out. A call timeout limits the whole call, including the complete stream.
+     */
+    private static OkHttpClient httpClientWithCallTimeout(Duration timeout) {
+        return new OkHttpClient.Builder()
+                .callTimeout(timeout)
+                // the SDK turns off OkHttp's default 10-second timeouts only on the HTTP client it creates itself
+                .connectTimeout(Duration.ZERO)
+                .readTimeout(Duration.ZERO)
+                .writeTimeout(Duration.ZERO)
+                .build();
     }
 
     /**
