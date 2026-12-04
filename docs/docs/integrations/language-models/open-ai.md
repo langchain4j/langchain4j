@@ -320,45 +320,56 @@ String mimeType = response.audio().mimeType();      // e.g. "audio/mpeg"
 The input text must not exceed 4096 characters (the OpenAI Speech API limit);
 longer input causes an `IllegalArgumentException`.
 
-## Creating `OpenAiTextToSpeechModel`
+## Creating `OpenAiAudioTranscriptionModel`
 
-`OpenAiTextToSpeechModel` performs text-to-speech (TTS) using the
-[OpenAI Speech API](https://platform.openai.com/docs/api-reference/audio/createSpeech).
-It returns the generated audio as raw bytes wrapped in an `Audio` object.
+:::note
+This feature is experimental and may change in future releases.
+:::
 
-The supported models are `tts-1`, `tts-1-hd`, `gpt-4o-mini-tts`, and `gpt-4o-mini-tts-2025-12-15`
-(see `OpenAiTextToSpeechModelName`). The default voice is `alloy`.
+`OpenAiAudioTranscriptionModel` performs speech-to-text (STT) using the
+[OpenAI Audio Transcriptions API](https://platform.openai.com/docs/api-reference/audio/createTranscription).
+It is available in the same `langchain4j-open-ai` dependency shown above.
 
 ### Plain Java
+
 ```java
-import dev.langchain4j.model.audio.TextToSpeechModel;
-import dev.langchain4j.model.audio.TextToSpeechRequest;
-import dev.langchain4j.model.audio.TextToSpeechResponse;
-import dev.langchain4j.model.openai.OpenAiTextToSpeechModel;
-import dev.langchain4j.model.openai.OpenAiTextToSpeechModelName;
+import dev.langchain4j.data.audio.Audio;
+import dev.langchain4j.model.audio.AudioTranscriptionModel;
+import dev.langchain4j.model.audio.AudioTranscriptionRequest;
+import dev.langchain4j.model.audio.AudioTranscriptionResponse;
+import dev.langchain4j.model.openai.OpenAiAudioTranscriptionModel;
+import dev.langchain4j.model.openai.OpenAiAudioTranscriptionModelName;
 
-TextToSpeechModel model = OpenAiTextToSpeechModel.builder()
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+AudioTranscriptionModel model = OpenAiAudioTranscriptionModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName(OpenAiTextToSpeechModelName.TTS_1)
-        .voice("alloy") // optional, defaults to "alloy"
+        .modelName(OpenAiAudioTranscriptionModelName.WHISPER_1)
         .build();
 
-// Convenience method (uses the model's default voice):
-TextToSpeechResponse response = model.synthesize("Hello world!");
-
-// Or with an explicit request (the voice here overrides the model default):
-TextToSpeechRequest request = TextToSpeechRequest.builder()
-        .text("Hello world!")
-        .voice("nova")
+Audio audio = Audio.builder()
+        .binaryData(Files.readAllBytes(Path.of("sample.wav")))
+        .mimeType("audio/wav")
         .build();
-TextToSpeechResponse response2 = model.synthesize(request);
 
-byte[] audioBytes = response.audio().binaryData(); // e.g. write to an .mp3 file
-String mimeType = response.audio().mimeType();      // e.g. "audio/mpeg"
+// Convenience method returning the transcribed text:
+String text = model.transcribeToText(audio);
+
+// Or an explicit request with an optional language and prompt:
+AudioTranscriptionRequest request = AudioTranscriptionRequest.builder(audio)
+        .language("en")
+        .prompt("A conversation about LangChain4j.")
+        .build();
+AudioTranscriptionResponse response = model.transcribe(request);
+String textWithOptions = response.text();
 ```
 
-The input text must not exceed 4096 characters (the OpenAI Speech API limit);
-longer input causes an `IllegalArgumentException`.
+The example reads a local WAV file and requires handling `IOException`, for example by declaring
+`throws IOException` on the enclosing method. Set the MIME type to match the audio file.
+
+Provide the audio as binary data or as Base64-encoded data using `Audio.builder().base64Data(...)`.
+URL-based audio is not supported by this integration; download it before creating the `Audio`.
 
 ## Creating `OpenAiTokenCountEstimator`
 
@@ -684,7 +695,7 @@ precedence and replaces the model-level `serverTools` for that request.
 should be provided as regular `Map` / `List` values.
 
 ### Thinking / Reasoning
-OpenAI reasoning models (e.g. `gpt-5.4`, `gpt-5-mini`) support
+OpenAI reasoning models (e.g. `gpt-5.4`, `gpt-6.1-terra`) support
 [reasoning summaries](https://developers.openai.com/api/docs/guides/reasoning#reasoning-summaries)
 that expose a summary of the model's internal reasoning.
 
@@ -695,15 +706,20 @@ You can also control how much effort the model puts into reasoning with `reasoni
 ```java
 ChatModel model = OpenAiResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-5-mini")
-        .reasoningEffort("low")
+        .modelName("gpt-6.1-terra")
+        .reasoningEffort("high")
         .reasoningSummary("auto")
         .build();
 
-ChatResponse response = model.chat("What is the capital of Germany?");
-response.aiMessage().text();     // "The capital of Germany is Berlin."
-response.aiMessage().thinking(); // reasoning summary text
+ChatResponse response = model.chat(UserMessage.from("A bat and a ball cost $1.10 in total. "
+        + "The bat costs $1.00 more than the ball. How much does the ball cost?"));
+response.aiMessage().text();     // "The ball costs $0.05. ..."
+response.aiMessage().thinking(); // reasoning summary text, or null
 ```
+
+The model decides how much to reason, and OpenAI decides whether to return a summary.
+For an easy question the model may answer without reasoning, and a short reasoning may come without a summary.
+In both cases `thinking()` returns `null`.
 
 When `reasoningSummary` is set for `OpenAiResponsesStreamingChatModel`,
 the `StreamingChatResponseHandler.onPartialThinking()` callback will be invoked
@@ -712,8 +728,8 @@ as reasoning summary tokens are streamed:
 ```java
 StreamingChatModel model = OpenAiResponsesStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-5-mini")
-        .reasoningEffort("low")
+        .modelName("gpt-6.1-terra")
+        .reasoningEffort("high")
         .reasoningSummary("auto")
         .build();
 ```
@@ -732,7 +748,7 @@ via the `include` parameter:
 ```java
 ChatModel model = OpenAiResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-5-mini")
+        .modelName("gpt-6.1-terra")
         .reasoningEffort("medium")
         .include(List.of("reasoning.encrypted_content"))
         .build();

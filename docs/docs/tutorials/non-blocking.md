@@ -85,7 +85,7 @@ information the callback-based `TokenStream` gives you:
 | `BeforeToolExecutionEvent`, `AfterToolExecutionEvent` | a tool about to run, and its result |
 | `IntermediateResponseEvent` | the response that closed one tool-calling round |
 | `RetrievedContentsEvent` | content retrieved by RAG |
-| `ToolCompensatedEvent` | a completed tool was compensated (rolled back), because another tool call failed (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)); `compensationError()` returns the error when the rollback failed. A rollback after a cancellation is not in the stream, because nothing is delivered after a cancel: register a `ToolCompensatedEventListener` for it (see [Observability](/tutorials/observability)) |
+| `ToolCompensatedEvent` | a completed tool was compensated (rolled back), because another tool call failed (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)) or a [tool guardrail](/tutorials/tool-guardrails#compensation) rejected a call or a result; `compensationError()` returns the error when the rollback failed. A rollback after a cancellation is not in the stream, because nothing is delivered after a cancel: register a `ToolCompensatedEventListener` for it (see [Observability](/tutorials/observability)) |
 | `RawEvent` | a provider-specific event LangChain4j does not map |
 | `FinalResponseEvent` | the final answer |
 
@@ -349,7 +349,11 @@ Some things to be aware of:
   and most offloaded work is submitted after the model has answered, from the thread that delivered the answer. It
   can be combined with `captureContext()`: tasks then run with the captured context.
 - Work that LangChain4j does not offload — guardrails, chat memory, listeners, streaming callbacks — runs on
-  whichever thread is current and does not get the captured context.
+  whichever thread is current and does not get the captured context. The exception is a tool call whose
+  [tool guardrails](/tutorials/tool-guardrails#non-blocking-and-reactive-modes) complete on another thread: the rest
+  of its round moves back to the executor of the tools, with the captured context, so adding an asynchronous tool
+  guardrail does not move your callbacks and the listeners of the tool events to a thread of the guardrail. The
+  listeners of the tool guardrail events themselves run on the thread that completes the guardrail.
 - Work offloaded outside an AI Service invocation does not get it either: retry backoff, threads that a model
   integration starts on its own (for example to read a streaming response), and the parallel and asynchronous agents
   of `langchain4j-agentic`. Combine `captureContext()` with a context-propagating executor if you need context
@@ -415,7 +419,7 @@ interaction fails the call the same way. In practice that means:
 | Component | What it must implement | Bundled implementations |
 |---|---|---|
 | Chat memory | `addAsync` / `messagesAsync` / `setAsync` | `MessageWindowChatMemory`, `InMemoryChatMemoryStore` and `InfinispanChatMemoryStore` already do |
-| Guardrails | `validateAsync` | none — a guardrail you write must override it, even if it does no I/O |
+| Guardrails, including [tool guardrails](/tutorials/tool-guardrails) | `validateAsync` | none — a guardrail you write must override it, even if it does no I/O |
 | Content retriever, query router, aggregator | `retrieveAsync`, `routeAsync`, `aggregateAsync` | opt into offloading instead with `offloadBlocking(true)` |
 | Embedding store | `searchAsync` | `InMemoryEmbeddingStore` and `InfinispanEmbeddingStore` already do; for other stores, use the retriever's `offloadBlocking(true)` |
 | Custom `ToolExecutor` | `executeAsync` | `@Tool`-annotated methods are offloaded for you |
@@ -434,6 +438,8 @@ public CompletableFuture<InputGuardrailResult> validateAsync(InputGuardrailReque
     }
 }
 ```
+
+[Tool guardrails](/tutorials/tool-guardrails) have the same contract, and `ToolInputGuardrail` and `ToolOutputGuardrail` have a `validateAsync` too. A tool guardrail that does not implement it fails the call with an `AsyncNotSupportedException`, reported as a fatal `ToolInputGuardrailException` or `ToolOutputGuardrailException`. In these modes, a fatal tool guardrail failure fails the future (or the publisher), it is never thrown from a callback thread, and the [compensable tools](/tutorials/tools#compensating-tool-actions) are rolled back before the `CompletableFuture` or the `Flow.Publisher` fails.
 
 ### Spring Boot
 
@@ -459,7 +465,7 @@ LangChain4j then runs offloaded work on the application's task executor, whose p
 `spring.task.execution.*`. It is off by default because the setting is process-wide, not scoped to one application
 context.
 
-Starting with version 1.24.1-beta34 of the Spring Boot starters, the caller's context is captured as well (see
+Starting with version 1.23.0-beta33 of the Spring Boot starters, the caller's context is captured as well (see
 [above](#controlling-the-executor-and-propagating-context)), so that tracing spans, MDC and security context follow
 the work LangChain4j offloads:
 

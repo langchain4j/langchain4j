@@ -1,5 +1,6 @@
 ---
 sidebar_position: 34
+description: "Test LangChain4j applications: unit tests with mock models, checks on what an AI Service did, judging answers with a model, and real-model tests."
 ---
 
 import Tabs from '@theme/Tabs';
@@ -636,3 +637,5 @@ add a [`ChatModelListener`](/tutorials/observability#chat-model-observability) t
 `langchain4j-test` also has assertions for [guardrails](/tutorials/guardrails): see
 [Unit Testing Input Guardrails](/tutorials/guardrails#unit-testing-input-guardrails) and
 [Unit Testing Output Guardrails](/tutorials/guardrails#unit-testing-output-guardrails).
+It has no such assertions for [tool guardrails](/tutorials/tool-guardrails): test them with plain assertions on their
+results, as shown in [Unit Testing Tool Guardrails](/tutorials/tool-guardrails#unit-testing-tool-guardrails).

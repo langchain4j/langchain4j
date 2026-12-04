@@ -63,14 +63,17 @@ class ToolServiceTest {
     }
 
     @Test
-    void compensateIfNeededAsync_should_return_a_failed_future_when_collecting_the_tools_throws_an_error() {
+    void compensateCollectedRoundAsync_should_return_a_failed_future_when_collecting_the_tools_throws_an_error() {
         ToolService toolService = new ToolService();
         toolService.compensateOnToolErrors(true);
         AssertionError error = new AssertionError("broken list of compensable tools");
+        ToolExecutionRound.Outcome emptyRound = toolService
+                .startRound(ToolServiceContext.builder().build(), DUMMY_CONTEXT, null)
+                .completeAsync(List.of())
+                .join();
 
-        CompletableFuture<Void> future = toolService.compensateIfNeededAsync(
-                List.of(),
-                Map.of(),
+        CompletableFuture<Void> future = toolService.compensateCollectedRoundAsync(
+                emptyRound,
                 List.of(),
                 failingOnEveryCall(error),
                 true,
@@ -79,8 +82,6 @@ class ToolServiceTest {
                 DUMMY_CONTEXT,
                 AiServiceListenerRegistrar.newInstance(),
                 null,
-                true,
-                "credit",
                 null);
 
         assertThat(future).failsWithin(Duration.ofSeconds(1)).withThrowableThat().havingCause().isSameAs(error);
@@ -93,7 +94,7 @@ class ToolServiceTest {
         AssertionError error = new AssertionError("broken list of compensable tools");
 
         CompletableFuture<Void> future = toolService.compensateOnCancellationAsync(
-                null, null, null, failingOnEveryCall(error), null, null, DUMMY_CONTEXT,
+                null, null, failingOnEveryCall(error), null, null, DUMMY_CONTEXT,
                 AiServiceListenerRegistrar.newInstance());
 
         assertThat(future).failsWithin(Duration.ofSeconds(1)).withThrowableThat().havingCause().isSameAs(error);

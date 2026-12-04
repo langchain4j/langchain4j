@@ -385,6 +385,45 @@ class DeclarativeDecisionAgentTest {
         assertThat(triage.triage("I was charged twice!").team()).isEqualTo(Team.BILLING);
     }
 
+    public interface PrivatelySuppliedTicketTriage {
+
+        @Agent(value = "Triages a support ticket", outputKey = "triage")
+        Triage triage(@V("ticket") String ticket);
+
+        @DecisionModelSupplier
+        private static DecisionModel decisionModel() {
+            return triaging("BILLING", 0.8, "ANGRY");
+        }
+    }
+
+    @Test
+    void should_recognize_a_record_returning_interface_by_its_private_decision_model_supplier() {
+        PrivatelySuppliedTicketTriage triage = AgenticServices.createAgenticSystem(PrivatelySuppliedTicketTriage.class);
+
+        assertThat(triage.triage("I was charged twice!").team()).isEqualTo(Team.BILLING);
+    }
+
+    public interface TriageModelDefaults {
+
+        @DecisionModelSupplier
+        static DecisionModel decisionModel() {
+            return triaging("BILLING", 0.8, "ANGRY");
+        }
+    }
+
+    public interface InheritingTicketTriage extends TriageModelDefaults {
+
+        @Agent(value = "Triages a support ticket", outputKey = "triage")
+        Triage triage(@V("ticket") String ticket);
+    }
+
+    @Test
+    void should_recognize_a_record_returning_interface_by_the_decision_model_supplier_of_its_superinterface() {
+        InheritingTicketTriage triage = AgenticServices.createAgenticSystem(InheritingTicketTriage.class);
+
+        assertThat(triage.triage("I was charged twice!").team()).isEqualTo(Team.BILLING);
+    }
+
     public interface UnsuppliedRouter {
 
         @Decide("Which kind of expert should handle this request?")

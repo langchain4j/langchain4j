@@ -30,6 +30,7 @@ import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
@@ -59,6 +60,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 public class PlannerBasedInvocationHandler implements InvocationHandler, InternalAgent {
     private final Executor executor;
@@ -74,6 +76,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
     private final Function<ErrorContext, ErrorRecoveryResult> errorHandler;
 
     private final AtomicReference<AgenticScopeRegistry> agenticScopeRegistry = new AtomicReference<>();
+
+    private final @Nullable AgenticScopeStore agenticScopeStore;
 
     private final AbstractServiceBuilder<?, ?> service;
 
@@ -118,6 +122,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         this.beforeCall = service.beforeCall;
         this.errorHandler = service.errorHandler;
         this.agentListener = service.agentListener;
+        this.agenticScopeStore = service.agenticScopeStore;
         this.plannerSupplier = plannerSupplier;
         this.defaultPlannerInstance = plannerSupplier.get();
         this.agenticScope = agenticScope;
@@ -201,8 +206,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
     }
 
     private AgenticScopeRegistry agenticScopeRegistry() {
-        if (isRootCall()) {
-            agenticScopeRegistry.compareAndSet(null, new AgenticScopeRegistry(type.getName()));
+        if (isRootCall() && agenticScopeRegistry.get() == null) {
+            agenticScopeRegistry.compareAndSet(null, new AgenticScopeRegistry(type.getName(), agenticScopeStore));
         }
         return agenticScopeRegistry.get();
     }

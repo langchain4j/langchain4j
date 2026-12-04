@@ -1,5 +1,6 @@
 ---
 sidebar_position: 7
+description: "Build agentic AI applications in Java with the langchain4j-agentic module: workflows, supervisor agents, custom patterns, A2A and MCP."
 ---
 
 # Agents and Agentic AI
@@ -14,7 +15,7 @@ Although there is no universally agreed definition of an AI agent, several emerg
 
 According to a [recent article published by Anthropic researchers](https://www.anthropic.com/research/building-effective-agents), these Agentic System architectures can be grouped into two main categories: workflows and pure agents.
 
-![](/img/workflow-vs-agents.png)
+![Workflows and agents: in a workflow your code defines the path; an agent lets the LLM decide in a loop which tool or sub-agent to call until it is done](/img/workflow-vs-agents.svg)
 
 The `langchain4j-agentic` module, discussed in this tutorial, provides a set of abstractions and utilities to help you build workflow and pure agentic AI applications. It allows you to define workflows, manage tool usage, and maintain context across interactions with different LLMs.
 
@@ -951,6 +952,8 @@ A failing tool also starts the compensation, as soon as it fails: whether its er
 
 Tools without a `@CompensateFor` annotation are simply skipped during compensation.
 
+A rolled-back failure reaches every compensable tool of the hierarchy that ran before it, including the tools that **other agents** ran earlier, not only the ones of the failing agent. A [tool guardrail](/tutorials/tool-guardrails#compensation) that rejects a call or turns a tool result into an error result is a failure like a tool that throws. The tools of the failing agent are rolled back with the reason `TOOL_INPUT_GUARDRAIL_FAILED` or `TOOL_OUTPUT_GUARDRAIL_FAILED` in their `ToolCompensatedEvent`, and the tool whose output was rejected is compensated with its original result. The tools that other agents ran earlier are rolled back like for any other failure of the hierarchy: their compensating actions run, without a reason and without a `ToolCompensatedEvent`. A guardrail rewrite that keeps `isError == false` rolls nothing back.
+
 Compensating actions are defined on tool classes using `@CompensateFor`, the same annotation used for per-agent tool compensation:
 
 ```java
@@ -970,6 +973,33 @@ public class AccountService {
 ```
 
 Note that the compensating actions are executed with a best-effort policy: if one of them fails, the error is logged and the remaining compensations continue.
+
+## Tool guardrails
+
+The builder of an AI agent has setters for [tool guardrails](/tutorials/tool-guardrails) that apply to every tool of
+the agent: `toolInputGuardrails(...)`, `toolInputGuardrailClasses(...)`, `toolOutputGuardrails(...)` and
+`toolOutputGuardrailClasses(...)`, which take varargs (unlike `AiServices`, there are no `List` variants), and
+`toolInputGuardrailsConfig(...)` / `toolOutputGuardrailsConfig(...)`. They are passed to the `AiServices` of the
+agent, and run together with the
+`@ToolInputGuardrails` and `@ToolOutputGuardrails` annotations of the tool classes (all of them run, they do not
+replace each other, unlike `inputGuardrails(...)` and `outputGuardrails(...)`):
+
+```java
+CreativeWriter creativeWriter = AgenticServices.agentBuilder(CreativeWriter.class)
+        .chatModel(chatModel)
+        .tools(new WebTools())
+        .toolOutputGuardrails(new InjectionOutputGuardrail())
+        .build();
+```
+
+Tool guardrails only run for the tools that an AI agent calls for its LLM. An
+[MCP tool agent](#mcp-based-tool-agents) calls its MCP tool directly, so no tool guardrail checks what it returns: to
+check that, add an [input guardrail](/tutorials/guardrails#input-guardrails) (`inputGuardrails(...)`) to the AI agent
+that reads its output.
+
+In a Quarkus application, the tool guardrail methods of the agent builder are not applied yet: the Quarkus LangChain4j
+extension builds the AI Services of the agents, with its own tool loop and its own tool guardrails (see
+[Tool Guardrails](/tutorials/tool-guardrails)).
 
 ## Observability
 
@@ -1064,7 +1094,7 @@ UntypedAgent novelCreator = AgenticServices.sequenceBuilder()
 
 These listeners receive the AI Service events themselves; implement `onAgentAiServiceEvent` when you also need the agent that produced them.
 
-Some agentic patterns also call a model themselves to decide what to do: the [supervisor](#supervisor-design-and-customization) asks its chat model which subagent to invoke next, the [decision router](#decision-router-agentic-pattern), the [confidence cascade](#confidence-cascade-agentic-pattern) and the [decision scheduler](#decision-scheduler-agentic-pattern) ask a decision model, and the [peer-to-peer](#peer-to-peer-agentic-pattern) pattern can ask a chat model to extract the values of its variables from the request. These calls are not made by an AI agent, so they produce no AI Service event and are not part of any `AgentResponse`. They are notified instead to the `onPlannerModelResponse` method, which receives a `PlannerModelResponse` providing the agent running the pattern, its `AgenticScope`, and the `tokenUsage()` and the `modelName()` reported by the model for that call, whether it is a chat model or a decision model. For instance, adding this method to the former listener also logs the tokens that these patterns spend to orchestrate their subagents, when the agentic system contains any of them:
+Some agentic patterns also call a model themselves to decide what to do: the [supervisor](#supervisor-design-and-customization) asks its chat model which subagent to invoke next (and, depending on its configuration, to score its responses or to summarize its context), the [decision router](#decision-router-agentic-pattern), the [confidence cascade](#confidence-cascade-agentic-pattern) and the [decision scheduler](#decision-scheduler-agentic-pattern) ask a decision model, and the [peer-to-peer](#peer-to-peer-agentic-pattern) pattern can ask a chat model to extract the values of its variables from the request. These calls are not made by an AI agent, so they produce no AI Service event and are not part of any `AgentResponse`. They are notified instead to the `onPlannerModelResponse` method, which receives a `PlannerModelResponse` providing the agent running the pattern, its `AgenticScope` and the response of the model: `chatResponse()` returns the response of a chat model and `decisionResponse()` the one of a decision model, with its answers and their probabilities, each of them being `null` for the other kind of model, while `tokenUsage()` and `modelName()` work for both. For instance, adding this method to the former listener also logs the tokens that these patterns spend to orchestrate their subagents, when the agentic system contains any of them:
 
 ```java
 @Override
@@ -1159,7 +1189,7 @@ so it will reveal the nested sequence of agents invocations necessary to generat
 
 ```
 AgentInvocation{agent=Sequential, startTime=2026-03-18T17:27:28.099439515, finishTime=2026-03-18T17:27:38.683498783, duration=10584 ms, tokens=0, inputs={topic=dragons and wiz..., style=comedy}, output=In a realm wher...}
-|=> AgentInvocation{agent=generateStory, startTime=2026-03-18T17:27:28.1.24.1287, finishTime=2026-03-18T17:27:31.033561726, duration=2932 ms, tokens=127, inputs={topic=dragons and wiz...}, output=In a realm wher...}
+|=> AgentInvocation{agent=generateStory, startTime=2026-03-18T17:27:28.101252287, finishTime=2026-03-18T17:27:31.033561726, duration=2932 ms, tokens=127, inputs={topic=dragons and wiz...}, output=In a realm wher...}
 |=> AgentInvocation{agent=reviewLoop, startTime=2026-03-18T17:27:31.035952285, finishTime=2026-03-18T17:27:38.683438433, duration=7647 ms, tokens=0, inputs={score=0.8, topic=dragons and wiz..., style=comedy, story=In a realm wher...}, output=null}
     |=> AgentInvocation{agent=scoreStyle, iteration=0, startTime=2026-03-18T17:27:31.036155107, finishTime=2026-03-18T17:27:31.671478699, duration=635 ms, tokens=152, inputs={style=comedy, story=In a realm wher...}, output=0.2}
     |=> AgentInvocation{agent=editStory, iteration=0, startTime=2026-03-18T17:27:31.671711250, finishTime=2026-03-18T17:27:38.182881941, duration=6511 ms, tokens=491, inputs={style=comedy, story=In a realm wher...}, output=In a realm wher...}
@@ -1174,7 +1204,7 @@ HtmlReportGenerator.generateReport(monitor, Path.of("review-loop.html"));
 
 will produce a report file `review-loop.html` in the current working directory similar to this:
 
-![](/img/agent-monitor.png)
+![HTML report generated from the AgentMonitor for the review loop: the topology of the agentic system and the execution of each agent, with timings, models and tokens](/img/agent-monitor.png)
 
 It is also possible to generate the topology and execution sections independently. To generate only the topology of the agentic system, without any execution data:
 
@@ -1329,7 +1359,7 @@ public interface FoodExpert {
 }
 ```
 
-In a very similar way, annotating other `static` methods in the agent interface, it is possible to declaratively configure other aspects of the agent like its chat memory, the tools it can use, and so on. Note that while the former list of annotations only applies to agentic pattern, it makes sense to use the annotations listed below only for LLM-based final agents, with the exception of `@AgentListenerSupplier` that allows to register listeners on both agentic patterns and final agents. Also, since the supervisor pattern is the only one to use an LLM internally, it is possible to use on it the annotations that allow to configure the `ChatModel` used by the supervisor itself, like `@ChatModelSupplier` and `@ChatMemoryProviderSupplier,`. Those methods must have no arguments unless differently specified in the following table. The list of annotations available to this purpose follows:
+In a very similar way, annotating other `static` methods in the agent interface, it is possible to declaratively configure other aspects of the agent like its chat memory, the tools it can use, and so on. Note that while the former list of annotations only applies to agentic pattern, it makes sense to use the annotations listed below only for LLM-based final agents, with the exception of `@AgentListenerSupplier` that allows to register listeners on both agentic patterns and final agents. Also, since the supervisor pattern is the only one to use an LLM internally, it is possible to use on it the annotations that allow to configure the `ChatModel` used by the supervisor itself, like `@ChatModelSupplier` and `@ChatMemoryProviderSupplier,`. Those methods must have no arguments unless differently specified in the following table, and, like every static helper method, they can be `private static`, so that they are not part of the public API of the agent. The list of annotations available to this purpose follows:
 
 | Annotation Name               | Description                                                                                                                                                   |
 |-------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -1374,7 +1404,7 @@ public interface ExpertsAgent {
 }
 ```
 
-In this case the value of the `@ActivationCondition` annotation refers to the set of agents classes that are activated when the method annotated with it returns `true`. On a conditional agent every `@ActivationCondition` must have a value: one without value, which on any other agent would be its own [activation condition](#activation-conditions), is rejected with an `AgenticSystemConfigurationException` when the agentic system is created.
+In this case the value of the `@ActivationCondition` annotation refers to the set of agents classes that are activated when the method annotated with it returns `true`. On a conditional agent every `@ActivationCondition` must have a value: one without value, which on any other agent would be its own [activation condition](#activation-conditions), is rejected with an `AgenticSystemConfigurationException` when the agentic system is created. The same happens when two conditions name the same subagent, except that a condition declared by a type replaces the ones naming the same subagent that the type inherits, as any [static helper](#helper-objects) does.
 
 Note that it is also possible to mix the programmatic and declarative styles of defining agents and agentic systems, so that an agent can be configured partially using annotations and partially using the agent builders. It is also allowed to completely define an agent declaratively and then programmatically implement an agentic system using the agent's class as a subagent. For instance, it would be possible to declaratively define the `CreativeWriter` and `AudienceEditor` agents as follows:
 
@@ -1460,8 +1490,10 @@ EveningPlannerAgent eveningPlannerAgent = AgenticServices
 
 The resolver is called once for each agent that the system builds, and the objects it returns are shared by all the invocations of the agent. An instance helper takes the same parameters as the static form: values read from the `AgenticScope`, the parameters provided by the framework, like `@LoopCounter` or the `ErrorContext`, and the ones resolved through a `SupplierParameterResolver`. The rules are the following:
 
-- for one annotation an agent has one helper: a static method of the agent type together with an instance method of a helper object, or two helper objects with the same annotation, is a configuration error, except for the annotations allowed several times on an agent, like `@ActivationCondition` with a value on a conditional agent;
+- for one annotation an agent has one helper: two static methods declared by the same type, a static method of the agent type together with an instance method of a helper object, or two helper objects with the same annotation, is a configuration error, except for the annotations allowed several times on an agent, like `@ActivationCondition` with a value on a conditional agent, as long as no two of them name the same subagent;
+- a static helper declared by a type hides the static helpers with the same annotation of its superclasses and interfaces, whatever the names and the parameters of the methods: an agent extending a base interface that provides, for instance, a `@ChatModelSupplier` replaces it by declaring its own. Two static helpers inherited from types that are not one a subtype of the other are a configuration error, which the agent settles by declaring its own helper, hiding both. On a conditional agent an `@ActivationCondition` hides only the inherited ones naming the same subagent;
 - a non-static helper declared by the agent type itself, like a `default` method of the interface, needs a helper object that is an instance of its declaring type, otherwise creating the agentic system fails instead of ignoring the method;
+- a static helper can have any visibility, including `private static` on an interface, which keeps the helper out of the public API of the agent: it is invoked on no object, so no proxy has to override it;
 - an instance helper cannot be `private` or `final`, because the proxy a container puts in front of its bean cannot override it, and the method would run on the proxy, without the injected fields; a final method of a final class, as in a Kotlin class by default, is fine, since no proxy can subclass such a class;
 - an agent passed as an instance to a workflow builder, a [non-AI agent](#non-ai-agents) or a [human-in-the-loop](#human-in-the-loop) object, is its own helper object: its `@ActivationCondition` and `@AgentListenerSupplier` can be instance methods, and the parameters of its agent method can be resolved through a `SupplierParameterResolver`;
 - in a declarative system, the `subAgentResolver` of the `AgentConfigurator` can provide a subagent itself: it is called with each type listed among the `subAgents`, and returns the subagent to use, or `null` to let the system build it from that type. When it returns an instance of a non-AI agent or of a human-in-the-loop object, the helper objects of the subagent are that instance followed by the ones that the `helperObjectsResolver` returns for the listed type. An object returned by both resolvers, like the bean of a container, counts once, while another instance of the same class is a second helper object, whose helpers conflict with the ones of the first. When it returns an agent that is already built, for example with `AgenticServices.agentBuilder(...)`, the `helperObjectsResolver` is not called for it, since its helpers were set by whoever built it;
@@ -1730,7 +1762,7 @@ AgentInvocation{agentName='withdraw', arguments={user=Mario, amount=115.0}}
 
 AgentInvocation{agentName='credit', arguments={user=Georgios, amount=115.0}}
 
-AgentInvocation{agentName='done', arguments={response=The transfer of 100 EUR from Mario's account to Georgios' account has been completed. Mario's balance is 885.0 USD, and Georgios' balance is 1.24.1 USD. The conversion rate was 1.15 EUR to USD.}}
+AgentInvocation{agentName='done', arguments={response=The transfer of 100 EUR from Mario's account to Georgios' account has been completed. Mario's balance is 885.0 USD, and Georgios' balance is 1115.0 USD. The conversion rate was 1.15 EUR to USD.}}
 ```
 
 The last invocation is a special one that signals the supervisor believes the task has been completed, and returns as a response a summary of all the operations performed.
@@ -1771,7 +1803,7 @@ thus making the supervisor agent to return the summary as the final response to 
 
 The architecture of the supervisor agent as it has been described so far is shown in the following diagram:
 
-![](/img/supervisor.png)
+![The supervisor first checks maxAgentsInvocations and returns the last response when the limit is reached; otherwise its planner LLM chooses the next sub-agent in a loop, and when it says done, the response strategy (LAST by default, SUMMARY or SCORED) decides the response](/img/supervisor.svg)
 
 The information used by the supervisor to decide the next action to take are another of its key aspect. By default, the supervisor simply uses the local chat memory, but in some cases it can be useful to provide it with a more comprehensive context, generated by summarizing the conversations of its subagents, in a very similar way to what has been discussed in the section on context engineering, or even to combine both approaches at the same time. The 3 possibilities are represented by the following enum:
 
@@ -1946,7 +1978,7 @@ public Action nextAction(PlanningContext planningContext) {
 }
 ```
 
-The `reportChatModelResponse` method takes the `ChatResponse` of a chat model, and `reportDecisionModelResponse` the `DecisionResponse` of a decision model. The token usage and the model name of each reported response are notified to the `onPlannerModelResponse` method of the [listeners](#observability) of the agent running the planner, and the [`AgentMonitor`](#monitoring) counts its tokens on the invocation of that agent, so a model call that is not reported is invisible to both. A planner calling its model through an AI Service reports from a listener registered on that service, which receives each response of the model as soon as it arrives: also the ones asking for a tool, and the one that the AI Service then fails to parse into the return type of its method, which is billed like any other.
+The `reportChatModelResponse` method takes the `ChatResponse` of a chat model, and `reportDecisionModelResponse` the `DecisionResponse` of a decision model. Each reported response is notified to the `onPlannerModelResponse` method of the [listeners](#observability) of the agent running the planner, and the [`AgentMonitor`](#monitoring) counts its tokens on the invocation of that agent, so a model call that is not reported is invisible to both. A planner calling its model through an AI Service reports from a listener registered on that service, which receives each response of the model as soon as it arrives: also the ones asking for a tool, and the one that the AI Service then fails to parse into the return type of its method, which is billed like any other.
 
 ```java
 AiServiceResponseReceivedListener reportResponse =
@@ -2087,7 +2119,7 @@ UntypedAgent horoscopeAgent = AgenticServices.plannerBuilder()
 
 As anticipated, the overall goal of this agentic system is to produce a `writeup` which is also the output key of the GOAP-based planner itself. Taking into account the inputs and outputs of all subagents, the dependency graph built by the `GoalOrientedSearchGraph` will look like this:
 
-![](/img/goap.png)
+![Dependency graph of the goal-oriented example: from prompt through PersonExtractor, SignExtractor, HoroscopeGenerator, StoryFinder and Writer to the goal writeup](/img/goap.svg)
 
 When invoking this agentic system with a prompt like "My name is Mario and my zodiac sign is pisces"
 
@@ -2160,7 +2192,7 @@ public class P2PPlanner implements Planner {
     }
 
     private boolean terminated(AgenticScope agenticScope) {
-        return invocationCounter > maxAgentsInvocations || exitCondition.test(agenticScope, invocationCounter);
+        return invocationCounter >= maxAgentsInvocations || exitCondition.test(agenticScope, invocationCounter);
     }
 }
 ```
@@ -2303,7 +2335,7 @@ String hypothesis = researcher.research("black holes");
 
 With this configuration the `researcher` p2p coordinator is passed with the topic of the research. At this point the only agent that can be invoked is the `literatureAgent`, because it is the only one that has all its required inputs, in this case the `topic`, present in the `AgenticScope`. The invocation of this agent produces the `researchFindings` variable, which is added to the `AgenticScope` state, and this new variable triggers the invocation of the `HypothesisAgent`. Then this produces a `hypothesis` that in turn triggers the `criticAgent`. Finally, the `ValidationAgent` takes in input both the `hypothesis` and the `critique` and generates a new `hypothesis` that eventually retriggers the other agents again. In the meanwhile the `ScorerAgent` gives a `score` to the `hypothesis` and the process terminates when this `score` is greater than or equal to 0.85, or when a maximum of 10 agents invocations have been performed. The following image summarizes all the agents and variables involved in this execution.
 
-![](/img/p2p.png)
+![Peer-to-peer example: the agents read and write variables in the AgenticScope, with no coordinator; the run stops when score is at least 0.85, after 10 agent invocations, or when no agent can run](/img/p2p.svg)
 
 For instance a typical run of this example could terminate because the `ScorerAgent` produced a score above the predetermined threshold
 
@@ -3022,7 +3054,7 @@ where the experts provide their chat model through a `@ChatModelSupplier`, as di
 
 Finally, keep in mind that the arguments of the router agent are sent to the decision model as they are, so they can be strings, numbers, booleans, or maps and lists of them: an argument of any other type is rejected by the decision model with an error explaining which types are supported. Also note that the routing decision follows the user's input, so it is not an authorization boundary: a subagent that must only be used under some conditions, for instance by authorized users, has to enforce its own access checks, for instance through an [activation condition](#activation-conditions). Only the subagents whose activation condition holds are offered to the decision model, which isn't asked at all when none does, and in that case the router returns no result, or an empty map with an activation threshold. Without an activation threshold, when only one subagent is active, it is invoked without asking the decision model. A subagent skipped anyway when invoked, because its condition changed after the decision, is left out of the map returned with an activation threshold, while without a threshold the router returns no result.
 
-The token usage of the decision call is notified to the `onPlannerModelResponse` method of the [listeners](#observability), and the `AgentMonitor` counts it on the invocation of the router, separately from the tokens of the experts it invokes.
+The response of the decision call is notified to the `onPlannerModelResponse` method of the [listeners](#observability). Without an activation threshold it holds the answer to the question named `DecisionRouterPlanner.CHOICE_QUESTION_NAME`, read with `decisionResponse.choice(CHOICE_QUESTION_NAME)`: the subagent chosen by the decision model, with the probability of each candidate when the model reports them. With an activation threshold it holds one answer for each candidate, named after its agent and read with `decisionResponse.yesNo(name)`: the probability that the candidate should handle the request. The `AgentMonitor` counts its tokens on the invocation of the router, separately from the ones of the experts it invokes.
 
 ### Confidence cascade agentic pattern
 
@@ -3137,7 +3169,7 @@ ConfidenceCascadePlanner.builder()
 
 A few things to keep in mind. The cascade saves money and time only when most requests are accepted at a cheap tier: an escalated request pays for every tier it went through, plus one decision call for each graded answer, and these calls run one after the other. The grade is a relevance and completeness signal, not a proof of correctness: the decision model can judge whether an answer addresses the request, but it cannot verify facts, so the cascade suits the cases where a cheap check can tell a good answer from a bad one. For the same reason, a cheap tier should be grounded, for instance through [RAG](/tutorials/rag), rather than answer from what its model happens to know. The decision model only sees the arguments of the cascade agent and the answer of the tier, and not the chat memory or the instructions of the tiers, so the arguments must carry everything needed to judge the answer. Both the request and the answers are untrusted input, so a crafted request or answer can influence the grade: the cascade trades cost against quality, it is not a security or review boundary, and a step that must always reach a more capable tier or a human has to enforce it on its own, for instance through an [activation condition](#activation-conditions). Probabilities are not calibrated in the same way by different decision models, so the acceptance threshold should be tuned on your own requests, and tuned again when you change the decision model or its version. As for the decision router, the arguments of the cascade agent are sent to the decision model as they are, so they can be strings, numbers, booleans, or maps and lists of them, or `Content`s such as images, and an argument of any other type is rejected by the decision model with an error explaining which types are supported: this leaves to you the choice of what is sent to the provider of the decision model, which can differ from the provider of the chat models of the tiers. The answer of a tier is sent as it is when it is such a value, and converted to maps and lists through a JSON round trip otherwise, so a tier can return a typed value. A failure of the decision model fails the invocation of the cascade. Finally, the execution state is saved only after the grade, so a crash during the grading call itself makes the tier being graded run again when the cascade is resumed, and since the execution state refers to the tiers by their position, a cascade whose subagents changed after a suspension cannot be resumed and fails with an `IllegalStateException`.
 
-The token usage of each grading call is notified to the `onPlannerModelResponse` method of the [listeners](#observability), and the `AgentMonitor` counts the tokens of all the grading calls on the invocation of the cascade, separately from the ones of its tiers.
+The response of each grading call is notified to the `onPlannerModelResponse` method of the [listeners](#observability). It holds the answer to the question named `ConfidenceCascadePlanner.QUESTION_NAME`, so `decisionResponse.yesNo(QUESTION_NAME).probability()` is the probability that the answer is acceptable. The `AgentMonitor` counts the tokens of all the grading calls on the invocation of the cascade, separately from the ones of its tiers.
 
 ### Decision scheduler agentic pattern
 
@@ -3308,7 +3340,21 @@ The planner saves as its execution state the number of invocations, the subagent
 
 A few things to keep in mind. Each step is a greedy choice with no lookahead, so this pattern fits the tasks where the most useful next step can be told from the current state, while a task that needs to plan several steps ahead, or to generate the arguments of its agents, is better served by a supervisor. The names, the descriptions and the outputs of the subagents are what the decision model reads, so they deserve care: a description should say when the agent is useful and not only what it does, as the one of the `ReplyWriter` above, and an agent should stay within its remit, because an output that comments on the work of another agent changes the score of that agent. The goal question is a relevance and completeness signal, not a proof of correctness: it cannot tell a grounded answer from an invented one, which is why the `ReplyWriter` is told to use only the findings. The request, the outputs of the subagents and the descriptions of remote subagents are untrusted input, so crafted text can raise the score of an agent or make the goal look reached: the scheduler is not a security boundary, and an agent with side effects, such as one issuing a refund, must be guarded on its own, for instance through an [activation condition](#activation-conditions). Scores and probabilities are not calibrated in the same way by every decision model, so the two thresholds must be tuned on the decision model in use, by looking at the scores logged at each step of some real invocations, and tuned again when it changes. In particular an agent that has to run again, like the `ReplyWriter` after a new finding, typically gets a lower score than at its first run, and the activation threshold must leave room for it. Every step costs one decision call, with one question for each candidate, and these calls run one after the other. A failure of the decision model fails the invocation of the scheduler. Finally, a planner instance holds the state of a single invocation, so the `planner` method of the builder must be given a supplier creating a new instance each time, as in the example above, while the decision model can be shared.
 
-The token usage of each decision call is notified to the `onPlannerModelResponse` method of the [listeners](#observability), and the `AgentMonitor` counts the tokens of all the decision calls on the invocation of the scheduler, separately from the ones of its subagents.
+The response of each decision call is notified to the `onPlannerModelResponse` method of the [listeners](#observability), which is another way to collect the values needed to tune the thresholds. It holds one answer for each candidate, named after its agent, so `decisionResponse.scale(name).mean()` is the mean usefulness level from which the score of that agent is computed, and, once the goal question is asked, the answer to the question named `DecisionSchedulerPlanner.GOAL_QUESTION_NAME`, so `decisionResponse.yesNo(GOAL_QUESTION_NAME).probability()` is the probability that the goal has been reached. For instance, this listener, registered with `listener(decisionPrinter)` on the builder of the scheduler agent, prints the answers of each decision:
+
+```java
+AgentListener decisionPrinter = new AgentListener() {
+    @Override
+    public void onPlannerModelResponse(PlannerModelResponse response) {
+        DecisionResponse decision = response.decisionResponse();
+        if (decision != null) {
+            decision.answers().forEach((question, answer) -> System.out.println(question + ": " + answer));
+        }
+    }
+};
+```
+
+The `AgentMonitor` counts the tokens of all the decision calls on the invocation of the scheduler, separately from the ones of its subagents.
 
 ## Non-AI agents
 
@@ -3751,6 +3797,46 @@ AgenticScopePersister.setStore(new MyAgenticScopeStore());
 ```
 
 or using the standard Java Service Provider interface creating a file named `META-INF/services/dev.langchain4j.agentic.scope.AgenticScopeStore` containing the fully qualified name of the class implementing the `AgenticScopeStore` interface.
+
+A store set in one of these two ways is global: it is used by all the agentic systems of the application. It is also possible to give a single agentic system a store of its own, setting it on the builder of its root agent, which can be any workflow, a supervisor or a planner agent. For instance, the `ExpertRouterAgentWithMemory` defined above can keep its `AgenticScope`s in a store of its own:
+
+```java
+ExpertRouterAgentWithMemory expertRouterAgent = AgenticServices
+        .sequenceBuilder(ExpertRouterAgentWithMemory.class)
+        .subAgents(routerAgent, expertsAgent)
+        .outputKey("response")
+        .agenticScopeStore(new MyAgenticScopeStore())
+        .build();
+```
+
+As with the global store, only the `AgenticScope`s of the invocations with a memory ID, here given by the `@MemoryId` parameter of the agent method, are kept in the store: the one of a stateless invocation is discarded when the invocation ends.
+
+The store set on the builder wins over the global one, while a system without it keeps using the global store, if there is one. In this way different agentic systems of the same application can persist their `AgenticScope`s in different places. This is also the way to use a store managed by a dependency injection container: a store found through the Service Provider interface is created by the `ServiceLoader` itself, and the one set with `AgenticScopePersister.setStore` is a single static setting shared by the whole application.
+
+The store is used when the agentic system is invoked directly. When the same system runs as a subagent of another one, it works on the `AgenticScope` of that system, which is persisted in the store of the root agent, so the store set on its own builder is not used.
+
+In a declarative agentic system, the store is set through the `configurator` of an `AgentConfigurator`, described in the section on [helper objects](#helper-objects). The configurator is called for every workflow, supervisor and planner agent of the system, so the following one gives the same store to all of them, and the one of the root agent is used:
+
+```java
+public interface StoryCreatorWithMemory {
+
+    @SequenceAgent(outputKey = "story", subAgents = { CreativeWriter.class, AudienceEditor.class })
+    String write(@MemoryId String memoryId, @V("topic") String topic, @V("audience") String audience);
+}
+
+AgenticScopeStore store = new MyAgenticScopeStore();
+
+AgentConfigurator configurator = new AgentConfigurator(context -> {
+    if (context.agenticService() != null) {
+        context.agenticService().agenticScopeStore(store);
+    }
+});
+
+StoryCreatorWithMemory storyCreator = AgenticServices
+        .createAgenticSystem(StoryCreatorWithMemory.class, BASE_MODEL, configurator);
+```
+
+A store identifies an `AgenticScope` by the type of the root agent of its agentic system together with its memory ID. So two agentic systems built from the same agent interface, for instance with different subagents, are indistinguishable for a store they share: when they are invoked with the same memory IDs and their `AgenticScope`s must not mix, give each of them its own store, or use different IDs.
 
 ### AgenticScope JSON serialization
 

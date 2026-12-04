@@ -30,32 +30,83 @@ jobs:
         with:
           token: ${{ secrets.GH_RELEASE_AUTOMATION }}
 
-      - name: Extract current stable and beta versions from docs metadata
-        id: extract-current-versions
+      - name: Read and check the versions
+        id: versions
         run: |
-          STABLE_CURRENT=$(grep -E "^stableVersion:" docs/docs/get-started.md | sed 's/stableVersion: *//')
-          BETA_CURRENT=$(grep -E "^betaVersion:" docs/docs/get-started.md | sed 's/betaVersion: *//')
-          echo "stableCurrent=$STABLE_CURRENT" >> $GITHUB_OUTPUT
-          echo "betaCurrent=$BETA_CURRENT" >> $GITHUB_OUTPUT
-          echo "Found stable version in docs: $STABLE_CURRENT"
-          echo "Found beta version in docs: $BETA_CURRENT"
+          STABLE_CURRENT=$(sed -n 's/^stableVersion: *//p' docs/docs/get-started.md)
+          BETA_CURRENT=$(sed -n 's/^betaVersion: *//p' docs/docs/get-started.md)
+          STABLE_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+$'
+          BETA_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+-beta[0-9]+$'
+          check_format() {
+            if ! [[ "$2" =~ $3 ]]; then
+              echo "::error::$1 '$2' is not a valid version"
+              exit 1
+            fi
+          }
+          check_format "New stable version" "$STABLE_VERSION" "$STABLE_PATTERN"
+          check_format "New beta version" "$BETA_VERSION" "$BETA_PATTERN"
+          check_format "Current stable version in get-started.md" "$STABLE_CURRENT" "$STABLE_PATTERN"
+          check_format "Current beta version in get-started.md" "$BETA_CURRENT" "$BETA_PATTERN"
+          check_newer() {
+            OLDEST=$(printf '%s\n%s\n' "$2" "$3" | sort -V | head -1)
+            if [ "$3" = "$2" ] || [ "$OLDEST" != "$2" ]; then
+              echo "::error::The docs are at $1 $2; $3 is not newer"
+              exit 1
+            fi
+          }
+          check_newer "stable version" "$STABLE_CURRENT" "$STABLE_VERSION"
+          check_newer "beta version" "$BETA_CURRENT" "$BETA_VERSION"
+          echo "stableCurrent=$STABLE_CURRENT" >> "$GITHUB_OUTPUT"
+          echo "betaCurrent=$BETA_CURRENT" >> "$GITHUB_OUTPUT"
+          echo "Updating the docs from $STABLE_CURRENT and $BETA_CURRENT to $STABLE_VERSION and $BETA_VERSION"
 
-      - name: Replace versions in docs recursively
+      # Only version coordinates and the few sentences that name the current release are replaced.
+      # Other mentions of a version (for example "since 1.20.0") describe history and must stay as they are.
+      # The SNAPSHOT example in Get Started shows the next minor version (the version main is on after the release),
+      # e.g. 1.26.0-SNAPSHOT after 1.25.0 and 1.25.0-SNAPSHOT after 1.24.2.
+      - name: Replace the version coordinates in the docs and the README
+        env:
+          STABLE_CURRENT: ${{ steps.versions.outputs.stableCurrent }}
+          BETA_CURRENT: ${{ steps.versions.outputs.betaCurrent }}
         run: |
-          echo "Replacing all occurrences of stable and beta versions recursively under docs/docs/..."
-
-          # Replace beta versions
-          grep -rl "${{ steps.extract-current-versions.outputs.betaCurrent }}" docs/docs | \
-            xargs sed -i "s/${{ steps.extract-current-versions.outputs.betaCurrent }}/$BETA_VERSION/g" || true
-
-          # Replace stable versions
-          grep -rl "${{ steps.extract-current-versions.outputs.stableCurrent }}" docs/docs | \
-            xargs sed -i "s/${{ steps.extract-current-versions.outputs.stableCurrent }}/$STABLE_VERSION/g" || true
-
-      - name: Update metadata in get-started.md
-        run: |
-          sed -i "s/betaVersion: .*/betaVersion: $BETA_VERSION/" docs/docs/get-started.md
-          sed -i "s/stableVersion: .*/stableVersion: $STABLE_VERSION/" docs/docs/get-started.md
+          S_OLD=${STABLE_CURRENT//./\\.}
+          B_OLD=${BETA_CURRENT//./\\.}
+          coordinate_rules() {
+            printf '%s\n' \
+              "s#(<[A-Za-z0-9._-]*[Vv]ersion[A-Za-z0-9._-]*>)$1(</)#\\1$2\\2#g" \
+              "s#(dev\\.langchain4j:[A-Za-z0-9._-]+:)$1(['\"])#\\1$2\\2#g" \
+              "s#(-)$1(\\.jar)#\\1$2\\2#g"
+          }
+          {
+            printf '%s\n' \
+              's#^(stableVersion: )'"$S_OLD"'$#\1'"$STABLE_VERSION"'#' \
+              's#^(betaVersion: )'"$B_OLD"'$#\1'"$BETA_VERSION"'#' \
+              's#(`)'"$B_OLD"'(` goes with LangChain4j `)'"$S_OLD"'(`)#\1'"$BETA_VERSION"'\2'"$STABLE_VERSION"'\3#g' \
+              's#(the `langchain4j-bom` version is `)'"$S_OLD"'(`)#\1'"$STABLE_VERSION"'\2#g' \
+              's#(still have version `)'"$B_OLD"'(`)#\1'"$BETA_VERSION"'\2#g' \
+              's#(\(for example `)'"$B_OLD"'(`\))#\1'"$BETA_VERSION"'\2#g'
+            coordinate_rules "$B_OLD" "$BETA_VERSION"
+            coordinate_rules "$S_OLD" "$STABLE_VERSION"
+          } > "$RUNNER_TEMP/versions.sed"
+          grep -rlZE -- "$S_OLD|$B_OLD" docs/docs README.md > "$RUNNER_TEMP/files" || [ $? -eq 1 ]
+          xargs -0 -r sed -E -i -f "$RUNNER_TEMP/versions.sed" < "$RUNNER_TEMP/files"
+          IFS=. read -r MAJOR MINOR _ <<< "$STABLE_VERSION"
+          NEXT_SNAPSHOT="$MAJOR.$((MINOR + 1)).0-SNAPSHOT"
+          sed -E -i "s#(<version>)[0-9]+\.[0-9]+\.[0-9]+-SNAPSHOT(</version>)#\1$NEXT_SNAPSHOT\2#g" docs/docs/get-started.md
+          if ! grep -qF "<version>$NEXT_SNAPSHOT</version>" docs/docs/get-started.md; then
+            echo "::warning file=docs/docs/get-started.md::The SNAPSHOT example does not show <version>$NEXT_SNAPSHOT</version>"
+          fi
+          { grep -rnE -- "(^|[^0-9.])($S_OLD|$B_OLD)([^0-9]|$)" docs/docs README.md || [ $? -eq 1 ]; } |
+            while IFS= read -r line; do
+              echo "::notice::Left as it is (not a version coordinate): $line"
+            done
+          if ! grep -qx "stableVersion: $STABLE_VERSION" docs/docs/get-started.md; then
+            echo "::error file=docs/docs/get-started.md::The stableVersion front matter was not updated"
+            exit 1
+          fi
+          if ! grep -qF "<version>$STABLE_VERSION</version>" README.md; then
+            echo "::warning file=README.md::README.md does not show <version>$STABLE_VERSION</version>"
+          fi
 
       - name: Check if any changes were made
         id: git-check
@@ -71,7 +122,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add docs/docs
+          git add docs/docs README.md
           git commit -m "docu: update versions to $STABLE_VERSION and $BETA_VERSION"
           git push origin main
 

@@ -97,6 +97,17 @@ jobs:
             echo "quarkus=$QUARKUS"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Set up JDK 21
+        # The latest released quarkus-langchain4j (2.0.0, released on 2026-11-28) pins Quarkus 4.0.0, whose build
+        # plugins require Java 21: quarkus-maven-plugin:generate-code fails on JDK 17 with PluginIncompatibleException
+        # ("Required Java version 21 is not met by current version: 17.0.21"). The LangChain4j modules in the step
+        # below still compile with their usual --release 17 settings, so the job keeps verifying that the released
+        # frameworks work with a Java-17-targeting LangChain4j build; only the build JVM moves to 21.
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          java-version: 21
+          distribution: 'temurin'
+
       - name: Test with the latest releases
         env:
           SPRING: ${{ steps.latest.outputs.spring }}
