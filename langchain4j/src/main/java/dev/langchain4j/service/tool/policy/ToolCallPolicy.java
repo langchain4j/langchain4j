@@ -136,6 +136,9 @@ public interface ToolCallPolicy {
     /**
      * Creates a policy under which every call of the given tools must be approved, and every other call is allowed.
      * It works with every kind of AI Service, including asynchronous, streaming and reactive ones.
+     * <p>
+     * An AI Service without a tool provider fails when it is built if it has no tool with one of these names, also
+     * when this policy is inside {@link #strictest(ToolCallPolicy...)}.
      *
      * @param toolNames the names of the tools whose calls must be approved; at least one, none blank.
      * @return the policy.
@@ -169,6 +172,9 @@ public interface ToolCallPolicy {
      * }</pre>
      * Combine several limits, or a limit with other policies, with {@link #strictest(ToolCallPolicy...)}. It works with
      * every kind of AI Service, including asynchronous, streaming and reactive ones.
+     * <p>
+     * An AI Service without a tool provider fails when it is built if it has no tool with this name, also when this
+     * policy is inside {@link #strictest(ToolCallPolicy...)}.
      *
      * @param toolName the name of the tool; not blank.
      * @param maxCalls the maximum number of calls per user message; greater than zero.

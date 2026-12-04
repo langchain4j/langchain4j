@@ -8,13 +8,14 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
  * The policy behind {@link ToolCallPolicy#limitCalls(String, int)} and
  * {@link ToolCallPolicy#limitCalls(String, int, String)}.
  */
-final class LimitCallsPolicy implements ToolCallPolicy {
+final class LimitCallsPolicy implements ToolCallPolicy, NamesTools {
 
     private final String toolName;
     private final int maxCalls;
@@ -24,6 +25,11 @@ final class LimitCallsPolicy implements ToolCallPolicy {
         this.toolName = ensureNotBlank(toolName, "toolName");
         this.maxCalls = ensureGreaterThanZero(maxCalls, "maxCalls");
         this.resultText = ensureNotBlank(resultText, "resultText");
+    }
+
+    @Override
+    public Set<String> toolNames() {
+        return Set.of(toolName);
     }
 
     static String defaultResultText(String toolName, int maxCalls) {

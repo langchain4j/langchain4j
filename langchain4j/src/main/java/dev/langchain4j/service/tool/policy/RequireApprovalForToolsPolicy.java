@@ -14,7 +14,7 @@ import java.util.concurrent.CompletableFuture;
 /**
  * The policy behind {@link ToolCallPolicy#requireApprovalFor(String...)}.
  */
-final class RequireApprovalForToolsPolicy implements ToolCallPolicy {
+final class RequireApprovalForToolsPolicy implements ToolCallPolicy, NamesTools {
 
     private final Set<String> toolNames;
 
@@ -45,6 +45,11 @@ final class RequireApprovalForToolsPolicy implements ToolCallPolicy {
     @Override
     public CompletableFuture<ToolCallPolicyResult> decideAsync(ToolCallPolicyRequest request) {
         return failOnThrow(() -> CompletableFuture.completedFuture(decide(request)));
+    }
+
+    @Override
+    public Set<String> toolNames() {
+        return toolNames;
     }
 
     @Override

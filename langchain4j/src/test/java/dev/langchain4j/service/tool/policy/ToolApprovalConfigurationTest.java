@@ -15,6 +15,8 @@ import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.V;
+import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.Map;
@@ -304,5 +306,67 @@ class ToolApprovalConfigurationTest {
                 .isExactlyInstanceOf(IllegalConfigurationException.class)
                 .hasMessageContaining("'resume' resumes a suspended invocation in a blocking or asynchronous mode")
                 .hasMessageContaining("chatModel(...)");
+    }
+
+    @Test
+    void a_policy_that_names_an_unknown_tool_fails_when_built() {
+        assertThatThrownBy(() -> AiServices.builder(ResultAssistant.class)
+                        .chatModel(MockChatModel.thatResponds("unused"))
+                        .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
+                        .tools(new ToolsWithoutApproval())
+                        .toolCallPolicy(ToolCallPolicy.requireApprovalFor("balanse"))
+                        .build())
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("names the tool 'balanse'")
+                .hasMessageContaining("[balance]");
+        assertThatThrownBy(() -> AiServices.builder(StringAssistant.class)
+                        .chatModel(MockChatModel.thatResponds("unused"))
+                        .tools(new ToolsWithoutApproval())
+                        .toolCallPolicy(ToolCallPolicy.limitCalls("search", 3))
+                        .build())
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("names the tool 'search'")
+                .hasMessageContaining("[balance]");
+    }
+
+    @Test
+    void a_policy_that_names_an_unknown_tool_inside_strictest_fails_when_built() {
+        assertThatThrownBy(() -> AiServices.builder(ResultAssistant.class)
+                        .chatModel(MockChatModel.thatResponds("unused"))
+                        .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
+                        .tools(new Tools())
+                        .toolCallPolicy(ToolCallPolicy.strictest(
+                                ToolCallPolicy.limitCalls("balance", 3),
+                                ToolCallPolicy.strictest(ToolCallPolicy.requireApprovalFor("transfer", "delete"))))
+                        .build())
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("names the tool 'delete'")
+                .hasMessageContaining("[balance, transfer]");
+    }
+
+    @Test
+    void a_policy_that_names_known_tools_builds() {
+        assertThatNoException()
+                .isThrownBy(() -> AiServices.builder(ResultAssistant.class)
+                        .chatModel(MockChatModel.thatResponds("unused"))
+                        .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
+                        .tools(new Tools())
+                        .toolCallPolicy(ToolCallPolicy.strictest(
+                                ToolCallPolicy.limitCalls("balance", 3), ToolCallPolicy.requireApprovalFor("transfer")))
+                        .build());
+    }
+
+    @Test
+    void with_a_tool_provider_the_names_of_a_policy_are_not_checked_when_built() {
+        ToolProvider provider = request -> ToolProviderResult.builder().build();
+
+        assertThatNoException()
+                .isThrownBy(() -> AiServices.builder(ResultAssistant.class)
+                        .chatModel(MockChatModel.thatResponds("unused"))
+                        .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
+                        .tools(new ToolsWithoutApproval())
+                        .toolProvider(provider)
+                        .toolCallPolicy(ToolCallPolicy.requireApprovalFor("searchIssues"))
+                        .build());
     }
 }

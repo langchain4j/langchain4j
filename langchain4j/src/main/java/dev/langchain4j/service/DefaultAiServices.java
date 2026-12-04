@@ -28,6 +28,7 @@ import static dev.langchain4j.spi.ServiceHelper.loadFactories;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ReturnBehavior;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.image.Image;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -104,6 +105,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Scanner;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -140,6 +142,7 @@ class DefaultAiServices<T> extends AiServices<T> {
         performBasicValidation();
         AiServiceValidation.validate(context);
         validateToolApproval();
+        validateToolNamesOfToolCallPolicy();
     }
 
     private Object invokeImplementedByProxy(Object proxy, Method method, Object[] args) throws Throwable {
@@ -326,6 +329,35 @@ class DefaultAiServices<T> extends AiServices<T> {
                     "The AI Service method '%s' resumes a suspended invocation in a blocking or asynchronous mode, which"
                             + " needs a chat model: configure one with chatModel(...), or return a streaming type",
                     resumeMethod.getName());
+        }
+    }
+
+    /**
+     * Fails when a built-in policy, such as {@link ToolCallPolicy#requireApprovalFor(String...)} or
+     * {@link ToolCallPolicy#limitCalls(String, int)}, names a tool the AI Service does not have, for example because of
+     * a typo: the policy would never apply to it. Not checked with a tool provider, whose tools are known only when an
+     * invocation runs.
+     */
+    private void validateToolNamesOfToolCallPolicy() {
+        ToolService toolService = context.toolService;
+        if (toolService.toolCallPolicy().isEmpty() || !toolService.toolProviders().isEmpty()) {
+            return;
+        }
+        ToolCallPolicy policy = toolService.toolCallPolicy().get();
+        Set<String> knownTools = toolService.toolSpecifications().stream()
+                .map(ToolSpecification::name)
+                .collect(Collectors.toCollection(TreeSet::new));
+        for (String toolName : ToolCallPolicyUtils.namedTools(policy)) {
+            if (!knownTools.contains(toolName)) {
+                throw illegalConfiguration(
+                        "The tool call policy %s of the AI Service '%s' names the tool '%s', but the AI Service has no"
+                                + " tool with this name, so the policy would never apply to it. The tools of the AI"
+                                + " Service: %s",
+                        policy,
+                        context.aiServiceClass.getName(),
+                        toolName,
+                        knownTools);
+            }
         }
     }
 

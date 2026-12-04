@@ -61,6 +61,15 @@ public final class ToolCallPolicyUtils {
     }
 
     /**
+     * The names of the tools that the built-in policies in {@code policy} name: {@link ToolCallPolicy#requireApprovalFor(String...)}
+     * and {@link ToolCallPolicy#limitCalls(String, int)}, also inside {@link ToolCallPolicy#strictest(ToolCallPolicy...)}.
+     * Other policies name no tools.
+     */
+    public static Set<String> namedTools(ToolCallPolicy policy) {
+        return policy instanceof NamesTools namesTools ? namesTools.toolNames() : Set.of();
+    }
+
+    /**
      * The policy request the calls of an approver request come from, for the reviewing approvers of LangChain4j.
      */
     public static ToolCallPolicyRequest policyRequestOf(ToolCallApproverRequest request) {

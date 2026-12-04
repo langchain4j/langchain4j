@@ -7,13 +7,15 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.ensureValid;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
  * The policy behind {@link ToolCallPolicy#strictest(ToolCallPolicy...)}.
  */
-final class StrictestToolCallPolicy implements ToolCallPolicy {
+final class StrictestToolCallPolicy implements ToolCallPolicy, NamesTools {
 
     private final List<ToolCallPolicy> policies;
 
@@ -23,6 +25,13 @@ final class StrictestToolCallPolicy implements ToolCallPolicy {
             ensureNotNull(policies[i], "policies[%s] cannot be null", i);
         }
         this.policies = List.of(policies);
+    }
+
+    @Override
+    public Set<String> toolNames() {
+        Set<String> names = new LinkedHashSet<>();
+        policies.forEach(policy -> names.addAll(ToolCallPolicyUtils.namedTools(policy)));
+        return names;
     }
 
     @Override

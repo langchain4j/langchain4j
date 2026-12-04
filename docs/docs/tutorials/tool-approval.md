@@ -304,7 +304,11 @@ if you configured one, and then to your application. Without a policy, an approv
 as before.
 
 Policies name tools by the name the LLM sees: the `name` of `@Tool`, or the method name when it has none. Names are
-matched exactly, and a name without a tool has no effect, so check them when you rename a tool.
+matched exactly. When `requireApprovalFor(...)` or `limitCalls(...)` (also inside `strictest(...)`) names a tool that
+the AI Service does not have, for example because of a typo or a renamed tool, building the AI Service fails with an
+`IllegalConfigurationException` that names the unknown tool and the tools the AI Service has. With a tool provider,
+the names are not checked, because its tools are known only when the AI Service runs. Your own policies are not
+checked either.
 
 ### Built-in policies
 
