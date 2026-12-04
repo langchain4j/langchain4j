@@ -3920,6 +3920,8 @@ Only a call that was interrupted, by a crash or a restart, or [suspended](#human
 
 After a crash, instead, the saved scope is all that is left of the interrupted call, and nothing tells whether the next call with that memory id is meant to continue it. That call resumes it, whatever its arguments: they are written to the scope, and the subagents that had completed are not invoked again on them. A caller that wants a new call instead has to [evict](#agenticscope-registry-and-persistence) the `AgenticScope` first, or to use another memory id.
 
+A call interrupted before an upgrade of LangChain4j may not resume after it. What the planners and the execution loop save in the `AgenticScope` changed in version 1.25.0, so a scope saved in the middle of a run by an earlier version lacks what some patterns now need to go on: a parallel mapper resumed from it returns `null`, for instance, and a debate fails or returns `null`. Let the calls in progress complete before upgrading, or [evict](#agenticscope-registry-and-persistence) the `AgenticScope` of the ones that were interrupted, so that they start again.
+
 To give a practical example of how this works, consider an order processing workflow where a large order must be reviewed by a human before it is fulfilled. The workflow has three steps: validate the order, wait for human approval, and ship the order.
 
 ```java
