@@ -88,7 +88,7 @@ public final class ToolCallPolicyUtils {
     }
 
     /**
-     * The positions of {@link ToolCallApproverRequest#toolCallsToApprove()} in the policy request.
+     * The positions of {@link ToolCallApproverRequest#toolCallsRequiringApproval()} in the policy request.
      */
     public static List<Integer> positionsToApprove(ToolCallApproverRequest request) {
         return request.positionsToApprove();

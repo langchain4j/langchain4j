@@ -147,7 +147,7 @@ class ToolApprovalRequestJsonTest {
         ToolApprovalRequest request = ToolApprovalRequest.fromJson(json);
 
         assertThat(request.toolCalls()).extracting(PendingToolCall::outcome).containsExactly(ALLOWED, APPROVAL_REQUIRED);
-        assertThat(request.toolCallsToApprove()).singleElement().satisfies(call -> {
+        assertThat(request.toolCallsRequiringApproval()).singleElement().satisfies(call -> {
             assertThat(call.toolExecutionRequest().id()).isEqualTo("call_2");
             assertThat(call.toolExecutionRequest().name()).isEqualTo("transferMoney");
             assertThat(call.toolExecutionRequest().arguments()).isEqualTo("{\"recipient\":\"Bob\",\"amount\":50}");
@@ -161,7 +161,7 @@ class ToolApprovalRequestJsonTest {
         ToolApprovalRequest read = ToolApprovalRequest.fromJson(REQUEST.toJson());
 
         assertThat(read).isEqualTo(REQUEST);
-        assertThat(read.toolCallsToApprove()).containsExactlyElementsOf(REQUEST.toolCallsToApprove());
+        assertThat(read.toolCallsRequiringApproval()).containsExactlyElementsOf(REQUEST.toolCallsRequiringApproval());
     }
 
     @Test

@@ -86,7 +86,7 @@ class ToolApprovalAsyncTest {
         assertThat(suspended.finalResponse()).isNull();
         assertThat(suspended.intermediateResponses()).hasSize(1);
         assertThat(suspended.finishReason()).isEqualTo(TOOL_EXECUTION);
-        assertThat(suspended.toolApprovalRequest().toolCallsToApprove())
+        assertThat(suspended.toolApprovalRequest().toolCallsRequiringApproval())
                 .extracting(call -> call.toolExecutionRequest().name())
                 .containsExactly("transfer");
         assertThat(bank.calls).isEmpty();

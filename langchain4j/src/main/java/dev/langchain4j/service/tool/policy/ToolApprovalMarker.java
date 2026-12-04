@@ -114,7 +114,7 @@ public final class ToolApprovalMarker {
                                     + " the AI Service method that takes a ToolApprovalResponse before sending a new"
                                     + " message; to drop the suspension, resume it with ToolApprovalRequest.rejectAll(...)."
                                     + " The suspended calls are in toolApprovalRequest() of this exception")
-                            .formatted(suspended.toolCallsToApprove().size(), memoryId),
+                            .formatted(suspended.toolCallsRequiringApproval().size(), memoryId),
                     suspended);
         });
     }

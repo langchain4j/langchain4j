@@ -29,7 +29,7 @@ import org.jspecify.annotations.Nullable;
  *     <li>{@link Outcome#BLOCKED_BY_GUARDRAIL}: a tool input guardrail blocked the call. It does not run; the LLM gets
  *     {@link #toolResultText()} as an error result.</li>
  *     <li>{@link Outcome#APPROVAL_REQUIRED}: the call waits for your application's decision, see
- *     {@link ToolApprovalRequest#toolCallsToApprove()}. {@link #approvalReason()} may say why.</li>
+ *     {@link ToolApprovalRequest#toolCallsRequiringApproval()}. {@link #approvalReason()} may say why.</li>
  * </ul>
  * <p>
  * AI Services create it for you. Build one yourself with {@link #builder()}, for example to test the code that shows

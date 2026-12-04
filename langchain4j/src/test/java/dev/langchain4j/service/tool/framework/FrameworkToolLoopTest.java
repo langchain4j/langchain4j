@@ -151,7 +151,7 @@ class FrameworkToolLoopTest {
                 .containsExactly(
                         tuple("lookup", PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL, "Lookups are not possible here."),
                         tuple("transfer", PendingToolCall.Outcome.APPROVAL_REQUIRED, null));
-        assertThat(approverRequests.get(0).toolCallsToApprove())
+        assertThat(approverRequests.get(0).toolCallsRequiringApproval())
                 .extracting(PendingToolCall::toolName)
                 .containsExactly("transfer");
         assertThat(decided)
@@ -297,7 +297,7 @@ class FrameworkToolLoopTest {
 
             @Override
             public CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
-                return CompletableFuture.completedFuture(ToolCallApproverResult.from(request.toolCallsToApprove().stream()
+                return CompletableFuture.completedFuture(ToolCallApproverResult.from(request.toolCallsRequiringApproval().stream()
                         .map(call -> ToolCallApproverDecision.reject("The approver said no."))
                         .toList()));
             }

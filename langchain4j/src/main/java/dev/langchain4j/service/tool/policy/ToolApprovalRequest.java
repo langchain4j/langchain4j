@@ -24,7 +24,7 @@ import java.util.function.Function;
  *         : ToolApprovalDecision.reject("The user declined this call."));
  * }</pre>
  * {@link #toolCalls()} lists every call of the suspended LLM response, so you can show the whole plan, and
- * {@link #toolCallsToApprove()} lists only the calls that wait for a decision.
+ * {@link #toolCallsRequiringApproval()} lists only the calls that wait for a decision.
  * <p>
  * The decisions can come much later, for example after a restart. Store the request as a string with {@link #toJson()},
  * and read it back with {@link #fromJson(String)}:
@@ -43,7 +43,7 @@ public final class ToolApprovalRequest {
     private final String suspendedMethodKey;
     private final String suspensionId;
     private final List<PendingToolCall> toolCalls;
-    private final List<PendingToolCall> toolCallsToApprove;
+    private final List<PendingToolCall> toolCallsRequiringApproval;
 
     private ToolApprovalRequest(Builder builder) {
         this.suspendedMethodKey = ensureNotBlank(builder.suspendedMethodKey, "suspendedMethodKey");
@@ -55,10 +55,10 @@ public final class ToolApprovalRequest {
             ensureNotNull(builder.toolCalls.get(i), "toolCalls[%s] cannot be null", i);
         }
         this.toolCalls = List.copyOf(builder.toolCalls);
-        this.toolCallsToApprove = toolCalls.stream()
+        this.toolCallsRequiringApproval = toolCalls.stream()
                 .filter(call -> call.outcome() == PendingToolCall.Outcome.APPROVAL_REQUIRED)
                 .toList();
-        if (toolCallsToApprove.isEmpty()) {
+        if (toolCallsRequiringApproval.isEmpty()) {
             throw new IllegalArgumentException(
                     "toolCalls must contain at least one call whose outcome is APPROVAL_REQUIRED");
         }
@@ -88,14 +88,14 @@ public final class ToolApprovalRequest {
      *
      * @return the calls, never empty; the list cannot be modified.
      */
-    public List<PendingToolCall> toolCallsToApprove() {
-        return toolCallsToApprove;
+    public List<PendingToolCall> toolCallsRequiringApproval() {
+        return toolCallsRequiringApproval;
     }
 
     /**
      * Decides about every call that waits for a decision.
      *
-     * @param decider called once for each call of {@link #toolCallsToApprove()}, in that order; returns
+     * @param decider called once for each call of {@link #toolCallsRequiringApproval()}, in that order; returns
      *                {@link ToolApprovalDecision#approve()} or {@link ToolApprovalDecision#reject(String)}.
      * @return the decisions, to resume the invocation with.
      * @throws IllegalArgumentException if {@code decider} is {@code null}.
@@ -103,8 +103,8 @@ public final class ToolApprovalRequest {
      */
     public ToolApprovalResponse decide(Function<? super PendingToolCall, ? extends ToolApprovalDecision> decider) {
         ensureNotNull(decider, "decider");
-        List<ToolApprovalDecision> decisions = new ArrayList<>(toolCallsToApprove.size());
-        for (PendingToolCall call : toolCallsToApprove) {
+        List<ToolApprovalDecision> decisions = new ArrayList<>(toolCallsRequiringApproval.size());
+        for (PendingToolCall call : toolCallsRequiringApproval) {
             ToolApprovalDecision decision = decider.apply(call);
             if (decision == null) {
                 throw new IllegalStateException("The decider returned null for the call of the tool '"

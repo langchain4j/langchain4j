@@ -72,7 +72,7 @@ class ToolCallApproverRequestTest {
                 .build();
 
         assertThat(request.toolCalls()).containsExactly(ALLOWED_CALL, APPROVAL_CALL_1, DENIED_CALL, APPROVAL_CALL_2);
-        assertThat(request.toolCallsToApprove()).containsExactly(APPROVAL_CALL_1, APPROVAL_CALL_2);
+        assertThat(request.toolCallsRequiringApproval()).containsExactly(APPROVAL_CALL_1, APPROVAL_CALL_2);
         assertThat(request.positionsToApprove()).containsExactly(1, 3);
     }
 
@@ -88,7 +88,7 @@ class ToolCallApproverRequestTest {
                 .build();
 
         assertThat(request.toolCalls()).containsExactly(blocked, APPROVAL_CALL_1, DENIED_CALL);
-        assertThat(request.toolCallsToApprove()).containsExactly(APPROVAL_CALL_1);
+        assertThat(request.toolCallsRequiringApproval()).containsExactly(APPROVAL_CALL_1);
         assertThat(ToolCallPolicyUtils.policyRequestOf(request).toolCalls())
                 .extracting(RequestedToolCall::toolExecutionRequest)
                 .containsExactly(TRANSFER, DELETE);
@@ -112,7 +112,7 @@ class ToolCallApproverRequestTest {
     void all_calls_can_need_approval() {
         ToolCallApproverRequest request = builder(List.of(APPROVAL_CALL_1, APPROVAL_CALL_2)).build();
 
-        assertThat(request.toolCallsToApprove()).containsExactly(APPROVAL_CALL_1, APPROVAL_CALL_2);
+        assertThat(request.toolCallsRequiringApproval()).containsExactly(APPROVAL_CALL_1, APPROVAL_CALL_2);
         assertThat(request.positionsToApprove()).containsExactly(0, 1);
     }
 
@@ -189,11 +189,11 @@ class ToolCallApproverRequestTest {
         messages.add(UserMessage.from("again"));
 
         assertThat(request.toolCalls()).containsExactly(ALLOWED_CALL, APPROVAL_CALL_1);
-        assertThat(request.toolCallsToApprove()).containsExactly(APPROVAL_CALL_1);
+        assertThat(request.toolCallsRequiringApproval()).containsExactly(APPROVAL_CALL_1);
         assertThat(request.messages()).hasSize(1);
         assertThatThrownBy(() -> request.toolCalls().add(APPROVAL_CALL_2))
                 .isInstanceOf(UnsupportedOperationException.class);
-        assertThatThrownBy(() -> request.toolCallsToApprove().add(APPROVAL_CALL_2))
+        assertThatThrownBy(() -> request.toolCallsRequiringApproval().add(APPROVAL_CALL_2))
                 .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> request.positionsToApprove().add(0))
                 .isInstanceOf(UnsupportedOperationException.class);

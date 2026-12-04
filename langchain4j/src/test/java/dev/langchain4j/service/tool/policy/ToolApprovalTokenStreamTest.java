@@ -94,7 +94,7 @@ class ToolApprovalTokenStreamTest {
 
         assertThat(suspended).isInstanceOf(ToolApprovalRequest.class);
         ToolApprovalRequest request = (ToolApprovalRequest) suspended;
-        assertThat(request.toolCallsToApprove())
+        assertThat(request.toolCallsRequiringApproval())
                 .extracting(call -> call.toolExecutionRequest().name())
                 .containsExactly("transfer");
         assertThat(bank.calls).isEmpty();

@@ -69,7 +69,7 @@ final class ApproverStage {
             List<PendingToolCall> toolCalls,
             @Nullable ToolCallApproverResult approved,
             String method) {
-        int expected = approverRequest.toolCallsToApprove().size();
+        int expected = approverRequest.toolCallsRequiringApproval().size();
         if (approved == null) {
             throw new IllegalStateException(approver.getClass().getName() + "." + method
                     + "(ToolCallApproverRequest) returned a null result");

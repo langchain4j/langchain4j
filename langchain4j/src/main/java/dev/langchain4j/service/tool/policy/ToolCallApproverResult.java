@@ -9,7 +9,7 @@ import java.util.List;
 
 /**
  * What a {@link ToolCallApprover} returns for the calls of one LLM response that must be approved: one
- * {@link ToolCallApproverDecision} per call, in the same order as {@link ToolCallApproverRequest#toolCallsToApprove()}.
+ * {@link ToolCallApproverDecision} per call, in the same order as {@link ToolCallApproverRequest#toolCallsRequiringApproval()}.
  *
  * @since 1.25.0
  */
@@ -26,7 +26,7 @@ public final class ToolCallApproverResult {
      * Creates a result from the decisions.
      *
      * @param decisions one decision per call, in the same order as
-     *                  {@link ToolCallApproverRequest#toolCallsToApprove()}; must not be empty or contain
+     *                  {@link ToolCallApproverRequest#toolCallsRequiringApproval()}; must not be empty or contain
      *                  {@code null}.
      */
     public static ToolCallApproverResult from(List<ToolCallApproverDecision> decisions) {
@@ -41,7 +41,7 @@ public final class ToolCallApproverResult {
      * Creates a result from the decisions.
      *
      * @param decisions one decision per call, in the same order as
-     *                  {@link ToolCallApproverRequest#toolCallsToApprove()}; must not be empty or contain
+     *                  {@link ToolCallApproverRequest#toolCallsRequiringApproval()}; must not be empty or contain
      *                  {@code null}.
      */
     public static ToolCallApproverResult from(ToolCallApproverDecision... decisions) {
@@ -49,7 +49,7 @@ public final class ToolCallApproverResult {
     }
 
     /**
-     * @return one decision per call, in the same order as {@link ToolCallApproverRequest#toolCallsToApprove()}. The
+     * @return one decision per call, in the same order as {@link ToolCallApproverRequest#toolCallsRequiringApproval()}. The
      * list cannot be modified.
      */
     public List<ToolCallApproverDecision> decisions() {

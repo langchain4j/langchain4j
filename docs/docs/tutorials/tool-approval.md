@@ -141,7 +141,7 @@ On a suspension, the result has:
 - `toolApprovalRequest()`: the request. `toolCalls()` lists every call of the LLM response, each with an
   `outcome()`: `ALLOWED` (by the policy) or `APPROVED` (by the approver; both run on resume), `DENIED` (by the policy)
   or `REJECTED` (by the approver; both do not run, `toolResultText()` says why), `BLOCKED_BY_GUARDRAIL`, or
-  `APPROVAL_REQUIRED` (with an optional `approvalReason()` to show to the user). `toolCallsToApprove()` lists only the
+  `APPROVAL_REQUIRED` (with an optional `approvalReason()` to show to the user). `toolCallsRequiringApproval()` lists only the
   calls that wait for an answer. Each call also has `toolName()`, `toolArguments()` (the arguments as a JSON string, the
   ones the call will run with) and `toolArgumentsAsMap()` (the same arguments parsed into a read-only map; it throws a
   `ToolArgumentsException` if the LLM wrote arguments that are not a JSON object).
@@ -437,7 +437,7 @@ LLM wrote arguments that are not a JSON object, and an approver that throws fail
 
 The call is a `PendingToolCall`, the same type your application gets in a `ToolApprovalRequest`, so the code that
 approves calls automatically and the code that shows them to a person read calls the same way. The second argument,
-a `ToolCallApproverRequest`, has the calls to decide about (`toolCallsToApprove()`), every call of the LLM response
+a `ToolCallApproverRequest`, has the calls to decide about (`toolCallsRequiringApproval()`), every call of the LLM response
 with its outcome so far (`toolCalls()`: the same calls your application gets in a `ToolApprovalRequest`, also the
 calls a guardrail blocked), the tools, the conversation and the context of the invocation.
 
@@ -1329,7 +1329,7 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .build();
 
 Result<String> suspended = assistant.chat("Send 50 EUR to Bob");
-assertThat(suspended.toolApprovalRequest().toolCallsToApprove()).hasSize(1);
+assertThat(suspended.toolApprovalRequest().toolCallsRequiringApproval()).hasSize(1);
 
 Result<String> resumed = assistant.resume(suspended.toolApprovalRequest().approveAll());
 assertThat(resumed.content()).isEqualTo("Sent 50 EUR to Bob.");

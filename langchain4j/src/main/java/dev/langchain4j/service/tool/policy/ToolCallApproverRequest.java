@@ -29,7 +29,7 @@ public final class ToolCallApproverRequest {
 
     private final ToolCallPolicyRequest policyRequest;
     private final List<PendingToolCall> toolCalls;
-    private final List<PendingToolCall> toolCallsToApprove;
+    private final List<PendingToolCall> toolCallsRequiringApproval;
     private final List<Integer> positionsToApprove;
 
     /**
@@ -54,7 +54,7 @@ public final class ToolCallApproverRequest {
             throw new IllegalArgumentException(
                     "toolCalls must contain at least one call whose outcome is APPROVAL_REQUIRED");
         }
-        this.toolCallsToApprove = List.copyOf(toApprove);
+        this.toolCallsRequiringApproval = List.copyOf(toApprove);
         this.positionsToApprove = List.copyOf(positions);
     }
 
@@ -78,7 +78,7 @@ public final class ToolCallApproverRequest {
     }
 
     /**
-     * The positions of {@link #toolCallsToApprove()} in the calls of the policy request.
+     * The positions of {@link #toolCallsRequiringApproval()} in the calls of the policy request.
      */
     List<Integer> positionsToApprove() {
         return positionsToApprove;
@@ -103,8 +103,8 @@ public final class ToolCallApproverRequest {
      *
      * @return the calls, never empty; the list cannot be modified.
      */
-    public List<PendingToolCall> toolCallsToApprove() {
-        return toolCallsToApprove;
+    public List<PendingToolCall> toolCallsRequiringApproval() {
+        return toolCallsRequiringApproval;
     }
 
     /**

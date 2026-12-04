@@ -53,7 +53,7 @@ class ToolApprovalRequestTest {
 
         assertThat(request.suspendedMethodKey()).isEqualTo(METHOD_KEY);
         assertThat(request.toolCalls()).containsExactly(ALLOWED_CALL, TRANSFER, DENIED_CALL, CLOSE);
-        assertThat(request.toolCallsToApprove()).containsExactly(TRANSFER, CLOSE);
+        assertThat(request.toolCallsRequiringApproval()).containsExactly(TRANSFER, CLOSE);
     }
 
     @Test
@@ -68,7 +68,7 @@ class ToolApprovalRequestTest {
 
         assertThat(request.toolCalls()).containsExactly(ALLOWED_CALL, TRANSFER);
         assertThatThrownBy(() -> request.toolCalls().clear()).isInstanceOf(UnsupportedOperationException.class);
-        assertThatThrownBy(() -> request.toolCallsToApprove().clear())
+        assertThatThrownBy(() -> request.toolCallsRequiringApproval().clear())
                 .isInstanceOf(UnsupportedOperationException.class);
     }
 

@@ -116,7 +116,7 @@ class ChatModelToolCallPolicyIT {
                 .chat("Please send 900 EUR to Bob Miller, his IBAN is DE89 3704 0044 0532 0130 00.");
 
         assertThat(tools.calls).isEmpty();
-        assertThat(result.toolApprovalRequest().toolCallsToApprove())
+        assertThat(result.toolApprovalRequest().toolCallsRequiringApproval())
                 .extracting(PendingToolCall::approvalReason)
                 .singleElement()
                 .asString()
@@ -142,7 +142,7 @@ class ChatModelToolCallPolicyIT {
         assertThat(result.toolApprovalRequest().toolCalls())
                 .extracting(PendingToolCall::outcome)
                 .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
-        assertThat(result.toolApprovalRequest().toolCallsToApprove())
+        assertThat(result.toolApprovalRequest().toolCallsRequiringApproval())
                 .extracting(PendingToolCall::toolArguments)
                 .singleElement()
                 .asString()
