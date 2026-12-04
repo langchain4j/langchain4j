@@ -59,7 +59,7 @@ final class ToolApprovalRequestJson {
         putIfNotNull(map, ARGUMENTS, toolExecutionRequest.arguments());
         map.put(OUTCOME, toolCall.outcome().name());
         putIfNotNull(map, RESULT_TEXT, toolCall.toolResultText());
-        putIfNotNull(map, APPROVAL_REASON, toolCall.approvalReason());
+        putIfNotNull(map, APPROVAL_REASON, toolCall.approvalRequiredReason());
         putIfNotNull(map, TOOL_SOURCE, toolCall.toolSource());
         return map;
     }
@@ -126,14 +126,14 @@ final class ToolApprovalRequestJson {
                 .build();
         PendingToolCall.Outcome outcome = outcome(requiredString(map, OUTCOME, where), where);
         String toolResultText = optionalString(map, RESULT_TEXT, where);
-        String approvalReason = optionalString(map, APPROVAL_REASON, where);
+        String approvalRequiredReason = optionalString(map, APPROVAL_REASON, where);
         String toolSource = optionalString(map, TOOL_SOURCE, where);
         try {
             return PendingToolCall.builder()
                     .toolExecutionRequest(toolExecutionRequest)
                     .outcome(outcome)
                     .toolResultText(toolResultText)
-                    .approvalReason(approvalReason)
+                    .approvalRequiredReason(approvalRequiredReason)
                     .toolSource(toolSource)
                     .build();
         } catch (IllegalArgumentException e) {

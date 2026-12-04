@@ -38,7 +38,7 @@ class ToolApprovalRequestJsonTest {
                                     .arguments("{\"toAccount\":\"Bob\",\"amount\":500}")
                                     .build())
                             .outcome(APPROVAL_REQUIRED)
-                            .approvalReason("Moves money.")
+                            .approvalRequiredReason("Moves money.")
                             .build(),
                     PendingToolCall.builder()
                             .toolExecutionRequest(ToolExecutionRequest.builder()
@@ -151,7 +151,7 @@ class ToolApprovalRequestJsonTest {
             assertThat(call.toolExecutionRequest().id()).isEqualTo("call_2");
             assertThat(call.toolExecutionRequest().name()).isEqualTo("transferMoney");
             assertThat(call.toolExecutionRequest().arguments()).isEqualTo("{\"recipient\":\"Bob\",\"amount\":50}");
-            assertThat(call.approvalReason()).isEqualTo("Moves money to another account.");
+            assertThat(call.approvalRequiredReason()).isEqualTo("Moves money to another account.");
         });
         assertThat(Json.fromJson(request.toJson(), Map.class)).isEqualTo(Json.fromJson(json, Map.class));
     }
@@ -268,7 +268,7 @@ class ToolApprovalRequestJsonTest {
                         + "|toolCalls[1]: toolResultText cannot be null or blank when outcome is DENIED",
                 "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','outcome':'ALLOWED',"
                         + "'approvalReason':'r'}]}"
-                        + "|toolCalls[0]: approvalReason must be null when outcome is ALLOWED",
+                        + "|toolCalls[0]: approvalRequiredReason must be null when outcome is ALLOWED",
             })
     void rejects_an_invalid_request(String json, String reason) {
         assertThatThrownBy(() -> ToolApprovalRequest.fromJson(json.replace('\'', '"')))

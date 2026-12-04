@@ -33,7 +33,7 @@ import org.slf4j.LoggerFactory;
 /**
  * A {@link ToolCallPolicy} in which a chat model checks each tool call of the LLM before it runs, following rules you
  * write in plain words, and decides whether the call runs, or waits until a person approves it. With each decision it
- * gives a reason, which the person sees as the {@link ToolCallPolicyDecision#approvalReason() approval reason}. Only
+ * gives a reason, which the person sees as the {@link ToolCallPolicyDecision#approvalRequiredReason() approval reason}. Only
  * when you allow it ({@link Builder#denyCalls(Boolean)}) can it also deny a call: the call does not run, and the LLM
  * of the AI Service gets the reason instead of a result.
  * <pre>{@code

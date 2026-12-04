@@ -433,7 +433,7 @@ class ChatModelToolCallPolicyTest {
 
         assertThat(decisions.get(0).attributes())
                 .isEqualTo(Map.of(REVIEWER_REASON_ATTRIBUTE, "The user asked for the balance."));
-        assertThat(decisions.get(1).approvalReason()).isEqualTo("no reason given");
+        assertThat(decisions.get(1).approvalRequiredReason()).isEqualTo("no reason given");
         assertThat(decisions.get(1).attributes()).isEqualTo(Map.of(REVIEWER_REASON_ATTRIBUTE, "no reason given"));
         assertThat(decisions.get(2).attributes()).isEmpty();
     }

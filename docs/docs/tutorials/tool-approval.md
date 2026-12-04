@@ -141,7 +141,7 @@ On a suspension, the result has:
 - `toolApprovalRequest()`: the request. `toolCalls()` lists every call of the LLM response, each with an
   `outcome()`: `ALLOWED` (by the policy) or `APPROVED` (by the approver; both run on resume), `DENIED` (by the policy)
   or `REJECTED` (by the approver; both do not run, `toolResultText()` says why), `BLOCKED_BY_GUARDRAIL`, or
-  `APPROVAL_REQUIRED` (with an optional `approvalReason()` to show to the user). `toolCallsRequiringApproval()` lists only the
+  `APPROVAL_REQUIRED` (with an optional `approvalRequiredReason()` to show to the user). `toolCallsRequiringApproval()` lists only the
   calls that wait for an answer. Each call also has `toolName()`, `toolArguments()` (the arguments as a JSON string, the
   ones the call will run with) and `toolArgumentsAsMap()` (the same arguments parsed into a read-only map; it throws a
   `ToolArgumentsException` if the LLM wrote arguments that are not a JSON object).
@@ -570,7 +570,7 @@ ToolCallPolicy policy = ChatModelToolCallPolicy.builder()
 ```
 
 A chat model checks every call of the LLM response against your instructions and answers for each call: allow (the
-call runs), or require approval (the call waits for a person, with the chat model's reason as `approvalReason()`).
+call runs), or require approval (the call waits for a person, with the chat model's reason as `approvalRequiredReason()`).
 Write the instructions as you would explain the rules to a new colleague; the format of the answer is part of the
 user message, so the instructions only need your rules. Without instructions, the default ones
 (`ChatModelToolCallPolicy.DEFAULT_INSTRUCTIONS`) follow the same rules as the default question of the
@@ -652,7 +652,7 @@ Assistant assistant = AiServices.builder(Assistant.class)
 
 The reviewer gets the conversation, shaped as for the decision models, and the calls to review, and answers for each
 call: approve (it runs) or escalate (a person decides: the call waits for approval, with the reviewer's reason as
-`approvalReason()`). The reviewer can also answer `DENY`, in its own reply format. The approver rejects such a call
+`approvalRequiredReason()`). The reviewer can also answer `DENY`, in its own reply format. The approver rejects such a call
 only with `rejectCalls(true)`; otherwise a person decides, since the reviewer can be wrong. To let it reject calls on
 its own (the call does not run, and the LLM of the AI Service gets the reviewer's reason as the result), enable it:
 

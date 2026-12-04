@@ -20,7 +20,7 @@ class ToolCallPolicyDecisionTest {
         assertThat(decision.isDenied()).isFalse();
         assertThat(decision.isApprovalRequired()).isFalse();
         assertThat(decision.toolResultText()).isNull();
-        assertThat(decision.approvalReason()).isNull();
+        assertThat(decision.approvalRequiredReason()).isNull();
         assertThat(decision).hasToString("ToolCallPolicyDecision.allow()");
     }
 
@@ -32,7 +32,7 @@ class ToolCallPolicyDecisionTest {
         assertThat(decision.isDenied()).isTrue();
         assertThat(decision.isApprovalRequired()).isFalse();
         assertThat(decision.toolResultText()).isEqualTo("Not allowed for this user.");
-        assertThat(decision.approvalReason()).isNull();
+        assertThat(decision.approvalRequiredReason()).isNull();
         assertThat(decision).hasToString("ToolCallPolicyDecision.deny(\"Not allowed for this user.\")");
     }
 
@@ -44,7 +44,7 @@ class ToolCallPolicyDecisionTest {
         assertThat(decision.isDenied()).isFalse();
         assertThat(decision.isApprovalRequired()).isTrue();
         assertThat(decision.toolResultText()).isNull();
-        assertThat(decision.approvalReason()).isNull();
+        assertThat(decision.approvalRequiredReason()).isNull();
         assertThat(decision).hasToString("ToolCallPolicyDecision.requireApproval()");
     }
 
@@ -53,7 +53,7 @@ class ToolCallPolicyDecisionTest {
         ToolCallPolicyDecision decision = ToolCallPolicyDecision.requireApproval("Amount over 1000");
 
         assertThat(decision.isApprovalRequired()).isTrue();
-        assertThat(decision.approvalReason()).isEqualTo("Amount over 1000");
+        assertThat(decision.approvalRequiredReason()).isEqualTo("Amount over 1000");
         assertThat(decision.toolResultText()).isNull();
         assertThat(decision).hasToString("ToolCallPolicyDecision.requireApproval(\"Amount over 1000\")");
     }
@@ -70,10 +70,10 @@ class ToolCallPolicyDecisionTest {
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {" ", "\n"})
-    void require_approval_with_reason_needs_an_approval_reason(String approvalReason) {
-        assertThatThrownBy(() -> ToolCallPolicyDecision.requireApproval(approvalReason))
+    void require_approval_with_reason_needs_an_approval_reason(String approvalRequiredReason) {
+        assertThatThrownBy(() -> ToolCallPolicyDecision.requireApproval(approvalRequiredReason))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("approvalReason cannot be null or blank");
+                .hasMessage("approvalRequiredReason cannot be null or blank");
     }
 
     @Test

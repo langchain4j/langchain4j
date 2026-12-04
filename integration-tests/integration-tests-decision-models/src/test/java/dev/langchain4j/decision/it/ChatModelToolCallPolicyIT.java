@@ -117,7 +117,7 @@ class ChatModelToolCallPolicyIT {
 
         assertThat(tools.calls).isEmpty();
         assertThat(result.toolApprovalRequest().toolCallsRequiringApproval())
-                .extracting(PendingToolCall::approvalReason)
+                .extracting(PendingToolCall::approvalRequiredReason)
                 .singleElement()
                 .asString()
                 .isNotBlank();

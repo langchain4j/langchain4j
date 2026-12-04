@@ -47,7 +47,7 @@ public final class PolicyThenApprover {
             PendingToolCall.Builder call =
                     PendingToolCall.builder().toolExecutionRequest(request.toolCalls().get(i).toolExecutionRequest());
             if (decision.isApprovalRequired()) {
-                call.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED).approvalReason(decision.approvalReason());
+                call.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED).approvalRequiredReason(decision.approvalRequiredReason());
             } else if (decision.isDenied()) {
                 call.outcome(PendingToolCall.Outcome.DENIED).toolResultText(decision.toolResultText());
             } else {
@@ -71,8 +71,8 @@ public final class PolicyThenApprover {
                 decisions.add(decision);
             } else if (approverDecision.isApproved() || approverDecision.isRejected()) {
                 decisions.add(approverDecision);
-            } else if (approverDecision.approvalReason() != null) {
-                decisions.add(ToolCallPolicyDecision.requireApproval(approverDecision.approvalReason()));
+            } else if (approverDecision.approvalRequiredReason() != null) {
+                decisions.add(ToolCallPolicyDecision.requireApproval(approverDecision.approvalRequiredReason()));
             } else {
                 decisions.add(decision);
             }

@@ -37,7 +37,7 @@ class ToolCallDecidedEventTests {
                 .invocationContext(INVOCATION_CONTEXT)
                 .request(TOOL_EXECUTION_REQUEST)
                 .outcome(Outcome.APPROVED)
-                .approvalReason("Amount over 500")
+                .approvalRequiredReason("Amount over 500")
                 .decidedBy(DecidedBy.APPLICATION)
                 .attributes(Map.of("approvedBy", "alice"))
                 .build();
@@ -45,7 +45,7 @@ class ToolCallDecidedEventTests {
         assertThat(event.invocationContext()).isSameAs(INVOCATION_CONTEXT);
         assertThat(event.request()).isSameAs(TOOL_EXECUTION_REQUEST);
         assertThat(event.outcome()).isEqualTo(Outcome.APPROVED);
-        assertThat(event.approvalReason()).isEqualTo("Amount over 500");
+        assertThat(event.approvalRequiredReason()).isEqualTo("Amount over 500");
         assertThat(event.toolResultText()).isNull();
         assertThat(event.decidedBy()).isEqualTo(DecidedBy.APPLICATION);
         assertThat(event.attributes()).containsExactly(Map.entry("approvedBy", "alice"));
@@ -76,7 +76,7 @@ class ToolCallDecidedEventTests {
                 .request(TOOL_EXECUTION_REQUEST)
                 .outcome(Outcome.REJECTED)
                 .toolResultText("The user said no.")
-                .approvalReason("Amount over 500")
+                .approvalRequiredReason("Amount over 500")
                 .decidedBy(DecidedBy.APPLICATION)
                 .attributes(Map.of("rejectedBy", "bob"))
                 .build();
@@ -87,7 +87,7 @@ class ToolCallDecidedEventTests {
         assertThat(copy.request()).isSameAs(TOOL_EXECUTION_REQUEST);
         assertThat(copy.outcome()).isEqualTo(Outcome.REJECTED);
         assertThat(copy.toolResultText()).isEqualTo("The user said no.");
-        assertThat(copy.approvalReason()).isEqualTo("Amount over 500");
+        assertThat(copy.approvalRequiredReason()).isEqualTo("Amount over 500");
         assertThat(copy.decidedBy()).isEqualTo(DecidedBy.APPLICATION);
         assertThat(copy.attributes()).containsExactly(Map.entry("rejectedBy", "bob"));
     }

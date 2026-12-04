@@ -25,7 +25,7 @@ import org.jspecify.annotations.Nullable;
  * A decision can carry two different texts, for two different readers:
  * <ul>
  *     <li>{@link #toolResultText()}: for a denied call, the text the LLM gets as the tool result of the call, instead of running it;</li>
- *     <li>{@link #approvalReason()}: for a call that must be approved, why. It goes to whoever approves the call
+ *     <li>{@link #approvalRequiredReason()}: for a call that must be approved, why. It goes to whoever approves the call
  *     (the approver, your application, or a person it asks) and is never sent to the LLM.</li>
  * </ul>
  * <p>
@@ -50,17 +50,17 @@ public final class ToolCallPolicyDecision {
 
     private final Kind kind;
     private final @Nullable String toolResultText;
-    private final @Nullable String approvalReason;
+    private final @Nullable String approvalRequiredReason;
     private final Map<String, Object> attributes;
 
     private ToolCallPolicyDecision(
             Kind kind,
             @Nullable String toolResultText,
-            @Nullable String approvalReason,
+            @Nullable String approvalRequiredReason,
             @Nullable Map<String, Object> attributes) {
         this.kind = kind;
         this.toolResultText = toolResultText;
-        this.approvalReason = approvalReason;
+        this.approvalRequiredReason = approvalRequiredReason;
         this.attributes = copy(attributes);
     }
 
@@ -96,12 +96,12 @@ public final class ToolCallPolicyDecision {
      * The call must be approved before it runs, for the given reason: as {@link #requireApproval()}, and the reason
      * goes with the call to the {@link ToolCallApprover} and to your application.
      *
-     * @param approvalReason why the call must be approved; must not be blank. It goes to whoever approves the call
+     * @param approvalRequiredReason why the call must be approved; must not be blank. It goes to whoever approves the call
      *                       (for example, it can be shown to the person who approves) and is never sent to the LLM.
      */
-    public static ToolCallPolicyDecision requireApproval(String approvalReason) {
+    public static ToolCallPolicyDecision requireApproval(String approvalRequiredReason) {
         return new ToolCallPolicyDecision(
-                Kind.REQUIRE_APPROVAL, null, ensureNotBlank(approvalReason, "approvalReason"), Map.of());
+                Kind.REQUIRE_APPROVAL, null, ensureNotBlank(approvalRequiredReason, "approvalRequiredReason"), Map.of());
     }
 
     /**
@@ -137,8 +137,8 @@ public final class ToolCallPolicyDecision {
      * @return for a call that must be approved, why; it goes to whoever approves the call and is never sent to the
      * LLM. {@code null} if the call does not need approval or no reason was given.
      */
-    public @Nullable String approvalReason() {
-        return approvalReason;
+    public @Nullable String approvalRequiredReason() {
+        return approvalRequiredReason;
     }
 
     /**
@@ -160,7 +160,7 @@ public final class ToolCallPolicyDecision {
      * @return a new decision.
      */
     public ToolCallPolicyDecision withAttributes(@Nullable Map<String, Object> attributes) {
-        return new ToolCallPolicyDecision(kind, toolResultText, approvalReason, attributes);
+        return new ToolCallPolicyDecision(kind, toolResultText, approvalRequiredReason, attributes);
     }
 
     @Override
@@ -169,13 +169,13 @@ public final class ToolCallPolicyDecision {
         if (!(o instanceof ToolCallPolicyDecision that)) return false;
         return kind == that.kind
                 && Objects.equals(toolResultText, that.toolResultText)
-                && Objects.equals(approvalReason, that.approvalReason)
+                && Objects.equals(approvalRequiredReason, that.approvalRequiredReason)
                 && attributes.equals(that.attributes);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(kind, toolResultText, approvalReason, attributes);
+        return Objects.hash(kind, toolResultText, approvalRequiredReason, attributes);
     }
 
     @Override
@@ -184,9 +184,9 @@ public final class ToolCallPolicyDecision {
             case ALLOW -> "ToolCallPolicyDecision.allow()";
             case DENY -> "ToolCallPolicyDecision.deny(\"" + toolResultText + "\")";
             case REQUIRE_APPROVAL ->
-                approvalReason == null
+                approvalRequiredReason == null
                         ? "ToolCallPolicyDecision.requireApproval()"
-                        : "ToolCallPolicyDecision.requireApproval(\"" + approvalReason + "\")";
+                        : "ToolCallPolicyDecision.requireApproval(\"" + approvalRequiredReason + "\")";
         };
         return attributes.isEmpty() ? decision : decision + ".withAttributes(" + attributes + ")";
     }

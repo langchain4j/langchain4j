@@ -32,7 +32,7 @@ class PendingToolCallTest {
         assertThat(call.toolExecutionRequest()).isEqualTo(CALL);
         assertThat(call.outcome()).isEqualTo(ALLOWED);
         assertThat(call.toolResultText()).isNull();
-        assertThat(call.approvalReason()).isNull();
+        assertThat(call.approvalRequiredReason()).isNull();
     }
 
     @Test
@@ -87,7 +87,7 @@ class PendingToolCallTest {
 
         assertThat(call.outcome()).isEqualTo(DENIED);
         assertThat(call.toolResultText()).isEqualTo("Not allowed.");
-        assertThat(call.approvalReason()).isNull();
+        assertThat(call.approvalRequiredReason()).isNull();
     }
 
     @ParameterizedTest
@@ -101,7 +101,7 @@ class PendingToolCallTest {
 
         assertThat(call.outcome()).isEqualTo(BLOCKED_BY_GUARDRAIL);
         assertThat(call.toolResultText()).isEqualTo(failureMessage);
-        assertThat(call.approvalReason()).isNull();
+        assertThat(call.approvalRequiredReason()).isNull();
     }
 
     @Test
@@ -113,7 +113,7 @@ class PendingToolCallTest {
 
         assertThat(call.outcome()).isEqualTo(APPROVAL_REQUIRED);
         assertThat(call.toolResultText()).isNull();
-        assertThat(call.approvalReason()).isNull();
+        assertThat(call.approvalRequiredReason()).isNull();
     }
 
     @Test
@@ -121,10 +121,10 @@ class PendingToolCallTest {
         PendingToolCall call = PendingToolCall.builder()
                 .toolExecutionRequest(CALL)
                 .outcome(APPROVAL_REQUIRED)
-                .approvalReason("Moves money.")
+                .approvalRequiredReason("Moves money.")
                 .build();
 
-        assertThat(call.approvalReason()).isEqualTo("Moves money.");
+        assertThat(call.approvalRequiredReason()).isEqualTo("Moves money.");
         assertThat(call.toolResultText()).isNull();
     }
 
@@ -189,22 +189,22 @@ class PendingToolCallTest {
                         .toolExecutionRequest(CALL)
                         .outcome(outcome)
                         .toolResultText(outcome == ALLOWED ? null : "text")
-                        .approvalReason("reason")
+                        .approvalRequiredReason("reason")
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("approvalReason must be null when outcome is " + outcome);
+                .hasMessage("approvalRequiredReason must be null when outcome is " + outcome);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", " ", "\t"})
-    void approval_reason_cannot_be_blank(String approvalReason) {
+    void approval_reason_cannot_be_blank(String approvalRequiredReason) {
         assertThatThrownBy(() -> PendingToolCall.builder()
                         .toolExecutionRequest(CALL)
                         .outcome(APPROVAL_REQUIRED)
-                        .approvalReason(approvalReason)
+                        .approvalRequiredReason(approvalRequiredReason)
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("approvalReason cannot be null or blank");
+                .hasMessage("approvalRequiredReason cannot be null or blank");
     }
 
     @Test
@@ -237,6 +237,6 @@ class PendingToolCallTest {
                 .isNotEqualTo(blocked);
         assertThat(denied)
                 .hasToString("PendingToolCall{toolExecutionRequest=" + CALL
-                        + ", outcome=DENIED, toolResultText=\"no\", approvalReason=null}");
+                        + ", outcome=DENIED, toolResultText=\"no\", approvalRequiredReason=null}");
     }
 }

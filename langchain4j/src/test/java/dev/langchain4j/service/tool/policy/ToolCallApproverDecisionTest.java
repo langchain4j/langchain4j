@@ -20,7 +20,7 @@ class ToolCallApproverDecisionTest {
         assertThat(decision.isRejected()).isFalse();
         assertThat(decision.isEscalated()).isFalse();
         assertThat(decision.toolResultText()).isNull();
-        assertThat(decision.approvalReason()).isNull();
+        assertThat(decision.approvalRequiredReason()).isNull();
         assertThat(decision.attributes()).isEmpty();
         assertThat(decision).hasToString("ToolCallApproverDecision.approve()");
     }
@@ -33,7 +33,7 @@ class ToolCallApproverDecisionTest {
         assertThat(decision.isRejected()).isTrue();
         assertThat(decision.isEscalated()).isFalse();
         assertThat(decision.toolResultText()).isEqualTo("Not allowed for this user.");
-        assertThat(decision.approvalReason()).isNull();
+        assertThat(decision.approvalRequiredReason()).isNull();
         assertThat(decision).hasToString("ToolCallApproverDecision.reject(\"Not allowed for this user.\")");
     }
 
@@ -45,7 +45,7 @@ class ToolCallApproverDecisionTest {
         assertThat(decision.isRejected()).isFalse();
         assertThat(decision.isEscalated()).isTrue();
         assertThat(decision.toolResultText()).isNull();
-        assertThat(decision.approvalReason()).isNull();
+        assertThat(decision.approvalRequiredReason()).isNull();
         assertThat(decision).hasToString("ToolCallApproverDecision.escalate()");
     }
 
@@ -56,7 +56,7 @@ class ToolCallApproverDecisionTest {
         assertThat(decision.isEscalated()).isTrue();
         assertThat(decision.isApproved()).isFalse();
         assertThat(decision.isRejected()).isFalse();
-        assertThat(decision.approvalReason()).isEqualTo("Amount over 1000");
+        assertThat(decision.approvalRequiredReason()).isEqualTo("Amount over 1000");
         assertThat(decision.toolResultText()).isNull();
         assertThat(decision).hasToString("ToolCallApproverDecision.escalate(\"Amount over 1000\")");
     }
@@ -73,10 +73,10 @@ class ToolCallApproverDecisionTest {
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {" ", "\n"})
-    void escalate_with_reason_needs_an_approval_reason(String approvalReason) {
-        assertThatThrownBy(() -> ToolCallApproverDecision.escalate(approvalReason))
+    void escalate_with_reason_needs_an_approval_reason(String approvalRequiredReason) {
+        assertThatThrownBy(() -> ToolCallApproverDecision.escalate(approvalRequiredReason))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("approvalReason cannot be null or blank");
+                .hasMessage("approvalRequiredReason cannot be null or blank");
     }
 
     @Test
@@ -120,7 +120,7 @@ class ToolCallApproverDecisionTest {
 
         assertThat(approvedWithAttributes.isApproved()).isTrue();
         assertThat(escalatedWithAttributes.isEscalated()).isTrue();
-        assertThat(escalatedWithAttributes.approvalReason()).isEqualTo("why");
+        assertThat(escalatedWithAttributes.approvalRequiredReason()).isEqualTo("why");
         assertThat(approved.attributes()).isEmpty();
         assertThat(escalated.attributes()).isEmpty();
         assertThat(ToolCallApproverDecision.approve().attributes()).isEmpty();

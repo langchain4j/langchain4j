@@ -171,7 +171,7 @@ class ToolApprovalAutoApprovalTest {
                 .extracting(PendingToolCall::outcome)
                 .containsExactly(PendingToolCall.Outcome.APPROVED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
         assertThat(suspended.toolApprovalRequest().toolCallsRequiringApproval())
-                .extracting(PendingToolCall::approvalReason)
+                .extracting(PendingToolCall::approvalRequiredReason)
                 .containsExactly("More than 50 EUR");
 
         Result<String> resumed = assistant.resume(suspended.toolApprovalRequest().rejectAll("Not approved."));

@@ -81,7 +81,7 @@ class ToolApprovalChatModelPolicyTest {
         assertThat(suspended.toolCallsRequiringApproval())
                 .extracting(call -> call.toolExecutionRequest().name())
                 .containsExactly("sendEmail", "deleteAll");
-        assertThat(suspended.toolCallsRequiringApproval().get(0).approvalReason())
+        assertThat(suspended.toolCallsRequiringApproval().get(0).approvalRequiredReason())
                 .isEqualTo("The email goes outside example.com.");
         assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Done.");
         assertThat(mailbox.calls).containsExactlyInAnyOrder("find Bob", "send partner@other.org", "delete all");

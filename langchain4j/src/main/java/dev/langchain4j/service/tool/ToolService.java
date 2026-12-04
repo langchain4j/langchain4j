@@ -824,10 +824,10 @@ public class ToolService {
                                         + " not built for suspended invocations")
                                 .formatted(toolCallPolicy, call.name()));
                     }
-                    String approvalReason = (approverDecision != null && approverDecision.approvalReason() != null)
-                            ? approverDecision.approvalReason()
-                            : policyDecision.approvalReason();
-                    pending.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED).approvalReason(approvalReason);
+                    String approvalRequiredReason = (approverDecision != null && approverDecision.approvalRequiredReason() != null)
+                            ? approverDecision.approvalRequiredReason()
+                            : policyDecision.approvalRequiredReason();
+                    pending.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED).approvalRequiredReason(approvalRequiredReason);
                 }
             }
             pendingCalls.add(pending.build());
@@ -870,7 +870,7 @@ public class ToolService {
                     pending.outcome(PendingToolCall.Outcome.DENIED).toolResultText(policyDecision.toolResultText());
                 } else {
                     pending.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED)
-                            .approvalReason(policyDecision.approvalReason());
+                            .approvalRequiredReason(policyDecision.approvalRequiredReason());
                 }
                 positions.add(position);
             }
@@ -1202,7 +1202,7 @@ public class ToolService {
                                 guarded,
                                 ToolCallDecidedEvent.Outcome.APPROVED,
                                 null,
-                                pending.approvalReason(),
+                                pending.approvalRequiredReason(),
                                 ToolCallDecidedEvent.DecidedBy.APPLICATION,
                                 decision.attributes(),
                                 invocationContext,
@@ -1213,7 +1213,7 @@ public class ToolService {
                                 guarded,
                                 ToolCallDecidedEvent.Outcome.REJECTED,
                                 decision.toolResultText(),
-                                pending.approvalReason(),
+                                pending.approvalRequiredReason(),
                                 ToolCallDecidedEvent.DecidedBy.APPLICATION,
                                 decision.attributes(),
                                 invocationContext,
@@ -1228,7 +1228,7 @@ public class ToolService {
             ToolExecutionRequest request,
             ToolCallDecidedEvent.Outcome outcome,
             String toolResultText,
-            String approvalReason,
+            String approvalRequiredReason,
             ToolCallDecidedEvent.DecidedBy decidedBy,
             Map<String, Object> attributes,
             InvocationContext invocationContext,
@@ -1239,7 +1239,7 @@ public class ToolService {
                     .request(request)
                     .outcome(outcome)
                     .toolResultText(toolResultText)
-                    .approvalReason(approvalReason)
+                    .approvalRequiredReason(approvalRequiredReason)
                     .decidedBy(decidedBy)
                     .attributes(attributes)
                     .build());

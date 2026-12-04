@@ -69,7 +69,7 @@ public final class McpToolCallPolicy {
      *     <li>is allowed when {@code readOnlyHint} is {@code true}, whatever the other hints are;</li>
      *     <li>is allowed when {@code destructiveHint} is {@code false} and {@code openWorldHint} is {@code false};</li>
      *     <li>must be approved in every other case, also for a tool without any hints. The
-     *     {@link ToolCallPolicyDecision#approvalReason() approval reason} says that the MCP server does not mark the
+     *     {@link ToolCallPolicyDecision#approvalRequiredReason() approval reason} says that the MCP server does not mark the
      *     tool as read-only, or as non-destructive and closed to external entities.</li>
      * </ul>
      * A read-only tool runs without approval even when it reaches the outside world, as a web search or fetching a URL

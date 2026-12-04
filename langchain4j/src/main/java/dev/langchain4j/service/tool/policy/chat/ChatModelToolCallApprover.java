@@ -272,7 +272,7 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
      * An escalation with the reason of the policy, if it gave one, and the reason of the reviewer.
      */
     private static ToolCallApproverDecision escalate(PendingToolCall call, String reviewerReason) {
-        String policyReason = call.approvalReason();
+        String policyReason = call.approvalRequiredReason();
         return ToolCallApproverDecision.escalate(
                 policyReason == null ? reviewerReason : policyReason + " Reviewer: " + reviewerReason);
     }

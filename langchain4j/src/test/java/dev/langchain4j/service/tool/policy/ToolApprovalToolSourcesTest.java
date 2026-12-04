@@ -295,7 +295,7 @@ class ToolApprovalToolSourcesTest {
                         PendingToolCall.Outcome.ALLOWED,
                         PendingToolCall.Outcome.APPROVAL_REQUIRED,
                         PendingToolCall.Outcome.DENIED);
-        assertThat(suspended.toolCallsRequiringApproval().get(0).approvalReason()).isEqualTo("A payment.");
+        assertThat(suspended.toolCallsRequiringApproval().get(0).approvalRequiredReason()).isEqualTo("A payment.");
         ToolCallPolicyRequest asked = policy.requests.get(0);
         assertThat(asked.toolByName("wire").toolSpecification()).isEqualTo(spec("wire"));
         assertThat(asked.toolByName("wire").requiresApproval()).isFalse();
@@ -436,7 +436,7 @@ class ToolApprovalToolSourcesTest {
         Service service = serviceWithHallucinationStrategy(mode, model, policy);
 
         ToolApprovalRequest suspended = service.chat("Launch").suspension();
-        assertThat(suspended.toolCallsRequiringApproval().get(0).approvalReason()).isEqualTo("Unknown tool.");
+        assertThat(suspended.toolCallsRequiringApproval().get(0).approvalRequiredReason()).isEqualTo("Unknown tool.");
 
         assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("No such tool.");
         assertThat(hallucinations).hasValue(1);

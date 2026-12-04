@@ -203,7 +203,7 @@ public interface ToolCallPolicy {
      * required approval, which is stricter than an allow. When several policies give the strictest decision for a
      * call, the one from the first of them (in the order given here) is used, with its
      * {@link ToolCallPolicyDecision#toolResultText() tool result text} or
-     * {@link ToolCallPolicyDecision#approvalReason() approval reason}.
+     * {@link ToolCallPolicyDecision#approvalRequiredReason() approval reason}.
      * <p>
      * It works with asynchronous, streaming and reactive AI Services when all the combined policies do: it asks all of
      * them at once and does not block.

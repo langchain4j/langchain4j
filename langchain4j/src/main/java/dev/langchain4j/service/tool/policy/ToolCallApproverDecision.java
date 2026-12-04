@@ -35,17 +35,17 @@ public final class ToolCallApproverDecision {
 
     private final Kind kind;
     private final @Nullable String toolResultText;
-    private final @Nullable String approvalReason;
+    private final @Nullable String approvalRequiredReason;
     private final Map<String, Object> attributes;
 
     private ToolCallApproverDecision(
             Kind kind,
             @Nullable String toolResultText,
-            @Nullable String approvalReason,
+            @Nullable String approvalRequiredReason,
             @Nullable Map<String, Object> attributes) {
         this.kind = kind;
         this.toolResultText = toolResultText;
-        this.approvalReason = approvalReason;
+        this.approvalRequiredReason = approvalRequiredReason;
         this.attributes = copy(attributes);
     }
 
@@ -79,12 +79,12 @@ public final class ToolCallApproverDecision {
      * A person decides, for the given reason: the AI Service suspends and hands the call to your application, with this
      * reason instead of the one the tool call policy gave.
      *
-     * @param approvalReason why a person must decide; must not be blank. It goes to whoever approves the call and is
+     * @param approvalRequiredReason why a person must decide; must not be blank. It goes to whoever approves the call and is
      *                       never sent to the LLM.
      */
-    public static ToolCallApproverDecision escalate(String approvalReason) {
+    public static ToolCallApproverDecision escalate(String approvalRequiredReason) {
         return new ToolCallApproverDecision(
-                Kind.ESCALATE, null, ensureNotBlank(approvalReason, "approvalReason"), null);
+                Kind.ESCALATE, null, ensureNotBlank(approvalRequiredReason, "approvalRequiredReason"), null);
     }
 
     /**
@@ -120,8 +120,8 @@ public final class ToolCallApproverDecision {
      * @return for an escalated call, why a person must decide; {@code null} if no reason was given, or the call is not
      * escalated.
      */
-    public @Nullable String approvalReason() {
-        return approvalReason;
+    public @Nullable String approvalRequiredReason() {
+        return approvalRequiredReason;
     }
 
     /**
@@ -139,7 +139,7 @@ public final class ToolCallApproverDecision {
      * @return a new decision.
      */
     public ToolCallApproverDecision withAttributes(@Nullable Map<String, Object> attributes) {
-        return new ToolCallApproverDecision(kind, toolResultText, approvalReason, attributes);
+        return new ToolCallApproverDecision(kind, toolResultText, approvalRequiredReason, attributes);
     }
 
     @Override
@@ -148,13 +148,13 @@ public final class ToolCallApproverDecision {
         if (!(o instanceof ToolCallApproverDecision that)) return false;
         return kind == that.kind
                 && Objects.equals(toolResultText, that.toolResultText)
-                && Objects.equals(approvalReason, that.approvalReason)
+                && Objects.equals(approvalRequiredReason, that.approvalRequiredReason)
                 && attributes.equals(that.attributes);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(kind, toolResultText, approvalReason, attributes);
+        return Objects.hash(kind, toolResultText, approvalRequiredReason, attributes);
     }
 
     @Override
@@ -163,9 +163,9 @@ public final class ToolCallApproverDecision {
             case APPROVE -> "ToolCallApproverDecision.approve()";
             case REJECT -> "ToolCallApproverDecision.reject(\"" + toolResultText + "\")";
             case ESCALATE ->
-                approvalReason == null
+                approvalRequiredReason == null
                         ? "ToolCallApproverDecision.escalate()"
-                        : "ToolCallApproverDecision.escalate(\"" + approvalReason + "\")";
+                        : "ToolCallApproverDecision.escalate(\"" + approvalRequiredReason + "\")";
         };
         return attributes.isEmpty() ? decision : decision + ".withAttributes(" + attributes + ")";
     }

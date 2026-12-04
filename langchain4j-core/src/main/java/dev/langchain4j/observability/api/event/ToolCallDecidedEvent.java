@@ -61,7 +61,7 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
      * @return the approval reason of an {@link Outcome#APPROVED} or {@link Outcome#REJECTED} call, or {@code null}
      * when the policy gave none or the call did not need approval.
      */
-    @Nullable String approvalReason();
+    @Nullable String approvalRequiredReason();
 
     /**
      * Returns who decided: the tool call policy, the tool call approver, or your application when it resumed the
@@ -169,7 +169,7 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
         private ToolExecutionRequest request;
         private Outcome outcome;
         private @Nullable String toolResultText;
-        private @Nullable String approvalReason;
+        private @Nullable String approvalRequiredReason;
         private DecidedBy decidedBy;
         private @Nullable Map<String, Object> attributes;
 
@@ -183,7 +183,7 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
             request(src.request());
             outcome(src.outcome());
             toolResultText(src.toolResultText());
-            approvalReason(src.approvalReason());
+            approvalRequiredReason(src.approvalRequiredReason());
             decidedBy(src.decidedBy());
             attributes(src.attributes());
         }
@@ -217,8 +217,8 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
          * Sets why the call had to be approved, or {@code null} when the policy gave none or the call did not need
          * approval.
          */
-        public ToolCallDecidedEventBuilder approvalReason(@Nullable String approvalReason) {
-            this.approvalReason = approvalReason;
+        public ToolCallDecidedEventBuilder approvalRequiredReason(@Nullable String approvalRequiredReason) {
+            this.approvalRequiredReason = approvalRequiredReason;
             return this;
         }
 
@@ -250,8 +250,8 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
             return toolResultText;
         }
 
-        public @Nullable String approvalReason() {
-            return approvalReason;
+        public @Nullable String approvalRequiredReason() {
+            return approvalRequiredReason;
         }
 
         public DecidedBy decidedBy() {

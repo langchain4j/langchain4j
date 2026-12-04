@@ -29,7 +29,7 @@ import org.jspecify.annotations.Nullable;
  *     <li>{@link Outcome#BLOCKED_BY_GUARDRAIL}: a tool input guardrail blocked the call. It does not run; the LLM gets
  *     {@link #toolResultText()} as an error result.</li>
  *     <li>{@link Outcome#APPROVAL_REQUIRED}: the call waits for your application's decision, see
- *     {@link ToolApprovalRequest#toolCallsRequiringApproval()}. {@link #approvalReason()} may say why.</li>
+ *     {@link ToolApprovalRequest#toolCallsRequiringApproval()}. {@link #approvalRequiredReason()} may say why.</li>
  * </ul>
  * <p>
  * AI Services create it for you. Build one yourself with {@link #builder()}, for example to test the code that shows
@@ -43,14 +43,14 @@ public final class PendingToolCall {
     private final ToolExecutionRequest toolExecutionRequest;
     private final Outcome outcome;
     private final @Nullable String toolResultText;
-    private final @Nullable String approvalReason;
+    private final @Nullable String approvalRequiredReason;
     private final @Nullable String toolSource;
 
     private PendingToolCall(Builder builder) {
         this.toolExecutionRequest = ensureNotNull(builder.toolExecutionRequest, "toolExecutionRequest");
         this.outcome = ensureNotNull(builder.outcome, "outcome");
         this.toolResultText = validateResultText(builder.toolResultText, outcome);
-        this.approvalReason = validateApprovalReason(builder.approvalReason, outcome);
+        this.approvalRequiredReason = validateApprovalRequiredReason(builder.approvalRequiredReason, outcome);
         this.toolSource = builder.toolSource;
     }
 
@@ -78,14 +78,14 @@ public final class PendingToolCall {
         };
     }
 
-    private static @Nullable String validateApprovalReason(@Nullable String approvalReason, Outcome outcome) {
-        if (approvalReason == null) {
+    private static @Nullable String validateApprovalRequiredReason(@Nullable String approvalRequiredReason, Outcome outcome) {
+        if (approvalRequiredReason == null) {
             return null;
         }
         if (outcome != Outcome.APPROVAL_REQUIRED) {
-            throw new IllegalArgumentException("approvalReason must be null when outcome is " + outcome);
+            throw new IllegalArgumentException("approvalRequiredReason must be null when outcome is " + outcome);
         }
-        return ensureNotBlank(approvalReason, "approvalReason");
+        return ensureNotBlank(approvalRequiredReason, "approvalRequiredReason");
     }
 
     /**
@@ -156,8 +156,8 @@ public final class PendingToolCall {
      * @return the reason for an {@link Outcome#APPROVAL_REQUIRED} call; {@code null} if the policy gave none, or for
      * the other outcomes.
      */
-    public @Nullable String approvalReason() {
-        return approvalReason;
+    public @Nullable String approvalRequiredReason() {
+        return approvalRequiredReason;
     }
 
     /**
@@ -174,13 +174,13 @@ public final class PendingToolCall {
         return toolExecutionRequest.equals(that.toolExecutionRequest)
                 && outcome == that.outcome
                 && Objects.equals(toolResultText, that.toolResultText)
-                && Objects.equals(approvalReason, that.approvalReason)
+                && Objects.equals(approvalRequiredReason, that.approvalRequiredReason)
                 && Objects.equals(toolSource, that.toolSource);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(toolExecutionRequest, outcome, toolResultText, approvalReason, toolSource);
+        return Objects.hash(toolExecutionRequest, outcome, toolResultText, approvalRequiredReason, toolSource);
     }
 
     @Override
@@ -188,7 +188,7 @@ public final class PendingToolCall {
         return "PendingToolCall{toolExecutionRequest=" + toolExecutionRequest
                 + ", outcome=" + outcome
                 + ", toolResultText=" + (toolResultText == null ? null : "\"" + toolResultText + "\"")
-                + ", approvalReason=" + (approvalReason == null ? null : "\"" + approvalReason + "\"")
+                + ", approvalRequiredReason=" + (approvalRequiredReason == null ? null : "\"" + approvalRequiredReason + "\"")
                 + "}";
     }
 
@@ -248,7 +248,7 @@ public final class PendingToolCall {
         private ToolExecutionRequest toolExecutionRequest;
         private Outcome outcome;
         private String toolResultText;
-        private String approvalReason;
+        private String approvalRequiredReason;
         private String toolSource;
 
         private Builder() {}
@@ -288,8 +288,8 @@ public final class PendingToolCall {
          * Sets why the call must be approved. Optional for {@link Outcome#APPROVAL_REQUIRED} (not blank when set), and
          * must not be set for the other outcomes.
          */
-        public Builder approvalReason(@Nullable String approvalReason) {
-            this.approvalReason = approvalReason;
+        public Builder approvalRequiredReason(@Nullable String approvalRequiredReason) {
+            this.approvalRequiredReason = approvalRequiredReason;
             return this;
         }
 
@@ -297,7 +297,7 @@ public final class PendingToolCall {
          * Builds the pending tool call.
          *
          * @throws IllegalArgumentException if {@code toolExecutionRequest} or {@code outcome} is not set, or if
-         *                                  {@code toolResultText} or {@code approvalReason} does not fit the outcome.
+         *                                  {@code toolResultText} or {@code approvalRequiredReason} does not fit the outcome.
          */
         public PendingToolCall build() {
             return new PendingToolCall(this);

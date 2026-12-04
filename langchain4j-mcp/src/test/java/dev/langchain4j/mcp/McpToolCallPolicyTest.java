@@ -106,7 +106,7 @@ class McpToolCallPolicyTest {
         List<ToolCallPolicyDecision> decisions = decisionsFor(tool);
 
         assertThat(decisions).containsExactly(REQUIRE_APPROVAL);
-        assertThat(decisions.get(0).approvalReason()).isEqualTo(APPROVAL_REASON);
+        assertThat(decisions.get(0).approvalRequiredReason()).isEqualTo(APPROVAL_REASON);
     }
 
     @Test

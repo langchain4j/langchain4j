@@ -125,7 +125,7 @@ class ToolApprovalEventsTest {
                         event -> event.request().name(),
                         ToolCallDecidedEvent::outcome,
                         ToolCallDecidedEvent::toolResultText,
-                        ToolCallDecidedEvent::approvalReason)
+                        ToolCallDecidedEvent::approvalRequiredReason)
                 .containsExactly(
                         tuple("balance", ToolCallDecidedEvent.Outcome.ALLOWED, null, null),
                         tuple("deleteAccount", ToolCallDecidedEvent.Outcome.DENIED, "No deletes.", null));
@@ -142,7 +142,7 @@ class ToolApprovalEventsTest {
                         event -> event.request().arguments(),
                         ToolCallDecidedEvent::outcome,
                         ToolCallDecidedEvent::toolResultText,
-                        ToolCallDecidedEvent::approvalReason)
+                        ToolCallDecidedEvent::approvalRequiredReason)
                 .containsExactly(
                         tuple("{\"to\":\"Ann\"}", ToolCallDecidedEvent.Outcome.APPROVED, null, "A payment."),
                         tuple("{\"to\":\"Bob\"}", ToolCallDecidedEvent.Outcome.REJECTED, "Not Bob.", "A payment."));

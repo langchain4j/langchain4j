@@ -27,7 +27,7 @@ class ToolApprovalRequestTest {
     static final PendingToolCall TRANSFER = PendingToolCall.builder()
             .toolExecutionRequest(call("2", "transferMoney"))
             .outcome(APPROVAL_REQUIRED)
-            .approvalReason("Moves money.")
+            .approvalRequiredReason("Moves money.")
             .build();
     static final PendingToolCall DENIED_CALL = PendingToolCall.builder()
             .toolExecutionRequest(call("3", "deleteAccount"))
