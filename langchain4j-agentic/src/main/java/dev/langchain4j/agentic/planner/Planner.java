@@ -90,6 +90,11 @@ public interface Planner {
 
     /**
      * Returns a no-op action that yields control without invoking any agent.
+     * <p>
+     * It is meant for a planner that called several agents at once and is waiting for the others to complete: the
+     * action that one of them returns later is the one executed. When no agent of this planner is running anymore,
+     * nothing can provide another action, so a planner that returns no agent to invoke without being done fails the
+     * invocation with an {@link IllegalStateException}.
      *
      * @return a no-op action
      */

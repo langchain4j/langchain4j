@@ -10,8 +10,12 @@ import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 public class VotingPlanner implements Planner {
+
+    private static final String COMPLETED_VOTERS_KEY = "completedVoters";
+    private static final String VOTES_KEY = "votes";
 
     private final VotingStrategy strategy;
 
@@ -54,6 +58,27 @@ public class VotingPlanner implements Planner {
         }
 
         return votes.isEmpty() ? done() : done(strategy.aggregate(votes));
+    }
+
+    /**
+     * The votes collected so far, and how many voters completed: when the voting is resumed, only the voters that
+     * had not completed are invoked, so without them the votes would never be all in.
+     */
+    @Override
+    public Map<String, Object> executionState() {
+        return completedCount == 0
+                ? Map.of()
+                : Map.of(COMPLETED_VOTERS_KEY, completedCount, VOTES_KEY, new ArrayList<>(votes));
+    }
+
+    @Override
+    public void restoreExecutionState(Map<String, Object> state) {
+        if (state.get(COMPLETED_VOTERS_KEY) instanceof Number completedVoters) {
+            this.completedCount = completedVoters.intValue();
+        }
+        if (state.get(VOTES_KEY) instanceof List<?> savedVotes) {
+            this.votes.addAll(savedVotes);
+        }
     }
 
     @Override

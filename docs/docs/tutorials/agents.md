@@ -776,7 +776,7 @@ The `AgenticScope` and the later root calls behave as follows:
 
 Also note that:
 
-- asynchronous agents run on the default executor of LangChain4j, so their pending work is lost when the JVM exits.
+- asynchronous agents run on the default executor of LangChain4j, so their pending work is lost when the JVM exits. The one exception is a call interrupted while it was still running, with a persistent `AgenticScope`: when that call is [resumed](#agenticscope-and-agentic-systems-recoverability) from the saved scope, the asynchronous agents that were running are submitted again, since the agents after them may read their results.
 - when the root call ends while some asynchronous agents are still running, the `AgenticScope` logs their output keys at debug level. This tells whether the root call was blocked by an asynchronous agent or returned without waiting for it.
 - the `output` function or the output key of the root agent reads the `AgenticScope` like any other agent does: an asynchronous agent whose result they read is awaited before the root call returns, as in the evening planner example above.
 
@@ -1825,6 +1825,8 @@ The agents offered to the supervisor's planner are only those whose [activation 
 
 The supervisor calls its chat model once for each subagent it invokes, and once more to decide that the request has been fulfilled, unless it stops because it reached the maximum number of agent invocations set with `maxAgentsInvocations`. The `SCORED` response strategy adds one call to score the two candidate responses, when the final answer of the model includes a response, and the context strategies based on summarization add one call before each step that has a context to summarize. All these calls are notified to the `onPlannerModelResponse` method of the [listeners](#observability), and the `AgentMonitor` counts their tokens on the invocation of the supervisor, separately from the ones of its subagents, as explained in the [monitoring](#monitoring) section.
 
+When a supervisor is [resumed](#agenticscope-and-agentic-systems-recoverability) after its model chose an agent and before that agent completed, it invokes that agent without asking the model again, which could choose another one. With the default `CHAT_MEMORY` strategy, what the supervisor already did is only in the chat memory of its planner, and the default chat memory is lost with the JVM, so the supervisor saves that conversation with its execution state, at every step, and a chat memory that is empty when it is resumed starts from it. A persistent `AgenticScope` of a supervisor therefore contains its planning conversation, also in the store, while a chat memory that kept its messages, like one backed by a `ChatMemoryStore`, is left as it is.
+
 Other customization points for the supervisor agent could be eventually implemented and made available in the future.
 
 ### Providing context to the supervisor
@@ -1897,6 +1899,8 @@ This interface has three methods: `init`, `firstAction`, and `nextAction`. The `
 Note that the `firstAction` method has been introduced only because in many cases it is convenient to have a distinct callback defining the very first agent to be invoked by the `Planner`. However, for the situations where this distinction is not necessary, it provides a default implementation that simply forwards the call to the `nextAction` method, so it is not strictly necessary to override it.
 
 The `Action` class returned by the `firstAction` and `nextAction` methods represents the next step to be taken by the agentic pattern, and can be one either a list of one or more subagents to be called next, or a signal that the execution has been completed. If the action specifies only one subagent invocation, then it will be executed sequentially, and in the same thread that is executing the planner itself, while if there are more than one, they will be executed in parallel using the provided `Executor` or the LangChain4j default one.
+
+A planner that called several subagents at once and is waiting for the others to complete returns `noOp()`, as the `VotingPlanner` discussed below does: the action executed next is the one returned when another of those subagents completes. Once none of its subagents is running, a planner has to return either a subagent to call or `done()`: one that returns neither cannot make progress, and the invocation fails with an `IllegalStateException` naming it.
 
 All the built-in agentic patterns are also written in terms of this `Planner` abstraction and giving a look at their implementation can clarify how this works and be a good starting point to create your own custom patterns. For instance the parallel workflow is probably the simplest of those implementation, and it is defined as follows:
 
@@ -2135,6 +2139,8 @@ Agents path sequence: [extractPerson, extractSign, horoscope, findStory, write]
 ```
 
 The agents whose [activation condition](#activation-conditions) is false when the path is calculated are left out of the dependency graph, so that the path goes around them, while a goal that can only be reached through an inactive agent fails as unreachable.
+
+When a goal-oriented agent is invoked again on the same `AgenticScope`, for instance for the next request of a conversation, the scope still contains the goal and the values that the previous invocation computed to reach it. They belong to that invocation, so the new one computes them again: its path starts from the other values in the scope and from its own arguments, so a value that the previous invocation computed is taken as it is only when the new one passes it as an argument. An invocation resumed after an interruption instead plans from all the values in the scope, so that the agents that completed before the interruption are not invoked again.
 
 Note that, as anticipated, this goal-oriented agentic pattern can be mixed and combined with any other of the existing agentic patterns. For instance this possibility can be used to overcome an evident limitation of this approach that, being optimized to reach a specific goal following the shortest possible path, structurally doesn't allow loops, so in some cases it could be useful to have a loop agentic pattern as a subagent of this goal-oriented one.
 
@@ -2824,7 +2830,7 @@ The `BDIPlanner`, implementing this pattern, takes a list of `Desire` instances 
 
 Execution terminates successfully when all desires are satisfied or none are achievable. The planner throws `IllegalStateException` in two misbehaving scenarios: if a desire's entire intention completes but the desire remains unsatisfied (the agents don't write the keys the satisfied predicate expects), or if the configurable maximum invocation count is reached with unsatisfied desires still pending.
 
-On crash recovery, the planner re-deliberates from scratch: satisfied desires are skipped, but the selected desire's intention restarts from its first agent. Agents that already completed before the crash will run again, so intention agents should be idempotent.
+On crash recovery, the planner deliberates again: satisfied desires are skipped, and the selected desire goes on from the agent of its intention that had not completed, since the planner saves the progress of each desire. The agents of the intention that completed before the crash are not invoked again, while the one that was running is, as for every pattern.
 
 To illustrate this pattern, consider an autonomous trading system with five AI agents and one non-AI agent. The `MarketRecommendationAgent` returns a `MarketRecommendation` enum, and hedging is only triggered when the recommendation is `SELL` or `STRONG_SELL`. The `HedgingStrategyDefaulter` is a non-AI agent that ensures `hedgingStrategy` is always present in scope (defaulting to `"None"` when hedging was skipped), so the `RebalancingAgent` can always receive it as input:
 
@@ -3874,7 +3880,29 @@ default Map<String, Object> executionState() { return Map.of(); }
 default void restoreExecutionState(Map<String, Object> state) { }
 ```
 
-For instance, stateful planners like the sequential and the loop ones implement these methods to save and restore their cursor position and iteration counters. Stateless planners (like `ParallelPlanner` or `ConditionalPlanner`) use the default no-op implementations. Custom `Planner` implementations can override these methods to participate in recoverability as well. The execution loop also tracks its own internal state (such as which agents have completed in a parallel block) alongside the planner state, so that on resume only the agents that haven't finished are re-dispatched.
+For instance, stateful planners like the sequential and the loop ones implement these methods to save and restore their cursor position and iteration counters. Stateless planners (like `ParallelPlanner`) use the default no-op implementations. Custom `Planner` implementations can override these methods to participate in recoverability as well. The execution loop also tracks its own internal state alongside the planner state:
+
+- which subagents of the action being executed have completed, so that on resume only the ones that haven't finished are re-dispatched. These are the subagents of that action only: when the planner calls the same subagents again in a later action, like the debaters of a new round, all of them run;
+- that the planner has completed, with its result, once its last subagent is done. A call resuming from the scope saved at that point returns that result without asking the planner again and without invoking any subagent. This is not recorded when the result is not in the saved scope, because the last subagent returned a `TokenStream` or is waiting for a human: the planner is then asked again when the call is resumed;
+- which asynchronous subagents were still running. Their pending results are not part of a saved scope, so when the scope is loaded from the store and the call is resumed, they are submitted again before the planner goes on.
+
+Resuming is at-least-once: a subagent that was running when the scope was last saved runs again, so a subagent with side effects should be idempotent or protected by a [compensating action](#cross-agent-compensation). The subagents that completed are not invoked again. What each pattern does when it is resumed in the middle of a run is the following:
+
+| Pattern | When resumed |
+|---|---|
+| Sequence, loop | Continues with the next subagent, in the same iteration for a loop. |
+| Parallel | Invokes the subagents that had not completed. |
+| Parallel mapper | Invokes the subagent for the items that had not completed, and builds its result with the saved ones. |
+| Conditional | Invokes the selected subagents that had not completed. Once one of them completed, the conditions are not evaluated again, since it may have changed what they read. Until then they are evaluated again, as after a suspension, where the answer of a human can select another branch. |
+| Supervisor | Invokes the subagent that its model had chosen, then asks the model for the next steps, with the conversation up to that point. |
+| Goal oriented | Computes its path again from the values in the scope, so it contains only the remaining subagents. |
+| Peer-to-peer, blackboard | Invoke the subagents whose inputs changed since their last run, and the ones that were running. The peer-to-peer pattern does not extract the variables from the request again. |
+| Voting | Invokes the voters that had not voted, and aggregates their votes with the saved ones. |
+| Debate | Goes on with the round in progress, invoking the debaters that had not spoken in it, or with the judge. |
+| BDI | Deliberates again, and continues the intention of the selected desire. |
+| Decision router, confidence cascade, decision scheduler | Go on from the decision already made, without asking the decision model again, as described in their sections. |
+
+A pattern that asks a model can decide differently, in the steps that follow, from what it would have decided without the interruption, so a resumed run is not a replay. One case is not covered: a peer-to-peer system interrupted while several subagents were running, one of which had completed and had its input written again by another, fails when resumed, with the error of a planner that cannot make progress.
 
 To give a practical example of how this works, consider an order processing workflow where a large order must be reviewed by a human before it is fulfilled. The workflow has three steps: validate the order, wait for human approval, and ship the order.
 
