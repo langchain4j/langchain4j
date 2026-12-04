@@ -49,14 +49,15 @@ class PojoOutputParser<T> implements OutputParser<T> {
         try {
             if (isPolymorphic(type)) {
                 return extractAndParseJson(text, json -> {
-                    @SuppressWarnings("unchecked")
-                    Map<String, Object> map = Json.fromJson(json, Map.class);
-                    if (map != null && map.size() == 1 && map.containsKey("value")) {
-                        return Json.fromJson(Json.toJson(map.get("value")), type);
-                    } else {
-                        return Json.fromJson(json, type);
-                    }
-                }).value();
+                            @SuppressWarnings("unchecked")
+                            Map<String, Object> map = Json.fromJson(json, Map.class);
+                            if (map != null && map.size() == 1 && map.containsKey("value")) {
+                                return Json.fromJson(Json.toJson(map.get("value")), type);
+                            } else {
+                                return Json.fromJson(json, type);
+                            }
+                        })
+                        .value();
             } else {
                 return extractAndParseJson(text, type).value();
             }
@@ -93,8 +94,22 @@ class PojoOutputParser<T> implements OutputParser<T> {
     @Override
     public String formatInstructions() {
         String jsonStructure = jsonStructure(type, new HashSet<>());
-        validateJsonStructure(jsonStructure, type);
+        validateJsonStructure(jsonStructure, type.toString());
         return "\nYou must answer strictly in the following JSON format: " + jsonStructure;
+    }
+
+    /**
+     * Describes {@code T} as an item of a JSON array, the same way as a {@code List<T>} field is described,
+     * e.g. {@code Person: {"name": (type: string)}}.
+     *
+     * @param returnTypeName the collection return type, e.g. {@code java.util.List<Person>}, used in the error message
+     */
+    String arrayItemDescription(String returnTypeName) {
+        Set<Class<?>> visited = new HashSet<>();
+        visited.add(type);
+        String jsonStructure = jsonStructure(type, visited);
+        validateJsonStructure(jsonStructure, returnTypeName);
+        return simpleTypeName(type) + ": " + jsonStructure;
     }
 
     private static String jsonStructure(Class<?> type, Set<Class<?>> visited) {
@@ -180,13 +195,13 @@ class PojoOutputParser<T> implements OutputParser<T> {
         };
     }
 
-    private void validateJsonStructure(String jsonStructure, Type returnType) {
+    private static void validateJsonStructure(String jsonStructure, String returnTypeName) {
         if (jsonStructure.replaceAll("\\s", "").equals("{}")) {
-            if (returnType.toString().contains("reactor.core.publisher.Flux")) {
+            if (returnTypeName.contains("reactor.core.publisher.Flux")) {
                 throw illegalConfiguration("Please import langchain4j-reactor module "
                         + "if you wish to use Flux<String> as a method return type");
             }
-            throw illegalConfiguration("Illegal method return type: " + returnType);
+            throw illegalConfiguration("Illegal method return type: " + returnTypeName);
         }
     }
 }
