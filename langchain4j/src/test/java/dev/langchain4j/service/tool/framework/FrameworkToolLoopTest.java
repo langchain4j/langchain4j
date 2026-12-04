@@ -135,7 +135,7 @@ class FrameworkToolLoopTest {
     void the_approver_sees_a_call_a_guardrail_of_the_context_blocked_but_does_not_decide_about_it() {
         ToolService toolService = new ToolService();
         List<ToolCallApproverRequest> approverRequests = new CopyOnWriteArrayList<>();
-        toolService.toolCallApprover(ToolCallApprover.forEachCall((call, request) -> {
+        toolService.toolCallApprover(ToolCallApprover.forEachToolCall((call, request) -> {
             approverRequests.add(request);
             return ToolCallApproverDecision.approve();
         }));
@@ -163,7 +163,7 @@ class FrameworkToolLoopTest {
     void asynchronously_the_approver_sees_a_call_a_guardrail_of_the_context_blocked() {
         ToolService toolService = new ToolService();
         List<ToolCallApproverRequest> approverRequests = new CopyOnWriteArrayList<>();
-        toolService.toolCallApprover(ToolCallApprover.forEachCall((call, request) -> {
+        toolService.toolCallApprover(ToolCallApprover.forEachToolCall((call, request) -> {
             approverRequests.add(request);
             return ToolCallApproverDecision.reject("The approver said no.");
         }));
@@ -208,7 +208,7 @@ class FrameworkToolLoopTest {
     @Test
     void with_tool_approval_on_an_asynchronous_round_fails_before_it_starts_when_the_context_has_no_method_key() {
         ToolService toolService = new ToolService();
-        toolService.toolCallApprover(ToolCallApprover.forEachCall((call, request) -> ToolCallApproverDecision.approve()));
+        toolService.toolCallApprover(ToolCallApprover.forEachToolCall((call, request) -> ToolCallApproverDecision.approve()));
         ToolServiceContext context = context(false, true).toBuilder().methodKey(null).build();
         List<String> guardedCalls = new CopyOnWriteArrayList<>();
 
@@ -243,7 +243,7 @@ class FrameworkToolLoopTest {
     @Test
     void a_call_the_policy_denies_does_not_run() {
         ToolService toolService = new ToolService();
-        toolService.toolCallPolicy(ToolCallPolicy.forEachCall(
+        toolService.toolCallPolicy(ToolCallPolicy.forEachToolCall(
                 (call, request) -> ToolCallPolicyDecision.deny("Transfers are not allowed.")));
         ToolServiceContext context = context(false, false);
         ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
@@ -259,7 +259,7 @@ class FrameworkToolLoopTest {
     void the_policy_of_a_context_is_the_policy_alone_and_the_round_asks_the_approver_after_it() {
         ToolService toolService = new ToolService();
         List<String> askedCalls = new CopyOnWriteArrayList<>();
-        toolService.toolCallApprover(ToolCallApprover.forEachCall((call, request) -> {
+        toolService.toolCallApprover(ToolCallApprover.forEachToolCall((call, request) -> {
             askedCalls.add(call.toolName());
             return ToolCallApproverDecision.approve();
         }));

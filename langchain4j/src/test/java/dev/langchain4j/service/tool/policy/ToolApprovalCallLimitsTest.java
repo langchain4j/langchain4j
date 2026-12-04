@@ -230,7 +230,7 @@ class ToolApprovalCallLimitsTest {
                 .chatMemory(memory)
                 .tools(tools)
                 .toolCallPolicy(policy)
-                .toolCallApprover(ToolCallApprover.forEachCall((call, request) -> ToolCallApproverDecision.approve()))
+                .toolCallApprover(ToolCallApprover.forEachToolCall((call, request) -> ToolCallApproverDecision.approve()))
                 .registerListeners((ToolCallDecidedEventListener) events::add)
                 .build();
 

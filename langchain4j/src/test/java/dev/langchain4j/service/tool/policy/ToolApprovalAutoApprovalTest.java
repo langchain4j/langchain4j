@@ -82,7 +82,7 @@ class ToolApprovalAutoApprovalTest {
     /**
      * A rule of the application: transfers up to 50 EUR are approved, the others go to a person.
      */
-    final ToolCallApprover smallTransfersApproved = ToolCallApprover.forEachCall((call, request) -> {
+    final ToolCallApprover smallTransfersApproved = ToolCallApprover.forEachToolCall((call, request) -> {
         approverRequests.add(request);
         int amount = ((Number) call.argumentsAsMap().get("amount")).intValue();
         return amount <= 50
@@ -125,7 +125,7 @@ class ToolApprovalAutoApprovalTest {
     void without_an_approver_a_plain_allow_does_not_run_a_tool_that_requires_approval() {
         MockChatModel model = transferThen("unused");
         Assistant assistant =
-                assistant(model, ToolCallPolicy.forEachCall((call, request) -> ToolCallPolicyDecision.allow()), null);
+                assistant(model, ToolCallPolicy.forEachToolCall((call, request) -> ToolCallPolicyDecision.allow()), null);
 
         Result<String> result = assistant.chat("Pay Bob 5 EUR");
 
@@ -141,7 +141,7 @@ class ToolApprovalAutoApprovalTest {
         MockChatModel model = transferThen("I could not send it.");
         Assistant assistant = assistant(
                 model,
-                ToolCallPolicy.forEachCall((call, request) -> ToolCallPolicyDecision.deny("Blocked by policy.")),
+                ToolCallPolicy.forEachToolCall((call, request) -> ToolCallPolicyDecision.deny("Blocked by policy.")),
                 smallTransfersApproved);
 
         Result<String> result = assistant.chat("Pay Bob 5 EUR");
@@ -189,7 +189,7 @@ class ToolApprovalAutoApprovalTest {
                         toolCall("transfer", Map.of("to", "Mallory", "amount", 5)),
                         toolCall("transfer", Map.of("to", "Eve", "amount", 5000))))
                 .thenResponds("Done.");
-        ToolCallApprover noMallory = ToolCallApprover.forEachCall((call, request) ->
+        ToolCallApprover noMallory = ToolCallApprover.forEachToolCall((call, request) ->
                 call.argumentsAsMap().get("to").equals("Mallory")
                         ? ToolCallApproverDecision.reject("Transfers to Mallory are not allowed.")
                         : ToolCallApproverDecision.escalate());
@@ -325,7 +325,7 @@ class ToolApprovalAutoApprovalTest {
                 .chatMemory(MessageWindowChatMemory.withMaxMessages(50))
                 .tools(new Weather())
                 .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
-                .toolCallApprover(ToolCallApprover.forEachCall((call, request) -> {
+                .toolCallApprover(ToolCallApprover.forEachToolCall((call, request) -> {
                     decided.add(call.toolName());
                     return ToolCallApproverDecision.approve();
                 }))

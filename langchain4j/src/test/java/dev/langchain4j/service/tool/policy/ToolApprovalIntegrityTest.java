@@ -561,7 +561,7 @@ class ToolApprovalIntegrityTest {
         };
         Service service = ToolApprovalHarness.service(mode, model, services -> services.tools(bank)
                 .toolCallPolicy(asyncOnly)
-                .toolCallApprover(ToolCallApprover.forEachCall((call, request) -> ToolCallApproverDecision.approve())));
+                .toolCallApprover(ToolCallApprover.forEachToolCall((call, request) -> ToolCallApproverDecision.approve())));
 
         End end = service.chat("Pay Bob 5 EUR");
 

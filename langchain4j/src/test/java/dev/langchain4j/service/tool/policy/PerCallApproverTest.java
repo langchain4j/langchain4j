@@ -42,7 +42,7 @@ class PerCallApproverTest {
                 pending(call("1", "getBalance"), ALLOWED),
                 pending(call("2", "transferMoney"), APPROVAL_REQUIRED),
                 pending(call("3", "payInvoice"), APPROVAL_REQUIRED));
-        ToolCallApprover approver = ToolCallApprover.forEachCall((call, whole) -> {
+        ToolCallApprover approver = ToolCallApprover.forEachToolCall((call, whole) -> {
             seen.add(call);
             assertThat(whole).isSameAs(request);
             return call.toolName().equals("transferMoney")
@@ -62,7 +62,7 @@ class PerCallApproverTest {
     @Test
     void works_asynchronously() throws Exception {
         ToolCallApprover approver =
-                ToolCallApprover.forEachCall((call, request) -> ToolCallApproverDecision.reject("No."));
+                ToolCallApprover.forEachToolCall((call, request) -> ToolCallApproverDecision.reject("No."));
         ToolCallApproverRequest request = request(
                 pending(call("1", "getBalance"), ALLOWED), pending(call("2", "transferMoney"), APPROVAL_REQUIRED));
 
@@ -73,17 +73,17 @@ class PerCallApproverTest {
 
     @Test
     void a_null_decision_fails_and_names_the_tool() {
-        ToolCallApprover approver = ToolCallApprover.forEachCall((call, request) -> null);
+        ToolCallApprover approver = ToolCallApprover.forEachToolCall((call, request) -> null);
 
         assertThatThrownBy(() -> approver.decide(request(pending(call("1", "transferMoney"), APPROVAL_REQUIRED))))
                 .isExactlyInstanceOf(IllegalStateException.class)
-                .hasMessage("The function of ToolCallApprover.forEachCall(...) returned null for transferMoney:"
+                .hasMessage("The function of ToolCallApprover.forEachToolCall(...) returned null for transferMoney:"
                         + " return ToolCallApproverDecision.escalate() or another decision instead");
     }
 
     @Test
     void asynchronously_a_null_decision_completes_the_future_instead_of_being_thrown() {
-        ToolCallApprover approver = ToolCallApprover.forEachCall((call, request) -> null);
+        ToolCallApprover approver = ToolCallApprover.forEachToolCall((call, request) -> null);
 
         CompletableFuture<ToolCallApproverResult> result =
                 approver.decideAsync(request(pending(call("1", "transferMoney"), APPROVAL_REQUIRED)));
@@ -97,7 +97,7 @@ class PerCallApproverTest {
 
     @Test
     void asynchronously_a_failure_completes_the_future_instead_of_being_thrown() {
-        ToolCallApprover approver = ToolCallApprover.forEachCall((call, request) -> {
+        ToolCallApprover approver = ToolCallApprover.forEachToolCall((call, request) -> {
             throw new IllegalArgumentException("broken");
         });
 
@@ -114,7 +114,7 @@ class PerCallApproverTest {
     @Test
     void asynchronously_a_null_request_completes_the_future_instead_of_being_thrown() {
         ToolCallApprover approver =
-                ToolCallApprover.forEachCall((call, request) -> ToolCallApproverDecision.approve());
+                ToolCallApprover.forEachToolCall((call, request) -> ToolCallApproverDecision.approve());
 
         assertThat(approver.decideAsync(null))
                 .failsWithin(Duration.ofSeconds(5))
@@ -126,7 +126,7 @@ class PerCallApproverTest {
     @Test
     void a_null_request_is_rejected() {
         ToolCallApprover approver =
-                ToolCallApprover.forEachCall((call, request) -> ToolCallApproverDecision.approve());
+                ToolCallApprover.forEachToolCall((call, request) -> ToolCallApproverDecision.approve());
 
         assertThatThrownBy(() -> approver.decide(null))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
@@ -135,7 +135,7 @@ class PerCallApproverTest {
 
     @Test
     void a_null_function_is_rejected() {
-        assertThatThrownBy(() -> ToolCallApprover.forEachCall(null))
+        assertThatThrownBy(() -> ToolCallApprover.forEachToolCall(null))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessage("decision cannot be null");
     }
@@ -143,8 +143,8 @@ class PerCallApproverTest {
     @Test
     void to_string_shows_the_function() {
         ToolCallApprover approver =
-                ToolCallApprover.forEachCall((call, request) -> ToolCallApproverDecision.approve());
+                ToolCallApprover.forEachToolCall((call, request) -> ToolCallApproverDecision.approve());
 
-        assertThat(approver.toString()).startsWith("ToolCallApprover.forEachCall(").endsWith(")");
+        assertThat(approver.toString()).startsWith("ToolCallApprover.forEachToolCall(").endsWith(")");
     }
 }

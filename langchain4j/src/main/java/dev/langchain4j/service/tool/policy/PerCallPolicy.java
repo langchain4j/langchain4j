@@ -9,7 +9,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 
 /**
- * The policy behind {@link ToolCallPolicy#forEachCall(BiFunction)}.
+ * The policy behind {@link ToolCallPolicy#forEachToolCall(BiFunction)}.
  */
 final class PerCallPolicy implements ToolCallPolicy {
 
@@ -29,7 +29,7 @@ final class PerCallPolicy implements ToolCallPolicy {
         for (RequestedToolCall call : request.toolCalls()) {
             ToolCallPolicyDecision decided = decision.apply(call, request);
             if (decided == null) {
-                throw new IllegalStateException("The function of ToolCallPolicy.forEachCall(...) returned null for "
+                throw new IllegalStateException("The function of ToolCallPolicy.forEachToolCall(...) returned null for "
                         + call.toolName() + ": return ToolCallPolicyDecision.allow() or another decision instead");
             }
             decisions.add(decided);
@@ -44,6 +44,6 @@ final class PerCallPolicy implements ToolCallPolicy {
 
     @Override
     public String toString() {
-        return "ToolCallPolicy.forEachCall(" + decision + ")";
+        return "ToolCallPolicy.forEachToolCall(" + decision + ")";
     }
 }

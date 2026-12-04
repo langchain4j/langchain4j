@@ -190,7 +190,7 @@ class ToolGuardrailStepsOverrideTest {
     @Test
     void with_a_policy_the_steps_run_apart() {
         ToolService toolService = new ToolService();
-        toolService.toolCallPolicy(ToolCallPolicy.forEachCall((call, request) -> ToolCallPolicyDecision.allow()));
+        toolService.toolCallPolicy(ToolCallPolicy.forEachToolCall((call, request) -> ToolCallPolicyDecision.allow()));
         ToolServiceContext context = context();
         ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
 

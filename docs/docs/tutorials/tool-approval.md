@@ -330,7 +330,7 @@ checked either.
 | `ToolCallPolicy.requireApprovalFor("a", "b")` | Calls of the named tools must be approved; others are allowed. |
 | `ToolCallPolicy.requireApprovalForAll()` | Every call must be approved. |
 | `ToolCallPolicy.limitCalls("searchWeb", 3)` | The LLM can call `searchWeb` at most 3 times per user message; calls over the limit are denied with a text that names the limit (or your own text: `limitCalls(name, max, toolResultText)`). It also counts the calls that a small memory window no longer holds, except calls the window dropped before a suspension, which a resume no longer knows. A call limit never requires approval, so an AI Service whose only policy is a call limit needs no resume method. |
-| `ToolCallPolicy.forEachCall((call, request) -> ...)` | Your own decision for each call (see [below](#your-own-policy)). |
+| `ToolCallPolicy.forEachToolCall((call, request) -> ...)` | Your own decision for each call (see [below](#your-own-policy)). |
 | `ToolCallPolicy.strictest(p1, p2, ...)` | Combines policies: for each call, the strictest decision wins (deny, then require approval, then allow). |
 | `McpToolCallPolicy.requireApprovalForSideEffects()` | For [MCP](/tutorials/mcp#approving-mcp-tool-calls) tools: calls must be approved unless the MCP server marks the tool as read-only, or as a tool that only adds data and does not interact with external entities (so sending an email must be approved, while a read-only tool such as a web search runs). Use it only with MCP servers you trust: the hints come from the server. Only tools that come from an `McpToolProvider` count as MCP tools: other tools, also MCP tools given with `tools(Map)`, are allowed. |
 
@@ -344,10 +344,10 @@ ToolCallPolicy policy = ToolCallPolicy.strictest(
 
 ### Your own policy
 
-The simplest way to write your own policy is to decide each call on its own with `ToolCallPolicy.forEachCall(...)`:
+The simplest way to write your own policy is to decide each call on its own with `ToolCallPolicy.forEachToolCall(...)`:
 
 ```java
-ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) ->
+ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) ->
         call.toolName().equals("transferMoney")
                 && !(call.argumentsAsMap().get("amount") instanceof Number amount && amount.doubleValue() <= 1_000)
                 ? ToolCallPolicyDecision.requireApproval("Large transfer, or an amount that cannot be read")
@@ -369,14 +369,14 @@ context of the invocation (`invocationContext()`, with the memory id and the `In
 invocation parameters to decide by user, for example to let only administrators delete accounts:
 
 ```java
-ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) ->
+ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) ->
         call.toolName().equals("deleteAccount")
                 && !"admin".equals(request.invocationContext().invocationParameters().get("role"))
                 ? ToolCallPolicyDecision.deny("Only administrators can delete accounts.")
                 : ToolCallPolicyDecision.allow());
 ```
 
-This policy only allows or denies calls, but a `forEachCall(...)` policy counts as a policy that can require approval
+This policy only allows or denies calls, but a `forEachToolCall(...)` policy counts as a policy that can require approval
 (`canRequireApproval()` returns `true`). So the AI Service needs everything a suspension needs, such as a chat memory
 and a resume method (see [Requirements and limitations](#requirements-and-limitations)). A policy that only allows or
 denies can implement `ToolCallPolicy` and return `false` from `canRequireApproval()` instead (see below).
@@ -424,7 +424,7 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
         .tools(new BankTools())
         .toolCallPolicy(ToolCallPolicy.requireApprovalFor("transferMoney"))
-        .toolCallApprover(ToolCallApprover.forEachCall((call, request) ->
+        .toolCallApprover(ToolCallApprover.forEachToolCall((call, request) ->
                 call.argumentsAsMap().get("amount") instanceof Number amount && amount.doubleValue() <= 50
                         ? ToolCallApproverDecision.approve()
                         : ToolCallApproverDecision.escalate("Transfer over 50 EUR, or of an unknown amount")))
@@ -448,8 +448,8 @@ with the outcome `REJECTED`.
 ## Asynchronous, streaming and reactive AI Services
 
 Asynchronous (`CompletableFuture`), streaming (`TokenStream`) and reactive (`Flow.Publisher`) AI Services call
-`decideAsync(...)`, which must not block. The built-in policies implement it, `forEachCall(...)` included, and so does
-`ToolCallApprover.forEachCall(...)`. A lambda does not: by default,
+`decideAsync(...)`, which must not block. The built-in policies implement it, `forEachToolCall(...)` included, and so does
+`ToolCallApprover.forEachToolCall(...)`. A lambda does not: by default,
 `decideAsync(...)` fails with an `AsyncNotSupportedException`, so the invocation fails instead of blocking. A policy
 that does no blocking I/O can implement it with its `decide(...)`:
 
@@ -779,7 +779,7 @@ Both rules are hard rules, so a policy decides them. The role comes from the `In
 which your application sets, for example from the signed-in user:
 
 ```java
-ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) -> {
+ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) -> {
     String role = request.invocationContext().invocationParameters().get("role");
     if (call.toolName().equals("deleteAccount") && !"admin".equals(role)) {
         return ToolCallPolicyDecision.deny("Only administrators can delete accounts.");
@@ -827,7 +827,7 @@ Every transfer must be approved, but the approver approves the clear cases: a pa
 amount of at most 100 EUR. The application passes the saved payees in the `InvocationParameters`:
 
 ```java
-ToolCallApprover approver = ToolCallApprover.forEachCall((call, request) -> {
+ToolCallApprover approver = ToolCallApprover.forEachToolCall((call, request) -> {
     Set<String> savedPayees =
             request.invocationContext().invocationParameters().getOrDefault("savedPayees", Set.of());
     Map<String, Object> arguments = call.argumentsAsMap();
@@ -865,7 +865,7 @@ guardrail blocked. Here, it approves small transfers, but not when a guardrail b
 response, because such a response can come from instructions hidden in a document or an email:
 
 ```java
-ToolCallApprover approver = ToolCallApprover.forEachCall((call, request) -> {
+ToolCallApprover approver = ToolCallApprover.forEachToolCall((call, request) -> {
     boolean anotherCallWasBlocked = request.toolCalls().stream()
             .anyMatch(other -> other.outcome() == PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL);
     if (anotherCallWasBlocked) {
@@ -907,7 +907,7 @@ The model must never decide what a rule already decides. With `strictest(...)`, 
 answer of the model, and the model can still add calls that need a person:
 
 ```java
-ToolCallPolicy adminsOnlyDelete = ToolCallPolicy.forEachCall((call, request) ->
+ToolCallPolicy adminsOnlyDelete = ToolCallPolicy.forEachToolCall((call, request) ->
         call.toolName().equals("deleteAccount")
                 && !"admin".equals(request.invocationContext().invocationParameters().get("role"))
                 ? ToolCallPolicyDecision.deny("Only administrators can delete accounts.")
@@ -961,7 +961,7 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
         .tools(new BankTools())
         .toolCallPolicy(new DecisionModelToolCallPolicy(decisionModel))
-        .toolCallApprover(ToolCallApprover.forEachCall((call, request) ->
+        .toolCallApprover(ToolCallApprover.forEachToolCall((call, request) ->
                 call.toolName().equals("transferMoney")
                         && call.argumentsAsMap().get("amount") instanceof Number amount
                         && amount.doubleValue() <= 10
@@ -989,7 +989,7 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
         .toolProvider(mcpToolProvider)
         .toolCallPolicy(McpToolCallPolicy.requireApprovalForSideEffects())
-        .toolCallApprover(ToolCallApprover.forEachCall((call, request) ->
+        .toolCallApprover(ToolCallApprover.forEachToolCall((call, request) ->
                 call.toolName().equals("create_draft")
                         ? ToolCallApproverDecision.approve()
                         : ToolCallApproverDecision.escalate()))
@@ -1008,7 +1008,7 @@ The same AI Service can serve a chat, where a person approves, and a background 
 that rejects the calls that need approval when no person is there keeps the job from suspending:
 
 ```java
-ToolCallApprover approver = ToolCallApprover.forEachCall((call, request) -> {
+ToolCallApprover approver = ToolCallApprover.forEachToolCall((call, request) -> {
     boolean personAvailable =
             request.invocationContext().invocationParameters().getOrDefault("personAvailable", true);
     return personAvailable

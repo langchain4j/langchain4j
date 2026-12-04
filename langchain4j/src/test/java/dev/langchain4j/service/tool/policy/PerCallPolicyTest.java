@@ -19,7 +19,7 @@ class PerCallPolicyTest {
         List<RequestedToolCall> seen = new CopyOnWriteArrayList<>();
         ToolCallPolicyRequest request =
                 request(call("1", "getBalance"), call("2", "transferMoney"), call("3", "deleteAccount"));
-        ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, whole) -> {
+        ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, whole) -> {
             seen.add(call);
             assertThat(whole).isSameAs(request);
             return switch (call.toolName()) {
@@ -41,7 +41,7 @@ class PerCallPolicyTest {
 
     @Test
     void works_asynchronously() throws Exception {
-        ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) -> ToolCallPolicyDecision.deny("No."));
+        ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) -> ToolCallPolicyDecision.deny("No."));
 
         assertThat(policy.decideAsync(request(call("1", "getBalance")))
                         .get(5, SECONDS)
@@ -51,7 +51,7 @@ class PerCallPolicyTest {
 
     @Test
     void a_null_decision_fails_and_names_the_tool() {
-        ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) -> null);
+        ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) -> null);
 
         assertThatThrownBy(() -> policy.decide(request(call("1", "transferMoney"))))
                 .isExactlyInstanceOf(IllegalStateException.class)
@@ -60,7 +60,7 @@ class PerCallPolicyTest {
 
     @Test
     void asynchronously_a_failure_completes_the_future_instead_of_being_thrown() {
-        ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) -> {
+        ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) -> {
             throw new IllegalArgumentException("broken");
         });
 
@@ -74,12 +74,12 @@ class PerCallPolicyTest {
 
     @Test
     void a_null_function_is_rejected() {
-        assertThatThrownBy(() -> ToolCallPolicy.forEachCall(null)).isExactlyInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ToolCallPolicy.forEachToolCall(null)).isExactlyInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void can_require_approval() {
-        assertThat(ToolCallPolicy.forEachCall((call, request) -> ToolCallPolicyDecision.allow())
+        assertThat(ToolCallPolicy.forEachToolCall((call, request) -> ToolCallPolicyDecision.allow())
                         .canRequireApproval())
                 .isTrue();
     }

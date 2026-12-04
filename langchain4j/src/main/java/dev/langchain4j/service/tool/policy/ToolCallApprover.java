@@ -30,7 +30,7 @@ import java.util.function.BiFunction;
  *         .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
  *         .tools(new BankTools())
  *         .toolCallPolicy(ToolCallPolicy.requireApprovalFor("transferMoney"))
- *         .toolCallApprover(ToolCallApprover.forEachCall((call, request) ->
+ *         .toolCallApprover(ToolCallApprover.forEachToolCall((call, request) ->
  *                 call.argumentsAsMap().get("amount") instanceof Number amount && amount.doubleValue() <= 50
  *                         ? ToolCallApproverDecision.approve()
  *                         : ToolCallApproverDecision.escalate("Transfer over 50 EUR, or of an unknown amount")))
@@ -97,7 +97,7 @@ public interface ToolCallApprover {
      * @param decision the decision for a call; must not return {@code null}.
      * @return the approver.
      */
-    static ToolCallApprover forEachCall(
+    static ToolCallApprover forEachToolCall(
             BiFunction<? super PendingToolCall, ? super ToolCallApproverRequest, ? extends ToolCallApproverDecision>
                     decision) {
         return new PerCallApprover(decision);

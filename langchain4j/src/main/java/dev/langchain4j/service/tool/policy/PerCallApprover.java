@@ -9,7 +9,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 
 /**
- * The approver behind {@link ToolCallApprover#forEachCall(BiFunction)}.
+ * The approver behind {@link ToolCallApprover#forEachToolCall(BiFunction)}.
  */
 final class PerCallApprover implements ToolCallApprover {
 
@@ -30,7 +30,7 @@ final class PerCallApprover implements ToolCallApprover {
         for (PendingToolCall call : request.toolCallsToApprove()) {
             ToolCallApproverDecision decided = decision.apply(call, request);
             if (decided == null) {
-                throw new IllegalStateException("The function of ToolCallApprover.forEachCall(...) returned null for "
+                throw new IllegalStateException("The function of ToolCallApprover.forEachToolCall(...) returned null for "
                         + call.toolName() + ": return ToolCallApproverDecision.escalate() or another decision instead");
             }
             decisions.add(decided);
@@ -45,6 +45,6 @@ final class PerCallApprover implements ToolCallApprover {
 
     @Override
     public String toString() {
-        return "ToolCallApprover.forEachCall(" + decision + ")";
+        return "ToolCallApprover.forEachToolCall(" + decision + ")";
     }
 }

@@ -427,7 +427,7 @@ interaction fails the call the same way. In practice that means:
 | Custom `ToolExecutor` | `executeAsync` | `@Tool`-annotated methods are offloaded for you |
 | Chat model router ([`RoutingChatModel`](/tutorials/model-routing)) | `routeAsync` | `DecisionModelChatModelRouter` does, if its decision model supports `decideAsync` |
 | [Tool call policy](/tutorials/tool-approval) | `decideAsync` | the built-in policies do; `DecisionModelToolCallPolicy` if its decision model supports `decideAsync`, and `ChatModelToolCallPolicy` if its chat model supports `chatAsync` |
-| [Tool call approver](/tutorials/tool-approval#tool-call-approvers) | `decideAsync` | `ToolCallApprover.forEachCall(...)` does; `DecisionModelToolCallApprover` if its decision model supports `decideAsync`, and `ChatModelToolCallApprover` if its chat model supports `chatAsync` |
+| [Tool call approver](/tutorials/tool-approval#tool-call-approvers) | `decideAsync` | `ToolCallApprover.forEachToolCall(...)` does; `DecisionModelToolCallApprover` if its decision model supports `decideAsync`, and `ChatModelToolCallApprover` if its chat model supports `chatAsync` |
 
 A `TokenStream` AI Service with a tool call policy decides about the tool calls of each response in the same way,
 without blocking the thread that streams the response of the model: its policy and its approver must implement

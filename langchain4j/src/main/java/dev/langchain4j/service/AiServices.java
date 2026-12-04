@@ -975,7 +975,7 @@ public abstract class AiServices<T> {
      *
      * @param toolCallApprover the tool call approver; {@code null} for none
      * @return builder
-     * @see ToolCallApprover#forEachCall(BiFunction)
+     * @see ToolCallApprover#forEachToolCall(BiFunction)
      * @since 1.25.0
      */
     @Experimental

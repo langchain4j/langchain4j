@@ -86,7 +86,7 @@ class RequestedToolCallTest {
     @Test
     void a_policy_for_each_call_reads_the_arguments_and_the_tool() {
         AiServiceTool transferMoney = aiServiceTool("transferMoney");
-        ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) -> call.tool() == transferMoney
+        ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) -> call.tool() == transferMoney
                         && ((Number) call.argumentsAsMap().get("amount")).doubleValue() > 10
                 ? ToolCallPolicyDecision.requireApproval("Over 10 EUR")
                 : ToolCallPolicyDecision.allow());

@@ -21,7 +21,7 @@ import java.util.function.BiFunction;
  * Your own policy can look at each call (its {@link RequestedToolCall#argumentsAsMap() arguments}; never search the
  * JSON string), the tools and the conversation:
  * <pre>{@code
- * ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) -> isAdminAccount(call.argumentsAsMap())
+ * ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) -> isAdminAccount(call.argumentsAsMap())
  *         ? ToolCallPolicyDecision.deny("Changing admin accounts is not allowed.")
  *         : ToolCallPolicyDecision.allow());
  * }</pre>
@@ -80,7 +80,7 @@ public interface ToolCallPolicy {
                 + " (CompletableFuture), streaming (TokenStream) or reactive (Flow.Publisher) AI Service, override"
                 + " decideAsync(). If the policy does not perform blocking I/O, return"
                 + " CompletableFuture.completedFuture(decide(request)), or CompletableFuture.failedFuture(e) if"
-                + " decide(request) throws, or create the policy with ToolCallPolicy.forEachCall(..).");
+                + " decide(request) throws, or create the policy with ToolCallPolicy.forEachToolCall(..).");
     }
 
     /**
@@ -106,7 +106,7 @@ public interface ToolCallPolicy {
      * invocation context). For example, to ask before large transfers, and before a transfer whose amount cannot be
      * read:
      * <pre>{@code
-     * ToolCallPolicy policy = ToolCallPolicy.forEachCall((call, request) ->
+     * ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) ->
      *         call.toolName().equals("transferMoney")
      *                         && !(call.argumentsAsMap().get("amount") instanceof Number amount
      *                                 && amount.doubleValue() <= 1_000)
@@ -127,7 +127,7 @@ public interface ToolCallPolicy {
      * @param decision the decision for a call; must not return {@code null}.
      * @return the policy.
      */
-    static ToolCallPolicy forEachCall(
+    static ToolCallPolicy forEachToolCall(
             BiFunction<? super RequestedToolCall, ? super ToolCallPolicyRequest, ? extends ToolCallPolicyDecision>
                     decision) {
         return new PerCallPolicy(decision);

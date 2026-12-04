@@ -246,7 +246,7 @@ class ToolApprovalInputGuardrailsTest {
                 ? INPUT.failure("Deleting accounts is not possible here.")
                 : INPUT.success());
         List<ToolCallApproverRequest> approverRequests = new CopyOnWriteArrayList<>();
-        ToolCallApprover approver = ToolCallApprover.forEachCall((call, request) -> {
+        ToolCallApprover approver = ToolCallApprover.forEachToolCall((call, request) -> {
             approverRequests.add(request);
             return ToolCallApproverDecision.escalate();
         });

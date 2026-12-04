@@ -15,7 +15,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * A tool call the LLM requested in its response, before any decision about it: what a {@link ToolCallPolicy} decides
  * about. {@link ToolCallPolicyRequest#toolCalls()} has the calls of one LLM response, and
- * {@link ToolCallPolicy#forEachCall(BiFunction)} gets them one by one.
+ * {@link ToolCallPolicy#forEachToolCall(BiFunction)} gets them one by one.
  * <p>
  * The LLM does not run the tool itself: it asks for the call in its response, and the AI Service runs it, if the policy
  * lets it. After the policy decided, a {@link ToolCallApprover} and your application see the call as a

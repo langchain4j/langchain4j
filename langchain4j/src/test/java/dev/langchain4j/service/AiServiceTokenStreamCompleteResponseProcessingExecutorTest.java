@@ -179,7 +179,7 @@ class AiServiceTokenStreamCompleteResponseProcessingExecutorTest {
         MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
                 AiMessage.from(toolExecutionRequest), AiMessage.from("It is 42 degrees"));
         Tools tools = new Tools();
-        ToolCallPolicy allowAll = ToolCallPolicy.forEachCall((call, request) -> ToolCallPolicyDecision.allow());
+        ToolCallPolicy allowAll = ToolCallPolicy.forEachToolCall((call, request) -> ToolCallPolicyDecision.allow());
         // the same single thread processes the responses and runs the tools
         TokenStream tokenStream = tokenStream(model, tools, executorService, executorService, null, allowAll);
 
