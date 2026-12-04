@@ -50,10 +50,14 @@ jobs:
   build:
     needs: discover-modules
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.discover-modules.outputs.matrix) }}
     env:
+      AWS_CI_ROLE_ARN: ${{ secrets.AWS_CI_ROLE_ARN }}
       # The Maven repository without the SNAPSHOTs that the nightlies install themselves. actions/cache archives a
       # matched directory whole, so a "!" line only leaves out a sibling of what the lines above it match.
       # All nightlies must use the same lines, to restore and to save: they are part of the cache version.
@@ -96,6 +100,18 @@ jobs:
         with:
           project_id: ${{ secrets.GCP_PROJECT_ID }}
           credentials_json: ${{ secrets.GCP_CREDENTIALS_JSON }}
+
+      - name: Authenticate to AWS
+        # Required for Bedrock module
+        # Only the shard with the Bedrock module gets AWS credentials. The IAM role trusts only main and release/**.
+        # If this step fails or is skipped, only the Bedrock ITs are skipped
+        if: ${{ env.AWS_CI_ROLE_ARN != '' && contains(matrix.modules, 'langchain4j-bedrock') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) }}
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_CI_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 21600
 
       - name: Setup JBang
         # Required for MCP module
@@ -255,8 +271,8 @@ jobs:
           LC4J_GLOBAL_TEST_RETRY_ENABLED: true
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_CACHING_BASE_URL: ${{ secrets.ANTHROPIC_CACHING_BASE_URL }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          # Set by "Authenticate to AWS"; empty when that step did not run, so the check in this step reports the skipped Bedrock ITs
+          AWS_SECRET_ACCESS_KEY: ${{ env.AWS_SECRET_ACCESS_KEY }}
           AZURE_OPENAI_AUDIO_DEPLOYMENT_NAME: ${{ secrets.AZURE_OPENAI_AUDIO_DEPLOYMENT_NAME }}
           AZURE_OPENAI_AUDIO_ENDPOINT: ${{ secrets.AZURE_OPENAI_AUDIO_ENDPOINT }}
           AZURE_OPENAI_AUDIO_KEY: ${{ secrets.AZURE_OPENAI_AUDIO_KEY }}
