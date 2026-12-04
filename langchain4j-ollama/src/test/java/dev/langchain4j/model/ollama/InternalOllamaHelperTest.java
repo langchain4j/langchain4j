@@ -120,8 +120,7 @@ class InternalOllamaHelperTest {
                         .build())
                 .build();
 
-        String json =
-                OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaChatRequest(chatRequest, false));
+        String json = OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaChatRequest(chatRequest, false));
 
         // truncate is a sibling of model and messages, not a member of options, which carries num_ctx.
         assertThat(json).contains("\"truncate\":false");
@@ -138,8 +137,7 @@ class InternalOllamaHelperTest {
                         .build())
                 .build();
 
-        String json =
-                OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaChatRequest(chatRequest, false));
+        String json = OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaChatRequest(chatRequest, false));
 
         assertThat(json).doesNotContain("truncate");
     }
@@ -188,8 +186,7 @@ class InternalOllamaHelperTest {
                         .build())
                 .build();
 
-        String json =
-                OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaChatRequest(chatRequest, false));
+        String json = OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaChatRequest(chatRequest, false));
 
         assertThat(json).contains("\"think\":false");
         assertThat(json).doesNotContain("high");
@@ -237,8 +234,7 @@ class InternalOllamaHelperTest {
                         OllamaChatRequestParameters.builder().modelName("qwen3").build())
                 .build();
 
-        String json =
-                OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaChatRequest(chatRequest, false));
+        String json = OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaChatRequest(chatRequest, false));
 
         assertThat(json).doesNotContain("think");
     }
