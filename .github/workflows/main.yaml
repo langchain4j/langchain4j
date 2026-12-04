@@ -283,8 +283,10 @@ jobs:
 
       - name: Authenticate to AWS
         # Required for Bedrock module
-        # Only for merged code: the IAM role trusts only main and release/** (also skipped for PRs from forks)
+        # Skipped on pull requests: the IAM role trusts only main and release/**
+        # If this step fails or is skipped, only the Bedrock ITs are skipped
         if: ${{ env.AWS_CI_ROLE_ARN != '' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) }}
+        continue-on-error: true
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: ${{ secrets.AWS_CI_ROLE_ARN }}
