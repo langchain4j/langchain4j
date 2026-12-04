@@ -16,10 +16,13 @@ import dev.langchain4j.agentic.supervisor.SupervisorResponseStrategy;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.memory.chat.ChatMemoryProvider;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
+import dev.langchain4j.store.memory.chat.InMemoryChatMemoryStore;
 import dev.langchain4j.test.mock.MockChatModel;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -32,6 +35,9 @@ import org.junit.jupiter.api.Test;
 class SupervisorResumeTest {
 
     private static final String MEMORY_ID = "supervisor";
+
+    /** How the system message of the planner of a supervisor starts. */
+    private static final String PLANNER_PROMPT = "You are a planner expert";
 
     public interface Supervisor {
 
@@ -264,5 +270,141 @@ class SupervisorResumeTest {
         // a failed call is not resumed: the model is asked what to do for this request, from its first step
         assertThat(supervisor.invoke(MEMORY_ID, "do the work again")).isEqualTo("second-done");
         assertThat(invoked).containsExactly("first", "first", "second");
+    }
+
+    // ── The conversation in the scope ──
+
+    /** A store of scopes recording every copy it is given, with the messages a chat memory store held by then. */
+    private static class RecordingStore extends JsonInMemoryAgenticScopeStore {
+
+        private final List<String> savedScopes = new CopyOnWriteArrayList<>();
+        private final List<List<ChatMessage>> savedMessages = new CopyOnWriteArrayList<>();
+        private final InMemoryChatMemoryStore chatMemoryStore;
+
+        RecordingStore(InMemoryChatMemoryStore chatMemoryStore) {
+            this.chatMemoryStore = chatMemoryStore;
+        }
+
+        @Override
+        public boolean save(AgenticScopeKey key, DefaultAgenticScope agenticScope) {
+            savedScopes.add(AgenticScopeSerializer.toJson(agenticScope));
+            savedMessages.add(
+                    chatMemoryStore == null ? List.of() : List.copyOf(chatMemoryStore.getMessages(MEMORY_ID)));
+            return super.save(key, agenticScope);
+        }
+
+        /** A store holding only the copy saved once "first" completed and the model chose "second". */
+        JsonInMemoryAgenticScopeStore afterTheFirstAgent() {
+            JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+            store.save(getAllKeys().iterator().next(), AgenticScopeSerializer.fromJson(savedScopes.get(1)));
+            return store;
+        }
+    }
+
+    private static Supervisor supervisorWithChatMemoryProvider(
+            MockChatModel model, ChatMemoryProvider chatMemoryProvider, JsonInMemoryAgenticScopeStore store) {
+        return AgenticServices.supervisorBuilder(Supervisor.class)
+                .chatModel(model)
+                .responseStrategy(SupervisorResponseStrategy.LAST)
+                .contextGenerationStrategy(SupervisorContextStrategy.CHAT_MEMORY)
+                .chatMemoryProvider(chatMemoryProvider)
+                .subAgents(worker(null, "first"), worker(null, "second"))
+                .agenticScopeStore(store)
+                .build();
+    }
+
+    private static ChatMemoryProvider backedBy(InMemoryChatMemoryStore chatMemoryStore) {
+        return memoryId -> MessageWindowChatMemory.builder()
+                .id(memoryId)
+                .maxMessages(20)
+                .chatMemoryStore(chatMemoryStore)
+                .build();
+    }
+
+    @Test
+    void supervisor_with_a_chat_memory_provider_does_not_save_its_conversation_and_resumes_from_its_chat_memory() {
+        InMemoryChatMemoryStore chatMemoryStore = new InMemoryChatMemoryStore();
+        RecordingStore store = new RecordingStore(chatMemoryStore);
+        assertThat(supervisorWithChatMemoryProvider(plannerModel(), backedBy(chatMemoryStore), store)
+                        .invoke(MEMORY_ID, "do the work"))
+                .isEqualTo("second-done");
+
+        // the conversation is kept by the chat memory of the provider: no copy of the scope repeats it
+        assertThat(store.savedScopes)
+                .hasSizeGreaterThan(2)
+                .noneMatch(scope -> scope.contains("conversation") || scope.contains(PLANNER_PROMPT));
+
+        // after a crash, the chat memory store holds what it held when that copy of the scope was saved
+        InMemoryChatMemoryStore chatMemoryStoreAfterCrash = new InMemoryChatMemoryStore();
+        chatMemoryStoreAfterCrash.updateMessages(MEMORY_ID, store.savedMessages.get(1));
+        MockChatModel modelAfterCrash = plannerModel();
+        assertThat(supervisorWithChatMemoryProvider(
+                                modelAfterCrash, backedBy(chatMemoryStoreAfterCrash), store.afterTheFirstAgent())
+                        .invoke(MEMORY_ID, "do the work"))
+                .isEqualTo("second-done");
+
+        // "second" was invoked without asking the model again, which is then asked with the conversation of the
+        // interrupted call, as its chat memory kept it
+        assertThat(modelAfterCrash.requests()).hasSize(1);
+        assertThat(userMessages(modelAfterCrash.requests().get(0)))
+                .hasSize(3)
+                .anySatisfy(text -> assertThat(text).contains("first-done"))
+                .last()
+                .asString()
+                .contains("second-done");
+    }
+
+    @Test
+    void supervisor_whose_chat_memory_provider_lost_its_messages_resumes_at_the_agent_it_had_chosen() {
+        RecordingStore store = new RecordingStore(null);
+        ChatMemoryProvider inMemory = memoryId -> MessageWindowChatMemory.withMaxMessages(20);
+        assertThat(supervisorWithChatMemoryProvider(plannerModel(), inMemory, store)
+                        .invoke(MEMORY_ID, "do the work"))
+                .isEqualTo("second-done");
+
+        MockChatModel modelAfterCrash = plannerModel();
+        assertThat(supervisorWithChatMemoryProvider(modelAfterCrash, inMemory, store.afterTheFirstAgent())
+                        .invoke(MEMORY_ID, "do the work"))
+                .isEqualTo("second-done");
+
+        // the agent that the model had chosen is still invoked without asking it again, but the provider did not
+        // keep the conversation, and the supervisor does not save it for a provider: the model is asked with the
+        // last step only
+        assertThat(modelAfterCrash.requests()).hasSize(1);
+        assertThat(userMessages(modelAfterCrash.requests().get(0)))
+                .singleElement()
+                .asString()
+                .contains("second-done");
+    }
+
+    @Test
+    void conversation_of_a_supervisor_is_in_its_scope_only_while_its_call_is_in_progress() {
+        RecordingStore store = new RecordingStore(null);
+        Supervisor supervisor = AgenticServices.supervisorBuilder(Supervisor.class)
+                .chatModel(plannerModel())
+                .responseStrategy(SupervisorResponseStrategy.LAST)
+                .contextGenerationStrategy(SupervisorContextStrategy.CHAT_MEMORY)
+                .subAgents(
+                        worker(null, "first"),
+                        // an untyped workflow, whose input is the state of the scope, recorded with its invocation
+                        AgenticServices.sequenceBuilder()
+                                .name("second")
+                                .description("Does the second part of the work")
+                                .subAgents(AgenticServices.agentAction(
+                                        scope -> scope.writeState("secondOut", "second-done")))
+                                .outputKey("secondOut")
+                                .build())
+                .agenticScopeStore(store)
+                .build();
+
+        assertThat(supervisor.invoke(MEMORY_ID, "do the work")).isEqualTo("second-done");
+
+        // with the default chat memory, the copy saved while the call was in progress holds the conversation
+        assertThat(store.savedScopes.get(1)).contains(PLANNER_PROMPT);
+        // the one saved when the call ended does not, also in the recorded input of the untyped workflow
+        assertThat(store.savedScopes.get(store.savedScopes.size() - 1))
+                .contains("\"agentName\":\"second\"")
+                .doesNotContain("conversation")
+                .doesNotContain(PLANNER_PROMPT);
     }
 }

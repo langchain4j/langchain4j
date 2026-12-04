@@ -63,6 +63,12 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 public class PlannerBasedInvocationHandler implements InvocationHandler, InternalAgent {
+
+    /**
+     * The prefix of the keys under which the execution states of the planners are saved in the scope.
+     */
+    static final String EXECUTION_STATE_PREFIX = "__planner_state_";
+
     private final Executor executor;
 
     private final Function<AgenticScope, Object> output;
@@ -314,7 +320,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             currentScope.compensateAll();
             // a failed call is over, and what its agents did was just compensated: its position is not kept, so that
             // the next call on this scope is a new one, whatever its arguments, instead of a resume of this one
-            currentScope.writeState(PlannerLoop.EXECUTION_STATE_PREFIX + agentId(), null);
+            currentScope.writeState(EXECUTION_STATE_PREFIX + agentId(), null);
             if (isRootCall()) {
                 agentError(agentListener, currentScope, this, namedArgs, e);
                 currentScope.rootCallEnded(registry, agentListener, true);
@@ -497,7 +503,6 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
     }
 
     private class PlannerLoop implements PlannerExecutor {
-        static final String EXECUTION_STATE_PREFIX = "__planner_state_";
         private static final String COMPLETED_AGENTS_KEY = "__completedAgents";
         private static final String DONE_KEY = "__done";
         private static final String RESULT_KEY = "__result";

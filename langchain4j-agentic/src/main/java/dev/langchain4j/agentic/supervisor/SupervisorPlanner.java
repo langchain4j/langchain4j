@@ -80,7 +80,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
 
     // The conversation of the planner agent as it was saved, in JSON, until it is handed over to the planner agent
     // at the first action: what a resumed supervisor remembers of the steps already done when its chat memory did
-    // not survive, like the default one after a restart
+    // not survive, like the default one after a restart. It is saved for the default chat memory only
     private String savedConversation;
 
     private AgenticScope agenticScope;
@@ -557,8 +557,9 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
     /**
      * A chat memory created empty for a resumed supervisor starts from the conversation saved with its execution
      * state, if any: with the default strategy, what the supervisor already did is only in that conversation, since
-     * the default chat memory is lost with the JVM. A chat memory that kept its messages, like one backed by a
-     * store, is left as it is. The saved conversation is used once, so a chat memory evicted later starts empty.
+     * the default chat memory is lost with the JVM. The conversation is saved for the default chat memory only, see
+     * {@link #executionState()}. A chat memory that kept its messages is left as it is. The saved conversation is
+     * used once, so a chat memory evicted later starts empty.
      */
     private static ChatMemoryProvider restoringConversation(
             ChatMemoryProvider chatMemoryProvider, AtomicReference<String> conversationToRestore) {
@@ -619,9 +620,13 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
             state.put(NEXT_AGENT_KEY, nextAgentId);
             state.put(LAST_RESPONSE_KEY, lastResponse);
         }
-        String conversation = conversation();
-        if (conversation != null) {
-            state.put(CONVERSATION_KEY, conversation);
+        // a chat memory provider set on the builder is what has to keep its messages: the conversation is saved, and
+        // so copied into the scope at every step, only for the default chat memory, which is lost with the JVM
+        if (chatMemoryProvider == null) {
+            String conversation = conversation();
+            if (conversation != null) {
+                state.put(CONVERSATION_KEY, conversation);
+            }
         }
         return state;
     }
