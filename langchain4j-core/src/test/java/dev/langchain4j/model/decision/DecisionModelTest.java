@@ -90,7 +90,7 @@ class DecisionModelTest {
     }
 
     @Test
-    void should_keep_input_and_questions_when_applying_default_parameters() {
+    void should_keep_input_questions_and_instructions_when_applying_default_parameters() {
 
         // given
         TestDecisionModel model = new TestDecisionModel(DecisionRequestParameters.EMPTY);
@@ -172,6 +172,7 @@ class DecisionModelTest {
 
     private static DecisionRequest request(DecisionRequestParameters parameters) {
         return DecisionRequest.builder()
+                .instructions("Failing payouts always need attention today.")
                 .input("My payouts have been failing for 3 days")
                 .question(
                         "urgent",

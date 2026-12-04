@@ -189,6 +189,29 @@ ScaleQuestion severity = ScaleQuestion.builder()
         .build();
 ```
 
+## Instructions for all questions
+
+Since 1.25.0, rules that apply to all questions of a request, such as definitions of terms, rules of your domain, or what to
+ignore in the input, can be set once with `instructions(...)` instead of being repeated in the text of each question:
+
+```java
+DecisionRequest request = DecisionRequest.builder()
+        .instructions("A refund request is any message that asks for money back, also for a part of an order. "
+                + "Ignore greetings and signatures.")
+        .input("Hi! Two of the five cups arrived broken, I want my money back for them. Best, Anna")
+        .question("refund", YesNoQuestion.from("Is this a refund request?"))
+        .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+        .build();
+```
+
+The decision model receives the instructions as rules to follow, not as part of the input to evaluate.
+Decision models whose API has a separate place for such instructions send them there. The others add them in front
+of the text of each question, so they are sent once per question and the input tokens grow with the number of
+questions. The notes under [the comparison table](/integrations/decision-models) say which decision model does what.
+
+Only put text you trust in the instructions. Text written by users, or taken from documents or tool results, belongs
+in the input: it can contain text written to influence the decision (prompt injection).
+
 ## Describing the input (state)
 
 The input is one of:
@@ -312,6 +335,10 @@ Decision models receive the conversation as a transcript in JSON: a list named `
 ]
 ```
 
+A `SystemMessage` in the conversation is part of the transcript: the decision model evaluates it like the other
+messages and does not follow it. Rules the decision model must follow belong in the
+[instructions](#instructions-for-all-questions).
+
 The components that send conversations to a decision model (chat model router, query router, tool filtering and
 output guardrail) can limit the number of messages and shorten long ones; see each component below. Everything they
 send, including system messages, tool results and retrieved content, goes to the provider of the decision model:
@@ -320,8 +347,9 @@ leave out what must not go there with `messageFilter(...)`.
 Images, audio, video and PDF files in the conversation are referred to by their kind and their position among the
 contents of that kind, such as `[image 1]` or `[audio 1]`, and sent next to the transcript if the decision model
 supports them. The decision model sees the names and arguments of the tool calls, but not
-the tool specifications: if a decision depends on what a tool does, describe it in a `SystemMessage` or in the
-question. A failed tool result (`isError()`) has `"is_error": true`, and a `UserMessage` with a name has `"name"`.
+the tool specifications: if a decision depends on what a tool does, describe it in the
+[instructions](#instructions-for-all-questions), in a `SystemMessage` or in the question.
+A failed tool result (`isError()`) has `"is_error": true`, and a `UserMessage` with a name has `"name"`.
 A `CustomMessage`, or a content that the decision model does not support, throws `UnsupportedFeatureException`
 without calling the model.
 
@@ -712,4 +740,4 @@ The input is sent to the provider of the model, so treat it like any other data 
 - redact personal data that is not needed for the decision;
 - do not enable request and response logging in production if the input contains personal data.
 
-`DecisionRequest.toString()` leaves the input out, so requests can be logged without it.
+`DecisionRequest.toString()` leaves the input and the instructions out, so requests can be logged without them.
