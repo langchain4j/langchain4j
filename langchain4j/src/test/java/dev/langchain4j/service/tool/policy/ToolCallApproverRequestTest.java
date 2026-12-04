@@ -38,7 +38,7 @@ class ToolCallApproverRequestTest {
         return PendingToolCall.builder()
                 .toolExecutionRequest(request)
                 .outcome(outcome)
-                .resultText(outcome == DENIED ? "Not allowed." : null)
+                .toolResultText(outcome == DENIED ? "Not allowed." : null)
                 .build();
     }
 
@@ -81,7 +81,7 @@ class ToolCallApproverRequestTest {
         PendingToolCall blocked = PendingToolCall.builder()
                 .toolExecutionRequest(BALANCE)
                 .outcome(BLOCKED_BY_GUARDRAIL)
-                .resultText("Balances are not shown here.")
+                .toolResultText("Balances are not shown here.")
                 .build();
 
         ToolCallApproverRequest request = builder(List.of(blocked, APPROVAL_CALL_1, DENIED_CALL))
@@ -100,7 +100,7 @@ class ToolCallApproverRequestTest {
         PendingToolCall blocked = PendingToolCall.builder()
                 .toolExecutionRequest(BALANCE)
                 .outcome(BLOCKED_BY_GUARDRAIL)
-                .resultText("Balances are not shown here.")
+                .toolResultText("Balances are not shown here.")
                 .build();
 
         assertThatThrownBy(() -> builder(List.of(blocked)).build())

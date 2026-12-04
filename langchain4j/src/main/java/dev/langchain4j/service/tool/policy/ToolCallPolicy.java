@@ -182,26 +182,27 @@ public interface ToolCallPolicy {
      * @see #limitCalls(String, int, String)
      */
     static ToolCallPolicy limitCalls(String toolName, int maxCalls) {
-        return limitCalls(toolName, maxCalls, LimitCallsPolicy.defaultResultText(toolName, maxCalls));
+        return limitCalls(toolName, maxCalls, LimitCallsPolicy.defaultToolResultText(toolName, maxCalls));
     }
 
     /**
-     * Like {@link #limitCalls(String, int)}, with your own text as the result of each call over the limit.
+     * Like {@link #limitCalls(String, int)}, with your own text as the tool result of each call over the limit.
      *
      * @param toolName   the name of the tool; not blank.
      * @param maxCalls   the maximum number of calls per user message; greater than zero.
-     * @param resultText the text the LLM gets instead of the result of a call over the limit; not blank.
+     * @param toolResultText the text the LLM gets as the tool result of a call over the limit, instead of running it; not
+     *                       blank.
      * @return the policy.
      */
-    static ToolCallPolicy limitCalls(String toolName, int maxCalls, String resultText) {
-        return new LimitCallsPolicy(toolName, maxCalls, resultText);
+    static ToolCallPolicy limitCalls(String toolName, int maxCalls, String toolResultText) {
+        return new LimitCallsPolicy(toolName, maxCalls, toolResultText);
     }
 
     /**
      * Combines policies: for each call, the strictest decision of all policies wins. A deny is stricter than a
      * required approval, which is stricter than an allow. When several policies give the strictest decision for a
      * call, the one from the first of them (in the order given here) is used, with its
-     * {@link ToolCallPolicyDecision#resultText() result text} or
+     * {@link ToolCallPolicyDecision#toolResultText() tool result text} or
      * {@link ToolCallPolicyDecision#approvalReason() approval reason}.
      * <p>
      * It works with asynchronous, streaming and reactive AI Services when all the combined policies do: it asks all of

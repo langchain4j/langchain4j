@@ -19,12 +19,12 @@ final class LimitCallsPolicy implements ToolCallPolicy, NamesTools {
 
     private final String toolName;
     private final int maxCalls;
-    private final String resultText;
+    private final String toolResultText;
 
-    LimitCallsPolicy(String toolName, int maxCalls, String resultText) {
+    LimitCallsPolicy(String toolName, int maxCalls, String toolResultText) {
         this.toolName = ensureNotBlank(toolName, "toolName");
         this.maxCalls = ensureGreaterThanZero(maxCalls, "maxCalls");
-        this.resultText = ensureNotBlank(resultText, "resultText");
+        this.toolResultText = ensureNotBlank(toolResultText, "toolResultText");
     }
 
     @Override
@@ -32,7 +32,7 @@ final class LimitCallsPolicy implements ToolCallPolicy, NamesTools {
         return Set.of(toolName);
     }
 
-    static String defaultResultText(String toolName, int maxCalls) {
+    static String defaultToolResultText(String toolName, int maxCalls) {
         return "The tool '%s' was not called: it can be called at most %s time%s per user message."
                 .formatted(toolName, maxCalls, maxCalls == 1 ? "" : "s");
     }
@@ -48,7 +48,7 @@ final class LimitCallsPolicy implements ToolCallPolicy, NamesTools {
             } else {
                 calls++;
                 decisions.add(calls > maxCalls
-                        ? ToolCallPolicyDecision.deny(resultText)
+                        ? ToolCallPolicyDecision.deny(toolResultText)
                         : ToolCallPolicyDecision.allow());
             }
         }

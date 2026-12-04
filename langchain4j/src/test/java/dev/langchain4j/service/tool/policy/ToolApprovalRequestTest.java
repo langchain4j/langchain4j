@@ -32,7 +32,7 @@ class ToolApprovalRequestTest {
     static final PendingToolCall DENIED_CALL = PendingToolCall.builder()
             .toolExecutionRequest(call("3", "deleteAccount"))
             .outcome(DENIED)
-            .resultText("Deleting accounts is not allowed.")
+            .toolResultText("Deleting accounts is not allowed.")
             .build();
     static final PendingToolCall CLOSE = PendingToolCall.builder()
             .toolExecutionRequest(call("4", "closeCard"))
@@ -177,10 +177,10 @@ class ToolApprovalRequestTest {
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {" "})
-    void reject_all_needs_a_result_text(String resultText) {
-        assertThatThrownBy(() -> request(TRANSFER).rejectAll(resultText))
+    void reject_all_needs_a_result_text(String toolResultText) {
+        assertThatThrownBy(() -> request(TRANSFER).rejectAll(toolResultText))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("resultText cannot be null or blank");
+                .hasMessage("toolResultText cannot be null or blank");
     }
 
     @Test

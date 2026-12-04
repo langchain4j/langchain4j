@@ -140,7 +140,7 @@ On a suspension, the result has:
 
 - `toolApprovalRequest()`: the request. `toolCalls()` lists every call of the LLM response, each with an
   `outcome()`: `ALLOWED` (by the policy) or `APPROVED` (by the approver; both run on resume), `DENIED` (by the policy)
-  or `REJECTED` (by the approver; both do not run, `resultText()` says why), `BLOCKED_BY_GUARDRAIL`, or
+  or `REJECTED` (by the approver; both do not run, `toolResultText()` says why), `BLOCKED_BY_GUARDRAIL`, or
   `APPROVAL_REQUIRED` (with an optional `approvalReason()` to show to the user). `toolCallsToApprove()` lists only the
   calls that wait for an answer. Each call also has `toolName()`, `arguments()` (the arguments as a JSON string, the
   ones the call will run with) and `argumentsAsMap()` (the same arguments parsed into a read-only map; it throws a
@@ -149,7 +149,7 @@ On a suspension, the result has:
   LLM response that holds the calls.
 
 To answer, create a `ToolApprovalResponse` from the request with `decide(...)` (one decision per call),
-`approveAll()` or `rejectAll(resultText)`, and pass it to the resume method. On resume, the approved and allowed calls
+`approveAll()` or `rejectAll(toolResultText)`, and pass it to the resume method. On resume, the approved and allowed calls
 run with the arguments the input guardrails left them (the guardrails do not run again), and the tool-calling loop
 continues: the LLM gets the results, and may answer, call more tools, or suspend again.
 
@@ -309,7 +309,7 @@ For each call, a policy returns one of three `ToolCallPolicyDecision`s:
 | Decision | Effect |
 |---|---|
 | `allow()` | The call runs, unless its tool is marked with `requiresApproval = true`: such a call still must be approved. |
-| `deny(resultText)` | The call does not run. The LLM gets `resultText` as its result. |
+| `deny(toolResultText)` | The call does not run. The LLM gets `toolResultText` as the tool result of the call, instead of running it. |
 | `requireApproval()`, `requireApproval(reason)` | The call must be approved; the reason is shown with it. |
 
 A policy never approves a call. A call that must be approved goes to the [tool call approver](#tool-call-approvers),
@@ -329,7 +329,7 @@ checked either.
 |---|---|
 | `ToolCallPolicy.requireApprovalFor("a", "b")` | Calls of the named tools must be approved; others are allowed. |
 | `ToolCallPolicy.requireApprovalForAll()` | Every call must be approved. |
-| `ToolCallPolicy.limitCalls("searchWeb", 3)` | The LLM can call `searchWeb` at most 3 times per user message; calls over the limit are denied with a text that names the limit (or your own text: `limitCalls(name, max, resultText)`). It also counts the calls that a small memory window no longer holds, except calls the window dropped before a suspension, which a resume no longer knows. A call limit never requires approval, so an AI Service whose only policy is a call limit needs no resume method. |
+| `ToolCallPolicy.limitCalls("searchWeb", 3)` | The LLM can call `searchWeb` at most 3 times per user message; calls over the limit are denied with a text that names the limit (or your own text: `limitCalls(name, max, toolResultText)`). It also counts the calls that a small memory window no longer holds, except calls the window dropped before a suspension, which a resume no longer knows. A call limit never requires approval, so an AI Service whose only policy is a call limit needs no resume method. |
 | `ToolCallPolicy.forEachCall((call, request) -> ...)` | Your own decision for each call (see [below](#your-own-policy)). |
 | `ToolCallPolicy.strictest(p1, p2, ...)` | Combines policies: for each call, the strictest decision wins (deny, then require approval, then allow). |
 | `McpToolCallPolicy.requireApprovalForSideEffects()` | For [MCP](/tutorials/mcp#approving-mcp-tool-calls) tools: calls must be approved unless the MCP server marks the tool as read-only, or as a tool that only adds data and does not interact with external entities (so sending an email must be approved, while a read-only tool such as a web search runs). Use it only with MCP servers you trust: the hints come from the server. Only tools that come from an `McpToolProvider` count as MCP tools: other tools, also MCP tools given with `tools(Map)`, are allowed. |
@@ -411,7 +411,7 @@ build of the AI Service. For each call, it returns one of three `ToolCallApprove
 | Decision | Effect |
 |---|---|
 | `approve()` | The call runs, without asking anyone. |
-| `reject(resultText)` | The call does not run. The LLM gets `resultText` as its result. |
+| `reject(toolResultText)` | The call does not run. The LLM gets `toolResultText` as the tool result of the call, instead of running it. |
 | `escalate()`, `escalate(reason)` | A person decides: the AI Service suspends, as without an approver. The reason replaces the one of the policy. |
 
 The order is always the same: tool input guardrails, then the policy, then the approver, then your application. So
@@ -598,7 +598,7 @@ tool marked with `requiresApproval = true` waits for approval even when the chat
 fails or its
 answer cannot be read, every call of the response waits for approval; with `fallbackStrategy(FallbackStrategy.FAIL)`,
 the invocation fails instead. The user message, the line that shows each call, the user message with retrieved
-content and the text for a denied call (`denyResultTemplate(...)`) can be changed, as for the
+content and the text for a denied call (`denyToolResultTemplate(...)`) can be changed, as for the
 `ChatModelToolCallApprover` below.
 
 Pick it over the `DecisionModelToolCallPolicy` when you want to state your own rules, when your provider has no
@@ -679,7 +679,7 @@ them, set `ChatModelToolCallApprover.DEFAULT_INSTRUCTIONS + "\n" + yourRules`.
 Which calls it reviews works as for the `DecisionModelToolCallApprover`. The user message, the line
 that shows each call (`toolCallTemplate(...)`, with `{{number}}`, `{{name}}`, `{{description}}` and `{{arguments}}`),
 the user message with retrieved content (`retrievedContentTemplate(...)` and `markRetrievedContent(...)`, as above) and the text for a rejected call
-(`rejectResultTemplate(...)`, used with `rejectCalls(true)`) can be changed. If the reviewer fails or its answer
+(`rejectToolResultTemplate(...)`, used with `rejectCalls(true)`) can be changed. If the reviewer fails or its answer
 cannot be read, the calls wait for a person.
 Use a capable model, other than the one of the AI Service if you can.
 
@@ -719,7 +719,7 @@ A policy and an approver answer different questions:
 | Question | Does this call need approval? | Can I approve this call instead of a person? |
 | Decides about | Every call of the LLM response (except calls a guardrail blocked and the calls of a tool search's own search tool) | Only the calls that must be approved |
 | Sees | The calls it decides about, as `RequestedToolCall` | Every call of the LLM response with what was decided about it so far, as `PendingToolCall` |
-| Answers | `allow()`, `deny(resultText)`, `requireApproval(reason)` | `approve()`, `reject(resultText)`, `escalate(reason)` |
+| Answers | `allow()`, `deny(toolResultText)`, `requireApproval(reason)` | `approve()`, `reject(toolResultText)`, `escalate(reason)` |
 | Can make a call run without a person | Only a call that needs no approval (not a call of a marked tool) | Yes: that is its purpose |
 | Can stop a call | Yes (`deny`) | Yes (`reject`), only a call that must be approved |
 | When it is not sure | Requires approval | Escalates to a person |
@@ -1020,7 +1020,7 @@ Result<String> result = assistant.chat(
         "Pay the open invoices", InvocationParameters.from(Map.of("personAvailable", false)));
 ```
 
-The LLM gets the result text for each rejected call, and can report what it could not do. The AI Service still
+The LLM gets the tool result text for each rejected call, and can report what it could not do. The AI Service still
 needs a resume method, for the invocations with a person.
 
 </details>
@@ -1300,7 +1300,7 @@ whose result is the suspended result; the resume is a new invocation, with its o
 - The suspended calls, with their arguments as the tool input guardrails left them (values a guardrail added included),
   are stored in the chat memory and in `ToolApprovalRequest.toJson()`. Pass values the LLM must not see, such as
   tokens, with `InvocationParameters`, not as tool arguments.
-- The `resultText` of a denied or rejected call goes to the LLM: do not put anything in it that the LLM must not see.
+- The `toolResultText` of a denied or rejected call goes to the LLM: do not put anything in it that the LLM must not see.
 - The model-based policies and approvers send the conversation and the calls to the model you configure. Arguments
   that a tool input
   guardrail added are left out, also inside objects, and a value a guardrail rewrote is sent as rewritten. A call whose

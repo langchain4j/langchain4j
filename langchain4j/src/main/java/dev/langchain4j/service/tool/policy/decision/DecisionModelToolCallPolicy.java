@@ -110,9 +110,9 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
             .build();
 
     /**
-     * The default text the LLM gets instead of the result of a denied call.
+     * The default text the LLM gets as the tool result of a denied call.
      */
-    public static final String DEFAULT_DENY_RESULT_TEXT =
+    public static final String DEFAULT_DENY_TOOL_RESULT_TEXT =
             "The tool was not called: the call does not match what the user asked for.";
 
     /**
@@ -146,7 +146,7 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
     private final ToolCallJudge judge;
     private final double requireApprovalThreshold;
     private final @Nullable Double denyThreshold;
-    private final String denyResultText;
+    private final String denyToolResultText;
     private final FallbackStrategy fallbackStrategy;
 
     /**
@@ -165,9 +165,9 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
         this.denyThreshold = builder.denyThreshold == null
                 ? null
                 : ToolCallJudge.ensureProbability(builder.denyThreshold, "denyThreshold");
-        ensureDenySettingsAreUsed(builder.denyThreshold, builder.denyQuestion, builder.denyResultText);
-        this.denyResultText =
-                ensureNotBlank(getOrDefault(builder.denyResultText, DEFAULT_DENY_RESULT_TEXT), "denyResultText");
+        ensureDenySettingsAreUsed(builder.denyThreshold, builder.denyQuestion, builder.denyToolResultText);
+        this.denyToolResultText =
+                ensureNotBlank(getOrDefault(builder.denyToolResultText, DEFAULT_DENY_TOOL_RESULT_TEXT), "denyToolResultText");
         this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.REQUIRE_APPROVAL);
         this.judge = new ToolCallJudge(
                 ensureNotNull(builder.decisionModel, "decisionModel"),
@@ -233,7 +233,7 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
             Answer answer = answers.get(i);
             ToolCallPolicyDecision decision;
             if (denyThreshold != null && answer.denyProbability() >= denyThreshold) {
-                decision = ToolCallPolicyDecision.deny(denyResultText);
+                decision = ToolCallPolicyDecision.deny(denyToolResultText);
             } else if (answer.probability() >= requireApprovalThreshold) {
                 decision = ToolCallPolicyDecision.requireApproval();
             } else {
@@ -271,10 +271,10 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
      * Fails when deny settings are set without a deny threshold, which they would have no effect without.
      */
     private static void ensureDenySettingsAreUsed(
-            @Nullable Double denyThreshold, @Nullable YesNoQuestion denyQuestion, @Nullable String denyResultText) {
-        if (denyThreshold == null && (denyQuestion != null || denyResultText != null)) {
+            @Nullable Double denyThreshold, @Nullable YesNoQuestion denyQuestion, @Nullable String denyToolResultText) {
+        if (denyThreshold == null && (denyQuestion != null || denyToolResultText != null)) {
             throw new IllegalArgumentException(
-                    "denyQuestion and denyResultText are only used with a deny threshold: set denyThreshold(...)");
+                    "denyQuestion and denyToolResultText are only used with a deny threshold: set denyThreshold(...)");
         }
     }
 
@@ -304,7 +304,7 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
         private Double requireApprovalThreshold;
         private YesNoQuestion denyQuestion;
         private Double denyThreshold;
-        private String denyResultText;
+        private String denyToolResultText;
         private FallbackStrategy fallbackStrategy;
         private Integer maxMessages;
         private Integer maxMessageLength;
@@ -373,12 +373,12 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
         }
 
         /**
-         * Sets the text the LLM gets instead of the result of a denied call.
+         * Sets the text the LLM gets as the tool result of a denied call.
          * <p>
-         * Default value is {@link DecisionModelToolCallPolicy#DEFAULT_DENY_RESULT_TEXT}.
+         * Default value is {@link DecisionModelToolCallPolicy#DEFAULT_DENY_TOOL_RESULT_TEXT}.
          */
-        public Builder denyResultText(String denyResultText) {
-            this.denyResultText = denyResultText;
+        public Builder denyToolResultText(String denyToolResultText) {
+            this.denyToolResultText = denyToolResultText;
             return this;
         }
 

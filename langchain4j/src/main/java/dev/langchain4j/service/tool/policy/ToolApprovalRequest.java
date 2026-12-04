@@ -126,15 +126,15 @@ public final class ToolApprovalRequest {
     }
 
     /**
-     * Rejects every call that waits for a decision. None of them runs, and the LLM gets {@code resultText} as the
-     * result of each.
+     * Rejects every call that waits for a decision. None of them runs, and the LLM gets {@code toolResultText} as the
+     * tool result of each, instead of running it.
      *
-     * @param resultText the text the LLM gets as the result of each rejected call; must not be blank. Do not put
-     *                   anything in it that the LLM must not see.
+     * @param toolResultText the text the LLM gets as the tool result of each rejected call, instead of running it; must
+     *                       not be blank. Do not put anything in it that the LLM must not see.
      * @return the decisions, to resume the invocation with.
      */
-    public ToolApprovalResponse rejectAll(String resultText) {
-        ToolApprovalDecision rejection = ToolApprovalDecision.reject(resultText);
+    public ToolApprovalResponse rejectAll(String toolResultText) {
+        ToolApprovalDecision rejection = ToolApprovalDecision.reject(toolResultText);
         return decide(call -> rejection);
     }
 

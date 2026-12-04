@@ -132,10 +132,10 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
             "REQUIRE_APPROVAL" or "DENY", "reason": "<short reason>"}]}""");
 
     /**
-     * The default template of the text the LLM of the AI Service gets instead of the result of a denied call. It can
+     * The default template of the text the LLM of the AI Service gets as the tool result of a denied call. It can
      * use the {@code {{reason}}} variable: the reason the chat model gave.
      */
-    public static final PromptTemplate DEFAULT_DENY_RESULT_TEMPLATE = ToolCallReviewer.DEFAULT_DENY_RESULT_TEMPLATE;
+    public static final PromptTemplate DEFAULT_DENY_TOOL_RESULT_TEMPLATE = ToolCallReviewer.DEFAULT_DENY_TOOL_RESULT_TEMPLATE;
 
     /**
      * The default template of the line that shows one call to check, in the {@code {{toolCalls}}} variable of the user
@@ -172,7 +172,7 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
     private static final List<String> VERDICTS = List.of("ALLOW", "REQUIRE_APPROVAL", "DENY");
 
     private final ToolCallReviewer reviewer;
-    private final PromptTemplate denyResultTemplate;
+    private final PromptTemplate denyToolResultTemplate;
     private final FallbackStrategy fallbackStrategy;
     private final boolean denyCalls;
 
@@ -197,13 +197,13 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
                 builder.maxMessageLength,
                 builder.messageFilter,
                 VERDICTS);
-        this.denyResultTemplate = ToolCallReviewer.ensureOnlyVariables(
-                getOrDefault(builder.denyResultTemplate, DEFAULT_DENY_RESULT_TEMPLATE), "denyResultTemplate", "reason");
+        this.denyToolResultTemplate = ToolCallReviewer.ensureOnlyVariables(
+                getOrDefault(builder.denyToolResultTemplate, DEFAULT_DENY_TOOL_RESULT_TEMPLATE), "denyToolResultTemplate", "reason");
         this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.REQUIRE_APPROVAL);
         this.denyCalls = getOrDefault(builder.denyCalls, false);
-        if (!denyCalls && builder.denyResultTemplate != null) {
+        if (!denyCalls && builder.denyToolResultTemplate != null) {
             throw new IllegalArgumentException(
-                    "denyResultTemplate is only used when the chat model may deny calls: set denyCalls(true)");
+                    "denyToolResultTemplate is only used when the chat model may deny calls: set denyCalls(true)");
         }
     }
 
@@ -260,7 +260,7 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
                 decision = ToolCallPolicyDecision.allow();
             } else if (review.verdict().equals("DENY") && denyCalls) {
                 decision = ToolCallPolicyDecision.deny(
-                        denyResultTemplate.apply(Map.of("reason", reason)).text());
+                        denyToolResultTemplate.apply(Map.of("reason", reason)).text());
             } else {
                 decision = ToolCallPolicyDecision.requireApproval(reason);
             }
@@ -310,7 +310,7 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
         private ChatModel chatModel;
         private String instructions;
         private PromptTemplate userMessageTemplate;
-        private PromptTemplate denyResultTemplate;
+        private PromptTemplate denyToolResultTemplate;
         private FallbackStrategy fallbackStrategy;
         private Boolean denyCalls;
         private Integer maxMessages;
@@ -358,13 +358,13 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
         }
 
         /**
-         * Sets the template of the text the LLM of the AI Service gets instead of the result of a denied call. It can
+         * Sets the template of the text the LLM of the AI Service gets as the tool result of a denied call. It can
          * use the {@code {{reason}}} variable.
          * <p>
-         * Default value is {@link ChatModelToolCallPolicy#DEFAULT_DENY_RESULT_TEMPLATE}.
+         * Default value is {@link ChatModelToolCallPolicy#DEFAULT_DENY_TOOL_RESULT_TEMPLATE}.
          */
-        public Builder denyResultTemplate(PromptTemplate denyResultTemplate) {
-            this.denyResultTemplate = denyResultTemplate;
+        public Builder denyToolResultTemplate(PromptTemplate denyToolResultTemplate) {
+            this.denyToolResultTemplate = denyToolResultTemplate;
             return this;
         }
 
@@ -425,7 +425,7 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
 
         /**
          * Sets whether the chat model may deny calls. When it denies a call, the call does not run and the LLM of the
-         * AI Service gets the reason (see {@link #denyResultTemplate(PromptTemplate)}). A denied call is not shown to a
+         * AI Service gets the reason (see {@link #denyToolResultTemplate(PromptTemplate)}). A denied call is not shown to a
          * person.
          * <p>
          * Default value is {@code false}: a call the chat model would deny waits for approval, with the chat model's

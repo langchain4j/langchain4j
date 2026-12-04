@@ -198,7 +198,7 @@ class ToolApprovalAutoApprovalTest {
         Result<String> suspended = assistant.chat("Pay Mallory 5 and Eve 5000");
 
         assertThat(suspended.toolApprovalRequest().toolCalls())
-                .extracting(PendingToolCall::outcome, PendingToolCall::resultText)
+                .extracting(PendingToolCall::outcome, PendingToolCall::toolResultText)
                 .containsExactly(
                         tuple(PendingToolCall.Outcome.REJECTED, "Transfers to Mallory are not allowed."),
                         tuple(PendingToolCall.Outcome.APPROVAL_REQUIRED, null));

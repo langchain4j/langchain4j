@@ -220,7 +220,7 @@ class ToolApprovalInputGuardrailsTest {
         assertThat(suspended.toolCalls())
                 .extracting(PendingToolCall::outcome)
                 .containsExactly(PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL, PendingToolCall.Outcome.APPROVAL_REQUIRED);
-        assertThat(suspended.toolCalls().get(0).resultText()).isEqualTo("Deleting accounts is not possible here.");
+        assertThat(suspended.toolCalls().get(0).toolResultText()).isEqualTo("Deleting accounts is not possible here.");
 
         End resumed = service.resume(suspended.approveAll());
 
@@ -257,7 +257,7 @@ class ToolApprovalInputGuardrailsTest {
         assertThat(approverRequests).hasSize(1);
         ToolCallApproverRequest approverRequest = approverRequests.get(0);
         assertThat(approverRequest.toolCalls())
-                .extracting(PendingToolCall::toolName, PendingToolCall::outcome, PendingToolCall::resultText)
+                .extracting(PendingToolCall::toolName, PendingToolCall::outcome, PendingToolCall::toolResultText)
                 .containsExactly(
                         tuple(
                                 "deleteAccount",

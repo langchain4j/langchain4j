@@ -124,7 +124,7 @@ class ToolApprovalEventsTest {
                 .extracting(
                         event -> event.request().name(),
                         ToolCallDecidedEvent::outcome,
-                        ToolCallDecidedEvent::resultText,
+                        ToolCallDecidedEvent::toolResultText,
                         ToolCallDecidedEvent::approvalReason)
                 .containsExactly(
                         tuple("balance", ToolCallDecidedEvent.Outcome.ALLOWED, null, null),
@@ -141,7 +141,7 @@ class ToolApprovalEventsTest {
                 .extracting(
                         event -> event.request().arguments(),
                         ToolCallDecidedEvent::outcome,
-                        ToolCallDecidedEvent::resultText,
+                        ToolCallDecidedEvent::toolResultText,
                         ToolCallDecidedEvent::approvalReason)
                 .containsExactly(
                         tuple("{\"to\":\"Ann\"}", ToolCallDecidedEvent.Outcome.APPROVED, null, "A payment."),

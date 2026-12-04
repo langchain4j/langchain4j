@@ -19,7 +19,7 @@ class ToolCallPolicyDecisionTest {
         assertThat(decision.isAllowed()).isTrue();
         assertThat(decision.isDenied()).isFalse();
         assertThat(decision.isApprovalRequired()).isFalse();
-        assertThat(decision.resultText()).isNull();
+        assertThat(decision.toolResultText()).isNull();
         assertThat(decision.approvalReason()).isNull();
         assertThat(decision).hasToString("ToolCallPolicyDecision.allow()");
     }
@@ -31,7 +31,7 @@ class ToolCallPolicyDecisionTest {
         assertThat(decision.isAllowed()).isFalse();
         assertThat(decision.isDenied()).isTrue();
         assertThat(decision.isApprovalRequired()).isFalse();
-        assertThat(decision.resultText()).isEqualTo("Not allowed for this user.");
+        assertThat(decision.toolResultText()).isEqualTo("Not allowed for this user.");
         assertThat(decision.approvalReason()).isNull();
         assertThat(decision).hasToString("ToolCallPolicyDecision.deny(\"Not allowed for this user.\")");
     }
@@ -43,7 +43,7 @@ class ToolCallPolicyDecisionTest {
         assertThat(decision.isAllowed()).isFalse();
         assertThat(decision.isDenied()).isFalse();
         assertThat(decision.isApprovalRequired()).isTrue();
-        assertThat(decision.resultText()).isNull();
+        assertThat(decision.toolResultText()).isNull();
         assertThat(decision.approvalReason()).isNull();
         assertThat(decision).hasToString("ToolCallPolicyDecision.requireApproval()");
     }
@@ -54,17 +54,17 @@ class ToolCallPolicyDecisionTest {
 
         assertThat(decision.isApprovalRequired()).isTrue();
         assertThat(decision.approvalReason()).isEqualTo("Amount over 1000");
-        assertThat(decision.resultText()).isNull();
+        assertThat(decision.toolResultText()).isNull();
         assertThat(decision).hasToString("ToolCallPolicyDecision.requireApproval(\"Amount over 1000\")");
     }
 
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {" ", "\n"})
-    void deny_needs_a_result_text(String resultText) {
-        assertThatThrownBy(() -> ToolCallPolicyDecision.deny(resultText))
+    void deny_needs_a_result_text(String toolResultText) {
+        assertThatThrownBy(() -> ToolCallPolicyDecision.deny(toolResultText))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("resultText cannot be null or blank");
+                .hasMessage("toolResultText cannot be null or blank");
     }
 
     @ParameterizedTest
@@ -98,7 +98,7 @@ class ToolCallPolicyDecisionTest {
 
         assertThat(ToolCallPolicyDecision.deny("No deletes.").attributes()).isEmpty();
         assertThat(decision.attributes()).containsExactly(Map.entry("by", "alice"));
-        assertThat(decision.resultText()).isEqualTo(ToolCallPolicyDecision.deny("No deletes.").resultText());
+        assertThat(decision.toolResultText()).isEqualTo(ToolCallPolicyDecision.deny("No deletes.").toolResultText());
         assertThat(decision.withAttributes(null).attributes()).isEmpty();
         assertThat(decision.withAttributes(Map.of("rule", "r")).attributes()).containsExactly(Map.entry("rule", "r"));
         assertThatThrownBy(() -> decision.attributes().put("x", "y")).isInstanceOf(UnsupportedOperationException.class);

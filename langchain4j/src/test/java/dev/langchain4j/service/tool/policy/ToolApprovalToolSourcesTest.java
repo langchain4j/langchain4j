@@ -699,7 +699,7 @@ class ToolApprovalToolSourcesTest {
                         event -> event.request().name(),
                         ToolCallDecidedEvent::outcome,
                         ToolCallDecidedEvent::decidedBy,
-                        ToolCallDecidedEvent::resultText)
+                        ToolCallDecidedEvent::toolResultText)
                 .containsExactlyInAnyOrder(
                         tuple(
                                 "notify",

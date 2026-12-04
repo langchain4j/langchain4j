@@ -34,17 +34,17 @@ public final class ToolCallApproverDecision {
     }
 
     private final Kind kind;
-    private final @Nullable String resultText;
+    private final @Nullable String toolResultText;
     private final @Nullable String approvalReason;
     private final Map<String, Object> attributes;
 
     private ToolCallApproverDecision(
             Kind kind,
-            @Nullable String resultText,
+            @Nullable String toolResultText,
             @Nullable String approvalReason,
             @Nullable Map<String, Object> attributes) {
         this.kind = kind;
-        this.resultText = resultText;
+        this.toolResultText = toolResultText;
         this.approvalReason = approvalReason;
         this.attributes = copy(attributes);
     }
@@ -57,14 +57,14 @@ public final class ToolCallApproverDecision {
     }
 
     /**
-     * The call is rejected on behalf of a person: it does not run. The LLM gets {@code resultText} as the tool's
-     * result (a normal result, not an error).
+     * The call is rejected on behalf of a person: it does not run. The LLM gets {@code toolResultText} as the tool
+     * result of the call, instead of running it (a normal result, not an error).
      *
-     * @param resultText the text the LLM gets as the result of this call; must not be blank. Do not put anything in it
-     *                   that the LLM must not see.
+     * @param toolResultText the text the LLM gets as the tool result of the call, instead of running it; must not be
+     *                       blank. Do not put anything in it that the LLM must not see.
      */
-    public static ToolCallApproverDecision reject(String resultText) {
-        return new ToolCallApproverDecision(Kind.REJECT, ensureNotBlank(resultText, "resultText"), null, null);
+    public static ToolCallApproverDecision reject(String toolResultText) {
+        return new ToolCallApproverDecision(Kind.REJECT, ensureNotBlank(toolResultText, "toolResultText"), null, null);
     }
 
     /**
@@ -109,10 +109,11 @@ public final class ToolCallApproverDecision {
     }
 
     /**
-     * @return for a rejected call, the text the LLM gets as its result; {@code null} otherwise.
+     * @return for a rejected call, the text the LLM gets as the tool result of the call, instead of running it;
+     * {@code null} otherwise.
      */
-    public @Nullable String resultText() {
-        return resultText;
+    public @Nullable String toolResultText() {
+        return toolResultText;
     }
 
     /**
@@ -138,7 +139,7 @@ public final class ToolCallApproverDecision {
      * @return a new decision.
      */
     public ToolCallApproverDecision withAttributes(@Nullable Map<String, Object> attributes) {
-        return new ToolCallApproverDecision(kind, resultText, approvalReason, attributes);
+        return new ToolCallApproverDecision(kind, toolResultText, approvalReason, attributes);
     }
 
     @Override
@@ -146,21 +147,21 @@ public final class ToolCallApproverDecision {
         if (this == o) return true;
         if (!(o instanceof ToolCallApproverDecision that)) return false;
         return kind == that.kind
-                && Objects.equals(resultText, that.resultText)
+                && Objects.equals(toolResultText, that.toolResultText)
                 && Objects.equals(approvalReason, that.approvalReason)
                 && attributes.equals(that.attributes);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(kind, resultText, approvalReason, attributes);
+        return Objects.hash(kind, toolResultText, approvalReason, attributes);
     }
 
     @Override
     public String toString() {
         String decision = switch (kind) {
             case APPROVE -> "ToolCallApproverDecision.approve()";
-            case REJECT -> "ToolCallApproverDecision.reject(\"" + resultText + "\")";
+            case REJECT -> "ToolCallApproverDecision.reject(\"" + toolResultText + "\")";
             case ESCALATE ->
                 approvalReason == null
                         ? "ToolCallApproverDecision.escalate()"

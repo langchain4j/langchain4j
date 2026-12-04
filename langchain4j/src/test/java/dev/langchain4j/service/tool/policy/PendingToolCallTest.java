@@ -31,7 +31,7 @@ class PendingToolCallTest {
 
         assertThat(call.toolExecutionRequest()).isEqualTo(CALL);
         assertThat(call.outcome()).isEqualTo(ALLOWED);
-        assertThat(call.resultText()).isNull();
+        assertThat(call.toolResultText()).isNull();
         assertThat(call.approvalReason()).isNull();
     }
 
@@ -82,11 +82,11 @@ class PendingToolCallTest {
         PendingToolCall call = PendingToolCall.builder()
                 .toolExecutionRequest(CALL)
                 .outcome(DENIED)
-                .resultText("Not allowed.")
+                .toolResultText("Not allowed.")
                 .build();
 
         assertThat(call.outcome()).isEqualTo(DENIED);
-        assertThat(call.resultText()).isEqualTo("Not allowed.");
+        assertThat(call.toolResultText()).isEqualTo("Not allowed.");
         assertThat(call.approvalReason()).isNull();
     }
 
@@ -96,11 +96,11 @@ class PendingToolCallTest {
         PendingToolCall call = PendingToolCall.builder()
                 .toolExecutionRequest(CALL)
                 .outcome(BLOCKED_BY_GUARDRAIL)
-                .resultText(failureMessage)
+                .toolResultText(failureMessage)
                 .build();
 
         assertThat(call.outcome()).isEqualTo(BLOCKED_BY_GUARDRAIL);
-        assertThat(call.resultText()).isEqualTo(failureMessage);
+        assertThat(call.toolResultText()).isEqualTo(failureMessage);
         assertThat(call.approvalReason()).isNull();
     }
 
@@ -112,7 +112,7 @@ class PendingToolCallTest {
                 .build();
 
         assertThat(call.outcome()).isEqualTo(APPROVAL_REQUIRED);
-        assertThat(call.resultText()).isNull();
+        assertThat(call.toolResultText()).isNull();
         assertThat(call.approvalReason()).isNull();
     }
 
@@ -125,7 +125,7 @@ class PendingToolCallTest {
                 .build();
 
         assertThat(call.approvalReason()).isEqualTo("Moves money.");
-        assertThat(call.resultText()).isNull();
+        assertThat(call.toolResultText()).isNull();
     }
 
     @Test
@@ -146,14 +146,14 @@ class PendingToolCallTest {
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {" ", "\t"})
-    void denied_needs_a_result_text(String resultText) {
+    void denied_needs_a_result_text(String toolResultText) {
         assertThatThrownBy(() -> PendingToolCall.builder()
                         .toolExecutionRequest(CALL)
                         .outcome(DENIED)
-                        .resultText(resultText)
+                        .toolResultText(toolResultText)
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("resultText cannot be null or blank when outcome is DENIED");
+                .hasMessage("toolResultText cannot be null or blank when outcome is DENIED");
     }
 
     @Test
@@ -163,7 +163,7 @@ class PendingToolCallTest {
                         .outcome(BLOCKED_BY_GUARDRAIL)
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("resultText cannot be null when outcome is BLOCKED_BY_GUARDRAIL");
+                .hasMessage("toolResultText cannot be null when outcome is BLOCKED_BY_GUARDRAIL");
     }
 
     @ParameterizedTest
@@ -174,10 +174,10 @@ class PendingToolCallTest {
         assertThatThrownBy(() -> PendingToolCall.builder()
                         .toolExecutionRequest(CALL)
                         .outcome(outcome)
-                        .resultText("text")
+                        .toolResultText("text")
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("resultText must be null when outcome is " + outcome);
+                .hasMessage("toolResultText must be null when outcome is " + outcome);
     }
 
     @ParameterizedTest
@@ -188,7 +188,7 @@ class PendingToolCallTest {
         assertThatThrownBy(() -> PendingToolCall.builder()
                         .toolExecutionRequest(CALL)
                         .outcome(outcome)
-                        .resultText(outcome == ALLOWED ? null : "text")
+                        .toolResultText(outcome == ALLOWED ? null : "text")
                         .approvalReason("reason")
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
@@ -212,22 +212,22 @@ class PendingToolCallTest {
         PendingToolCall denied = PendingToolCall.builder()
                 .toolExecutionRequest(CALL)
                 .outcome(DENIED)
-                .resultText("no")
+                .toolResultText("no")
                 .build();
         PendingToolCall sameDenied = PendingToolCall.builder()
                 .toolExecutionRequest(call("1", "transferMoney"))
                 .outcome(DENIED)
-                .resultText("no")
+                .toolResultText("no")
                 .build();
         PendingToolCall otherText = PendingToolCall.builder()
                 .toolExecutionRequest(CALL)
                 .outcome(DENIED)
-                .resultText("never")
+                .toolResultText("never")
                 .build();
         PendingToolCall blocked = PendingToolCall.builder()
                 .toolExecutionRequest(CALL)
                 .outcome(BLOCKED_BY_GUARDRAIL)
-                .resultText("no")
+                .toolResultText("no")
                 .build();
 
         assertThat(denied)
@@ -237,6 +237,6 @@ class PendingToolCallTest {
                 .isNotEqualTo(blocked);
         assertThat(denied)
                 .hasToString("PendingToolCall{toolExecutionRequest=" + CALL
-                        + ", outcome=DENIED, resultText=\"no\", approvalReason=null}");
+                        + ", outcome=DENIED, toolResultText=\"no\", approvalReason=null}");
     }
 }

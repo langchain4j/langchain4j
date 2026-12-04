@@ -46,7 +46,7 @@ class ToolCallDecidedEventTests {
         assertThat(event.request()).isSameAs(TOOL_EXECUTION_REQUEST);
         assertThat(event.outcome()).isEqualTo(Outcome.APPROVED);
         assertThat(event.approvalReason()).isEqualTo("Amount over 500");
-        assertThat(event.resultText()).isNull();
+        assertThat(event.toolResultText()).isNull();
         assertThat(event.decidedBy()).isEqualTo(DecidedBy.APPLICATION);
         assertThat(event.attributes()).containsExactly(Map.entry("approvedBy", "alice"));
         assertThat(event.eventClass()).isEqualTo(ToolCallDecidedEvent.class);
@@ -75,7 +75,7 @@ class ToolCallDecidedEventTests {
                 .invocationContext(INVOCATION_CONTEXT)
                 .request(TOOL_EXECUTION_REQUEST)
                 .outcome(Outcome.REJECTED)
-                .resultText("The user said no.")
+                .toolResultText("The user said no.")
                 .approvalReason("Amount over 500")
                 .decidedBy(DecidedBy.APPLICATION)
                 .attributes(Map.of("rejectedBy", "bob"))
@@ -86,7 +86,7 @@ class ToolCallDecidedEventTests {
         assertThat(copy.invocationContext()).isSameAs(INVOCATION_CONTEXT);
         assertThat(copy.request()).isSameAs(TOOL_EXECUTION_REQUEST);
         assertThat(copy.outcome()).isEqualTo(Outcome.REJECTED);
-        assertThat(copy.resultText()).isEqualTo("The user said no.");
+        assertThat(copy.toolResultText()).isEqualTo("The user said no.");
         assertThat(copy.approvalReason()).isEqualTo("Amount over 500");
         assertThat(copy.decidedBy()).isEqualTo(DecidedBy.APPLICATION);
         assertThat(copy.attributes()).containsExactly(Map.entry("rejectedBy", "bob"));

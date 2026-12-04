@@ -47,12 +47,12 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
     Outcome outcome();
 
     /**
-     * Returns the text the LLM gets as the result of a call that does not run.
+     * Returns the text the LLM gets as the tool result of the call, instead of running it.
      *
-     * @return the result text of a {@link Outcome#DENIED} or {@link Outcome#REJECTED} call, or {@code null} for the
-     * other outcomes.
+     * @return the tool result text of a {@link Outcome#DENIED} or {@link Outcome#REJECTED} call, or {@code null} for
+     * the other outcomes.
      */
-    @Nullable String resultText();
+    @Nullable String toolResultText();
 
     /**
      * Returns why the call had to be approved, as given by the tool call policy. It went to whoever approved the call
@@ -111,8 +111,8 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
         ALLOWED,
 
         /**
-         * The tool call policy denied the call: it does not run, and the LLM gets the policy's result text as its
-         * result. Also reported in a resume for a call that the policy allowed or the approver approved in the
+         * The tool call policy denied the call: it does not run, and the LLM gets the policy's tool result text as the
+         * tool result. Also reported in a resume for a call that the policy allowed or the approver approved in the
          * suspended invocation, when its tool changed since: it does not run, and the LLM gets a text saying so.
          */
         DENIED,
@@ -125,9 +125,9 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
         APPROVED,
 
         /**
-         * The call was rejected: it does not run, and the LLM gets the rejection's result text as its result. Either
-         * your application rejected it when the invocation resumed, or the tool call approver rejected it on behalf of
-         * a person.
+         * The call was rejected: it does not run, and the LLM gets the rejection's tool result text as the tool
+         * result. Either your application rejected it when the invocation resumed, or the tool call approver rejected
+         * it on behalf of a person.
          */
         REJECTED
     }
@@ -168,7 +168,7 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
 
         private ToolExecutionRequest request;
         private Outcome outcome;
-        private @Nullable String resultText;
+        private @Nullable String toolResultText;
         private @Nullable String approvalReason;
         private DecidedBy decidedBy;
         private @Nullable Map<String, Object> attributes;
@@ -182,7 +182,7 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
             super(src);
             request(src.request());
             outcome(src.outcome());
-            resultText(src.resultText());
+            toolResultText(src.toolResultText());
             approvalReason(src.approvalReason());
             decidedBy(src.decidedBy());
             attributes(src.attributes());
@@ -205,10 +205,11 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
         }
 
         /**
-         * Sets the text the LLM gets as the result of a call that does not run, or {@code null} for a call that runs.
+         * Sets the text the LLM gets as the tool result of the call, instead of running it, or {@code null} for a
+         * call that runs.
          */
-        public ToolCallDecidedEventBuilder resultText(@Nullable String resultText) {
-            this.resultText = resultText;
+        public ToolCallDecidedEventBuilder toolResultText(@Nullable String toolResultText) {
+            this.toolResultText = toolResultText;
             return this;
         }
 
@@ -245,8 +246,8 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
             return outcome;
         }
 
-        public @Nullable String resultText() {
-            return resultText;
+        public @Nullable String toolResultText() {
+            return toolResultText;
         }
 
         public @Nullable String approvalReason() {

@@ -47,7 +47,7 @@ class DecisionModelToolCallApproverTest {
         if (decision instanceof ToolCallApproverDecision approverDecision) {
             return approverDecision.isApproved()
                     ? ToolCallApproverDecision.approve()
-                    : ToolCallApproverDecision.reject(approverDecision.resultText());
+                    : ToolCallApproverDecision.reject(approverDecision.toolResultText());
         }
         return ((ToolCallPolicyDecision) decision).withAttributes(null);
     };
@@ -193,7 +193,7 @@ class DecisionModelToolCallApproverTest {
         PolicyThenApprover approver = policyThenApprover(DecisionModelToolCallApprover.builder()
                 .decisionModel(model)
                 .rejectThreshold(0.9)
-                .rejectResultText("Not what the user asked for.")
+                .rejectToolResultText("Not what the user asked for.")
                 .build());
 
         assertThat(approver.decide(request(call("1", "transferMoney", "{}"))).decisions().stream().map(RECORDED).toList())
@@ -232,7 +232,7 @@ class DecisionModelToolCallApproverTest {
     void reject_settings_without_a_reject_threshold_fail() {
         assertThatThrownBy(() -> DecisionModelToolCallApprover.builder()
                         .decisionModel(MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9))
-                        .rejectResultText("Blocked.")
+                        .rejectToolResultText("Blocked.")
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("set rejectThreshold(...)");

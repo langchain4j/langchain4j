@@ -147,7 +147,7 @@ class FrameworkToolLoopTest {
 
         assertThat(approverRequests).hasSize(1);
         assertThat(approverRequests.get(0).toolCalls())
-                .extracting(PendingToolCall::toolName, PendingToolCall::outcome, PendingToolCall::resultText)
+                .extracting(PendingToolCall::toolName, PendingToolCall::outcome, PendingToolCall::toolResultText)
                 .containsExactly(
                         tuple("lookup", PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL, "Lookups are not possible here."),
                         tuple("transfer", PendingToolCall.Outcome.APPROVAL_REQUIRED, null));

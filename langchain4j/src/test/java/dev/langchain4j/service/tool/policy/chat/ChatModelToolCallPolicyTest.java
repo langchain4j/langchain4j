@@ -215,7 +215,7 @@ class ChatModelToolCallPolicyTest {
                 .instructions("Check the calls.")
                 .userMessageTemplate(PromptTemplate.from("Chat: {{conversation}}\nCalls: {{toolCalls}}"))
                 .toolCallTemplate(PromptTemplate.from("#{{number}} {{name}}({{arguments}}) - {{description}}"))
-                .denyResultTemplate(PromptTemplate.from("Denied ({{reason}})."))
+                .denyToolResultTemplate(PromptTemplate.from("Denied ({{reason}})."))
                 .denyCalls(true)
                 .build();
 
@@ -252,17 +252,17 @@ class ChatModelToolCallPolicyTest {
                 .hasMessageStartingWith("The toolCallTemplate can only use the variables");
         assertThatThrownBy(() -> ChatModelToolCallPolicy.builder()
                         .chatModel(chatModel)
-                        .denyResultTemplate(PromptTemplate.from("Denied."))
+                        .denyToolResultTemplate(PromptTemplate.from("Denied."))
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("denyResultTemplate is only used when the chat model may deny calls: set denyCalls(true)");
+                .hasMessage("denyToolResultTemplate is only used when the chat model may deny calls: set denyCalls(true)");
         assertThatThrownBy(() -> ChatModelToolCallPolicy.builder()
                         .chatModel(chatModel)
                         .denyCalls(true)
-                        .denyResultTemplate(PromptTemplate.from("Denied: {{reasn}}"))
+                        .denyToolResultTemplate(PromptTemplate.from("Denied: {{reasn}}"))
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("The denyResultTemplate can only use the variables {{reason}}, but was: Denied: {{reasn}}");
+                .hasMessage("The denyToolResultTemplate can only use the variables {{reason}}, but was: Denied: {{reasn}}");
         assertThatThrownBy(() -> ChatModelToolCallPolicy.builder()
                         .chatModel(chatModel)
                         .userMessageTemplate(PromptTemplate.from("{{conversation}} {{toolCalls}} {{tools}}"))

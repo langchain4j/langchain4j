@@ -125,10 +125,10 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
             or "DENY" or "ESCALATE", "reason": "<short reason>"}]}""");
 
     /**
-     * The default template of the text the LLM of the AI Service gets instead of the result of a rejected call. It can
+     * The default template of the text the LLM of the AI Service gets as the tool result of a rejected call. It can
      * use the {@code {{reason}}} variable: the reason the reviewer gave.
      */
-    public static final PromptTemplate DEFAULT_REJECT_RESULT_TEMPLATE = ToolCallReviewer.DEFAULT_DENY_RESULT_TEMPLATE;
+    public static final PromptTemplate DEFAULT_REJECT_TOOL_RESULT_TEMPLATE = ToolCallReviewer.DEFAULT_DENY_TOOL_RESULT_TEMPLATE;
 
     /**
      * The default template of the line that shows one call to review, in the {@code {{toolCalls}}} variable of the
@@ -160,7 +160,7 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
     private static final List<String> VERDICTS = List.of("APPROVE", "ESCALATE", "DENY");
 
     private final ToolCallReviewer reviewer;
-    private final PromptTemplate rejectResultTemplate;
+    private final PromptTemplate rejectToolResultTemplate;
     private final FallbackStrategy fallbackStrategy;
     private final boolean rejectCalls;
 
@@ -185,15 +185,15 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
                 builder.maxMessageLength,
                 builder.messageFilter,
                 VERDICTS);
-        this.rejectResultTemplate = ToolCallReviewer.ensureOnlyVariables(
-                getOrDefault(builder.rejectResultTemplate, DEFAULT_REJECT_RESULT_TEMPLATE),
-                "rejectResultTemplate",
+        this.rejectToolResultTemplate = ToolCallReviewer.ensureOnlyVariables(
+                getOrDefault(builder.rejectToolResultTemplate, DEFAULT_REJECT_TOOL_RESULT_TEMPLATE),
+                "rejectToolResultTemplate",
                 "reason");
         this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.REQUIRE_APPROVAL);
         this.rejectCalls = getOrDefault(builder.rejectCalls, false);
-        if (!rejectCalls && builder.rejectResultTemplate != null) {
+        if (!rejectCalls && builder.rejectToolResultTemplate != null) {
             throw new IllegalArgumentException(
-                    "rejectResultTemplate is only used when the reviewer may reject calls: set rejectCalls(true)");
+                    "rejectToolResultTemplate is only used when the reviewer may reject calls: set rejectCalls(true)");
         }
     }
 
@@ -259,7 +259,7 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
                 decision = ToolCallApproverDecision.approve();
             } else if (review.verdict().equals("DENY") && rejectCalls) {
                 decision = ToolCallApproverDecision.reject(
-                        rejectResultTemplate.apply(Map.of("reason", reason)).text());
+                        rejectToolResultTemplate.apply(Map.of("reason", reason)).text());
             } else {
                 decision = escalate(request.toolCallsToApprove().get(i), reason);
             }
@@ -315,7 +315,7 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
         private ChatModel chatModel;
         private String instructions;
         private PromptTemplate userMessageTemplate;
-        private PromptTemplate rejectResultTemplate;
+        private PromptTemplate rejectToolResultTemplate;
         private FallbackStrategy fallbackStrategy;
         private Boolean rejectCalls;
         private Integer maxMessages;
@@ -363,13 +363,13 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
         }
 
         /**
-         * Sets the template of the text the LLM of the AI Service gets instead of the result of a rejected call. It can
+         * Sets the template of the text the LLM of the AI Service gets as the tool result of a rejected call. It can
          * use the {@code {{reason}}} variable.
          * <p>
-         * Default value is {@link ChatModelToolCallApprover#DEFAULT_REJECT_RESULT_TEMPLATE}.
+         * Default value is {@link ChatModelToolCallApprover#DEFAULT_REJECT_TOOL_RESULT_TEMPLATE}.
          */
-        public Builder rejectResultTemplate(PromptTemplate rejectResultTemplate) {
-            this.rejectResultTemplate = rejectResultTemplate;
+        public Builder rejectToolResultTemplate(PromptTemplate rejectToolResultTemplate) {
+            this.rejectToolResultTemplate = rejectToolResultTemplate;
             return this;
         }
 
@@ -430,7 +430,7 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
         /**
          * Sets whether the reviewer may reject calls on its own, with the verdict {@code DENY} in its answer. A
          * rejected call does not run, the LLM of the AI Service gets the reviewer's reason instead of a result (see
-         * {@link #rejectResultTemplate(PromptTemplate)}), and no person decides about it.
+         * {@link #rejectToolResultTemplate(PromptTemplate)}), and no person decides about it.
          * <p>
          * Default value is {@code false}: a call with the verdict {@code DENY} waits for a person, with the reviewer's
          * reason as its approval reason.

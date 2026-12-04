@@ -1,6 +1,6 @@
 package dev.langchain4j.service.tool.policy.decision;
 
-import static dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallPolicy.DEFAULT_DENY_RESULT_TEXT;
+import static dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallPolicy.DEFAULT_DENY_TOOL_RESULT_TEXT;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -307,7 +307,7 @@ class DecisionModelToolCallPolicyTest {
 
         assertThat(policy.decide(request(CONVERSATION, call("1", "transferMoney", "{}")))
                         .decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
-                .containsExactly(ToolCallPolicyDecision.deny(DEFAULT_DENY_RESULT_TEXT));
+                .containsExactly(ToolCallPolicyDecision.deny(DEFAULT_DENY_TOOL_RESULT_TEXT));
         assertThat(model.request().questions()).containsOnlyKeys("call0", "deny0");
         assertThat(model.request().questions().get("deny0"))
                 .isEqualTo(YesNoQuestion.builder()
@@ -335,7 +335,7 @@ class DecisionModelToolCallPolicyTest {
         DecisionModelToolCallPolicy policy = DecisionModelToolCallPolicy.builder()
                 .decisionModel(model)
                 .denyThreshold(0.9)
-                .denyResultText("Blocked.")
+                .denyToolResultText("Blocked.")
                 .build();
 
         assertThat(policy.decide(request(CONVERSATION, call("1", "transferMoney", "{}")))
@@ -405,7 +405,7 @@ class DecisionModelToolCallPolicyTest {
                 .isExactlyInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> DecisionModelToolCallPolicy.builder()
                         .decisionModel(model)
-                        .denyResultText(" ")
+                        .denyToolResultText(" ")
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class);
     }
@@ -424,7 +424,7 @@ class DecisionModelToolCallPolicyTest {
     void deny_settings_without_a_deny_threshold_are_rejected() {
         assertThatThrownBy(() -> DecisionModelToolCallPolicy.builder()
                         .decisionModel(byTool(0.9, 0.1))
-                        .denyResultText("Blocked.")
+                        .denyToolResultText("Blocked.")
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("set denyThreshold(...)");

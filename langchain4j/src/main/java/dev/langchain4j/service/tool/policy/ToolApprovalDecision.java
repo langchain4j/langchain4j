@@ -27,13 +27,13 @@ public final class ToolApprovalDecision {
     private static final ToolApprovalDecision APPROVE = new ToolApprovalDecision(true, null, Map.of());
 
     private final boolean approved;
-    private final @Nullable String resultText;
+    private final @Nullable String toolResultText;
     private final Map<String, Object> attributes;
 
     private ToolApprovalDecision(
-            boolean approved, @Nullable String resultText, @Nullable Map<String, Object> attributes) {
+            boolean approved, @Nullable String toolResultText, @Nullable Map<String, Object> attributes) {
         this.approved = approved;
-        this.resultText = resultText;
+        this.toolResultText = toolResultText;
         this.attributes = copy(attributes);
     }
 
@@ -45,14 +45,15 @@ public final class ToolApprovalDecision {
     }
 
     /**
-     * The call is rejected: it does not run. The LLM gets {@code resultText} as the tool's result (a normal result,
-     * not an error), so it can react, for example by asking the user what to do instead.
+     * The call is rejected: it does not run. The LLM gets {@code toolResultText} as the tool
+     * result of the call, instead of running it (a normal result, not an error), so it can react, for example by
+     * asking the user what to do instead.
      *
-     * @param resultText the text the LLM gets as the result of this call, instead of the tool's result; must not be
-     *                   blank. Do not put anything in it that the LLM must not see.
+     * @param toolResultText the text the LLM gets as the tool result of the call, instead of running it; must not be
+     *                       blank. Do not put anything in it that the LLM must not see.
      */
-    public static ToolApprovalDecision reject(String resultText) {
-        return new ToolApprovalDecision(false, ensureNotBlank(resultText, "resultText"), Map.of());
+    public static ToolApprovalDecision reject(String toolResultText) {
+        return new ToolApprovalDecision(false, ensureNotBlank(toolResultText, "toolResultText"), Map.of());
     }
 
     /**
@@ -63,11 +64,11 @@ public final class ToolApprovalDecision {
     }
 
     /**
-     * @return for a rejected call, the text the LLM gets as the result of the call; {@code null} if the call is
-     * approved.
+     * @return for a rejected call, the text the LLM gets as the tool result of the call, instead of running it;
+     * {@code null} if the call is approved.
      */
-    public @Nullable String resultText() {
-        return resultText;
+    public @Nullable String toolResultText() {
+        return toolResultText;
     }
 
     /**
@@ -85,7 +86,7 @@ public final class ToolApprovalDecision {
      * @return a new decision.
      */
     public ToolApprovalDecision withAttributes(@Nullable Map<String, Object> attributes) {
-        return new ToolApprovalDecision(approved, resultText, attributes);
+        return new ToolApprovalDecision(approved, toolResultText, attributes);
     }
 
     @Override
@@ -93,19 +94,19 @@ public final class ToolApprovalDecision {
         if (this == o) return true;
         if (!(o instanceof ToolApprovalDecision that)) return false;
         return approved == that.approved
-                && Objects.equals(resultText, that.resultText)
+                && Objects.equals(toolResultText, that.toolResultText)
                 && attributes.equals(that.attributes);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(approved, resultText, attributes);
+        return Objects.hash(approved, toolResultText, attributes);
     }
 
     @Override
     public String toString() {
         String decision =
-                approved ? "ToolApprovalDecision.approve()" : "ToolApprovalDecision.reject(\"" + resultText + "\")";
+                approved ? "ToolApprovalDecision.approve()" : "ToolApprovalDecision.reject(\"" + toolResultText + "\")";
         return attributes.isEmpty() ? decision : decision + ".withAttributes(" + attributes + ")";
     }
 }

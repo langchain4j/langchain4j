@@ -19,7 +19,7 @@ public class DefaultToolCallDecidedEvent extends AbstractAiServiceEvent implemen
 
     private final ToolExecutionRequest request;
     private final Outcome outcome;
-    private final @Nullable String resultText;
+    private final @Nullable String toolResultText;
     private final @Nullable String approvalReason;
     private final DecidedBy decidedBy;
     private final Map<String, Object> attributes;
@@ -28,7 +28,7 @@ public class DefaultToolCallDecidedEvent extends AbstractAiServiceEvent implemen
         super(builder);
         this.request = ensureNotNull(builder.request(), "request");
         this.outcome = ensureNotNull(builder.outcome(), "outcome");
-        this.resultText = builder.resultText();
+        this.toolResultText = builder.toolResultText();
         this.approvalReason = builder.approvalReason();
         this.decidedBy = ensureNotNull(builder.decidedBy(), "decidedBy");
         this.attributes = copy(builder.attributes());
@@ -45,8 +45,8 @@ public class DefaultToolCallDecidedEvent extends AbstractAiServiceEvent implemen
     }
 
     @Override
-    public @Nullable String resultText() {
-        return resultText;
+    public @Nullable String toolResultText() {
+        return toolResultText;
     }
 
     @Override

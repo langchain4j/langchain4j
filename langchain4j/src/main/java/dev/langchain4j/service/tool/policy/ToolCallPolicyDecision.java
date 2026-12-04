@@ -24,7 +24,7 @@ import org.jspecify.annotations.Nullable;
  * <p>
  * A decision can carry two different texts, for two different readers:
  * <ul>
- *     <li>{@link #resultText()}: for a denied call, the text the LLM gets as the tool's result;</li>
+ *     <li>{@link #toolResultText()}: for a denied call, the text the LLM gets as the tool result of the call, instead of running it;</li>
  *     <li>{@link #approvalReason()}: for a call that must be approved, why. It goes to whoever approves the call
  *     (the approver, your application, or a person it asks) and is never sent to the LLM.</li>
  * </ul>
@@ -49,17 +49,17 @@ public final class ToolCallPolicyDecision {
     }
 
     private final Kind kind;
-    private final @Nullable String resultText;
+    private final @Nullable String toolResultText;
     private final @Nullable String approvalReason;
     private final Map<String, Object> attributes;
 
     private ToolCallPolicyDecision(
             Kind kind,
-            @Nullable String resultText,
+            @Nullable String toolResultText,
             @Nullable String approvalReason,
             @Nullable Map<String, Object> attributes) {
         this.kind = kind;
-        this.resultText = resultText;
+        this.toolResultText = toolResultText;
         this.approvalReason = approvalReason;
         this.attributes = copy(attributes);
     }
@@ -73,14 +73,15 @@ public final class ToolCallPolicyDecision {
     }
 
     /**
-     * The call does not run. The LLM gets {@code resultText} as the tool's result (a normal result, not an error), so
-     * it can react, for example by explaining to the user why it could not do it.
+     * The call does not run. The LLM gets {@code toolResultText} as the tool
+     * result of the call, instead of running it (a normal result, not an error), so it can react, for example by
+     * explaining to the user why it could not do it.
      *
-     * @param resultText the text the LLM gets as the result of this call, instead of the tool's result; must not be
-     *                   blank. Do not put anything in it that the LLM must not see.
+     * @param toolResultText the text the LLM gets as the tool result of the call, instead of running it; must not be
+     *                       blank. Do not put anything in it that the LLM must not see.
      */
-    public static ToolCallPolicyDecision deny(String resultText) {
-        return new ToolCallPolicyDecision(Kind.DENY, ensureNotBlank(resultText, "resultText"), null, Map.of());
+    public static ToolCallPolicyDecision deny(String toolResultText) {
+        return new ToolCallPolicyDecision(Kind.DENY, ensureNotBlank(toolResultText, "toolResultText"), null, Map.of());
     }
 
     /**
@@ -125,11 +126,11 @@ public final class ToolCallPolicyDecision {
     }
 
     /**
-     * @return for a denied call, the text the LLM gets as the result of the call instead of the tool's result;
+     * @return for a denied call, the text the LLM gets as the tool result of the call, instead of running it;
      * {@code null} for a call that is allowed or must be approved.
      */
-    public @Nullable String resultText() {
-        return resultText;
+    public @Nullable String toolResultText() {
+        return toolResultText;
     }
 
     /**
@@ -159,7 +160,7 @@ public final class ToolCallPolicyDecision {
      * @return a new decision.
      */
     public ToolCallPolicyDecision withAttributes(@Nullable Map<String, Object> attributes) {
-        return new ToolCallPolicyDecision(kind, resultText, approvalReason, attributes);
+        return new ToolCallPolicyDecision(kind, toolResultText, approvalReason, attributes);
     }
 
     @Override
@@ -167,21 +168,21 @@ public final class ToolCallPolicyDecision {
         if (this == o) return true;
         if (!(o instanceof ToolCallPolicyDecision that)) return false;
         return kind == that.kind
-                && Objects.equals(resultText, that.resultText)
+                && Objects.equals(toolResultText, that.toolResultText)
                 && Objects.equals(approvalReason, that.approvalReason)
                 && attributes.equals(that.attributes);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(kind, resultText, approvalReason, attributes);
+        return Objects.hash(kind, toolResultText, approvalReason, attributes);
     }
 
     @Override
     public String toString() {
         String decision = switch (kind) {
             case ALLOW -> "ToolCallPolicyDecision.allow()";
-            case DENY -> "ToolCallPolicyDecision.deny(\"" + resultText + "\")";
+            case DENY -> "ToolCallPolicyDecision.deny(\"" + toolResultText + "\")";
             case REQUIRE_APPROVAL ->
                 approvalReason == null
                         ? "ToolCallPolicyDecision.requireApproval()"

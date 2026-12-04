@@ -64,7 +64,7 @@ class ChatModelToolCallApproverTest {
         if (decision instanceof ToolCallApproverDecision approverDecision) {
             return approverDecision.isApproved()
                     ? ToolCallApproverDecision.approve()
-                    : ToolCallApproverDecision.reject(approverDecision.resultText());
+                    : ToolCallApproverDecision.reject(approverDecision.toolResultText());
         }
         return ((ToolCallPolicyDecision) decision).withAttributes(null);
     };
@@ -319,7 +319,7 @@ class ChatModelToolCallApproverTest {
                         .chatModel(reviewer)
                         .instructions("Review the calls. Answer with JSON.")
                         .userMessageTemplate(PromptTemplate.from("Chat: {{conversation}}\nCalls: {{toolCalls}}"))
-                        .rejectResultTemplate(PromptTemplate.from("Rejected ({{reason}})."))
+                        .rejectToolResultTemplate(PromptTemplate.from("Rejected ({{reason}})."))
                         .rejectCalls(true)
                         .build());
 
@@ -640,7 +640,7 @@ class ChatModelToolCallApproverTest {
     void a_reject_template_without_rejectCalls_fails() {
         assertThatThrownBy(() -> ChatModelToolCallApprover.builder()
                         .chatModel(MockChatModel.thatResponds("unused"))
-                        .rejectResultTemplate(PromptTemplate.from("Rejected: {{reason}}"))
+                        .rejectToolResultTemplate(PromptTemplate.from("Rejected: {{reason}}"))
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("rejectCalls(true)");
@@ -651,10 +651,10 @@ class ChatModelToolCallApproverTest {
         assertThatThrownBy(() -> ChatModelToolCallApprover.builder()
                         .chatModel(MockChatModel.thatResponds("unused"))
                         .rejectCalls(true)
-                        .rejectResultTemplate(PromptTemplate.from("Rejected: {{reasn}}"))
+                        .rejectToolResultTemplate(PromptTemplate.from("Rejected: {{reasn}}"))
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("The rejectResultTemplate can only use the variables {{reason}}, but was: Rejected: {{reasn}}");
+                .hasMessage("The rejectToolResultTemplate can only use the variables {{reason}}, but was: Rejected: {{reasn}}");
     }
 
     @Test

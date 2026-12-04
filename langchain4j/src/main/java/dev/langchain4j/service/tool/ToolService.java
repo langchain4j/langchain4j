@@ -760,7 +760,7 @@ public class ToolService {
             if (!input.passed()) {
                 round.decide(call, ToolExecutionRound.DecidedCall.blocked(input.failure()));
                 pending.outcome(PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL)
-                        .resultText(textOf(input.failure().result()));
+                        .toolResultText(textOf(input.failure().result()));
             } else if (!isAskedAbout(call, input, toolServiceContext)) {
                 round.decide(call, ToolExecutionRound.DecidedCall.run(input.request()));
                 pending.outcome(PendingToolCall.Outcome.ALLOWED);
@@ -781,12 +781,12 @@ public class ToolService {
                             listenerRegistrar);
                 } else if (policyDecision.isDenied()) {
                     round.decide(
-                            call, ToolExecutionRound.DecidedCall.notRun(input.request(), policyDecision.resultText()));
-                    pending.outcome(PendingToolCall.Outcome.DENIED).resultText(policyDecision.resultText());
+                            call, ToolExecutionRound.DecidedCall.notRun(input.request(), policyDecision.toolResultText()));
+                    pending.outcome(PendingToolCall.Outcome.DENIED).toolResultText(policyDecision.toolResultText());
                     fireToolCallDecidedEvent(
                             input.request(),
                             ToolCallDecidedEvent.Outcome.DENIED,
-                            policyDecision.resultText(),
+                            policyDecision.toolResultText(),
                             null,
                             ToolCallDecidedEvent.DecidedBy.POLICY,
                             policyDecision.attributes(),
@@ -806,12 +806,12 @@ public class ToolService {
                             listenerRegistrar);
                 } else if (approverDecision != null && approverDecision.isRejected()) {
                     round.decide(
-                            call, ToolExecutionRound.DecidedCall.notRun(input.request(), approverDecision.resultText()));
-                    pending.outcome(PendingToolCall.Outcome.REJECTED).resultText(approverDecision.resultText());
+                            call, ToolExecutionRound.DecidedCall.notRun(input.request(), approverDecision.toolResultText()));
+                    pending.outcome(PendingToolCall.Outcome.REJECTED).toolResultText(approverDecision.toolResultText());
                     fireToolCallDecidedEvent(
                             input.request(),
                             ToolCallDecidedEvent.Outcome.REJECTED,
-                            approverDecision.resultText(),
+                            approverDecision.toolResultText(),
                             null,
                             ToolCallDecidedEvent.DecidedBy.APPROVER,
                             approverDecision.attributes(),
@@ -856,7 +856,7 @@ public class ToolService {
             PendingToolCall.Builder pending = pendingCall(call, input, toolServiceContext);
             if (!input.passed()) {
                 pending.outcome(PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL)
-                        .resultText(textOf(input.failure().result()));
+                        .toolResultText(textOf(input.failure().result()));
                 positions.add(null);
             } else if (!isAskedAbout(call, input, toolServiceContext)) {
                 pending.outcome(PendingToolCall.Outcome.ALLOWED);
@@ -867,7 +867,7 @@ public class ToolService {
                 if (policyDecision.isAllowed()) {
                     pending.outcome(PendingToolCall.Outcome.ALLOWED);
                 } else if (policyDecision.isDenied()) {
-                    pending.outcome(PendingToolCall.Outcome.DENIED).resultText(policyDecision.resultText());
+                    pending.outcome(PendingToolCall.Outcome.DENIED).toolResultText(policyDecision.toolResultText());
                 } else {
                     pending.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED)
                             .approvalReason(policyDecision.approvalReason());
@@ -1183,14 +1183,14 @@ public class ToolService {
                     }
                 }
                 case DENIED, REJECTED ->
-                    round.decide(call, ToolExecutionRound.DecidedCall.notRun(guarded, pending.resultText()));
+                    round.decide(call, ToolExecutionRound.DecidedCall.notRun(guarded, pending.toolResultText()));
                 case BLOCKED_BY_GUARDRAIL -> round.decide(
                         call,
                         ToolExecutionRound.DecidedCall.blocked(GuardedToolExecution.builder()
                                 .request(guarded)
                                 .result(ToolExecutionResult.builder()
                                         .isError(true)
-                                        .resultText(pending.resultText())
+                                        .resultText(pending.toolResultText())
                                         .build())
                                 .failedStage(ToolGuardrailStage.INPUT)
                                 .build()));
@@ -1208,11 +1208,11 @@ public class ToolService {
                                 invocationContext,
                                 listenerRegistrar);
                     } else {
-                        round.decide(call, ToolExecutionRound.DecidedCall.notRun(guarded, decision.resultText()));
+                        round.decide(call, ToolExecutionRound.DecidedCall.notRun(guarded, decision.toolResultText()));
                         fireToolCallDecidedEvent(
                                 guarded,
                                 ToolCallDecidedEvent.Outcome.REJECTED,
-                                decision.resultText(),
+                                decision.toolResultText(),
                                 pending.approvalReason(),
                                 ToolCallDecidedEvent.DecidedBy.APPLICATION,
                                 decision.attributes(),
@@ -1227,7 +1227,7 @@ public class ToolService {
     private static void fireToolCallDecidedEvent(
             ToolExecutionRequest request,
             ToolCallDecidedEvent.Outcome outcome,
-            String resultText,
+            String toolResultText,
             String approvalReason,
             ToolCallDecidedEvent.DecidedBy decidedBy,
             Map<String, Object> attributes,
@@ -1238,7 +1238,7 @@ public class ToolService {
                     .invocationContext(invocationContext)
                     .request(request)
                     .outcome(outcome)
-                    .resultText(resultText)
+                    .toolResultText(toolResultText)
                     .approvalReason(approvalReason)
                     .decidedBy(decidedBy)
                     .attributes(attributes)

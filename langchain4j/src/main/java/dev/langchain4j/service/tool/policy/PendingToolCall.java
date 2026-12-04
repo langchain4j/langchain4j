@@ -23,11 +23,11 @@ import org.jspecify.annotations.Nullable;
  *     <li>{@link Outcome#APPROVED}: the {@link ToolCallApprover} approved the call on behalf of a person. It runs
  *     at resume.</li>
  *     <li>{@link Outcome#DENIED}: the tool call policy denied the call. It does not run; the LLM gets
- *     {@link #resultText()} as its result.</li>
+ *     {@link #toolResultText()} as the tool result of the call.</li>
  *     <li>{@link Outcome#REJECTED}: the {@link ToolCallApprover} rejected the call on behalf of a person. It does not
- *     run; the LLM gets {@link #resultText()} as its result.</li>
+ *     run; the LLM gets {@link #toolResultText()} as the tool result of the call.</li>
  *     <li>{@link Outcome#BLOCKED_BY_GUARDRAIL}: a tool input guardrail blocked the call. It does not run; the LLM gets
- *     {@link #resultText()} as an error result.</li>
+ *     {@link #toolResultText()} as an error result.</li>
  *     <li>{@link Outcome#APPROVAL_REQUIRED}: the call waits for your application's decision, see
  *     {@link ToolApprovalRequest#toolCallsToApprove()}. {@link #approvalReason()} may say why.</li>
  * </ul>
@@ -42,14 +42,14 @@ public final class PendingToolCall {
 
     private final ToolExecutionRequest toolExecutionRequest;
     private final Outcome outcome;
-    private final @Nullable String resultText;
+    private final @Nullable String toolResultText;
     private final @Nullable String approvalReason;
     private final @Nullable String toolSource;
 
     private PendingToolCall(Builder builder) {
         this.toolExecutionRequest = ensureNotNull(builder.toolExecutionRequest, "toolExecutionRequest");
         this.outcome = ensureNotNull(builder.outcome, "outcome");
-        this.resultText = validateResultText(builder.resultText, outcome);
+        this.toolResultText = validateResultText(builder.toolResultText, outcome);
         this.approvalReason = validateApprovalReason(builder.approvalReason, outcome);
         this.toolSource = builder.toolSource;
     }
@@ -63,15 +63,15 @@ public final class PendingToolCall {
         return toolSource;
     }
 
-    private static @Nullable String validateResultText(@Nullable String resultText, Outcome outcome) {
+    private static @Nullable String validateResultText(@Nullable String toolResultText, Outcome outcome) {
         return switch (outcome) {
             case DENIED, REJECTED ->
-                ensureNotBlank(resultText, "resultText cannot be null or blank when outcome is %s", outcome);
+                ensureNotBlank(toolResultText, "toolResultText cannot be null or blank when outcome is %s", outcome);
             case BLOCKED_BY_GUARDRAIL ->
-                ensureNotNull(resultText, "resultText cannot be null when outcome is %s", outcome);
+                ensureNotNull(toolResultText, "toolResultText cannot be null when outcome is %s", outcome);
             case ALLOWED, APPROVED, APPROVAL_REQUIRED -> {
-                if (resultText != null) {
-                    throw new IllegalArgumentException("resultText must be null when outcome is " + outcome);
+                if (toolResultText != null) {
+                    throw new IllegalArgumentException("toolResultText must be null when outcome is " + outcome);
                 }
                 yield null;
             }
@@ -139,14 +139,14 @@ public final class PendingToolCall {
     }
 
     /**
-     * Returns the text the LLM gets as the result of a call that does not run.
+     * Returns the text the LLM gets as the tool result of the call, instead of running it.
      *
      * @return for a {@link Outcome#DENIED} call, the tool call policy's text; for a {@link Outcome#REJECTED} call,
      * the approver's text; for a {@link Outcome#BLOCKED_BY_GUARDRAIL} call, the guardrail's failure message;
      * {@code null} for the other outcomes.
      */
-    public @Nullable String resultText() {
-        return resultText;
+    public @Nullable String toolResultText() {
+        return toolResultText;
     }
 
     /**
@@ -173,21 +173,21 @@ public final class PendingToolCall {
         if (!(o instanceof PendingToolCall that)) return false;
         return toolExecutionRequest.equals(that.toolExecutionRequest)
                 && outcome == that.outcome
-                && Objects.equals(resultText, that.resultText)
+                && Objects.equals(toolResultText, that.toolResultText)
                 && Objects.equals(approvalReason, that.approvalReason)
                 && Objects.equals(toolSource, that.toolSource);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(toolExecutionRequest, outcome, resultText, approvalReason, toolSource);
+        return Objects.hash(toolExecutionRequest, outcome, toolResultText, approvalReason, toolSource);
     }
 
     @Override
     public String toString() {
         return "PendingToolCall{toolExecutionRequest=" + toolExecutionRequest
                 + ", outcome=" + outcome
-                + ", resultText=" + (resultText == null ? null : "\"" + resultText + "\"")
+                + ", toolResultText=" + (toolResultText == null ? null : "\"" + toolResultText + "\"")
                 + ", approvalReason=" + (approvalReason == null ? null : "\"" + approvalReason + "\"")
                 + "}";
     }
@@ -214,20 +214,20 @@ public final class PendingToolCall {
 
         /**
          * The tool call policy denied the call: it does not run, and the LLM gets the policy's
-         * {@link PendingToolCall#resultText() result text} as its result.
+         * {@link PendingToolCall#toolResultText() tool result text} as the tool result.
          */
         DENIED,
 
         /**
          * The {@link ToolCallApprover} rejected the call on behalf of a person
          * ({@link ToolCallApproverDecision#reject(String)}): it does not run, and the LLM gets the approver's
-         * {@link PendingToolCall#resultText() result text} as its result.
+         * {@link PendingToolCall#toolResultText() tool result text} as the tool result.
          */
         REJECTED,
 
         /**
          * A tool input guardrail blocked the call: it does not run, and the LLM gets the guardrail's failure message
-         * ({@link PendingToolCall#resultText()}) as an error result.
+         * ({@link PendingToolCall#toolResultText()}) as an error result.
          */
         BLOCKED_BY_GUARDRAIL,
 
@@ -247,7 +247,7 @@ public final class PendingToolCall {
 
         private ToolExecutionRequest toolExecutionRequest;
         private Outcome outcome;
-        private String resultText;
+        private String toolResultText;
         private String approvalReason;
         private String toolSource;
 
@@ -275,12 +275,12 @@ public final class PendingToolCall {
         }
 
         /**
-         * Sets the text the LLM gets as the result of the call. Required (not blank) for {@link Outcome#DENIED} and
+         * Sets the text the LLM gets as the tool result of the call, instead of running it. Required (not blank) for {@link Outcome#DENIED} and
          * {@link Outcome#REJECTED}, required (not {@code null}) for {@link Outcome#BLOCKED_BY_GUARDRAIL}, and must not
          * be set for the other outcomes.
          */
-        public Builder resultText(@Nullable String resultText) {
-            this.resultText = resultText;
+        public Builder toolResultText(@Nullable String toolResultText) {
+            this.toolResultText = toolResultText;
             return this;
         }
 
@@ -297,7 +297,7 @@ public final class PendingToolCall {
          * Builds the pending tool call.
          *
          * @throws IllegalArgumentException if {@code toolExecutionRequest} or {@code outcome} is not set, or if
-         *                                  {@code resultText} or {@code approvalReason} does not fit the outcome.
+         *                                  {@code toolResultText} or {@code approvalReason} does not fit the outcome.
          */
         public PendingToolCall build() {
             return new PendingToolCall(this);

@@ -49,7 +49,7 @@ final class ToolCallReviewer {
     static final PromptTemplate DEFAULT_TOOL_CALL_TEMPLATE = PromptTemplate.from(
             "Call {{number}}: tool '{{name}}' (what the tool does: {{description}}), arguments: {{arguments}}");
 
-    static final PromptTemplate DEFAULT_DENY_RESULT_TEMPLATE =
+    static final PromptTemplate DEFAULT_DENY_TOOL_RESULT_TEMPLATE =
             PromptTemplate.from("The tool was not called, because a reviewer denied the call: {{reason}}");
 
     static final String REVIEWER_REASON_ATTRIBUTE = "reviewerReason";

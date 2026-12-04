@@ -163,7 +163,7 @@ class LimitCallsPolicyTest {
                 .hasMessage("maxCalls must be greater than zero, but is: 0");
         assertThatThrownBy(() -> ToolCallPolicy.limitCalls("searchWeb", 1, " "))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("resultText cannot be null or blank");
+                .hasMessage("toolResultText cannot be null or blank");
     }
 
     @Test

@@ -49,7 +49,7 @@ public final class PolicyThenApprover {
             if (decision.isApprovalRequired()) {
                 call.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED).approvalReason(decision.approvalReason());
             } else if (decision.isDenied()) {
-                call.outcome(PendingToolCall.Outcome.DENIED).resultText(decision.resultText());
+                call.outcome(PendingToolCall.Outcome.DENIED).toolResultText(decision.toolResultText());
             } else {
                 call.outcome(PendingToolCall.Outcome.ALLOWED);
             }

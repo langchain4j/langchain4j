@@ -58,7 +58,7 @@ final class ToolApprovalRequestJson {
         putIfNotNull(map, NAME, toolExecutionRequest.name());
         putIfNotNull(map, ARGUMENTS, toolExecutionRequest.arguments());
         map.put(OUTCOME, toolCall.outcome().name());
-        putIfNotNull(map, RESULT_TEXT, toolCall.resultText());
+        putIfNotNull(map, RESULT_TEXT, toolCall.toolResultText());
         putIfNotNull(map, APPROVAL_REASON, toolCall.approvalReason());
         putIfNotNull(map, TOOL_SOURCE, toolCall.toolSource());
         return map;
@@ -125,14 +125,14 @@ final class ToolApprovalRequestJson {
                 .arguments(optionalString(map, ARGUMENTS, where))
                 .build();
         PendingToolCall.Outcome outcome = outcome(requiredString(map, OUTCOME, where), where);
-        String resultText = optionalString(map, RESULT_TEXT, where);
+        String toolResultText = optionalString(map, RESULT_TEXT, where);
         String approvalReason = optionalString(map, APPROVAL_REASON, where);
         String toolSource = optionalString(map, TOOL_SOURCE, where);
         try {
             return PendingToolCall.builder()
                     .toolExecutionRequest(toolExecutionRequest)
                     .outcome(outcome)
-                    .resultText(resultText)
+                    .toolResultText(toolResultText)
                     .approvalReason(approvalReason)
                     .toolSource(toolSource)
                     .build();

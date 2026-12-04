@@ -116,7 +116,7 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
     private final ToolCallJudge judge;
     private final double approveThreshold;
     private final @Nullable Double rejectThreshold;
-    private final String rejectResultText;
+    private final String rejectToolResultText;
     private final FallbackStrategy fallbackStrategy;
 
     /**
@@ -134,13 +134,13 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
         this.rejectThreshold = builder.rejectThreshold == null
                 ? null
                 : ToolCallJudge.ensureProbability(builder.rejectThreshold, "rejectThreshold");
-        if (builder.rejectThreshold == null && (builder.rejectQuestion != null || builder.rejectResultText != null)) {
-            throw new IllegalArgumentException("rejectQuestion and rejectResultText are only used with a reject"
+        if (builder.rejectThreshold == null && (builder.rejectQuestion != null || builder.rejectToolResultText != null)) {
+            throw new IllegalArgumentException("rejectQuestion and rejectToolResultText are only used with a reject"
                     + " threshold: set rejectThreshold(...)");
         }
-        this.rejectResultText = ensureNotBlank(
-                getOrDefault(builder.rejectResultText, DecisionModelToolCallPolicy.DEFAULT_DENY_RESULT_TEXT),
-                "rejectResultText");
+        this.rejectToolResultText = ensureNotBlank(
+                getOrDefault(builder.rejectToolResultText, DecisionModelToolCallPolicy.DEFAULT_DENY_TOOL_RESULT_TEXT),
+                "rejectToolResultText");
         this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.REQUIRE_APPROVAL);
         this.judge = new ToolCallJudge(
                 ensureNotNull(builder.decisionModel, "decisionModel"),
@@ -222,7 +222,7 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
             Answer answer = answers.get(index);
             ToolCallApproverDecision decision;
             if (rejectThreshold != null && answer.denyProbability() >= rejectThreshold) {
-                decision = ToolCallApproverDecision.reject(rejectResultText);
+                decision = ToolCallApproverDecision.reject(rejectToolResultText);
             } else if (answer.probability() >= approveThreshold) {
                 decision = ToolCallApproverDecision.approve();
             } else {
@@ -278,7 +278,7 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
         private Double approveThreshold;
         private YesNoQuestion rejectQuestion;
         private Double rejectThreshold;
-        private String rejectResultText;
+        private String rejectToolResultText;
         private FallbackStrategy fallbackStrategy;
         private Integer maxMessages;
         private Integer maxMessageLength;
@@ -347,12 +347,12 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
         }
 
         /**
-         * Sets the text the LLM gets instead of the result of a rejected call.
+         * Sets the text the LLM gets as the tool result of a rejected call.
          * <p>
-         * Default value is {@link DecisionModelToolCallPolicy#DEFAULT_DENY_RESULT_TEXT}.
+         * Default value is {@link DecisionModelToolCallPolicy#DEFAULT_DENY_TOOL_RESULT_TEXT}.
          */
-        public Builder rejectResultText(String rejectResultText) {
-            this.rejectResultText = rejectResultText;
+        public Builder rejectToolResultText(String rejectToolResultText) {
+            this.rejectToolResultText = rejectToolResultText;
             return this;
         }
 

@@ -47,14 +47,14 @@ class ToolApprovalRequestJsonTest {
                                     .arguments("{}")
                                     .build())
                             .outcome(DENIED)
-                            .resultText("Deleting accounts is not allowed.")
+                            .toolResultText("Deleting accounts is not allowed.")
                             .build(),
                     PendingToolCall.builder()
                             .toolExecutionRequest(ToolExecutionRequest.builder()
                                     .name("readFile")
                                     .build())
                             .outcome(BLOCKED_BY_GUARDRAIL)
-                            .resultText("Path not allowed.")
+                            .toolResultText("Path not allowed.")
                             .build(),
                     PendingToolCall.builder()
                             .toolExecutionRequest(ToolExecutionRequest.builder()
@@ -265,7 +265,7 @@ class ToolApprovalRequestJsonTest {
                         + "|\"name\" in toolCalls[0] must be a string, but was a boolean",
                 "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','outcome':'APPROVAL_REQUIRED'},"
                         + "{'name':'t','outcome':'DENIED'}]}"
-                        + "|toolCalls[1]: resultText cannot be null or blank when outcome is DENIED",
+                        + "|toolCalls[1]: toolResultText cannot be null or blank when outcome is DENIED",
                 "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','outcome':'ALLOWED',"
                         + "'approvalReason':'r'}]}"
                         + "|toolCalls[0]: approvalReason must be null when outcome is ALLOWED",
