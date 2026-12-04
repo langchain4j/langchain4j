@@ -442,6 +442,39 @@ class SoundResumeTest {
         }
     }
 
+    @Test
+    void conditional_evaluates_its_conditions_again_when_resumed_after_the_answer_of_a_human() {
+        AgenticScopePersister.setStore(new JsonInMemoryAgenticScopeStore());
+        try {
+            AtomicInteger reviews = new AtomicInteger();
+            HumanInTheLoop review = AgenticServices.humanInTheLoopBuilder()
+                    .description("Review")
+                    .outputKey("approval")
+                    .responseProvider(scope -> {
+                        reviews.incrementAndGet();
+                        return new SuspendedResponse<>("review");
+                    })
+                    .build();
+            Workflow workflow = AgenticServices.conditionalBuilder(Workflow.class)
+                    .subAgents(scope -> !scope.hasState("approval"), review)
+                    .subAgents(
+                            scope -> scope.hasState("approval"),
+                            AgenticServices.agentAction(
+                                    scope -> scope.writeState("processed", "processed:" + scope.readState("approval"))))
+                    .outputKey("processed")
+                    .build();
+
+            AgenticSystemSuspendedException suspended = catchThrowableOfType(
+                    AgenticSystemSuspendedException.class, () -> workflow.run(MEMORY_ID, "in"));
+            suspended.scope().completePendingResponse("approved");
+
+            assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("processed:approved");
+            assertThat(reviews).hasValue(1);
+        } finally {
+            AgenticScopePersister.setStore(null);
+        }
+    }
+
     public interface StreamingWriter {
 
         @UserMessage("Write a story about {{topic}}")

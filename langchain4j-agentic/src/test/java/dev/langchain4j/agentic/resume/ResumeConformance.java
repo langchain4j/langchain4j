@@ -123,12 +123,16 @@ public final class ResumeConformance {
 
             // the copies saved after the last one holding a run in progress are the scope as it is between two calls:
             // a call on them is a new call, not a resumed one
-            int lastCopyOfTheRun = 0;
+            int lastCopyOfTheRun = -1;
             for (int i = 0; i < saves.size(); i++) {
                 if (holdsRunInProgress(saves.get(i))) {
                     lastCopyOfTheRun = i;
                 }
             }
+            assertThat(lastCopyOfTheRun)
+                    .as("copies of the scope holding a run in progress, saved under keys starting with '"
+                            + EXECUTION_STATE_PREFIX + "': without them, no resume is checked")
+                    .isNotNegative();
 
             List<String> failures = new ArrayList<>();
             String secondCallFailure = callAgain(scenario, firstStore, timeLimit);

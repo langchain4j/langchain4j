@@ -33,7 +33,7 @@ public interface Planner {
      * The returned state must be such that, when passed to {@link #restoreExecutionState(Map)} and
      * {@link #firstAction(PlanningContext)} is called, the planner produces the correct resume action.
      * <p>
-     * Stateless planners (e.g., parallel, conditional) can use the default empty implementation.
+     * Planners that keep no state of their own, like the parallel one, can use the default empty implementation.
      *
      * @return a map of state entries to persist, or an empty map if no state needs saving
      */

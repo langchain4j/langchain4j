@@ -16,6 +16,7 @@ import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ChatMessageDeserializer;
 import dev.langchain4j.data.message.ChatMessageSerializer;
 import dev.langchain4j.invocation.LangChain4jManaged;
@@ -40,6 +41,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -76,8 +78,9 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
     // supervisor resumed before it completed invokes it without asking the model again
     private String nextAgentId;
 
-    // The conversation of the planner agent as it was saved, in JSON: what a resumed supervisor remembers of the
-    // steps already done when its chat memory did not survive, like the default one after a restart
+    // The conversation of the planner agent as it was saved, in JSON, until it is handed over to the planner agent
+    // at the first action: what a resumed supervisor remembers of the steps already done when its chat memory did
+    // not survive, like the default one after a restart
     private String savedConversation;
 
     private AgenticScope agenticScope;
@@ -224,6 +227,9 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
      */
     @Override
     public Action firstAction(PlanningContext planningContext) {
+        if (savedConversation != null) {
+            restoreConversation(planningContext.agenticScope());
+        }
         if (nextAgentId != null && !hasIncompleteSuspendedResponse(planningContext.agenticScope())) {
             AgentInstance nextAgent = agents.get(nextAgentId);
             if (nextAgent != null) {
@@ -497,6 +503,10 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
     }
 
     private PlannerAgent planner(AgenticScope agenticScope) {
+        return scopedPlannerAgent(agenticScope).agent();
+    }
+
+    private ScopedPlannerAgent scopedPlannerAgent(AgenticScope agenticScope) {
         return ((DefaultAgenticScope) agenticScope).getOrCreateAgent(agentId(), this::buildPlannerAgent);
     }
 
@@ -518,50 +528,43 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         };
     }
 
-    private PlannerAgent buildPlannerAgent(AgenticScope agenticScope) {
+    private ScopedPlannerAgent buildPlannerAgent(AgenticScope agenticScope) {
+        AtomicReference<String> conversationToRestore = new AtomicReference<>();
         var builder = AiServices.builder(PlannerAgent.class)
                 .chatModel(chatModel)
                 .registerListener(CurrentPlanningContext.modelResponseListener());
-        configureMemoryAndContext(agenticScope, builder);
-        return builder.build();
+        configureMemoryAndContext(agenticScope, builder, conversationToRestore);
+        return new ScopedPlannerAgent(builder.build(), conversationToRestore);
     }
 
-    private void configureMemoryAndContext(AgenticScope agenticScope, AiServices<PlannerAgent> builder) {
-        if (chatMemoryProvider != null) {
-            builder.chatMemoryProvider(startingFromSavedConversation(chatMemoryProvider));
-            if (contextStrategy != SupervisorContextStrategy.CHAT_MEMORY) {
-                builder.chatRequestTransformer(Context.Summarizer.withSummarizer(agenticScope, contextSummarizer));
-            }
-        } else {
-            switch (contextStrategy) {
-                case CHAT_MEMORY:
-                    builder.chatMemoryProvider(startingFromSavedConversation(
-                            memoryId -> MessageWindowChatMemory.withMaxMessages(20)));
-                    break;
-                case SUMMARIZATION:
-                    builder.chatMemoryProvider(startingFromSavedConversation(
-                                    memoryId -> MessageWindowChatMemory.withMaxMessages(2)))
-                            .chatRequestTransformer(Context.Summarizer.withSummarizer(agenticScope, contextSummarizer));
-                    break;
-                case CHAT_MEMORY_AND_SUMMARIZATION:
-                    builder.chatMemoryProvider(startingFromSavedConversation(
-                                    memoryId -> MessageWindowChatMemory.withMaxMessages(20)))
-                            .chatRequestTransformer(Context.Summarizer.withSummarizer(agenticScope, contextSummarizer));
-                    break;
-            }
+    private void configureMemoryAndContext(
+            AgenticScope agenticScope,
+            AiServices<PlannerAgent> builder,
+            AtomicReference<String> conversationToRestore) {
+        ChatMemoryProvider provider = chatMemoryProvider != null
+                ? chatMemoryProvider
+                : switch (contextStrategy) {
+                    case CHAT_MEMORY, CHAT_MEMORY_AND_SUMMARIZATION ->
+                        memoryId -> MessageWindowChatMemory.withMaxMessages(20);
+                    case SUMMARIZATION -> memoryId -> MessageWindowChatMemory.withMaxMessages(2);
+                };
+        builder.chatMemoryProvider(restoringConversation(provider, conversationToRestore));
+        if (contextStrategy != SupervisorContextStrategy.CHAT_MEMORY) {
+            builder.chatRequestTransformer(Context.Summarizer.withSummarizer(agenticScope, contextSummarizer));
         }
     }
 
     /**
-     * With the default strategy, what the supervisor already did is only in the chat memory of its planner agent,
-     * and the default chat memory is lost with the JVM. So the conversation is saved with the execution state, and a
-     * chat memory created empty for a resumed supervisor starts from it. A chat memory that kept its messages, like
-     * one backed by a store, is left as it is.
+     * A chat memory created empty for a resumed supervisor starts from the conversation saved with its execution
+     * state, if any: with the default strategy, what the supervisor already did is only in that conversation, since
+     * the default chat memory is lost with the JVM. A chat memory that kept its messages, like one backed by a
+     * store, is left as it is. The saved conversation is used once, so a chat memory evicted later starts empty.
      */
-    private ChatMemoryProvider startingFromSavedConversation(ChatMemoryProvider chatMemoryProvider) {
+    private static ChatMemoryProvider restoringConversation(
+            ChatMemoryProvider chatMemoryProvider, AtomicReference<String> conversationToRestore) {
         return memoryId -> {
             ChatMemory chatMemory = chatMemoryProvider.get(memoryId);
-            String conversation = savedConversation;
+            String conversation = conversationToRestore.getAndSet(null);
             if (conversation != null && chatMemory.messages().isEmpty()) {
                 chatMemory.add(ChatMessageDeserializer.messagesFromJson(conversation));
             }
@@ -570,17 +573,38 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
     }
 
     /**
+     * Hands the saved conversation over to the planner agent of the scope, which may have been created before this
+     * supervisor was resumed, for instance to read its chat memory.
+     */
+    private void restoreConversation(AgenticScope agenticScope) {
+        ScopedPlannerAgent plannerAgent = scopedPlannerAgent(agenticScope);
+        ChatMemory chatMemory = plannerAgent.getChatMemory(agenticScope.memoryId());
+        if (chatMemory == null) {
+            plannerAgent.conversationToRestore().set(savedConversation);
+        } else if (chatMemory.messages().isEmpty()) {
+            chatMemory.add(ChatMessageDeserializer.messagesFromJson(savedConversation));
+        }
+        savedConversation = null;
+    }
+
+    /**
      * The conversation of the planner agent in JSON, or the one this supervisor was resumed with while its planner
      * agent has not been asked yet.
      */
     private String conversation() {
-        if (agenticScope != null) {
-            ChatMemory chatMemory = planner(agenticScope).getChatMemory(agenticScope.memoryId());
-            if (chatMemory != null && !chatMemory.messages().isEmpty()) {
-                return ChatMessageSerializer.messagesToJson(chatMemory.messages());
+        if (agenticScope == null) {
+            return savedConversation;
+        }
+        ScopedPlannerAgent plannerAgent = scopedPlannerAgent(agenticScope);
+        ChatMemory chatMemory = plannerAgent.getChatMemory(agenticScope.memoryId());
+        if (chatMemory != null) {
+            List<ChatMessage> messages = chatMemory.messages();
+            if (!messages.isEmpty()) {
+                return ChatMessageSerializer.messagesToJson(messages);
             }
         }
-        return savedConversation;
+        String conversationToRestore = plannerAgent.conversationToRestore().get();
+        return conversationToRestore != null ? conversationToRestore : savedConversation;
     }
 
     private String agentId() {
@@ -621,6 +645,24 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
 
     @Override
     public ChatMemoryAccess chatMemoryAccess(AgenticScope agenticScope) {
-        return planner(agenticScope);
+        return scopedPlannerAgent(agenticScope);
+    }
+
+    /**
+     * The planner agent created for a scope, with the conversation that its chat memory starts from when it is
+     * created, if the supervisor was resumed.
+     */
+    private record ScopedPlannerAgent(PlannerAgent agent, AtomicReference<String> conversationToRestore)
+            implements ChatMemoryAccess {
+
+        @Override
+        public ChatMemory getChatMemory(Object memoryId) {
+            return agent.getChatMemory(memoryId);
+        }
+
+        @Override
+        public boolean evictChatMemory(Object memoryId) {
+            return agent.evictChatMemory(memoryId);
+        }
     }
 }

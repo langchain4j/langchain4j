@@ -1,10 +1,12 @@
 package dev.langchain4j.agentic.workflow.impl;
 
+import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
+import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.workflow.ConditionalAgent;
 import dev.langchain4j.agentic.workflow.ConditionalAgentInstance;
 
@@ -19,8 +21,8 @@ public final class ConditionalPlanner implements Planner {
 
     // the ids of the agents selected by the conditions, saved once one of them completed: that agent may have
     // changed what the conditions read, so a planner resumed from there on does not evaluate them again. Until
-    // then a resumed planner evaluates them again, as it does after a suspension, for instance when the answer of
-    // a human changed what they read
+    // then, and while the answer of a human is awaited, a resumed planner evaluates them again, since that answer
+    // may change what they read
     private List<String> selectedAgentIds;
     private boolean selectedAgentCompleted;
 
@@ -63,8 +65,13 @@ public final class ConditionalPlanner implements Planner {
 
     @Override
     public Action nextAction(PlanningContext planningContext) {
-        selectedAgentCompleted = true;
+        selectedAgentCompleted = !hasIncompleteSuspendedResponse(planningContext.agenticScope());
         return done();
+    }
+
+    private static boolean hasIncompleteSuspendedResponse(AgenticScope agenticScope) {
+        return agenticScope.state().values().stream()
+                .anyMatch(v -> v instanceof SuspendedResponse<?> sr && !sr.isDone());
     }
 
     @Override

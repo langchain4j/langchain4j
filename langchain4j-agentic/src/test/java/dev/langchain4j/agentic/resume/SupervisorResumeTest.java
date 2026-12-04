@@ -18,6 +18,7 @@ import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
+import dev.langchain4j.service.memory.ChatMemoryAccess;
 import dev.langchain4j.test.mock.MockChatModel;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -63,6 +64,11 @@ class SupervisorResumeTest {
         return "";
     }
 
+    public interface SupervisorWithChatMemory extends ChatMemoryAccess {
+
+        String invoke(@MemoryId String memoryId, @V("request") String request);
+    }
+
     private static Object worker(AgentRuns runs, String name) {
         return AgenticServices.<Object>nonAiAgentBuilder(scope -> {
                     if (runs != null) {
@@ -83,6 +89,45 @@ class SupervisorResumeTest {
                 .contextGenerationStrategy(SupervisorContextStrategy.CHAT_MEMORY)
                 .subAgents(worker(runs, "first"), worker(runs, "second"))
                 .build();
+    }
+
+    private static SupervisorWithChatMemory supervisorWithChatMemory(MockChatModel model) {
+        return AgenticServices.supervisorBuilder(SupervisorWithChatMemory.class)
+                .chatModel(model)
+                .responseStrategy(SupervisorResponseStrategy.LAST)
+                .contextGenerationStrategy(SupervisorContextStrategy.CHAT_MEMORY)
+                .subAgents(worker(null, "first"), worker(null, "second"))
+                .build();
+    }
+
+    /**
+     * Runs a supervisor to its end, then puts in a new store the copy of its scope saved once the agent "first"
+     * completed and the model chose "second", as if the JVM had stopped there.
+     */
+    private static void crashAfterTheFirstAgent() {
+        List<String> savedScopes = new CopyOnWriteArrayList<>();
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore() {
+            @Override
+            public boolean save(AgenticScopeKey key, DefaultAgenticScope agenticScope) {
+                savedScopes.add(AgenticScopeSerializer.toJson(agenticScope));
+                return super.save(key, agenticScope);
+            }
+        };
+        AgenticScopePersister.setStore(store);
+        assertThat(supervisorWithChatMemory(plannerModel()).invoke(MEMORY_ID, "do the work"))
+                .isEqualTo("second-done");
+
+        JsonInMemoryAgenticScopeStore storeAfterCrash = new JsonInMemoryAgenticScopeStore();
+        storeAfterCrash.save(
+                store.getAllKeys().iterator().next(), AgenticScopeSerializer.fromJson(savedScopes.get(1)));
+        AgenticScopePersister.setStore(storeAfterCrash);
+    }
+
+    private static List<String> userMessages(ChatRequest request) {
+        return request.messages().stream()
+                .filter(UserMessage.class::isInstance)
+                .map(message -> ((UserMessage) message).singleText())
+                .toList();
     }
 
     @Test
@@ -132,6 +177,48 @@ class SupervisorResumeTest {
                     .extracting(message -> ((AiMessage) message).text())
                     .anySatisfy(text -> assertThat(text).contains("\"first\""))
                     .anySatisfy(text -> assertThat(text).contains("\"second\""));
+        } finally {
+            AgenticScopePersister.setStore(null);
+        }
+    }
+
+    @Test
+    void supervisor_whose_chat_memory_is_read_before_it_is_resumed_keeps_its_conversation() {
+        try {
+            crashAfterTheFirstAgent();
+
+            MockChatModel modelAfterCrash = plannerModel();
+            SupervisorWithChatMemory supervisor = supervisorWithChatMemory(modelAfterCrash);
+            supervisor.getChatMemory(MEMORY_ID);
+            assertThat(supervisor.invoke(MEMORY_ID, "do the work")).isEqualTo("second-done");
+
+            assertThat(modelAfterCrash.requests()).hasSize(1);
+            assertThat(userMessages(modelAfterCrash.requests().get(0)))
+                    .anySatisfy(text -> assertThat(text).contains("The last received response is: ''"))
+                    .anySatisfy(text -> assertThat(text).contains("first-done"));
+        } finally {
+            AgenticScopePersister.setStore(null);
+        }
+    }
+
+    @Test
+    void chat_memory_of_a_resumed_supervisor_starts_empty_once_evicted() {
+        try {
+            crashAfterTheFirstAgent();
+
+            MockChatModel modelAfterCrash = plannerModel();
+            SupervisorWithChatMemory supervisor = supervisorWithChatMemory(modelAfterCrash);
+            assertThat(supervisor.invoke(MEMORY_ID, "do the work")).isEqualTo("second-done");
+            assertThat(modelAfterCrash.requests()).hasSize(1);
+
+            supervisor.getChatMemory(MEMORY_ID).clear();
+            supervisor.evictChatMemory(MEMORY_ID);
+            supervisor.invoke(MEMORY_ID, "do other work");
+
+            assertThat(modelAfterCrash.requests().get(1).messages())
+                    .filteredOn(UserMessage.class::isInstance)
+                    .extracting(message -> ((UserMessage) message).singleText())
+                    .noneSatisfy(text -> assertThat(text).contains("do the work"));
         } finally {
             AgenticScopePersister.setStore(null);
         }
