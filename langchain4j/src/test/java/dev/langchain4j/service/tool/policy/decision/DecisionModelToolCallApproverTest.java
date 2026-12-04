@@ -18,6 +18,7 @@ import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
+import dev.langchain4j.service.tool.policy.PolicyThenApprover;
 import dev.langchain4j.service.tool.policy.ToolCallApprover;
 import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
 import dev.langchain4j.service.tool.policy.ToolCallApproverRequest;
@@ -25,7 +26,6 @@ import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
-import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import dev.langchain4j.test.mock.MockDecisionModel;
 import java.time.Duration;
 import java.util.List;
@@ -42,14 +42,13 @@ class DecisionModelToolCallApproverTest {
      * {@link ToolCallPolicyDecision}. It leaves out the attributes of a decision (the probability of the model): they
      * have a test of their own.
      */
-    static final Function<ToolCallPolicyDecision, Object> RECORDED = decision -> {
-        if (ToolCallPolicyUtils.isApprovedByApprover(decision)) {
-            return ToolCallApproverDecision.approve();
+    static final Function<Object, Object> RECORDED = decision -> {
+        if (decision instanceof ToolCallApproverDecision approverDecision) {
+            return approverDecision.isApproved()
+                    ? ToolCallApproverDecision.approve()
+                    : ToolCallApproverDecision.reject(approverDecision.resultText());
         }
-        if (ToolCallPolicyUtils.isRejectedByApprover(decision)) {
-            return ToolCallApproverDecision.reject(decision.resultText());
-        }
-        return decision.withAttributes(null);
+        return ((ToolCallPolicyDecision) decision).withAttributes(null);
     };
 
     /**
@@ -85,18 +84,18 @@ class DecisionModelToolCallApproverTest {
      * The policy followed by the approver, as an AI Service runs them: the approver decides about the calls the policy
      * requires approval for.
      */
-    static ToolCallPolicy policyThenApprover(ToolCallPolicy policy, ToolCallApprover approver) {
-        return ToolCallPolicyUtils.withApprover(policy, approver);
+    static PolicyThenApprover policyThenApprover(ToolCallPolicy policy, ToolCallApprover approver) {
+        return new PolicyThenApprover(policy, approver);
     }
 
-    static ToolCallPolicy policyThenApprover(ToolCallApprover approver) {
+    static PolicyThenApprover policyThenApprover(ToolCallApprover approver) {
         return policyThenApprover(TOOLS_REQUIRING_APPROVAL, approver);
     }
 
     @Test
     void only_the_calls_that_must_be_approved_are_judged() {
         MockDecisionModel model = answering(0.9);
-        ToolCallPolicy approver = policyThenApprover(new DecisionModelToolCallApprover(model));
+        PolicyThenApprover approver = policyThenApprover(new DecisionModelToolCallApprover(model));
 
         List<Object> decisions = approver.decide(
                         request(call("1", "getBalance", "{}"), call("2", "transferMoney", "{}")))
@@ -113,7 +112,7 @@ class DecisionModelToolCallApproverTest {
     @Test
     void when_no_call_needs_approval_the_decision_model_is_not_asked() {
         MockDecisionModel model = answering(0.9);
-        ToolCallPolicy approver = policyThenApprover(
+        PolicyThenApprover approver = policyThenApprover(
                 DecisionModelToolCallApprover.builder().decisionModel(model).build());
 
         assertThat(approver.decide(request(call("1", "getBalance", "{}"))).decisions().stream().map(RECORDED).toList())
@@ -128,7 +127,7 @@ class DecisionModelToolCallApproverTest {
                         ? ToolCallPolicyDecision.requireApproval("Closing an account cannot be undone.")
                         : ToolCallPolicyDecision.requireApproval())
                 .toList());
-        ToolCallPolicy approver = policyThenApprover(policy, new DecisionModelToolCallApprover(answering(0.79)));
+        PolicyThenApprover approver = policyThenApprover(policy, new DecisionModelToolCallApprover(answering(0.79)));
 
         assertThat(approver.decide(request(call("1", "closeAccount", "{}"), call("2", "transferMoney", "{}")))
                         .decisions().stream().map(RECORDED).toList())
@@ -163,7 +162,7 @@ class DecisionModelToolCallApproverTest {
         MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(
                         question -> question.text().contains("'getBalance'") ? 0.95 : 0.2)
                 .thenRepeats();
-        ToolCallPolicy approver =
+        PolicyThenApprover approver =
                 policyThenApprover(ToolCallPolicy.requireApprovalForAll(), new DecisionModelToolCallApprover(model));
 
         assertThat(approver.decide(request(call("1", "getBalance", "{}"), call("2", "closeAccount", "{}")))
@@ -174,7 +173,7 @@ class DecisionModelToolCallApproverTest {
     @Test
     void the_threshold_and_the_question_can_be_changed() {
         MockDecisionModel model = answering(0.6);
-        ToolCallPolicy approver = policyThenApprover(DecisionModelToolCallApprover.builder()
+        PolicyThenApprover approver = policyThenApprover(DecisionModelToolCallApprover.builder()
                 .decisionModel(model)
                 .approveThreshold(0.5)
                 .approveQuestion(YesNoQuestion.from("Is {{name}} fine?"))
@@ -190,7 +189,7 @@ class DecisionModelToolCallApproverTest {
         MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(
                         question -> question.text().startsWith("Does") ? 0.95 : 0.9)
                 .thenRepeats();
-        ToolCallPolicy approver = policyThenApprover(DecisionModelToolCallApprover.builder()
+        PolicyThenApprover approver = policyThenApprover(DecisionModelToolCallApprover.builder()
                 .decisionModel(model)
                 .rejectThreshold(0.9)
                 .rejectResultText("Not what the user asked for.")
@@ -240,7 +239,7 @@ class DecisionModelToolCallApproverTest {
 
     @Test
     void when_the_decision_model_fails_the_calls_wait_for_a_person() {
-        ToolCallPolicy approver = policyThenApprover(
+        PolicyThenApprover approver = policyThenApprover(
                 new DecisionModelToolCallApprover(MockDecisionModel.thatFails(new RuntimeException("down"))));
 
         assertThat(approver.decide(request(call("1", "getBalance", "{}"), call("2", "transferMoney", "{}")))
@@ -251,7 +250,7 @@ class DecisionModelToolCallApproverTest {
     @Test
     void with_the_fail_strategy_a_failure_fails_the_approver() {
         RuntimeException failure = new RuntimeException("down");
-        ToolCallPolicy approver = policyThenApprover(DecisionModelToolCallApprover.builder()
+        PolicyThenApprover approver = policyThenApprover(DecisionModelToolCallApprover.builder()
                 .decisionModel(MockDecisionModel.thatFails(failure))
                 .fallbackStrategy(FallbackStrategy.FAIL)
                 .build());
@@ -262,7 +261,7 @@ class DecisionModelToolCallApproverTest {
 
     @Test
     void decides_asynchronously() throws Exception {
-        ToolCallPolicy approver = policyThenApprover(
+        PolicyThenApprover approver = policyThenApprover(
                 ToolCallPolicy.requireApprovalFor("closeAccount"), new DecisionModelToolCallApprover(answering(0.9)));
 
         assertThat(approver.decideAsync(request(call("1", "closeAccount", "{}"), call("2", "getBalance", "{}")))
@@ -273,7 +272,7 @@ class DecisionModelToolCallApproverTest {
 
     @Test
     void asynchronously_a_failure_of_the_decision_model_leaves_the_calls_to_a_person() throws Exception {
-        ToolCallPolicy approver = policyThenApprover(
+        PolicyThenApprover approver = policyThenApprover(
                 new DecisionModelToolCallApprover(MockDecisionModel.thatFails(new RuntimeException("down"))));
 
         assertThat(approver.decideAsync(request(call("1", "transferMoney", "{}")))
@@ -284,7 +283,7 @@ class DecisionModelToolCallApproverTest {
 
     @Test
     void a_decision_model_without_asynchronous_support_fails_the_future_whatever_the_fallback() {
-        ToolCallPolicy approver = policyThenApprover(new DecisionModelToolCallApprover(
+        PolicyThenApprover approver = policyThenApprover(new DecisionModelToolCallApprover(
                 MockDecisionModel.thatFails(new AsyncNotSupportedException("no async"))));
 
         assertThat(approver.decideAsync(request(call("1", "transferMoney", "{}"))))

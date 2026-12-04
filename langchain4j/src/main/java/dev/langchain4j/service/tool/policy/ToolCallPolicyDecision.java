@@ -45,10 +45,7 @@ public final class ToolCallPolicyDecision {
     private enum Kind {
         ALLOW,
         DENY,
-        REQUIRE_APPROVAL,
-        // only set by the AI Service, for what the ToolCallApprover decided
-        APPROVED_BY_APPROVER,
-        REJECTED_BY_APPROVER
+        REQUIRE_APPROVAL
     }
 
     private final Kind kind;
@@ -114,25 +111,6 @@ public final class ToolCallPolicyDecision {
     }
 
     /**
-     * What the {@link ToolCallApprover} decided, as the AI Service records it.
-     */
-    static ToolCallPolicyDecision approvedByApprover(Map<String, Object> attributes) {
-        return new ToolCallPolicyDecision(Kind.APPROVED_BY_APPROVER, null, null, attributes);
-    }
-
-    static ToolCallPolicyDecision rejectedByApprover(String resultText, Map<String, Object> attributes) {
-        return new ToolCallPolicyDecision(Kind.REJECTED_BY_APPROVER, resultText, null, attributes);
-    }
-
-    boolean isApprovedByApprover() {
-        return kind == Kind.APPROVED_BY_APPROVER;
-    }
-
-    boolean isRejectedByApprover() {
-        return kind == Kind.REJECTED_BY_APPROVER;
-    }
-
-    /**
      * @return {@code true} if the policy denied the call: it does not run.
      */
     public boolean isDenied() {
@@ -147,8 +125,8 @@ public final class ToolCallPolicyDecision {
     }
 
     /**
-     * @return for a denied call, the text the LLM gets as the result of the call; {@code null} if the call is not
-     * denied.
+     * @return for a denied call, the text the LLM gets as the result of the call instead of the tool's result;
+     * {@code null} for a call that is allowed or must be approved.
      */
     public @Nullable String resultText() {
         return resultText;
@@ -203,8 +181,6 @@ public final class ToolCallPolicyDecision {
     public String toString() {
         String decision = switch (kind) {
             case ALLOW -> "ToolCallPolicyDecision.allow()";
-            case APPROVED_BY_APPROVER -> "approved by the ToolCallApprover";
-            case REJECTED_BY_APPROVER -> "rejected by the ToolCallApprover (\"" + resultText + "\")";
             case DENY -> "ToolCallPolicyDecision.deny(\"" + resultText + "\")";
             case REQUIRE_APPROVAL ->
                 approvalReason == null

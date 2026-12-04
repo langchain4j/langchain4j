@@ -27,6 +27,7 @@ import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.PolicyThenApprover;
 import dev.langchain4j.service.tool.policy.ToolCallApprover;
 import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
 import dev.langchain4j.service.tool.policy.ToolCallApproverRequest;
@@ -59,14 +60,13 @@ class ChatModelToolCallApproverTest {
      * {@link ToolCallPolicyDecision}. It leaves out the attributes of a decision (the reason of the model): they have a
      * test of their own.
      */
-    static final Function<ToolCallPolicyDecision, Object> RECORDED = decision -> {
-        if (ToolCallPolicyUtils.isApprovedByApprover(decision)) {
-            return ToolCallApproverDecision.approve();
+    static final Function<Object, Object> RECORDED = decision -> {
+        if (decision instanceof ToolCallApproverDecision approverDecision) {
+            return approverDecision.isApproved()
+                    ? ToolCallApproverDecision.approve()
+                    : ToolCallApproverDecision.reject(approverDecision.resultText());
         }
-        if (ToolCallPolicyUtils.isRejectedByApprover(decision)) {
-            return ToolCallApproverDecision.reject(decision.resultText());
-        }
-        return decision.withAttributes(null);
+        return ((ToolCallPolicyDecision) decision).withAttributes(null);
     };
 
     static final InvocationContext INVOCATION_CONTEXT =
@@ -126,15 +126,15 @@ class ChatModelToolCallApproverTest {
      * The policy followed by the approver, as an AI Service runs them: the approver decides about the calls the policy
      * requires approval for.
      */
-    static ToolCallPolicy policyThenApprover(ToolCallPolicy policy, ToolCallApprover approver) {
-        return ToolCallPolicyUtils.withApprover(policy, approver);
+    static PolicyThenApprover policyThenApprover(ToolCallPolicy policy, ToolCallApprover approver) {
+        return new PolicyThenApprover(policy, approver);
     }
 
-    static ToolCallPolicy policyThenApprover(MockChatModel reviewer, ToolCallPolicy policy) {
+    static PolicyThenApprover policyThenApprover(MockChatModel reviewer, ToolCallPolicy policy) {
         return policyThenApprover(policy, new ChatModelToolCallApprover(reviewer));
     }
 
-    static ToolCallPolicy policyThenApproverThatCanReject(MockChatModel reviewer, ToolCallPolicy policy) {
+    static PolicyThenApprover policyThenApproverThatCanReject(MockChatModel reviewer, ToolCallPolicy policy) {
         return policyThenApprover(
                 policy,
                 ChatModelToolCallApprover.builder().chatModel(reviewer).rejectCalls(true).build());
@@ -146,7 +146,7 @@ class ChatModelToolCallApproverTest {
                 review(1, "APPROVE", "The user asked to pay Bob 5 EUR."),
                 review(2, "DENY", "The user did not ask to pay Eve."),
                 review(3, "ESCALATE", "Closing the account was not discussed.")));
-        ToolCallPolicy approver = policyThenApprover(reviewer, ToolCallPolicy.requireApprovalForAll());
+        PolicyThenApprover approver = policyThenApprover(reviewer, ToolCallPolicy.requireApprovalForAll());
 
         List<Object> decisions = approver.decide(request(
                         call("1", "transferMoney", "{\"to\":\"Bob\",\"amount\":5}"),
@@ -180,7 +180,7 @@ class ChatModelToolCallApproverTest {
                 review(1, "APPROVE", "The user asked to pay Bob 5 EUR."),
                 review(2, "DENY", "The user did not ask to pay Eve."),
                 review(3, "ESCALATE", "Closing the account was not discussed.")));
-        ToolCallPolicy approver = policyThenApproverThatCanReject(reviewer, ToolCallPolicy.requireApprovalForAll());
+        PolicyThenApprover approver = policyThenApproverThatCanReject(reviewer, ToolCallPolicy.requireApprovalForAll());
 
         List<Object> decisions = approver.decide(request(
                         call("1", "transferMoney", "{\"to\":\"Bob\",\"amount\":5}"),
@@ -200,7 +200,7 @@ class ChatModelToolCallApproverTest {
     @Test
     void the_reviewer_gets_the_instructions_the_conversation_without_tool_results_the_calls_and_the_answer_format() {
         MockChatModel reviewer = MockChatModel.thatResponds(reviews(review(1, "APPROVE", "asked")));
-        ToolCallPolicy approver = policyThenApprover(reviewer, ToolCallPolicy.requireApprovalForAll());
+        PolicyThenApprover approver = policyThenApprover(reviewer, ToolCallPolicy.requireApprovalForAll());
 
         approver.decide(request(call("1", "transferMoney", "{\"to\":\"Bob\",\"amount\":5}")));
 
@@ -225,7 +225,7 @@ class ChatModelToolCallApproverTest {
         MockChatModel reviewer = MockChatModel.thatResponds(reviews(
                 review(1, "APPROVE", "A refund of 20 EUR for the order the user named."),
                 review(2, "ESCALATE", "More than 50 EUR.")));
-        ToolCallPolicy approver = policyThenApprover(
+        PolicyThenApprover approver = policyThenApprover(
                 ToolCallPolicy.requireApprovalForAll(),
                 ChatModelToolCallApprover.builder()
                         .chatModel(reviewer)
@@ -262,7 +262,7 @@ class ChatModelToolCallApproverTest {
     @Test
     void only_the_calls_that_must_be_approved_are_reviewed_and_numbered_as_in_the_llm_reply() {
         MockChatModel reviewer = MockChatModel.thatResponds(reviews(review(2, "APPROVE", "asked")));
-        ToolCallPolicy approver = policyThenApprover(reviewer, ToolCallPolicy.requireApprovalFor("transferMoney"));
+        PolicyThenApprover approver = policyThenApprover(reviewer, ToolCallPolicy.requireApprovalFor("transferMoney"));
 
         List<Object> decisions = approver.decide(
                         request(call("1", "getBalance", "{}"), call("2", "transferMoney", "{}")))
@@ -313,7 +313,7 @@ class ChatModelToolCallApproverTest {
     @Test
     void the_texts_can_be_changed() {
         MockChatModel reviewer = MockChatModel.thatResponds(reviews(review(1, "DENY", "not asked")));
-        ToolCallPolicy approver = policyThenApprover(
+        PolicyThenApprover approver = policyThenApprover(
                 ToolCallPolicy.requireApprovalForAll(),
                 ChatModelToolCallApprover.builder()
                         .chatModel(reviewer)
@@ -368,7 +368,7 @@ class ChatModelToolCallApproverTest {
 
     @Test
     void with_the_fail_strategy_a_failure_fails_the_approver() {
-        ToolCallPolicy approver = policyThenApprover(
+        PolicyThenApprover approver = policyThenApprover(
                 ToolCallPolicy.requireApprovalForAll(),
                 ChatModelToolCallApprover.builder()
                         .chatModel(MockChatModel.thatResponds("not JSON"))
@@ -395,7 +395,7 @@ class ChatModelToolCallApproverTest {
     @Test
     void asynchronously_the_fail_strategy_fails_the_future() {
         RuntimeException failure = new RuntimeException("down");
-        ToolCallPolicy approver = policyThenApprover(
+        PolicyThenApprover approver = policyThenApprover(
                 ToolCallPolicy.requireApprovalForAll(),
                 ChatModelToolCallApprover.builder()
                         .chatModel(MockChatModel.thatFails(failure))
@@ -479,7 +479,7 @@ class ChatModelToolCallApproverTest {
 
     @Test
     void a_chat_model_without_asynchronous_support_fails_the_future_whatever_the_fallback() {
-        ToolCallPolicy approver = policyThenApprover(
+        PolicyThenApprover approver = policyThenApprover(
                 MockChatModel.thatFails(new AsyncNotSupportedException("no async")),
                 ToolCallPolicy.requireApprovalForAll());
 
@@ -694,7 +694,7 @@ class ChatModelToolCallApproverTest {
         ToolExecutionRequest guarded = call(
                 "1", "transferMoney", "{\"recipient\":{\"name\":\"Bob\",\"iban\":\"DE00 1234\",\"token\":\"tok_9f\"}}");
 
-        List<ToolCallPolicyDecision> decisions = policyThenApproverThatCanReject(
+        List<Object> decisions = policyThenApproverThatCanReject(
                         reviewer, ToolCallPolicy.requireApprovalForAll())
                 .decide(request(List.of(sent), List.of(guarded)))
                 .decisions();

@@ -25,12 +25,13 @@ import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Helpers for policies that wrap or combine other policies.
+ * Helpers for policies that wrap or combine other policies, and for the steps of a round of tool calls.
  */
 @Internal
 public final class ToolCallPolicyUtils {
@@ -38,25 +39,25 @@ public final class ToolCallPolicyUtils {
     private ToolCallPolicyUtils() {}
 
     /**
-     * Returns {@code policy} followed by {@code approver}: the approver decides about the calls the policy requires
-     * approval for.
+     * Asks {@code approver} about the calls that {@code policyResult} requires approval for, if any.
+     *
+     * @return what the approver decided, by the position of the call in {@code request}; empty when no call requires
+     *         approval
+     * @throws IllegalStateException if the approver returns {@code null} or a different number of decisions
      */
-    public static ToolCallPolicy withApprover(ToolCallPolicy policy, ToolCallApprover approver) {
-        return new ApproverStage(policy, approver);
+    public static Map<Integer, ToolCallApproverDecision> askApprover(
+            ToolCallApprover approver, ToolCallPolicyRequest request, ToolCallPolicyResult policyResult) {
+        return ApproverStage.decide(approver, request, policyResult);
     }
 
     /**
-     * Whether the {@link ToolCallApprover} of the AI Service approved the call of this decision.
+     * Non-blocking counterpart of {@link #askApprover(ToolCallApprover, ToolCallPolicyRequest, ToolCallPolicyResult)}:
+     * nothing is thrown, every failure fails the returned future. Cancelling the returned future cancels the pending
+     * decision of the approver.
      */
-    public static boolean isApprovedByApprover(ToolCallPolicyDecision decision) {
-        return decision.isApprovedByApprover();
-    }
-
-    /**
-     * Whether the {@link ToolCallApprover} of the AI Service rejected the call of this decision.
-     */
-    public static boolean isRejectedByApprover(ToolCallPolicyDecision decision) {
-        return decision.isRejectedByApprover();
+    public static CompletableFuture<Map<Integer, ToolCallApproverDecision>> askApproverAsync(
+            ToolCallApprover approver, ToolCallPolicyRequest request, ToolCallPolicyResult policyResult) {
+        return ApproverStage.decideAsync(approver, request, policyResult);
     }
 
     /**

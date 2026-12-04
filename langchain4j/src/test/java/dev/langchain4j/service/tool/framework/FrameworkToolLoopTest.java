@@ -24,8 +24,13 @@ import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
+import dev.langchain4j.service.tool.policy.ToolCallApproverRequest;
+import dev.langchain4j.service.tool.policy.ToolCallApproverResult;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
 import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 import dev.langchain4j.store.memory.chat.InMemoryChatMemoryStore;
 import java.time.Duration;
@@ -41,6 +46,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -131,6 +137,75 @@ class FrameworkToolLoopTest {
         assertThat(round.executeTool(TRANSFER_CALL, null, null).result().resultText())
                 .isEqualTo("Transfers are not allowed.");
         assertThat(executedTools).isEmpty();
+    }
+
+    @Test
+    void the_policy_of_a_context_is_the_policy_alone_and_the_round_asks_the_approver_after_it() {
+        ToolService toolService = new ToolService();
+        List<String> askedCalls = new CopyOnWriteArrayList<>();
+        toolService.toolCallApprover(ToolCallApprover.forEachCall((call, request) -> {
+            askedCalls.add(call.toolName());
+            return ToolCallApproverDecision.approve();
+        }));
+        ToolServiceContext context = context(false, true);
+        ToolCallPolicy policy = toolService.toolCallPolicy(context).orElseThrow();
+
+        ToolCallPolicyRequest policyRequest = ToolCallPolicyRequest.builder()
+                .toolExecutionRequests(List.of(TRANSFER_CALL))
+                .tools(context.tools().values())
+                .aiMessage(AiMessage.from(TRANSFER_CALL))
+                .messages(List.of())
+                .invocationContext(INVOCATION)
+                .build();
+        assertThat(policy.decide(policyRequest).decisions()).containsExactly(ToolCallPolicyDecision.requireApproval());
+        assertThat(askedCalls).isEmpty();
+
+        ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
+        List<PendingToolCall> decided = decide(toolService, round, policy, context, LOOKUP_CALL, TRANSFER_CALL);
+
+        assertThat(decided)
+                .extracting(PendingToolCall::outcome)
+                .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVED);
+        assertThat(askedCalls).containsExactly("transfer");
+        assertThat(round.isNotRun(TRANSFER_CALL)).isFalse();
+    }
+
+    @Test
+    void asynchronously_the_round_asks_the_approver_after_the_policy() {
+        ToolService toolService = new ToolService();
+        toolService.toolCallApprover(new ToolCallApprover() {
+            @Override
+            public ToolCallApproverResult decide(ToolCallApproverRequest request) {
+                throw new UnsupportedOperationException("not used asynchronously");
+            }
+
+            @Override
+            public CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
+                return CompletableFuture.completedFuture(ToolCallApproverResult.from(request.toolCallsToApprove().stream()
+                        .map(call -> ToolCallApproverDecision.reject("The approver said no."))
+                        .toList()));
+            }
+        });
+        ToolServiceContext context = context(false, true);
+        // a framework can also decide with a policy of its own: the approver is asked after it all the same
+        ToolCallPolicy policy = ToolCallPolicy.requireApprovalFor("transfer");
+        ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
+
+        CompletableFuture<List<PendingToolCall>> decided = toolService.decideRoundAsync(
+                round,
+                policy,
+                AiMessage.from(List.of(LOOKUP_CALL, TRANSFER_CALL)),
+                List.of(UserMessage.from("Look it up and send Bob the money")),
+                context,
+                INVOCATION,
+                null);
+
+        assertThat(decided)
+                .succeedsWithin(TIMEOUT)
+                .asInstanceOf(InstanceOfAssertFactories.list(PendingToolCall.class))
+                .extracting(PendingToolCall::outcome)
+                .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.REJECTED);
+        assertThat(round.isNotRun(TRANSFER_CALL)).isTrue();
     }
 
     @Test

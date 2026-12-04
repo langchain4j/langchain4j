@@ -96,6 +96,8 @@ import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import dev.langchain4j.service.tool.policy.ToolApprovalDecision;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
+import dev.langchain4j.service.tool.policy.ToolCallApproverRequest;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
@@ -570,10 +572,11 @@ public class ToolService {
 
     /**
      * The policy that decides about the calls of a round with the tools of {@code toolServiceContext}: the tool call
-     * policy of the AI service, the tools that require approval ({@link AiServiceTool#requiresApproval()}), and the
-     * tool call approver. A call of such a tool must be approved when the policy allows it, or there is no policy; a
-     * deny or a required approval stays as it is. The approver then decides about the calls that must be approved.
-     * Empty when there is nothing to decide.
+     * policy of the AI service and the tools that require approval ({@link AiServiceTool#requiresApproval()}). A call
+     * of such a tool must be approved when the policy allows it, or there is no policy; a deny or a required approval
+     * stays as it is. Empty when there is nothing to decide. The tool call approver is not part of it:
+     * {@link #decideRound(ToolExecutionRound, ToolCallPolicy, AiMessage, List, ToolServiceContext, InvocationContext,
+     * AiServiceListenerRegistrar)} asks it after the policy.
      *
      * @since 1.25.0
      */
@@ -604,18 +607,18 @@ public class ToolService {
                     ? ToolCallPolicy.strictest(toolCallPolicy)
                     : ToolCallPolicy.strictest(toolCallPolicy, required);
         }
-        return Optional.of(
-                toolCallApprover == null ? policy : ToolCallPolicyUtils.withApprover(policy, toolCallApprover));
+        return Optional.of(policy);
     }
 
     /**
      * Decides about the calls of an LLM response before any of them runs (and before the LLM response is stored): runs
      * the input guardrails of every call, in the order of the LLM (once: the calls run later without them), asks
      * {@code policy} about the calls that passed them (calls of a tool search tool skip it: they only search for
-     * tools), and sets in {@code round} how each call runs. Fires a {@link ToolCallDecidedEvent} for each call the
-     * policy allowed or denied. A fatal guardrail failure, a failure of the policy and an invalid answer of it are
-     * thrown, and the round records a failure of a call, so that the caller fails the round as it would without a
-     * policy.
+     * tools), then the tool call approver of the AI Service, if any, about the calls the policy requires approval
+     * for, and sets in {@code round} how each call runs. Fires a {@link ToolCallDecidedEvent} for each call the policy
+     * allowed or denied, and for each call the approver approved or rejected. A fatal guardrail failure, a failure of
+     * the policy or the approver and an invalid answer of them are thrown, and the round records a failure of a call,
+     * so that the caller fails the round as it would without a policy.
      *
      * @param messages the conversation before the LLM response
      * @return every call of the LLM response, in the order of the LLM, with what was decided; when a call requires
@@ -644,10 +647,29 @@ public class ToolService {
         }
         ToolCallPolicyRequest policyRequest =
                 policyRequest(calls, inputs, aiMessage, messages, toolServiceContext, invocationContext);
-        ToolCallPolicyResult policyResult = (policyRequest == null)
-                ? null
-                : CurrentInvocation.callWith(invocationContext, () -> policy.decide(policyRequest));
-        return applyDecisions(round, calls, inputs, policyResult, toolServiceContext, invocationContext, listenerRegistrar);
+        if (policyRequest == null) {
+            return applyDecisions(
+                    round, calls, inputs, null, Map.of(), toolServiceContext, invocationContext, listenerRegistrar);
+        }
+        ToolCallPolicyResult policyResult = ToolCallPolicyUtils.ensureValid(
+                CurrentInvocation.callWith(invocationContext, () -> policy.decide(policyRequest)),
+                policy,
+                "decide",
+                policyRequest);
+        Map<Integer, ToolCallApproverDecision> approverDecisions = (toolCallApprover == null)
+                ? Map.of()
+                : CurrentInvocation.callWith(
+                        invocationContext,
+                        () -> ToolCallPolicyUtils.askApprover(toolCallApprover, policyRequest, policyResult));
+        return applyDecisions(
+                round,
+                calls,
+                inputs,
+                policyResult,
+                approverDecisions,
+                toolServiceContext,
+                invocationContext,
+                listenerRegistrar);
     }
 
     /**
@@ -699,7 +721,8 @@ public class ToolService {
             ToolExecutionRound round,
             List<ToolExecutionRequest> calls,
             List<GuardedToolInput> inputs,
-            ToolCallPolicyResult policyResult,
+            @Nullable ToolCallPolicyResult policyResult,
+            Map<Integer, ToolCallApproverDecision> approverDecisions,
             ToolServiceContext toolServiceContext,
             InvocationContext invocationContext,
             AiServiceListenerRegistrar listenerRegistrar) {
@@ -719,35 +742,18 @@ public class ToolService {
                 round.decide(call, ToolExecutionRound.DecidedCall.run(input.request()));
                 pending.outcome(PendingToolCall.Outcome.ALLOWED);
             } else {
-                ToolCallPolicyDecision policyDecision = policyResult.decisions().get(decision++);
-                boolean approvedByApprover = ToolCallPolicyUtils.isApprovedByApprover(policyDecision);
-                if (policyDecision.isAllowed() || approvedByApprover) {
+                int position = decision++;
+                ToolCallPolicyDecision policyDecision = policyResult.decisions().get(position);
+                ToolCallApproverDecision approverDecision = approverDecisions.get(position);
+                if (policyDecision.isAllowed()) {
                     round.decide(call, ToolExecutionRound.DecidedCall.run(input.request()));
-                    pending.outcome(
-                            approvedByApprover ? PendingToolCall.Outcome.APPROVED : PendingToolCall.Outcome.ALLOWED);
+                    pending.outcome(PendingToolCall.Outcome.ALLOWED);
                     fireToolCallDecidedEvent(
                             input.request(),
-                            approvedByApprover
-                                    ? ToolCallDecidedEvent.Outcome.APPROVED
-                                    : ToolCallDecidedEvent.Outcome.ALLOWED,
+                            ToolCallDecidedEvent.Outcome.ALLOWED,
                             null,
                             null,
-                            approvedByApprover
-                                    ? ToolCallDecidedEvent.DecidedBy.APPROVER
-                                    : ToolCallDecidedEvent.DecidedBy.POLICY,
-                            policyDecision.attributes(),
-                            invocationContext,
-                            listenerRegistrar);
-                } else if (ToolCallPolicyUtils.isRejectedByApprover(policyDecision)) {
-                    round.decide(
-                            call, ToolExecutionRound.DecidedCall.notRun(input.request(), policyDecision.resultText()));
-                    pending.outcome(PendingToolCall.Outcome.REJECTED).resultText(policyDecision.resultText());
-                    fireToolCallDecidedEvent(
-                            input.request(),
-                            ToolCallDecidedEvent.Outcome.REJECTED,
-                            policyDecision.resultText(),
-                            null,
-                            ToolCallDecidedEvent.DecidedBy.APPROVER,
+                            ToolCallDecidedEvent.DecidedBy.POLICY,
                             policyDecision.attributes(),
                             invocationContext,
                             listenerRegistrar);
@@ -764,6 +770,31 @@ public class ToolService {
                             policyDecision.attributes(),
                             invocationContext,
                             listenerRegistrar);
+                } else if (approverDecision != null && approverDecision.isApproved()) {
+                    round.decide(call, ToolExecutionRound.DecidedCall.run(input.request()));
+                    pending.outcome(PendingToolCall.Outcome.APPROVED);
+                    fireToolCallDecidedEvent(
+                            input.request(),
+                            ToolCallDecidedEvent.Outcome.APPROVED,
+                            null,
+                            null,
+                            ToolCallDecidedEvent.DecidedBy.APPROVER,
+                            approverDecision.attributes(),
+                            invocationContext,
+                            listenerRegistrar);
+                } else if (approverDecision != null && approverDecision.isRejected()) {
+                    round.decide(
+                            call, ToolExecutionRound.DecidedCall.notRun(input.request(), approverDecision.resultText()));
+                    pending.outcome(PendingToolCall.Outcome.REJECTED).resultText(approverDecision.resultText());
+                    fireToolCallDecidedEvent(
+                            input.request(),
+                            ToolCallDecidedEvent.Outcome.REJECTED,
+                            approverDecision.resultText(),
+                            null,
+                            ToolCallDecidedEvent.DecidedBy.APPROVER,
+                            approverDecision.attributes(),
+                            invocationContext,
+                            listenerRegistrar);
                 } else {
                     if (!isToolApprovalEnabled()) {
                         throw new IllegalStateException(("The tool call policy %s requires approval for a call of the"
@@ -771,8 +802,10 @@ public class ToolService {
                                         + " not built for suspended invocations")
                                 .formatted(toolCallPolicy, call.name()));
                     }
-                    pending.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED)
-                            .approvalReason(policyDecision.approvalReason());
+                    String approvalReason = (approverDecision != null && approverDecision.approvalReason() != null)
+                            ? approverDecision.approvalReason()
+                            : policyDecision.approvalReason();
+                    pending.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED).approvalReason(approvalReason);
                 }
             }
             pendingCalls.add(pending.build());
@@ -1929,10 +1962,11 @@ public class ToolService {
     /**
      * Non-blocking counterpart of {@link #decideRound(ToolExecutionRound, ToolCallPolicy, AiMessage, List,
      * ToolServiceContext, InvocationContext, AiServiceListenerRegistrar)}: the input guardrails of the calls run at the
-     * same time, then the policy decides with {@link ToolCallPolicy#decideAsync(ToolCallPolicyRequest)}. Nothing is
+     * same time, then the policy decides with {@link ToolCallPolicy#decideAsync(ToolCallPolicyRequest)}, then the
+     * tool call approver, if any, with {@link ToolCallApprover#decideAsync(ToolCallApproverRequest)}. Nothing is
      * thrown: every failure fails the returned future, with the failure of the first call that failed, in the order of
      * the LLM, when the input guardrails of several calls failed. Cancelling the returned future cancels the input
-     * guardrails and the policy that still run.
+     * guardrails, the policy and the approver that still run.
      *
      * @since 1.25.0
      */
@@ -1981,14 +2015,43 @@ public class ToolService {
                                         () -> CurrentInvocation.callWith(
                                                 invocationContext, () -> policy.decideAsync(policyRequest)));
                         propagateCancellation(decided, policyResult);
-                        return policyResult.thenApply(result -> applyDecisions(
-                                round,
-                                calls,
-                                inputs,
-                                result,
-                                toolServiceContext,
-                                invocationContext,
-                                listenerRegistrar));
+                        return policyResult.thenCompose(result -> {
+                            if (result == null) {
+                                return CompletableFuture.completedFuture(applyDecisions(
+                                        round,
+                                        calls,
+                                        inputs,
+                                        null,
+                                        Map.of(),
+                                        toolServiceContext,
+                                        invocationContext,
+                                        listenerRegistrar));
+                            }
+                            ToolCallPolicyResult validResult = ToolCallPolicyUtils.ensureValid(
+                                    result, policy, "decideAsync", policyRequest);
+                            if (decided.isDone()) {
+                                return CompletableFuture.<List<PendingToolCall>>failedFuture(
+                                        new CancellationException());
+                            }
+                            // possibly on the thread that completed the policy: the approver still sees this invocation
+                            CompletableFuture<Map<Integer, ToolCallApproverDecision>> approverDecisions =
+                                    (toolCallApprover == null)
+                                            ? CompletableFuture.completedFuture(Map.of())
+                                            : CurrentInvocation.callWith(
+                                                    invocationContext,
+                                                    () -> ToolCallPolicyUtils.askApproverAsync(
+                                                            toolCallApprover, policyRequest, validResult));
+                            propagateCancellation(decided, approverDecisions);
+                            return approverDecisions.thenApply(approved -> applyDecisions(
+                                    round,
+                                    calls,
+                                    inputs,
+                                    validResult,
+                                    approved,
+                                    toolServiceContext,
+                                    invocationContext,
+                                    listenerRegistrar));
+                        });
                     })
                     .whenComplete((decidedCalls, error) -> {
                         if (error != null) {
