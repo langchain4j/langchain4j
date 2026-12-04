@@ -38,6 +38,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
@@ -125,6 +126,73 @@ class PatternsResumeTest {
         }
     }
 
+    private static Workflow goalOriented(List<String> invoked, AgenticScopeStore store, String secondAgentName) {
+        return AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(
+                        recordingAgent(invoked, "a", "input", "x"),
+                        recordingAgent(invoked, secondAgentName, "x", "y"),
+                        recordingAgent(invoked, "c", "y", "goal"))
+                .outputKey("goal")
+                .planner(GoalOrientedPlanner::new)
+                .agenticScopeStore(store)
+                .build();
+    }
+
+    @Test
+    void goal_oriented_interrupted_in_a_later_call_on_the_same_memory_id_goes_on_with_its_path() {
+        List<String> invoked = new CopyOnWriteArrayList<>();
+        RecordingStore store = new RecordingStore();
+        Workflow workflow = goalOriented(invoked, store, "b");
+        assertThat(workflow.run(MEMORY_ID, "first")).isEqualTo("goal(y(x(first)))");
+        assertThat(workflow.run(MEMORY_ID, "second")).isEqualTo("goal(y(x(second)))");
+
+        // the copy saved once the first agent of the second call completed still holds the goal of the first call,
+        // and the value it was computed from: the scope alone does not tell that they are still to compute
+        int afterItsFirstAgent = store.firstCopyHolding("x(second)");
+        assertThat(store.saves.get(afterItsFirstAgent)).contains("y(x(first))").contains("goal(y(x(first)))");
+        invoked.clear();
+        assertThat(goalOriented(invoked, store.holdingOnly(afterItsFirstAgent), "b")
+                        .run(MEMORY_ID, "second"))
+                .isEqualTo("goal(y(x(second)))");
+        assertThat(invoked).containsExactly("b", "c");
+
+        // and the one saved once its second agent completed still holds that goal
+        int afterItsSecondAgent = store.firstCopyHolding("y(x(second))");
+        assertThat(store.saves.get(afterItsSecondAgent)).contains("goal(y(x(first)))");
+        invoked.clear();
+        assertThat(goalOriented(invoked, store.holdingOnly(afterItsSecondAgent), "b")
+                        .run(MEMORY_ID, "second"))
+                .isEqualTo("goal(y(x(second)))");
+        assertThat(invoked).containsExactly("c");
+    }
+
+    @Test
+    void goal_oriented_whose_saved_path_names_an_agent_it_no_longer_has_plans_its_path_again() {
+        List<String> invoked = new CopyOnWriteArrayList<>();
+        RecordingStore store = new RecordingStore();
+        assertThat(goalOriented(invoked, store, "b").run(MEMORY_ID, "in")).isEqualTo("goal(y(x(in)))");
+
+        // the copy saved once the first agent completed is resumed by a system whose second agent is another one
+        invoked.clear();
+        assertThat(goalOriented(invoked, store.holdingOnly(store.firstCopyHolding("x(in)")), "replacement")
+                        .run(MEMORY_ID, "in"))
+                .isEqualTo("goal(y(x(in)))");
+
+        // the saved path cannot be followed: the goal is planned as for a new call, which computes everything again
+        assertThat(invoked).containsExactly("a", "replacement", "c");
+    }
+
+    private static Object recordingAgent(List<String> invoked, String name, String inputKey, String outputKey) {
+        return AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                    invoked.add(name);
+                    return outputKey + "(" + scope.readState(inputKey) + ")";
+                })
+                .name(name)
+                .inputs(new AgentArgument(String.class, inputKey))
+                .outputKey(outputKey)
+                .build();
+    }
+
     private static Object countingAgent(AtomicInteger invocations, String name, String inputKey, String outputKey) {
         return AgenticServices.<Object>nonAiAgentBuilder(scope -> {
                     invocations.incrementAndGet();
@@ -159,6 +227,37 @@ class PatternsResumeTest {
         @Override
         public Set<AgenticScopeKey> getAllKeys() {
             return scopes.keySet();
+        }
+    }
+
+    /** A store keeping every copy of the scope that it is given. */
+    static class RecordingStore extends JsonInMemoryStore {
+
+        final List<String> saves = new CopyOnWriteArrayList<>();
+        private AgenticScopeKey key;
+
+        @Override
+        public boolean save(AgenticScopeKey key, DefaultAgenticScope agenticScope) {
+            this.key = key;
+            saves.add(AgenticScopeSerializer.toJson(agenticScope));
+            return super.save(key, agenticScope);
+        }
+
+        /** The position of the first copy holding the given value. */
+        int firstCopyHolding(String value) {
+            for (int i = 0; i < saves.size(); i++) {
+                if (saves.get(i).contains(value)) {
+                    return i;
+                }
+            }
+            throw new AssertionError("No saved copy of the scope holds '" + value + "'");
+        }
+
+        /** A store holding only the copy at the given position, as after a crash that followed its save. */
+        JsonInMemoryStore holdingOnly(int copy) {
+            JsonInMemoryStore store = new JsonInMemoryStore();
+            store.save(key, AgenticScopeSerializer.fromJson(saves.get(copy)));
+            return store;
         }
     }
 
