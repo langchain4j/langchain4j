@@ -18,6 +18,7 @@ import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
@@ -126,6 +127,8 @@ class ToolApprovalDecisionCancelTest {
 
         invocation.cancel(true);
 
+        // a cancel that comes while the decision is being asked for reaches it on the asking thread
+        assertThat(policy.decision).failsWithin(TIMEOUT).withThrowableOfType(CancellationException.class);
         assertThat(policy.decision).isCancelled();
         assertThat(bank.calls).isEmpty();
     }
@@ -143,6 +146,8 @@ class ToolApprovalDecisionCancelTest {
 
         invocation.cancel(true);
 
+        // a cancel that comes while the decision is being asked for reaches it on the asking thread
+        assertThat(approver.decision).failsWithin(TIMEOUT).withThrowableOfType(CancellationException.class);
         assertThat(approver.decision).isCancelled();
         assertThat(bank.calls).isEmpty();
     }
@@ -167,6 +172,8 @@ class ToolApprovalDecisionCancelTest {
 
         handle.get().cancel();
 
+        // a cancel that comes while the decision is being asked for reaches it on the asking thread
+        assertThat(policy.decision).failsWithin(TIMEOUT).withThrowableOfType(CancellationException.class);
         assertThat(policy.decision).isCancelled();
         assertThat(bank.calls).isEmpty();
     }
@@ -200,6 +207,8 @@ class ToolApprovalDecisionCancelTest {
 
         subscription.get().cancel();
 
+        // a cancel that comes while the decision is being asked for reaches it on the asking thread
+        assertThat(policy.decision).failsWithin(TIMEOUT).withThrowableOfType(CancellationException.class);
         assertThat(policy.decision).isCancelled();
         assertThat(bank.calls).isEmpty();
     }
