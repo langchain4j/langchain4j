@@ -151,7 +151,7 @@ System.out.println(embeddingMatch.embedded().text()); // I like football.
 ## Deleting Embeddings
 Couchbase embedding store also supports removing embeddings by their identifiers, for example:
 ```java
-embeddingStore.remove(embeddingMatch.id())
+embeddingStore.remove(embeddingMatch.embeddingId());
 ```
 
 Or, to remove all embeddings:
