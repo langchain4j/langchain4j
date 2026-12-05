@@ -71,16 +71,17 @@ public class Judge0JavaScriptExecutionTool {
      * @throws NullPointerException if timeout is null
      */
     public Judge0JavaScriptExecutionTool(String apiKey, boolean fixCodeIfNeeded, Duration timeout) {
-        this(null, apiKey, fixCodeIfNeeded, timeout);
+        this(null, apiKey, JAVASCRIPT, fixCodeIfNeeded, timeout);
     }
 
-    private Judge0JavaScriptExecutionTool(String baseUrl, String apiKey, boolean fixCodeIfNeeded, Duration timeout) {
+    private Judge0JavaScriptExecutionTool(
+            String baseUrl, String apiKey, int languageId, boolean fixCodeIfNeeded, Duration timeout) {
         if (isNullOrBlank(baseUrl) && isNullOrBlank(apiKey)) {
             throw new IllegalArgumentException("Please provide a valid Rapid API key");
         }
         Objects.requireNonNull(timeout, "Timeout must not be null");
 
-        this.engine = new Judge0JavaScriptEngine(baseUrl, apiKey, JAVASCRIPT, timeout);
+        this.engine = new Judge0JavaScriptEngine(baseUrl, apiKey, languageId, timeout);
         this.fixCodeIfNeeded = fixCodeIfNeeded;
     }
 
@@ -137,6 +138,7 @@ public class Judge0JavaScriptExecutionTool {
     public static class Builder {
         private String baseUrl;
         private String apiKey;
+        private int languageId = JAVASCRIPT;
         private boolean fixCodeIfNeeded = true;
         private Duration timeout = DEFAULT_TIMEOUT;
 
@@ -160,6 +162,19 @@ public class Judge0JavaScriptExecutionTool {
          */
         public Builder apiKey(String apiKey) {
             this.apiKey = apiKey;
+            return this;
+        }
+
+        /**
+         * Sets the Judge0 language ID of JavaScript on the server. Defaults to {@link #JAVASCRIPT} (102), its ID on
+         * Judge0 CE on Rapid API; a server running the open-source Judge0 release may number it differently (63 in
+         * Judge0 1.13.1, for example), as listed by its {@code /languages} endpoint.
+         *
+         * @param languageId the language ID
+         * @return this builder
+         */
+        public Builder languageId(int languageId) {
+            this.languageId = languageId;
             return this;
         }
 
@@ -192,7 +207,7 @@ public class Judge0JavaScriptExecutionTool {
          * @throws IllegalArgumentException if no base URL is set and apiKey is null, empty or blank
          */
         public Judge0JavaScriptExecutionTool build() {
-            return new Judge0JavaScriptExecutionTool(baseUrl, apiKey, fixCodeIfNeeded, timeout);
+            return new Judge0JavaScriptExecutionTool(baseUrl, apiKey, languageId, fixCodeIfNeeded, timeout);
         }
     }
 }

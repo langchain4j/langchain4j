@@ -30,8 +30,12 @@ Judge0-compatible API, set its base URL. The API key is then optional and is sen
 Judge0JavaScriptExecutionTool tool = Judge0JavaScriptExecutionTool.builder()
         .baseUrl("http://localhost:2358")
         .apiKey(System.getenv("JUDGE0_AUTH_TOKEN")) // optional
+        .languageId(63) // JavaScript's ID on this server
         .build();
 ```
+
+The tool sends JavaScript as language ID 102, its ID on Judge0 CE on RapidAPI. A server running the open-source Judge0 release may
+number it differently (63 in Judge0 1.13.1), so set `languageId` to the ID its `/languages` endpoint lists for JavaScript.
 
 
 ## Examples
