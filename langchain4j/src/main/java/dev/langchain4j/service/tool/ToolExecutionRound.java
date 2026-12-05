@@ -1,7 +1,7 @@
 package dev.langchain4j.service.tool;
 
-import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
@@ -19,7 +19,10 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.event.CompensationReason;
+import dev.langchain4j.observability.api.event.ToolExecutedEvent;
 import dev.langchain4j.service.guardrail.GuardedToolExecution;
+import dev.langchain4j.service.guardrail.ToolGuardrailService;
+import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
 import dev.langchain4j.service.guardrail.ToolGuardrailStage;
 import java.util.List;
 import java.util.Map;
@@ -36,13 +39,10 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import dev.langchain4j.observability.api.event.ToolExecutedEvent;
-import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
-import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * One round of tool execution: the tool calls of one {@link AiMessage}, in every AI service mode (blocking,
@@ -93,7 +93,10 @@ public final class ToolExecutionRound {
      * The future of each call started without blocking, which settles once its failure is recorded.
      */
     private final Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> futures = new ConcurrentHashMap<>();
+
     private final Map<String, ToolKey> onDemandKeys = new ConcurrentHashMap<>();
+    // the last call started without blocking, when the tools run sequentially; guarded by this
+    private CompletableFuture<?> lastSequentialCall = CompletableFuture.completedFuture(null);
 
     private ToolExecutionRound(
             ToolService toolService,
@@ -205,8 +208,16 @@ public final class ToolExecutionRound {
             Executor executor) {
         return failOnThrow(() -> {
             ensureNotNull(call, "call");
-            var started = toolService.startTool(
-                    this, call, toolExecutors(), invocationContext, beforeToolExecution, afterToolExecution, executor);
+            var started = toolService.executesToolsSequentially()
+                    ? startAfterPreviousCall(call, beforeToolExecution, afterToolExecution, executor)
+                    : toolService.startTool(
+                            this,
+                            call,
+                            toolExecutors(),
+                            invocationContext,
+                            beforeToolExecution,
+                            afterToolExecution,
+                            executor);
             // the round waits for this future, which completes only once the failure is recorded
             CompletableFuture<ToolExecutionResult> recorded = started.whenComplete((ignored, error) -> {
                 if (error != null) {
@@ -217,6 +228,39 @@ public final class ToolExecutionRound {
             futures.put(call, recorded);
             return recorded;
         });
+    }
+
+    /**
+     * Starts a call once the call started before it has ended, whether it succeeded or failed, so that the calls of the
+     * round never overlap, also when a tool returns a future that completes later.
+     */
+    private CompletableFuture<ToolExecutionResult> startAfterPreviousCall(
+            ToolExecutionRequest call,
+            Consumer<BeforeToolExecution> beforeToolExecution,
+            Consumer<ToolExecution> afterToolExecution,
+            Executor executor) {
+        CompletableFuture<ToolExecutionResult> result = new CompletableFuture<>();
+        CompletableFuture<?> previous;
+        synchronized (this) {
+            previous = lastSequentialCall;
+            lastSequentialCall = result;
+        }
+        previous.whenComplete((ignored, previousError) -> {
+            if (result.isDone()) {
+                return;
+            }
+            var started = toolService.startTool(
+                    this, call, toolExecutors(), invocationContext, beforeToolExecution, afterToolExecution, executor);
+            propagateCancellation(result, started);
+            started.whenComplete((toolResult, error) -> {
+                if (error != null) {
+                    result.completeExceptionally(error);
+                } else {
+                    result.complete(toolResult);
+                }
+            });
+        });
+        return result;
     }
 
     /**
@@ -300,8 +344,7 @@ public final class ToolExecutionRound {
         try {
             execution = binding(call.name())
                     .map(binding -> binding.service()
-                            .executeGuardrails(
-                                    binding.key(), call, guardrailRequestParams(), recordingTool))
+                            .executeGuardrails(binding.key(), call, guardrailRequestParams(), recordingTool))
                     .orElseGet(() -> unguarded(call, recordingTool.apply(call)));
         } catch (ToolArgumentsException e) {
             // once the tool has started, its own error handling already ran
@@ -610,8 +653,7 @@ public final class ToolExecutionRound {
     public CompletableFuture<Outcome> completeAsync(List<ToolExecutionRequest> calls) {
         return failOnThrow(() -> {
             var callFutures = calls.stream().map(this::future).toArray(CompletableFuture[]::new);
-            return CompletableFuture.allOf(callFutures)
-                    .handle((ignored, ignoredError) -> settled(calls));
+            return CompletableFuture.allOf(callFutures).handle((ignored, ignoredError) -> settled(calls));
         });
     }
 
@@ -645,7 +687,8 @@ public final class ToolExecutionRound {
                         .get(i)
                         .withRequest(aiMessageCall(roundCalls.get(i).request(), calls.get(i), aiMessageCalls.get(i))))
                 .toList();
-        return new DefaultToolExecutionRoundOutcome(reportedCalls, outcome.firstError().orElse(null));
+        return new DefaultToolExecutionRoundOutcome(
+                reportedCalls, outcome.firstError().orElse(null));
     }
 
     private static ToolExecutionRequest aiMessageCall(
@@ -790,11 +833,13 @@ public final class ToolExecutionRound {
      * for a tool that the context has no executor for (a tool name that the LLM made up).
      */
     private Optional<Binding> binding(String toolName) {
-        return Optional.ofNullable(toolServiceContext).flatMap(context -> context.toolGuardrailService()
-                .flatMap(service -> Optional.ofNullable(context.toolGuardrailKeys().get(toolName))
-                        .or(() -> Optional.ofNullable(
-                                onDemandKeys.computeIfAbsent(toolName, name -> bindOnDemand(context, service, name))))
-                        .map(key -> new Binding(service, key))));
+        return Optional.ofNullable(toolServiceContext)
+                .flatMap(context -> context.toolGuardrailService()
+                        .flatMap(service -> Optional.ofNullable(
+                                        context.toolGuardrailKeys().get(toolName))
+                                .or(() -> Optional.ofNullable(onDemandKeys.computeIfAbsent(
+                                        toolName, name -> bindOnDemand(context, service, name))))
+                                .map(key -> new Binding(service, key))));
     }
 
     /**
@@ -805,8 +850,7 @@ public final class ToolExecutionRound {
     private boolean isBound(String toolName) {
         return (toolServiceContext != null)
                 && toolServiceContext.toolGuardrailService().isPresent()
-                && (toolServiceContext.toolGuardrailKeys().containsKey(toolName)
-                        || onDemandKeys.containsKey(toolName));
+                && (toolServiceContext.toolGuardrailKeys().containsKey(toolName) || onDemandKeys.containsKey(toolName));
     }
 
     /**
