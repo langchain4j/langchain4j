@@ -263,6 +263,9 @@ class OpenAiStreamingChatModelIT {
             names = {
                 "O3", // don't have access
                 "O3_2025_04_16", // don't have access
+                "GPT_5", // shut down on 2026-12-11
+                "GPT_5_MINI", // shut down on 2026-12-11
+                "GPT_5_NANO", // shut down on 2026-12-11
             })
     void should_support_all_model_names(OpenAiChatModelName modelName) {
 

@@ -18,6 +18,7 @@ import dev.langchain4j.agentic.planner.AgentCondition;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Type;
@@ -29,6 +30,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 public abstract class AbstractServiceBuilder<T, S> {
 
@@ -59,6 +61,8 @@ public abstract class AbstractServiceBuilder<T, S> {
     protected Supplier<Object> defaultMemoryIdSupplier;
 
     protected Executor executor;
+
+    protected @Nullable AgenticScopeStore agenticScopeStore;
 
     protected AbstractServiceBuilder(Class<T> agentServiceClass, Method agenticMethod) {
         this.agentServiceClass = agentServiceClass;
@@ -167,6 +171,11 @@ public abstract class AbstractServiceBuilder<T, S> {
 
     public S executor(Executor executor) {
         this.executor = executor;
+        return (S) this;
+    }
+
+    public S agenticScopeStore(@Nullable AgenticScopeStore agenticScopeStore) {
+        this.agenticScopeStore = agenticScopeStore;
         return (S) this;
     }
 

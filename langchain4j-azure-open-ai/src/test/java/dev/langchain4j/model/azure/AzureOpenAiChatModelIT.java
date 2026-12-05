@@ -180,7 +180,7 @@ class AzureOpenAiChatModelIT {
         ChatModel model = AzureOpenAiChatModel.builder()
                 .endpoint(getAzureOpenaiEndpoint())
                 .apiKey(getAzureOpenaiKey())
-                .deploymentName("o4-mini")
+                .deploymentName("gpt-6.1-terra")
                 .logRequestsAndResponses(true)
                 .build();
 
@@ -200,7 +200,7 @@ class AzureOpenAiChatModelIT {
         ChatModel model = AzureOpenAiChatModel.builder()
                 .endpoint(getAzureOpenaiEndpoint())
                 .apiKey(getAzureOpenaiKey())
-                .deploymentName("o4-mini")
+                .deploymentName("gpt-6.1-terra")
                 .maxCompletionTokens(maxCompletionTokens)
                 .logRequestsAndResponses(true)
                 .build();
@@ -223,7 +223,7 @@ class AzureOpenAiChatModelIT {
         ChatModel model = AzureOpenAiChatModel.builder()
                 .endpoint(getAzureOpenaiEndpoint())
                 .apiKey(getAzureOpenaiKey())
-                .deploymentName("o4-mini")
+                .deploymentName("gpt-6.1-terra")
                 .reasoningEffort(reasoningEffort)
                 .logRequestsAndResponses(true)
                 .build();

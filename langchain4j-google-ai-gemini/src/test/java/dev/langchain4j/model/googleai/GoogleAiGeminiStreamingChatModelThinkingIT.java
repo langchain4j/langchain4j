@@ -48,7 +48,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
 
         GeminiThinkingConfig thinkingConfig = GeminiThinkingConfig.builder()
                 .includeThoughts(includeThoughts)
-                .thinkingBudget(20)
+                .thinkingBudget(512)
                 .build();
 
         SpyingHttpClient spyingHttpClient =
@@ -57,7 +57,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
         StreamingChatModel model = GoogleAiGeminiStreamingChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-2.5-flash-lite")
                 .thinkingConfig(thinkingConfig)
                 .returnThinking(returnThinking)
                 .sendThinking(sendThinking)
@@ -123,7 +123,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
 
         GeminiThinkingConfig thinkingConfig = GeminiThinkingConfig.builder()
                 .includeThoughts(includeThoughts)
-                .thinkingBudget(20)
+                .thinkingBudget(512)
                 .build();
 
         SpyingHttpClient spyingHttpClient =
@@ -132,7 +132,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
         StreamingChatModel model = GoogleAiGeminiStreamingChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-2.5-flash-lite")
                 .thinkingConfig(thinkingConfig)
                 .returnThinking(returnThinking)
                 .logRequests(true)
@@ -176,7 +176,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
 
         GeminiThinkingConfig thinkingConfig = GeminiThinkingConfig.builder()
                 .includeThoughts(includeThoughts)
-                .thinkingBudget(20)
+                .thinkingBudget(512)
                 .build();
 
         ToolSpecification toolSpecification = ToolSpecification.builder()
@@ -193,7 +193,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
         StreamingChatModel model = GoogleAiGeminiStreamingChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-2.5-flash-lite")
                 .thinkingConfig(thinkingConfig)
                 .returnThinking(returnThinking)
                 .sendThinking(sendThinking)
@@ -340,7 +340,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
 
         StreamingChatModel model = GoogleAiGeminiStreamingChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-2.5-flash-lite")
                 .thinkingConfig(thinkingConfig)
                 .logRequests(true)
                 .logResponses(true)
@@ -376,12 +376,12 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
 
         GeminiThinkingConfig thinkingConfig = GeminiThinkingConfig.builder()
                 .includeThoughts(includeThoughts)
-                .thinkingBudget(20)
+                .thinkingBudget(512)
                 .build();
 
         StreamingChatModel model = GoogleAiGeminiStreamingChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-2.5-flash-lite")
                 .thinkingConfig(thinkingConfig)
                 .returnThinking(returnThinking)
                 .logRequests(true)

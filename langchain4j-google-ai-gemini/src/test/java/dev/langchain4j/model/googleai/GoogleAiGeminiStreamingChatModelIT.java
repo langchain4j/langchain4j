@@ -175,7 +175,7 @@ class GoogleAiGeminiStreamingChatModelIT {
 
         GoogleAiGeminiStreamingChatModel gemini = GoogleAiGeminiStreamingChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-3.8-flash")
                 .logRequests(true)
                 .logResponses(true)
                 .safetySettings(mapSafetySettings)
@@ -239,7 +239,7 @@ class GoogleAiGeminiStreamingChatModelIT {
         // given
         GoogleAiGeminiStreamingChatModel gemini = GoogleAiGeminiStreamingChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-3.8-flash")
                 .logRequests(true)
                 .logResponses(true)
                 .responseFormat(ResponseFormat.builder()
@@ -344,7 +344,7 @@ class GoogleAiGeminiStreamingChatModelIT {
 
         GoogleAiGeminiStreamingChatModel gemini = GoogleAiGeminiStreamingChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-3.8-flash")
                 .logRequests(true)
                 .logResponses(true)
                 .responseFormat(ResponseFormat.builder()
@@ -510,7 +510,7 @@ class GoogleAiGeminiStreamingChatModelIT {
         // given
         GoogleAiGeminiStreamingChatModel gemini = GoogleAiGeminiStreamingChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-3.8-flash")
                 .allowGoogleSearch(true)
                 .logRequests(true)
                 .logResponses(true)
@@ -546,7 +546,7 @@ class GoogleAiGeminiStreamingChatModelIT {
         // given
         GoogleAiGeminiStreamingChatModel gemini = GoogleAiGeminiStreamingChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-3.8-flash")
                 .allowUrlContext(true)
                 .logRequests(true)
                 .logResponses(true)
