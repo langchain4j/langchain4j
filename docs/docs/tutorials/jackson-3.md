@@ -82,11 +82,14 @@ Both work with either Jackson version.
 
 A few differences remain on purpose, because restoring them would cost more than it gives:
 
-- **Dates and times are written as ISO-8601 strings.** `java.util.Date` and `Calendar` become
-  `"1970-01-01T00:00:00.000Z"` instead of epoch milliseconds. With `jackson-datatype-jsr310` on the
-  classpath, as in Spring Boot and Quarkus applications, Jackson 2 also writes `Instant`,
-  `OffsetDateTime` and `Duration` as numbers; this module writes them as ISO-8601 strings, which an
-  LLM reads far more reliably. Numbers are still read for `Date`, `Instant` and `Duration`.
+- **Dates and times are written as ISO-8601 strings.** In this module, `java.util.Date` and
+  `Calendar` become `"1970-01-01T00:00:00.000Z"` instead of epoch milliseconds. Both the default
+  Jackson 2 codec and this module write `Instant`, `OffsetDateTime`, `ZonedDateTime`, `Duration` and
+  `Period` as ISO-8601 strings, which an LLM reads far more reliably; with
+  `jackson-datatype-jsr310` on the classpath, Jackson 2 used to write the first four as numbers.
+  A `ZonedDateTime` is written with its offset only, without the zone ID. Numbers are still read for
+  `Date` as epoch milliseconds, and as epoch seconds for `Instant`, `OffsetDateTime`, `ZonedDateTime`
+  and `Duration`.
 - **`java.time.Month` is written as a number starting at 1** (`1` for January). With
   `jackson-datatype-jsr310`, Jackson 2 writes `"JANUARY"` and reads a number as a position starting
   at 0, so `1` is `FEBRUARY`. Both versions read the name.
