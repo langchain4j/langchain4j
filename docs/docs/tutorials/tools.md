@@ -1,5 +1,6 @@
 ---
 sidebar_position: 7
+description: "Let the LLM call your Java methods: declare tools with @Tool or programmatically, use them in AI Services, and control how tool calls run."
 ---
 
 # Tools (Function Calling)
@@ -755,7 +756,9 @@ In between those interactions, the `squareRoot` method is called automatically.
 
 The `@Tool` annotation has these fields:
 - `name`: the tool's name. If this is not provided, the method's name will serve as the tool's name.
-- `value`: the tool's description.
+- `description`: the tool's description.
+- `value`: alias of `description`, convenient for the shorthand form `@Tool("...")`.
+  Use one or the other, but not both: setting both causes an `IllegalArgumentException` at AI Service creation time.
 - `returnBehavior`: see [this](/tutorials/tools#returning-immediately-the-result-of-a-tool-execution-request) for more details
 - `metadata`: a valid JSON string that contains LLM-provider-specific tool metadata entries.
 By default, it is not sent to the LLM provider, you must explicitly specify which metadata keys should be sent
@@ -808,7 +811,7 @@ class ParentTools {
 class ChildTools extends ParentTools {
 
     @Override
-    @Tool(name = "greet_formal", value = "Returns a formal greeting")
+    @Tool(name = "greet_formal", description = "Returns a formal greeting")
     String greet(String name) {
         return "Good day, " + name;
     }
@@ -854,7 +857,7 @@ If a subclass declares a method with the same name as a parent method but with d
 ```java
 class ParentTools {
 
-    @Tool(name = "process_text", value = "Processes a text input")
+    @Tool(name = "process_text", description = "Processes a text input")
     String process(String input) {
         return input.toUpperCase();
     }
@@ -862,7 +865,7 @@ class ParentTools {
 
 class ChildTools extends ParentTools {
 
-    @Tool(name = "process_number", value = "Processes a numeric input")
+    @Tool(name = "process_number", description = "Processes a numeric input")
     int process(int input) {
         return input * 2;
     }
@@ -1009,6 +1012,10 @@ class Tools {
 In this case, the LLM is not aware of these parameters;
 they are only visible to LangChain4j and user code.
 
+If a tool calls another AI Service, the `InvocationContext` of that inner invocation
+returns the `invocationId` of the calling invocation from `parentInvocationId()`,
+see [Linking nested invocations](/tutorials/observability#linking-nested-invocations).
+
 ### `@ToolMemoryId`
 If your AI Service method has a parameter annotated with `@MemoryId`,
 you can also annotate a parameter of a `@Tool` method with `@ToolMemoryId`:
@@ -1054,6 +1061,17 @@ is called, without waiting for other tools or for the response streaming to comp
 - When the LLM calls a single tool, it is executed in a separate thread using the `Executor`.
 We cannot execute it in the same thread because, at that point,
 we do not yet know how many tools the LLM will call.
+
+If the `Executor` rejects a tool call (it throws a `RejectedExecutionException`, for example because its queue
+is full or it has been shut down), the rejected tool call counts as a tool call that failed.
+The other tool calls of the same response still run, also the ones that the LLM requested after the rejected one.
+The AI Service waits for all of them, fires a `ToolExecutedEvent`
+(see [Observability](/tutorials/observability)) for each of them and for the rejected one,
+and then fails with the `RejectedExecutionException`.
+If a tool call that the LLM requested before the rejected one failed with an error that ends the call,
+the AI Service fails with that error instead.
+With [compensating tool actions](#compensating-tool-actions) enabled,
+the tool calls that succeeded, also the ones that ran after the rejected one, are rolled back before the AI Service fails.
 
 ### Accessing Executed Tools
 If you wish to access tools executed during the invocation of an AI Service,
@@ -1115,6 +1133,8 @@ Attributes can be read from the `ToolExecution` (see [Accessing Executed Tools](
 They are also propagated into `ToolExecutionResultMessage.attributes()`,
 so they are stored in the [`ChatMemory`](/tutorials/chat-memory) together with the message.
 
+A [tool output guardrail](/tutorials/tool-guardrails#tool-output-guardrails) that rewrites the result of a tool keeps the attributes, and drops the raw `ToolExecution.resultObject()`, which belongs to the original result. `ToolExecution.isResultReplaced()` then returns `true`, which tells a dropped object from a tool that returned `null`.
+
 :::note
 If you use a `ChatMemoryStore` that persists messages, they are serialized to JSON.
 Make sure that all attribute values can be serialized to JSON and are useful once deserialized:
@@ -1125,6 +1145,25 @@ comes back as a `Map` and can no longer be cast to its original type.
 Attributes are also stored for every message, so avoid putting large values there
 if the conversation is persisted.
 :::
+
+### Guarding Tools
+
+[Tool guardrails](/tutorials/tool-guardrails) validate or rewrite the arguments of a tool call before the tool runs
+(`ToolInputGuardrail`), and the result of a tool before the LLM sees it (`ToolOutputGuardrail`). They protect
+against [indirect prompt injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/) through tool results,
+and they apply to `@Tool` methods, programmatic tools, `ToolProvider` tools and [MCP](/tutorials/mcp#guarding-mcp-tools)
+tools alike:
+
+```java
+class WebTools {
+
+    @Tool(name = "fetch_page", description = "Fetches a web page")
+    @ToolOutputGuardrails(InjectionOutputGuardrail.class)
+    String fetchPage(@P(name = "url", description = "The URL of the page") String url) {
+        return "<html>...</html>"; // fetch the page here
+    }
+}
+```
 
 ### Specifying Tools Programmatically
 
@@ -1187,6 +1226,27 @@ Assistant assistant = AiServices.builder(Assistant.class)
     .tools(List.of(tool))
     .build();
 ```
+
+To guard a programmatic tool, set its [tool guardrails](/tutorials/tool-guardrails#aiservicetool) on the
+`AiServiceTool` builder:
+
+```java
+AiServiceTool tool = AiServiceTool.builder()
+        .toolSpecification(toolSpecification)
+        .toolExecutor(toolExecutor)
+        .toolOutputGuardrails(new InjectionOutputGuardrail())
+        .build();
+```
+
+When no source is set, the [`ToolSource`](/tutorials/tool-guardrails#telling-the-tools-apart-toolsource) of a
+programmatic tool depends on its executor. A tool whose executor is a `DefaultToolExecutor` gets
+`ToolSource.local(...)`, with the tool method of your class (the `originalMethod()` of the executor). Any other
+programmatic tool gets `ToolSource.programmatic()`, the same for all of them, so a global guardrail tells such tools
+apart by `toolName()`. When a programmatic tool runs a local method or calls an MCP server, you can set the matching
+source (`ToolSource.local(...)` or `ToolSource.mcp(...)`) with `toolSource(...)` on the `AiServiceTool` builder. Your
+application can also define a kind of source of its own, for example `record A2aToolSource(String agentUrl) implements
+ToolSource {}`, and set it the same way (see
+[Telling the tools apart](/tutorials/tool-guardrails#telling-the-tools-apart-toolsource)).
 
 #### Configuring Immediate Return for Programmatic Tools
 
@@ -1331,9 +1391,10 @@ A `ToolSearchStrategy` is responsible for:
 - Executing tool search requests generated by the LLM
 - Returning matching tool names, which will then be resolved and exposed
 
-LangChain4j currently provides 2 out-of-the-box implementations:
+LangChain4j currently provides 3 out-of-the-box implementations:
 - `SimpleToolSearchStrategy` – keyword-based matching
 - `VectorToolSearchStrategy` – semantic search using embeddings
+- `DecisionModelToolSearchStrategy` – a [decision model](/tutorials/decision-models#selecting-tools) decides which tools match the search
 
 See Javadoc of these classes for more details.
 
@@ -1437,6 +1498,12 @@ The effectiveness of this feature depends heavily on the chosen model.
 Tool search is currently marked as experimental and may evolve in future releases.
 :::
 
+:::note
+[Tool guardrails](/tutorials/tool-guardrails#which-tools-are-guarded) check the calls and the results of the tool search
+tool, like those of any other tool. They do not check the specifications of the tools it finds, which are added to the
+tools the LLM sees.
+:::
+
 ### Returning immediately the result of a tool execution request
 
 By default, the result of a tool execution request is sent back to the LLM
@@ -1485,6 +1552,13 @@ while the actual response of `124` will have to be retrieved from the `result.to
 Without the immediate return, the LLM would have to reprocess the result of the `add` tool execution request,
 thus returning a response like: `The result of adding 37 and 87 is 124.`
 
+If the AI Service has a `ChatMemory`, the tool execution request and its result are stored in it, as for any other
+tool, whatever the return type of the AI Service method. No final `AiMessage` is stored, because the LLM is not called
+again. The stored result is sent to the LLM on later calls that use the same memory, so it counts towards the tokens
+of those calls, and an immediate return does not keep sensitive data away from the LLM.
+
+Output guardrails (`@OutputGuardrails`) do not run on an immediate return, because the LLM has not produced a final answer to check. [Tool guardrails](/tutorials/tool-guardrails) do run: the guarded result is what the `Result` holds, and a call that a tool input or output guardrail rejects does not return immediately (the LLM gets the failure message instead).
+
 #### Non-`Result` AI Service method Return Types
 
 If your AI Service method signatures do not return a `Result` type, then your
@@ -1496,6 +1570,13 @@ chat method calls may or may not succeed when there are immediate tool calls bas
 * If there is one and only one non-null tool execution result, and the result can be resolved to the return type, then the request will succeed and return that tool result.
 * If there are multiple non-null tool execution results, the request will fail with a `IllegalConfigurationException` exception.
 * If there is one tool execution result and it cannot be resolved to the return type, the request will fail with a `IllegalConfigurationException` exception.
+
+The tool execution result in these rules is the Java object that a `@Tool` method returned
+(`ToolExecution.resultObject()`), not the text the LLM would see. A programmatic `ToolExecutor` or an MCP tool usually
+has no such object, so its result counts as `null`. A
+[tool output guardrail](/tutorials/tool-guardrails#tool-output-guardrails) that rewrote the result drops the object:
+a `String` method then gets the text of the rewritten result, and any other return type fails with an
+`IllegalConfigurationException`. Return a `Result` to get the text or contents of such a result.
 
 #### Immediate-return rule with multiple tool calls in a single response
 
@@ -1567,11 +1648,122 @@ Like `IMMEDIATE`, `IMMEDIATE_IF_LAST` is only allowed on AI services with a `Res
 ### Error Handling
 
 :::note
-The defaults below apply to the synchronous and `TokenStream` modes. In the asynchronous and reactive modes they
-are **reversed**: a tool *execution* error fails the invocation instead of being sent to the LLM, and a tool
-*argument-parse* error is sent to the LLM instead of failing the invocation. A handler you configure explicitly is
-used by every mode. See [Non-blocking and Reactive](/tutorials/non-blocking#tool-errors).
+The defaults below apply to the synchronous and `TokenStream` modes. The asynchronous and reactive modes
+already behave the way the defaults are planned to behave: a tool *execution* error fails the invocation
+unless the exception says what the LLM may be told, and a tool *argument-parse* error is sent to the LLM
+instead of failing the invocation. A handler you configure explicitly is used by every mode.
+See [Non-blocking and Reactive](/tutorials/non-blocking#tool-errors).
 :::
+
+#### Ready-Made Handlers
+
+Both handler interfaces come with ready-made implementations for the most common cases,
+so for those you do not have to write a handler yourself:
+
+| Handler | What happens when a tool fails |
+|---------|--------------------------------|
+| `ToolArgumentsErrorHandler.sendExceptionMessageToLlm()` | The message of the error is sent to the LLM, so that it can correct the arguments and try again. The AI Service invocation continues. ⚠️ See the warning below. |
+| `ToolArgumentsErrorHandler.failInvocation()` | The error is rethrown: the AI Service invocation fails and nothing is sent to the LLM. |
+| `ToolExecutionErrorHandler.sendExceptionMessageToLlm()` | The message of the exception thrown by the tool is sent to the LLM (or the text from `messageForLlm()`, if the exception implements `ToolErrorVisibleToLlm`), so that it can react to it. The AI Service invocation continues. ⚠️ See the warning below. |
+| `ToolExecutionErrorHandler.failInvocationUnlessVisibleToLlm()` | Only exceptions implementing `ToolErrorVisibleToLlm` are shown to the LLM, using the text they provide. Every other exception fails the AI Service invocation. See [Deciding per exception what the LLM sees](#deciding-per-exception-what-the-llm-sees). |
+| `ToolExecutionErrorHandler.sendGenericMessageToLlmUnlessVisibleToLlm(String)` | Exceptions implementing `ToolErrorVisibleToLlm` are shown to the LLM, using the text they provide. For every other exception, the given generic message is sent to the LLM, and the exception is logged at WARN level. The AI Service invocation continues. |
+| `ToolExecutionErrorHandler.failInvocation()` | The exception is rethrown: the AI Service invocation fails and nothing is sent to the LLM. |
+
+```java
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .tools(tools)
+        .toolArgumentsErrorHandler(ToolArgumentsErrorHandler.sendExceptionMessageToLlm())
+        .toolExecutionErrorHandler(ToolExecutionErrorHandler.failInvocation())
+        .build();
+```
+
+For anything else - sanitizing the error before the LLM sees it, or deciding based on the type of the error -
+write the handler yourself, as described in the sections below.
+
+:::warning Sending exception messages to the LLM can expose sensitive data
+The message of an exception is usually written for developers, not for the LLM: it can contain internal
+application details such as file paths, SQL, credentials embedded in error strings, responses of downstream
+services or personal data. Everything sent to the LLM reaches the LLM provider, is stored in the chat memory
+and can end up in the answer the user reads, in logs and in observability pipelines.
+
+Use `sendExceptionMessageToLlm()` only when you know that the exception messages of all your tools are
+written with that in mind. Otherwise send a generic or sanitized description of the failure to the LLM,
+and keep the details in your logs.
+:::
+
+:::note
+When an AI Service is configured with tools, but the error handlers are not configured explicitly,
+LangChain4j logs a warning once per JVM. Configuring the handlers explicitly (with any of the options
+on this page) removes that warning and makes your application immune to the planned change of the defaults.
+The warning can also be turned off by setting the log level of the
+`dev.langchain4j.service.ToolErrorHandlingNotice` logger to `OFF`.
+:::
+
+##### Configuring the handlers in Quarkus
+
+The examples on this page use `AiServices.builder(...)`. In Quarkus, an AI Service is declared with
+`@RegisterAiService`, and the handlers are configured with static methods on the interface:
+
+```java
+@RegisterAiService
+public interface Assistant {
+
+    String chat(String userMessage);
+
+    @HandleToolExecutionError
+    static ToolErrorHandlerResult onToolError(Throwable error, ToolErrorContext context) {
+        return ToolExecutionErrorHandler.failInvocationUnlessVisibleToLlm().handle(error, context);
+    }
+}
+```
+
+For the whole application, declare a class implementing `ToolExecutionErrorHandler` and annotate it with
+`@DefaultToolExecutionErrorHandler` (the qualifier goes on a type, not on a producer method).
+
+Note that Quarkus builds its AI Services itself, so the warning described above is not logged there.
+Quarkus also uses a default tool execution error handler of its own, which sends the message of the exception
+to the LLM and does not look at `ToolErrorVisibleToLlm`. To have that interface honored, configure
+`failInvocationUnlessVisibleToLlm()` or `sendExceptionMessageToLlm()` explicitly, as shown above.
+
+##### Configuring the handlers in Spring Boot
+
+With the Spring Boot starter, an AI Service is declared with `@AiService`, and the handlers are declared as beans:
+
+```java
+@Configuration
+class ToolErrorHandlingConfig {
+
+    @Bean
+    ToolExecutionErrorHandler toolExecutionErrorHandler() {
+        return ToolExecutionErrorHandler.failInvocationUnlessVisibleToLlm();
+    }
+
+    @Bean
+    ToolArgumentsErrorHandler toolArgumentsErrorHandler() {
+        return ToolArgumentsErrorHandler.sendExceptionMessageToLlm();
+    }
+}
+```
+
+In the default (automatic) wiring mode, these beans are used by every `@AiService`.
+In the explicit wiring mode, each AI Service names the beans it uses:
+
+```java
+@AiService(
+        wiringMode = EXPLICIT,
+        chatModel = "openAiChatModel",
+        tools = "bookingTools",
+        toolExecutionErrorHandler = "toolExecutionErrorHandler",
+        toolArgumentsErrorHandler = "toolArgumentsErrorHandler")
+interface Assistant {
+
+    String chat(String userMessage);
+}
+```
+
+See [Spring Boot Integration](/tutorials/spring-boot-integration#explicit-component-wiring) for more details
+on the wiring modes.
 
 
 #### Handling Tool Name Errors
@@ -1605,8 +1797,8 @@ Argument errors usually come from the LLM, and LLMs can typically self-correct w
 error message. Configure a `ToolArgumentsErrorHandler` that returns the error text so the LLM can
 retry with corrected arguments.
 
-We are planning to change the default to this behaviour in LangChain4j 2.0. If this planned change
-would affect your use case, please [open an issue](https://github.com/langchain4j/langchain4j/issues)
+We are planning to change the default to this behaviour in an upcoming release. If this planned
+change would affect your use case, please [open an issue](https://github.com/langchain4j/langchain4j/issues)
 so we can hear your feedback before it lands.
 :::
 
@@ -1632,11 +1824,21 @@ Currently, there are two ways to handle errors inside the `ToolArgumentsErrorHan
 Assistant assistant = AiServices.builder(Assistant.class)
         .chatModel(chatModel)
         .tools(tools)
-        .toolArgumentsErrorHandler((error, errorContext) -> ToolErrorHandlerResult.text(error.getMessage()))
+        .toolArgumentsErrorHandler(ToolArgumentsErrorHandler.sendExceptionMessageToLlm())
         .build();
 ```
 
 **Strict (stop the flow on any argument error):**
+
+```java
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .tools(tools)
+        .toolArgumentsErrorHandler(ToolArgumentsErrorHandler.failInvocation())
+        .build();
+```
+
+If you want the AI Service to fail with an exception of your own type, throw it from the handler:
 
 ```java
 Assistant assistant = AiServices.builder(Assistant.class)
@@ -1686,15 +1888,40 @@ Once fed to the LLM, this content can flow into responses, chat history, observa
 and the LLM provider's logs.
 
 Configure a `ToolExecutionErrorHandler` that returns either a generic message or a curated/sanitized
-description of the failure, and rely on logs and observability events for the underlying detail.
+description of the failure, and rely on your own logs and observability events for the underlying detail.
+Note that once you configure a handler, LangChain4j stops logging tool failures for you - that log exists
+only to warn you about the default behaviour.
 
-We are planning to change the default to "Throw an exception and abort AI Service invocation" in
-LangChain4j 2.0. If this planned change would affect your use case, please
-[open an issue](https://github.com/langchain4j/langchain4j/issues) so we can hear your feedback
-before it lands.
+We are planning to change the default in an upcoming release, to
+[`failInvocationUnlessVisibleToLlm()`](#deciding-per-exception-what-the-llm-sees): the AI Service invocation fails,
+unless the exception itself says what the LLM may be told. If this planned change would affect your use
+case, please [open an issue](https://github.com/langchain4j/langchain4j/issues) so we can hear your
+feedback before it lands.
 :::
 
-You can customize this behaviour by configuring a `ToolExecutionErrorHandler` on the AI Service:
+You can customize this behaviour by configuring a `ToolExecutionErrorHandler` on the AI Service.
+
+**Recommended (let each exception decide, see [below](#deciding-per-exception-what-the-llm-sees)):**
+
+```java
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .tools(tools)
+        .toolExecutionErrorHandler(ToolExecutionErrorHandler.failInvocationUnlessVisibleToLlm())
+        .build();
+```
+
+**Strict (no failure ever reaches the LLM):**
+
+```java
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .tools(tools)
+        .toolExecutionErrorHandler(ToolExecutionErrorHandler.failInvocation())
+        .build();
+```
+
+**Let the LLM react to the failure, but without exposing the exception message:**
 
 ```java
 Assistant assistant = AiServices.builder(Assistant.class)
@@ -1704,9 +1931,103 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .build();
 ```
 
+**Current default (send the message of the exception to the LLM) - ⚠️ see the warning above about exposing sensitive data:**
+
+```java
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .tools(tools)
+        .toolExecutionErrorHandler(ToolExecutionErrorHandler.sendExceptionMessageToLlm())
+        .build();
+```
+
 As with the `ToolArgumentsErrorHandler`, there are two ways to handle errors in `ToolExecutionErrorHandler`:
 return a text message or throw an exception. You can use `errorContext.rawError()` to inspect
 the raw error before cause-unwrapping when deciding how to handle it.
+
+##### Deciding per exception what the LLM sees
+
+Sending every exception to the LLM is risky, and failing on every exception takes away the LLM's
+ability to recover from failures it could work around. Usually you want something in between:
+the LLM should learn that there is no order with the ID it invented, but it should not learn
+that your database is called `ORDERS_V2` and rejected the query.
+
+To express that, let your exception implement `ToolErrorVisibleToLlm` and write, in
+`messageForLlm()`, exactly what the LLM should be told:
+
+```java
+public class OrderNotFoundException extends RuntimeException implements ToolErrorVisibleToLlm {
+
+    private final String orderId;
+
+    public OrderNotFoundException(String orderId) {
+        super("Order " + orderId + " not found");
+        this.orderId = orderId;
+    }
+
+    @Override
+    public String messageForLlm() {
+        return "There is no order with ID " + orderId + ". Ask the user to check the order number.";
+    }
+}
+```
+
+If you do not want to declare an exception class, throw a ready-made one instead.
+Log the original error yourself if you need it: it is kept as the cause, but it is not sent to the LLM.
+
+```java
+@Tool("Returns the status of an order")
+String orderStatus(String orderId) {
+    try {
+        return orderService.status(orderId);
+    } catch (SQLException e) {
+        // the LLM is told only what it needs to know; the cause is not sent to it
+        log.warn("Could not read the order database", e);
+        throw ToolErrorVisibleToLlm.from("The order database is temporarily unavailable.", e);
+    }
+}
+```
+
+Then configure the handler that honors it:
+
+```java
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .tools(tools)
+        .toolExecutionErrorHandler(ToolExecutionErrorHandler.failInvocationUnlessVisibleToLlm())
+        .build();
+```
+
+Now `OrderNotFoundException` reaches the LLM as "There is no order with ID ...", while a
+`NullPointerException` or a failing database connection fails the AI Service invocation,
+so you find out about it instead of the LLM quietly apologizing to your user.
+
+The tools that LangChain4j provides, such as [skills](/tutorials/skills), tool search and
+[MCP](/tutorials/mcp) tools, report the errors the LLM can do something about (for example, a missing
+argument or an unknown skill name) with `LlmVisibleToolExecutionException`, which implements
+`ToolErrorVisibleToLlm`, so the LLM keeps seeing them with this handler too.
+
+For exceptions you cannot change - typically those thrown by a library - write the handler yourself and
+decide there what the LLM is told:
+
+```java
+.toolExecutionErrorHandler((error, errorContext) -> {
+    if (error instanceof EntityNotFoundException) {
+        return ToolErrorHandlerResult.text("That record does not exist.");
+    }
+    throw new RuntimeException(error);
+})
+```
+
+:::warning
+Do not pass the message of a library exception to the LLM unchanged: it is written for developers and may
+contain internal details, exactly like the message of your own exceptions.
+:::
+
+:::note
+`failInvocationUnlessVisibleToLlm()` is the behavior we are planning to make the default in an upcoming
+release. Configuring it explicitly today means the change will not affect your application.
+:::
 
 ### Compensating Tool Actions
 
@@ -1717,8 +2038,8 @@ credit the recipient's account first and then fail to withdraw from the sender's
 account due to insufficient funds, leaving the recipient with extra money.
 
 To handle this, you can enable **compensation on tool errors**. When enabled,
-if any tool execution fails, all previously successful tool calls that declare a
-compensating action are automatically undone in reverse order.
+if a tool call fails or the call to the AI Service is cancelled, all the tool calls of that AI Service call
+that succeeded and declare a compensating action are automatically undone in reverse order.
 
 #### Declaring Compensating Actions with `@CompensateFor`
 
@@ -1782,6 +2103,26 @@ class BankAccountService {
 }
 ```
 
+A compensating method usually returns `void`. It can also return the result of an asynchronous action:
+a `CompletableFuture`, a `CompletionStage`, or another asynchronous type that AI Services support
+for `@Tool` methods through an adapter (for example a Reactor `Mono`, with the `langchain4j-reactor` module).
+The rollback then waits until that result completes before it runs the next compensating action,
+and a result that completes with an error counts as a failed compensating action (see the notes below).
+
+Compensating actions do not run on the executor that runs the tools.
+When the AI Service method returns a `CompletableFuture` or a `Flow.Publisher`, they run on the thread that starts
+the rollback, for example the thread that delivers the response of the LLM, the thread that cancels the call,
+or the thread that finishes the last tool call.
+So a compensating action that blocks (for example on a call to a database) should do its work on its own executor
+and return a `CompletableFuture`.
+When the AI Service method returns a plain value or a `TokenStream`, the AI Service waits for each compensating
+action.
+LangChain4j does not run compensating actions with the context that the `captureContext()` method of an
+`ExecutorProvider` captures for the tools that run on the executor
+(see [Controlling the executor and propagating context](/tutorials/non-blocking#controlling-the-executor-and-propagating-context)).
+A compensating action has that context only when the thread it runs on already has it: the thread that starts the
+rollback, or the thread that completes the asynchronous result of the compensating action before it.
+
 #### Enabling Compensation
 
 Call `.compensateOnToolErrors(true)` when building the AI Service:
@@ -1796,15 +2137,109 @@ Assistant assistant = AiServices.builder(Assistant.class)
 
 With this configuration, if the LLM calls `credit("Dmytro", 100)` and then
 `withdraw("Mario", 100)` which fails, the framework will automatically call
-`uncredit("Dmytro", 100)` to undo the credit. Instead of throwing an exception,
-the framework sends informative result messages back to the LLM for each tool:
+`uncredit("Dmytro", 100)` to undo the credit. When the error of `withdraw` is sent to the LLM
+(the default when the AI Service method returns a plain value or a `TokenStream`, see below),
+the AI Service does not throw an exception: the framework sends informative result messages back to the LLM
+for each tool:
 rolled-back tools get a message like _"Tool 'credit' was executed successfully but
-was rolled back due to failure of tool 'withdraw'"_, and the failed tool gets its
+was rolled back because tool 'withdraw' failed"_, and the failed tool gets its
 normal error message. This keeps the `ChatMemory` consistent and lets the LLM
 decide what to do next — retry, inform the user, or take a different approach.
 
-Without `.compensateOnToolErrors(true)`, the error is sent back to the LLM as usual and no
-compensation occurs — even if `@CompensateFor` annotations are present.
+Whether a tool error is sent to the LLM or ends the call is decided by the error handlers
+(see [Error Handling](#error-handling)), and their defaults depend on the return type of the AI Service method:
+- for a plain value and `TokenStream`, an error thrown by a tool is sent to the LLM,
+  and an error in the tool arguments ends the call;
+- for `CompletableFuture` and `Flow.Publisher`, an error in the tool arguments is sent to the LLM,
+  and an error thrown by a tool ends the call, unless the exception implements `ToolErrorVisibleToLlm`
+  (see [Tool errors](/tutorials/non-blocking#tool-errors)).
+
+So in the example above, the error of `withdraw` is sent to the LLM when the method returns a plain value
+or a `TokenStream`, and it ends the call when the method returns a `CompletableFuture` or a `Flow.Publisher`.
+When a tool error ends the call, every successful tool call that has a compensating action is undone first,
+and then the AI Service fails with the tool error.
+The same happens when the LLM calls a tool that does not exist, which ends the call by default
+(see [Handling Tool Name Errors](#handling-tool-name-errors)), when the executor set with
+`.executeToolsConcurrently(executor)` rejects a tool call, and when a tool guardrail fails the call with `fatal(..)`
+(see [Compensation and tool guardrails](#compensation-and-tool-guardrails)).
+
+:::tip
+To let the LLM correct wrong tool arguments instead of ending the call, configure
+`.toolArgumentsErrorHandler(ToolArgumentsErrorHandler.sendExceptionMessageToLlm())`
+(see the warning in [Error Handling](#error-handling) about what this sends to the LLM).
+:::
+
+The rollback also happens when you cancel the call: when you cancel the returned `CompletableFuture`,
+cancel the subscription to the `Flow.Publisher`, or call `cancel()` on the `StreamingHandle` that a
+`TokenStream` callback receives in its context, for example in `onPartialResponseWithContext`
+(see [Streaming Cancellation](/tutorials/ai-services#streaming-cancellation)).
+This also applies to a "stop" button that cancels the call while the final answer is streaming:
+the tool calls that already ran are undone, even though only the answer was stopped.
+Tool calls that are already running are allowed to finish (for a `TokenStream`, all the tool calls of a response
+that is already being processed), and then every successful tool call that has a
+compensating action is undone. So the rollback can still be running after the cancellation has returned.
+With a `CompletableFuture` or a `Flow.Publisher`, a tool call that has not started yet when you cancel (for example,
+one that is still waiting for a thread of the tool executor) does not start at all: its tool does not run,
+`beforeToolExecution` and `afterToolExecution` are not called, and it fires no `ToolExecutedEvent` or
+`ToolCompensatedEvent`, since there is nothing to undo. A `TokenStream` still runs such a call, and undoes it if it
+has a compensating action.
+For a `TokenStream`, the rollback runs on the thread that calls `cancel()` when no tool call is running
+and no response is being processed, so `cancel()` then returns only after the compensating actions have run.
+When tool calls are still running, it runs on the thread that finishes the last of them.
+When a response is being processed, it runs on the thread that processes it,
+once the results of its tool calls are saved in the `ChatMemory`.
+If the complete final answer of a `TokenStream` has already arrived and is being processed when you cancel,
+it is still delivered, and nothing is undone.
+If the rollback fails, the error is logged at WARN level (see also the notes below).
+To find out when a tool call has been rolled back,
+listen for the `ToolCompensatedEvent` (see [Observability](/tutorials/observability)):
+its `compensationError()` returns the error of the compensating action when the rollback failed, and `null` otherwise.
+For example, to find out about tool calls that could not be undone:
+
+```java
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(model)
+        .tools(new BankAccountService())
+        .compensateOnToolErrors(true)
+        .registerListener((ToolCompensatedEventListener) event -> {
+            if (event.compensationError() != null) {
+                // the tool call event.request() could not be undone: its effects may still be in place
+            }
+        })
+        .build();
+```
+
+Without `.compensateOnToolErrors(true)`, nothing is rolled back, even if `@CompensateFor` annotations are
+present: tool errors are handled by the error handlers as usual, and a cancellation only stops the call.
+
+A `beforeToolExecution` or `afterToolExecution` callback that throws fails the invocation like a tool that throws, in
+every mode of the AI Service. When `afterToolExecution` throws, its tool has already run, so that call ended as a
+failure: its `ToolExecutedEvent` is an error with the message of the callback's exception, and the tool is rolled back
+together with the other compensable tools that ran.
+
+#### Compensation and tool guardrails
+
+[Tool guardrails](/tutorials/tool-guardrails) follow the same rule as tool errors: **an error result that the LLM
+sees means a failed step**, whatever produced it.
+
+- A tool **input** guardrail that rejects a call (`failure(..)`) is a failed step. The rejected tool never ran, so
+  it is not rolled back, but the other compensable tools are.
+- A tool **output** guardrail that turns a successful result into an error result (`failure(..)`, or a rewrite
+  with `isError == true`) is a failed step too. The tool did run, so it is rolled back **together with** the
+  other compensable tools, with its original result (the one before the guardrail).
+- A rewrite that keeps `isError == false`, such as `successWith(String)`, sanitizes the result **without** any
+  rollback.
+- A **fatal** rejection (`fatal(..)`) ends the call like a tool error that ends the call: the compensable tools are
+  undone first, with the rules above, and then the AI Service fails with the guardrail's exception.
+
+A failure rolls back every compensable tool of the **whole invocation**, not only the ones of the current
+tool-calling round, and, with [cross-agent compensation](/tutorials/agents#cross-agent-compensation), also the
+compensable tools that other agents ran earlier. The LLM sees the message of the guardrail verbatim for the rejected
+tool (after an input rewrite, with the note about the changed arguments in front of it), and the usual rolled-back
+text for the others. The events carry the `CompensationReason` constants
+`TOOL_INPUT_GUARDRAIL_FAILED` and `TOOL_OUTPUT_GUARDRAIL_FAILED`. A guardrail on a read-only tool that only wants to
+sanitize should use `successWith(..)`, which does not roll back. The table of all the cases is in
+[Tool Guardrails](/tutorials/tool-guardrails#compensation).
 
 #### Validation
 
@@ -1821,8 +2256,19 @@ are silently ignored and no validation is performed.
 #### Notes and Limitations
 
 :::note
+Only a tool error or a cancellation starts the rollback. If the call fails for another reason after a tool call
+has succeeded (for example, the call to the LLM fails, or `maxToolCallingRoundTrips` is exceeded),
+nothing is undone.
+:::
+
+:::note
 Compensation is best-effort: if a compensating action itself throws an exception, it is
 logged at WARN level and the remaining compensating actions continue to execute.
+The result of that tool call in the `ChatMemory` then says that the rollback failed and that the effects of the
+tool call may still be in place, so the LLM does not tell the user that it was undone.
+When a tool error ends the call, the exception of the compensating action is also added as a suppressed exception
+to the tool error that the AI Service fails with.
+The `ToolCompensatedEvent` of that tool call returns the exception from `compensationError()`.
 :::
 
 :::note

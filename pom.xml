@@ -4,7 +4,7 @@
 
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-aggregator</artifactId>
-    <version>1.21.0-beta31-SNAPSHOT</version>
+    <version>1.25.0-beta35-SNAPSHOT</version>
     <packaging>pom</packaging>
     <name>LangChain4j :: Aggregator</name>
 
@@ -48,6 +48,7 @@
         <module>langchain4j-open-ai-official</module>
         <module>langchain4j-google-ai-gemini</module>
         <module>langchain4j-google-genai</module>
+        <module>langchain4j-typesafe</module>
         <module>langchain4j-vertex-ai</module>
         <module>langchain4j-vertex-ai-gemini</module>
         <module>langchain4j-vertex-ai-anthropic</module>
@@ -72,12 +73,14 @@
         <module>langchain4j-azure-ai-search</module>
         <module>langchain4j-azure-cosmos-mongo-vcore</module>
         <module>langchain4j-azure-cosmos-nosql</module>
+        <module>langchain4j-azure-documentdb</module>
         <module>langchain4j-cassandra</module>
         <module>langchain4j-chroma</module>
         <module>langchain4j-coherence</module>
         <module>langchain4j-couchbase</module>
         <module>langchain4j-elasticsearch</module>
         <module>langchain4j-hibernate</module>
+        <module>langchain4j-hibernate-milvus</module>
         <module>langchain4j-infinispan</module>
         <module>langchain4j-mariadb</module>
         <module>langchain4j-milvus</module>
@@ -151,8 +154,8 @@
     </modules>
 
     <properties>
-        <langchain4j.stable.version>1.21.0-SNAPSHOT</langchain4j.stable.version>
-        <langchain4j.beta.version>1.21.0-beta31-SNAPSHOT</langchain4j.beta.version>
+        <langchain4j.stable.version>1.25.0-SNAPSHOT</langchain4j.stable.version>
+        <langchain4j.beta.version>1.25.0-beta35-SNAPSHOT</langchain4j.beta.version>
         <gib.disable>true</gib.disable>
     </properties>
 
@@ -161,7 +164,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-deploy-plugin</artifactId>
-                <version>3.1.4</version>
+                <version>3.2.0</version>
                 <configuration>
                     <!-- do not deploy langchain4j-aggregator's pom.xml (this file) -->
                     <skip>true</skip>
@@ -171,6 +174,29 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-javadoc-plugin</artifactId>
                 <version>3.12.0</version>
+                <configuration>
+                    <!-- still reports broken links, HTML and syntax; only missing comments are not reported -->
+                    <doclint>all,-missing</doclint>
+                    <!-- the tags the JDK uses for the API notes and the implementation of a method, which javadoc
+                         does not know unless they are registered -->
+                    <tags>
+                        <tag>
+                            <name>apiNote</name>
+                            <placement>a</placement>
+                            <head>API Note:</head>
+                        </tag>
+                        <tag>
+                            <name>implSpec</name>
+                            <placement>a</placement>
+                            <head>Implementation Requirements:</head>
+                        </tag>
+                        <tag>
+                            <name>implNote</name>
+                            <placement>a</placement>
+                            <head>Implementation Note:</head>
+                        </tag>
+                    </tags>
+                </configuration>
                 <executions>
                     <execution>
                         <id>attach-javadocs</id>
@@ -207,7 +233,7 @@
             <extension>
                 <groupId>io.github.gitflow-incremental-builder</groupId>
                 <artifactId>gitflow-incremental-builder</artifactId>
-                <version>4.6.0</version>
+                <version>4.8.1</version>
             </extension>
         </extensions>
     </build>
@@ -249,6 +275,7 @@
             </activation>
             <modules>
                 <module>langchain4j-jlama</module>
+                <module>langchain4j-jitllm</module>
             </modules>
         </profile>
 
@@ -298,7 +325,7 @@
                     <plugin>
                         <groupId>com.diffplug.spotless</groupId>
                         <artifactId>spotless-maven-plugin</artifactId>
-                        <version>2.44.4</version>
+                        <version>2.46.1</version>
                         <configuration>
                             <ratchetFrom>origin/main</ratchetFrom>
                             <pom>

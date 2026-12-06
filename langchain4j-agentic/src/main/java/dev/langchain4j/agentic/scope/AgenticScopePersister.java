@@ -1,5 +1,7 @@
 package dev.langchain4j.agentic.scope;
 
+import dev.langchain4j.agentic.planner.AgenticService;
+import dev.langchain4j.agentic.supervisor.SupervisorAgentService;
 import java.util.ServiceLoader;
 
 public enum AgenticScopePersister {
@@ -23,7 +25,9 @@ public enum AgenticScopePersister {
     }
 
     /**
-     * Explicitly set a persistence provider.
+     * Explicitly set a persistence provider. It is used by every agentic system that has no store of its own, set
+     * with {@link AgenticService#agenticScopeStore(AgenticScopeStore)} or
+     * {@link SupervisorAgentService#agenticScopeStore(AgenticScopeStore)}.
      */
     public static void setStore(AgenticScopeStore store) {
         AgenticScopePersister.store = store;

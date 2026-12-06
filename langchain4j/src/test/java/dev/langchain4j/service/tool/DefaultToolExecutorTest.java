@@ -18,9 +18,9 @@ import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.invocation.InvocationContext;
 import java.lang.reflect.Method;
-import java.util.concurrent.CompletableFuture;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.assertj.core.api.WithAssertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -171,8 +172,16 @@ class DefaultToolExecutorTest implements WithAssertions {
         assertThat(coerceArgument("A", "arg", ExampleEnum.class, null)).isEqualTo(ExampleEnum.A);
         assertThat(coerceArgument(ExampleEnum.A, "arg", ExampleEnum.class, null))
                 .isEqualTo(ExampleEnum.A);
+        assertThat(coerceArgument(" A", "arg", ExampleEnum.class, null)).isEqualTo(ExampleEnum.A);
+        assertThat(coerceArgument("A ", "arg", ExampleEnum.class, null)).isEqualTo(ExampleEnum.A);
+        assertThat(coerceArgument(" a ", "arg", ExampleEnum.class, null)).isEqualTo(ExampleEnum.A);
+        assertThat(coerceArgument("\u2002A\u2002", "arg", ExampleEnum.class, null))
+                .isEqualTo(ExampleEnum.A);
         assertThatExceptionOfType(IllegalArgumentException.class)
                 .isThrownBy(() -> coerceArgument("D", "arg", ExampleEnum.class, null))
+                .withMessageContaining("Argument \"arg\" is not a valid enum value for");
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> coerceArgument(" D ", "arg", ExampleEnum.class, null))
                 .withMessageContaining("Argument \"arg\" is not a valid enum value for");
 
         assertThat(coerceArgument(true, "arg", boolean.class, null)).isEqualTo(true);
@@ -910,6 +919,49 @@ class DefaultToolExecutorTest implements WithAssertions {
                 .withCauseInstanceOf(IllegalArgumentException.class);
     }
 
+    public String echoTool(String input) {
+        return "input=%s".formatted(input);
+    }
+
+    @Test
+    void the_json_literal_null_as_arguments_is_handled_like_an_empty_object() throws Exception {
+        Method method = getClass().getMethod("echoTool", String.class);
+        DefaultToolExecutor executor = new DefaultToolExecutor(this, method);
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .id("1")
+                .name("echoTool")
+                .arguments("null")
+                .build();
+
+        assertThat(executor.execute(request, "DEFAULT")).isEqualTo("input=null");
+    }
+
+    @Test
+    void executeAsync_should_return_a_failed_future_for_invalid_arguments() throws Exception {
+        Method method = getClass().getMethod("primitiveTool", String.class, int.class, int.class);
+        DefaultToolExecutor executor = DefaultToolExecutor.builder()
+                .object(this)
+                .originalMethod(method)
+                .methodToInvoke(method)
+                .wrapToolArgumentsExceptions(true)
+                .build();
+
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .id("1")
+                .name("primitiveTool")
+                .arguments("{ \"arg0\": \"/tmp/foo.txt\" }")
+                .build();
+
+        CompletableFuture<ToolExecutionResult> future = executor.executeAsync(
+                request, InvocationContext.builder().chatMemoryId("DEFAULT").build());
+
+        assertThat(future)
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableThat()
+                .havingCause()
+                .isInstanceOf(ToolArgumentsException.class);
+    }
+
     static class ToolWithException {
         @Tool("Tool that throws exception")
         public String throwingTool(String input) {
@@ -990,9 +1042,9 @@ class DefaultToolExecutorTest implements WithAssertions {
                 .name(methodName)
                 .arguments("{}")
                 .build();
-        return executor.executeAsync(request, InvocationContext.builder()
-                        .chatMemoryId("DEFAULT")
-                        .build())
+        return executor.executeAsync(
+                        request,
+                        InvocationContext.builder().chatMemoryId("DEFAULT").build())
                 .get();
     }
 

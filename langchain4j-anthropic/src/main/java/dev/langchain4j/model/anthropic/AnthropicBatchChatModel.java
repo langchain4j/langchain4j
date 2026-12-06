@@ -129,6 +129,8 @@ public final class AnthropicBatchChatModel implements BatchChatModel {
                 .responseFormat(commonParameters.responseFormat())
                 .cacheSystemMessages(anthropicDefaults.cacheSystemMessages())
                 .cacheTools(anthropicDefaults.cacheTools())
+                .cacheAutomatically(anthropicDefaults.cacheAutomatically())
+                .cacheTtl(anthropicDefaults.cacheTtl())
                 .thinkingType(anthropicDefaults.thinkingType())
                 .thinkingBudgetTokens(anthropicDefaults.thinkingBudgetTokens())
                 .sendThinking(anthropicDefaults.sendThinking())
@@ -228,6 +230,8 @@ public final class AnthropicBatchChatModel implements BatchChatModel {
                 getOrDefault(parameters.cacheTools(), false)
                         ? AnthropicCacheType.EPHEMERAL
                         : AnthropicCacheType.NO_CACHE,
+                getOrDefault(parameters.cacheAutomatically(), false),
+                parameters.cacheTtl(),
                 false,
                 parameters.toolChoiceName(),
                 parameters.disableParallelToolUse(),
@@ -413,7 +417,7 @@ public final class AnthropicBatchChatModel implements BatchChatModel {
          * See {@link AnthropicChatModelName} for available model constants. It can be overridden per request
          * via {@link ChatRequestParameters#modelName()}.
          *
-         * @param modelName the model ID, e.g. {@code "claude-opus-4-5"}
+         * @param modelName the model ID, e.g. {@code "claude-opus-4-8"}
          * @return {@code this}
          */
         public Builder modelName(String modelName) {

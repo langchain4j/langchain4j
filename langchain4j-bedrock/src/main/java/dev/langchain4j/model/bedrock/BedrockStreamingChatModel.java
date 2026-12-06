@@ -1,5 +1,6 @@
 package dev.langchain4j.model.bedrock;
 
+import static dev.langchain4j.internal.InternalFlowUtils.failPublisherOnThrow;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onCompleteResponse;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onCompleteToolCall;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onPartialResponse;
@@ -99,17 +100,19 @@ public class BedrockStreamingChatModel extends AbstractBedrockChatModel implemen
 
     @Override
     public Publisher<ChatModelStreamingEvent> doChat(ChatRequest chatRequest) {
-        validate(chatRequest.parameters());
-        ConverseStreamRequest converseStreamRequest = buildConverseStreamRequest(chatRequest);
+        return failPublisherOnThrow(() -> {
+            validate(chatRequest.parameters());
+            ConverseStreamRequest converseStreamRequest = buildConverseStreamRequest(chatRequest);
 
-        TubeConfiguration config = new TubeConfiguration()
-                .withBackpressureStrategy(BackpressureStrategy.BUFFER)
-                .withBufferSize(streamingBufferSize);
+            TubeConfiguration config = new TubeConfiguration()
+                    .withBackpressureStrategy(BackpressureStrategy.BUFFER)
+                    .withBufferSize(streamingBufferSize);
 
-        return ZeroPublisher.create(config, tube -> {
-            TubeBackedStreamingChatResponseHandler bridge = new TubeBackedStreamingChatResponseHandler(tube);
-            tube.whenTerminates(bridge::cancelUpstream);
-            streamTo(converseStreamRequest, bridge);
+            return ZeroPublisher.create(config, tube -> {
+                TubeBackedStreamingChatResponseHandler bridge = new TubeBackedStreamingChatResponseHandler(tube);
+                tube.whenTerminates(bridge::cancelUpstream);
+                streamTo(converseStreamRequest, bridge);
+            });
         });
     }
 
@@ -244,6 +247,8 @@ public class BedrockStreamingChatModel extends AbstractBedrockChatModel implemen
         BedrockCachePointPlacement cachePointPlacement = parameters.cachePointPlacement();
         CacheTTL cacheTtl = parameters.cacheTtl();
         BedrockGuardrailConfiguration bedrockGuardrailConfiguration = parameters.bedrockGuardrailConfiguration();
+        BedrockGuardContentPlacement guardContentPlacement =
+                bedrockGuardrailConfiguration == null ? null : bedrockGuardrailConfiguration.guardContentPlacement();
         BedrockServiceTier bedrockServiceTier = parameters.serviceTier();
 
         // Validate total cache points don't exceed AWS limit
@@ -255,7 +260,8 @@ public class BedrockStreamingChatModel extends AbstractBedrockChatModel implemen
                 .modelId(chatRequest.modelName())
                 .inferenceConfig(inferenceConfigFrom(chatRequest.parameters()))
                 .system(extractSystemMessages(chatRequest.messages(), cachePointPlacement, cacheTtl))
-                .messages(extractRegularMessages(chatRequest.messages(), cachePointPlacement, cacheTtl))
+                .messages(extractRegularMessages(
+                        chatRequest.messages(), cachePointPlacement, cacheTtl, guardContentPlacement))
                 .toolConfig(extractToolConfigurationFrom(chatRequest, cachePointPlacement, cacheTtl))
                 .additionalModelRequestFields(additionalRequestModelFieldsFrom(chatRequest.parameters()))
                 .guardrailConfig(guardrailStreamConfigFrom(bedrockGuardrailConfiguration))

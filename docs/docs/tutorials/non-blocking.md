@@ -85,7 +85,7 @@ information the callback-based `TokenStream` gives you:
 | `BeforeToolExecutionEvent`, `AfterToolExecutionEvent` | a tool about to run, and its result |
 | `IntermediateResponseEvent` | the response that closed one tool-calling round |
 | `RetrievedContentsEvent` | content retrieved by RAG |
-| `ToolCompensatedEvent` | a completed tool was compensated after the interaction was cancelled or failed |
+| `ToolCompensatedEvent` | a completed tool was compensated (rolled back), because another tool call failed (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)) or a [tool guardrail](/tutorials/tool-guardrails#compensation) rejected a call or a result; `compensationError()` returns the error when the rollback failed. A rollback after a cancellation is not in the stream, because nothing is delivered after a cancel: register a `ToolCompensatedEventListener` for it (see [Observability](/tutorials/observability)) |
 | `RawEvent` | a provider-specific event LangChain4j does not map |
 | `FinalResponseEvent` | the final answer |
 
@@ -179,6 +179,10 @@ future or publisher fails with an `AsyncNotSupportedException` naming the compon
 `AsyncNotSupportedException` is an `UnsupportedFeatureException`, so one catch clause covers both flavours of
 "not supported", and it is never retried.
 
+The asynchronous methods never throw: every failure, including an invalid request, completes the returned future
+exceptionally or reaches the subscriber's `onError`. So handle errors on the future (for example with
+`exceptionally(...)` or `whenComplete(...)`) or in `onError`, not with a `try`/`catch` around the call.
+
 ## Blocking code you cannot avoid
 
 Tools are the common case: a tool that calls a database or a blocking HTTP API cannot be made non-blocking. Such
@@ -193,6 +197,9 @@ own bounded `Executor` (see below) if that matters to you.
 
 This applies to `@Tool`-annotated methods. A hand-written `ToolExecutor` that does not override `executeAsync`
 fails loudly with an `AsyncNotSupportedException` instead, like any other component that has not opted in.
+Compensating actions (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)) are not offloaded:
+they run on the thread that starts the rollback, so a compensating action that blocks should do its work on its own
+executor and return a `CompletableFuture`.
 
 Tools run **concurrently** by default in the asynchronous and reactive modes. To run them one at a time, pass a
 single-threaded executor:
@@ -217,7 +224,7 @@ deliberately different. If you are migrating an existing method, these are the o
 | | Synchronous / `TokenStream` | `CompletableFuture` / `Flow.Publisher` |
 |---|---|---|
 | Multiple tool calls | executed **sequentially** | executed **concurrently** |
-| Tool **execution** error | sent back to the LLM | **fails the invocation** |
+| Tool **execution** error | sent back to the LLM | **fails the invocation**, unless the exception implements `ToolErrorVisibleToLlm` |
 | Tool **argument-parse** error | **fails the invocation** | sent back to the LLM |
 | `@Moderate` | supported | rejected at AI Service creation |
 
@@ -225,7 +232,8 @@ deliberately different. If you are migrating an existing method, these are the o
 
 The two tool error defaults are reversed on purpose. Sending an *execution* failure to the LLM hides a bug in your
 tool from you and invites the model to invent an answer around it, so the asynchronous modes fail the invocation
-instead. A malformed *argument* string, on the other hand, is something the model produced and can usually fix
+instead, unless the exception itself says what the LLM may be told
+(see [`ToolErrorVisibleToLlm`](/tutorials/tools#deciding-per-exception-what-the-llm-sees)). A malformed *argument* string, on the other hand, is something the model produced and can usually fix
 when told, so it is sent back rather than failing the call.
 
 Both remain configurable, and an explicitly configured handler is used by every mode:
@@ -246,6 +254,8 @@ See [Error Handling](/tutorials/tools#error-handling) for what those handlers ca
 Because tools always run on an `Executor` in these modes, several tool calls in one LLM response run at the same
 time. If your tools are not safe to run concurrently, pass a single-threaded executor:
 `executeToolsConcurrently(Executors.newSingleThreadExecutor())`.
+If the executor rejects a tool call, the other tool calls of the response still run, and the invocation fails once
+all of them have finished (see [Executing Tools Concurrently](/tutorials/tools#executing-tools-concurrently)).
 
 ### Event ordering
 
@@ -262,7 +272,12 @@ Everywhere LangChain4j runs work off the caller thread — concurrent tool calls
 
 ```java
 public interface ExecutorProvider {
+
     Executor executor();
+
+    default CapturedContext captureContext() {
+        return CapturedContext.NONE;
+    }
 }
 ```
 
@@ -276,14 +291,89 @@ Without one, LangChain4j uses a virtual-thread-per-task executor on Java 21 or l
 platform-thread pool on Java 17-20.
 
 :::note
-A single invocation now crosses several threads, so ambient `ThreadLocal` state — MDC logging context, tracing
-spans, security context — is **not** automatically propagated the way it is in the fully synchronous mode. Return a
-context-propagating executor from your provider to make it follow the work: a `ManagedExecutor` on
-Quarkus/MicroProfile, a `TaskDecorator`-wrapped executor on Spring, `Context.taskWrapping(executor)` for
-OpenTelemetry, or `ContextSnapshot.wrap(executor)` for Micrometer. On Spring Boot you can point LangChain4j at
-the application's executor with one property instead — see [Spring Boot](#spring-boot) below.
+A single invocation crosses several threads, so ambient `ThreadLocal` state — MDC logging context, tracing spans,
+security context — is **not** automatically propagated the way it is in the fully synchronous mode. To make it
+follow the work, implement `captureContext()`. LangChain4j calls it once per invocation, on the thread that calls
+the AI Service method, and runs every task that the invocation offloads to the executor (tools, blocking RAG stages,
+moderation) with the captured context. A lambda registered with `ExecutorProvider.set(() -> myExecutor)` cannot do
+this, so register a class instead, for example with Micrometer context propagation:
 
-`InvocationContext` is unaffected — it is passed explicitly as a parameter, never through a thread-local.
+```java
+import dev.langchain4j.spi.CapturedContext;
+import dev.langchain4j.spi.ExecutorProvider;
+import io.micrometer.context.ContextSnapshotFactory;
+import java.util.concurrent.Executor;
+
+public class ContextPropagatingExecutorProvider implements ExecutorProvider {
+
+    private static final ContextSnapshotFactory CONTEXT_SNAPSHOT_FACTORY = ContextSnapshotFactory.builder().build();
+
+    @Override
+    public Executor executor() {
+        return null; // keeps the built-in default
+    }
+
+    @Override
+    public CapturedContext captureContext() {
+        return CONTEXT_SNAPSHOT_FACTORY.captureAll()::wrap;
+    }
+}
+```
+
+```java
+ExecutorProvider.set(new ContextPropagatingExecutorProvider());
+```
+
+With OpenTelemetry, `captureContext()` is `return Context.current()::wrap;`. With MicroProfile Context
+Propagation:
+
+```java
+private static final ThreadContext THREAD_CONTEXT = ThreadContext.builder().build();
+
+@Override
+public CapturedContext captureContext() {
+    Executor callerContext = THREAD_CONTEXT.currentContextExecutor();
+    return task -> () -> callerContext.execute(task);
+}
+```
+
+`captureContext()` is called on every invocation, so it must be cheap. The `CapturedContext` it returns may wrap
+several tasks that run at the same time, and each wrapped task must restore the previous context of the thread it
+runs on when it completes: tasks run on pooled threads, so a context left behind would leak into unrelated tasks.
+The examples above follow these rules.
+
+Some things to be aware of:
+
+- A context-propagating executor alone (a `ManagedExecutor`, a `TaskDecorator`-wrapped executor,
+  `Context.taskWrapping(executor)`, …) is not enough: it captures the context of the thread that *submits* a task,
+  and most offloaded work is submitted after the model has answered, from the thread that delivered the answer. It
+  can be combined with `captureContext()`: tasks then run with the captured context.
+- Work that LangChain4j does not offload — guardrails, chat memory, listeners, streaming callbacks — runs on
+  whichever thread is current and does not get the captured context. The exception is a tool call whose
+  [tool guardrails](/tutorials/tool-guardrails#non-blocking-and-reactive-modes) complete on another thread: the rest
+  of its round moves back to the executor of the tools, with the captured context, so adding an asynchronous tool
+  guardrail does not move your callbacks and the listeners of the tool events to a thread of the guardrail. The
+  listeners of the tool guardrail events themselves run on the thread that completes the guardrail.
+- Work offloaded outside an AI Service invocation does not get it either: retry backoff, threads that a model
+  integration starts on its own (for example to read a streaming response), and the parallel and asynchronous agents
+  of `langchain4j-agentic`. Combine `captureContext()` with a context-propagating executor if you need context
+  there.
+- The lazy resolution of the A2A and MCP client agents of `langchain4j-agentic` (fetching the agent card, creating
+  the MCP client and listing its tools) runs with the context of the invocation that started it, also for the other
+  invocations waiting on it.
+- For methods returning `Flow.Publisher`, `Mono` or `Flux`, the context is captured when the method is called, not
+  when the result is subscribed.
+- The captured context is kept for as long as the invocation, so offloaded work may run with it after the request
+  that started the invocation has completed (for example with the security context of a session that has since
+  ended).
+- Only the `ExecutorProvider` captures context. Tools that run on an executor passed to an AI Service (with
+  `executeToolsConcurrently(executor)`) still run with the context it captured.
+- This applies to AI Services created with `AiServices`. A framework that builds its own AI Service implementation
+  decides itself how it propagates context.
+
+`InvocationContext` is unaffected — it is passed explicitly as a parameter, never through a thread-local. Its
+`parentInvocationId()` is not carried by the captured context either, see
+[Linking nested invocations](/tutorials/observability#linking-nested-invocations).
 :::
 
 ## Model listeners must not block
@@ -311,10 +401,12 @@ Support is opt-in per provider and is being rolled out gradually. Today:
 | OpenAI — Responses | ✅ | ✅ |
 | Anthropic | ✅ | ✅ |
 | Bedrock | ✅ | ✅ |
+| Google GenAI | ✅ | ❌ |
 | every other provider | ❌ | ❌ |
 
 Beyond chat models: OpenAI implements asynchronous embeddings (`embedAsync`), Cohere asynchronous scoring
-(`scoreAsync`) and Tavily asynchronous web search (`searchAsync`).
+(`scoreAsync`) and Tavily asynchronous web search (`searchAsync`). The decision models of OpenAI, OpenAI Official,
+Ollama, TypeSafe, Google AI Gemini and Google GenAI implement asynchronous decisions (`decideAsync`).
 
 A provider that has not opted in is unaffected on the synchronous and `TokenStream` APIs — those keep working
 exactly as before.
@@ -326,20 +418,28 @@ interaction fails the call the same way. In practice that means:
 
 | Component | What it must implement | Bundled implementations |
 |---|---|---|
-| Chat memory | `addAsync` / `messagesAsync` / `setAsync` | `MessageWindowChatMemory` and `InMemoryChatMemoryStore` already do |
-| Guardrails | `validateAsync` | none — a guardrail you write must override it, even if it does no I/O |
+| Chat memory | `addAsync` / `messagesAsync` / `setAsync` | `MessageWindowChatMemory`, `InMemoryChatMemoryStore` and `InfinispanChatMemoryStore` already do |
+| Guardrails, including [tool guardrails](/tutorials/tool-guardrails) | `validateAsync` | none — a guardrail you write must override it, even if it does no I/O |
 | Content retriever, query router, aggregator | `retrieveAsync`, `routeAsync`, `aggregateAsync` | opt into offloading instead with `offloadBlocking(true)` |
-| Embedding store | `searchAsync` | as above, via the retriever's `offloadBlocking(true)` |
+| Embedding store | `searchAsync` | `InMemoryEmbeddingStore` and `InfinispanEmbeddingStore` already do; for other stores, use the retriever's `offloadBlocking(true)` |
 | Custom `ToolExecutor` | `executeAsync` | `@Tool`-annotated methods are offloaded for you |
+| Chat model router ([`RoutingChatModel`](/tutorials/model-routing)) | `routeAsync` | `DecisionModelChatModelRouter` does, if its decision model supports `decideAsync` |
 
-A guardrail that does no blocking work satisfies the contract in one line:
+A guardrail that does no blocking work can call `validate(...)` directly. Like every asynchronous method, it reports
+a failure through the returned future instead of throwing:
 
 ```java
 @Override
 public CompletableFuture<InputGuardrailResult> validateAsync(InputGuardrailRequest request) {
-    return CompletableFuture.completedFuture(validate(request));
+    try {
+        return CompletableFuture.completedFuture(validate(request));
+    } catch (Throwable e) {
+        return CompletableFuture.failedFuture(e);
+    }
 }
 ```
+
+[Tool guardrails](/tutorials/tool-guardrails) have the same contract, and `ToolInputGuardrail` and `ToolOutputGuardrail` have a `validateAsync` too. A tool guardrail that does not implement it fails the call with an `AsyncNotSupportedException`, reported as a fatal `ToolInputGuardrailException` or `ToolOutputGuardrailException`. In these modes, a fatal tool guardrail failure fails the future (or the publisher), it is never thrown from a callback thread, and the [compensable tools](/tutorials/tools#compensating-tool-actions) are rolled back before the `CompletableFuture` or the `Flow.Publisher` fails.
 
 ### Spring Boot
 
@@ -349,6 +449,11 @@ public CompletableFuture<InputGuardrailResult> validateAsync(InputGuardrailReque
 `Mono<T>` and `Flux<AiServiceStreamingEvent>` come from the `langchain4j-reactor` module and carry the same
 provider constraint as the JDK types — see [Third-party reactive types](#third-party-reactive-types) above.
 
+With the OpenAI starter, the non-blocking modes are sent with Spring's `WebClient`, so they need it on the classpath
+(`spring-boot-starter-webclient` on Spring Boot 4, `spring-webflux` on Spring Boot 3). See
+[Spring Boot Integration](/tutorials/spring-boot-integration) for which dependency to add and which customizations
+apply.
+
 To make ambient context follow an asynchronous invocation, let LangChain4j offload to the application's own
 executor rather than its default one:
 
@@ -356,7 +461,14 @@ executor rather than its default one:
 langchain4j.executor.use-spring-task-executor=true
 ```
 
-Spring's task executor propagates tracing spans, MDC and security context when a `TaskDecorator` is installed
-(Micrometer context propagation and Spring Security both install one), and its pool follows
-`spring.task.execution.*`. It is off by default because the setting is process-wide, not scoped to one
-application context.
+LangChain4j then runs offloaded work on the application's task executor, whose pool follows
+`spring.task.execution.*`. It is off by default because the setting is process-wide, not scoped to one application
+context.
+
+Starting with version 1.23.0-beta33 of the Spring Boot starters, the caller's context is captured as well (see
+[above](#controlling-the-executor-and-propagating-context)), so that tracing spans, MDC and security context follow
+the work LangChain4j offloads:
+
+- if the application defines `TaskDecorator` beans (for example a `ContextPropagatingTaskDecorator`), they define
+  what is captured, as for the application's own task executor (on Spring Boot 3, only when there is exactly one);
+- otherwise, Micrometer context propagation is used if it is on the classpath.

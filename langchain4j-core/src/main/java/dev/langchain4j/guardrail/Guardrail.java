@@ -6,8 +6,8 @@ import dev.langchain4j.internal.AsyncNotSupported;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * A guardrail is a rule that is applied when interacting with an LLM either to the input (the user message) or to the
- * output of the model to ensure that they are safe and meet the expectations of the model.
+ * A guardrail is a rule that is applied when interacting with an LLM: to the input (the user message), to the output of
+ * the model, or to the calls of tools and their results, to ensure that they are safe and meet expectations.
  *
  * @param <P>
  *            The type of the {@link GuardrailRequest}
@@ -28,7 +28,8 @@ public interface Guardrail<P extends GuardrailRequest, R extends GuardrailResult
     }
 
     /**
-     * Validate the interaction between the model and the user in one of the two directions.
+     * Validate the interaction between the model and the user, or between the model and a tool, in one of the two
+     * directions.
      *
      * @param request
      *            The parameters of the request or the response to be validated
@@ -51,11 +52,21 @@ public interface Guardrail<P extends GuardrailRequest, R extends GuardrailResult
      * run on the model-delivery thread. A guardrail that performs blocking I/O (e.g. calling a remote moderation or
      * PII service) must override this method to return a future completed off the calling thread (for instance via
      * an async client, or {@code CompletableFuture.supplyAsync(..., executor)} onto its own executor). A guardrail
-     * that does not perform blocking I/O may simply return
-     * {@code CompletableFuture.completedFuture(validate(request))}.
+     * that does not perform blocking I/O can call {@link #validate(GuardrailRequest)} directly and report a failure
+     * through the future:
+     * <pre>{@code
+     * try {
+     *     return CompletableFuture.completedFuture(validate(request));
+     * } catch (Throwable e) {
+     *     return CompletableFuture.failedFuture(e);
+     * }
+     * }</pre>
      * <p>
      * This mirrors {@code ChatMemoryStore} and {@code ToolExecutor}, whose asynchronous counterparts likewise
      * report "not implemented" through the returned future rather than throwing.
+     * <p>
+     * An implementation must not throw and must not return {@code null}: every failure, including an invalid argument,
+     * completes the returned future exceptionally.
      *
      * @param request
      *            The parameters of the request or the response to be validated
@@ -68,6 +79,7 @@ public interface Guardrail<P extends GuardrailRequest, R extends GuardrailResult
                 + " does not implement validateAsync(). To use this guardrail with an asynchronous"
                 + " (CompletableFuture/CompletionStage) or reactive (Flow.Publisher) AI Service, override"
                 + " validateAsync(). If the guardrail does not perform blocking I/O, return"
-                + " CompletableFuture.completedFuture(validate(request)).");
+                + " CompletableFuture.completedFuture(validate(request)), or CompletableFuture.failedFuture(e) if"
+                + " validate(request) throws.");
     }
 }

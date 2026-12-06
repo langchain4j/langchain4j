@@ -10,6 +10,7 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.invocation.InvocationContext;
+import org.jspecify.annotations.Nullable;
 
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
@@ -23,6 +24,7 @@ public class ToolExecution {
     private final LocalDateTime startTime;
     private final LocalDateTime finishTime;
     private final InvocationContext invocationContext;
+    private final boolean isResultReplaced;
 
     private ToolExecution(Builder builder) {
         this.request = ensureNotNull(builder.request, "request");
@@ -30,6 +32,7 @@ public class ToolExecution {
         this.startTime = builder.startTime;
         this.finishTime = builder.finishTime;
         this.invocationContext = ensureNotNull(builder.invocationContext, "invocationContext");
+        this.isResultReplaced = builder.isResultReplaced;
     }
 
     /**
@@ -69,10 +72,12 @@ public class ToolExecution {
      * Returns the tool execution result as object.
      * This object is the actual value returned by the tool.
      *
-     * @return the result of the tool execution.
+     * @return the result of the tool execution, or {@code null} when the tool returned none, and when a tool output
+     *         guardrail rewrote or rejected the result (the object no longer matches what the LLM sees):
+     *         {@link #isResultReplaced()} tells the two apart
      * @see #result()
      */
-    public Object resultObject() {
+    public @Nullable Object resultObject() {
         return result.result();
     }
 
@@ -127,6 +132,25 @@ public class ToolExecution {
         return invocationContext;
     }
 
+    /**
+     * Whether a tool output guardrail replaced the result of a tool that ran: with a rewrite, or with the message of a
+     * non-fatal failure. {@link #resultObject()} then no longer holds the object the tool returned (it is dropped,
+     * since it does not match what the LLM sees), even when the tool returned one. That is also the case when an output
+     * guardrail rewrote the error result of a tool that failed on its own.
+     * <p>
+     *     {@code false} when no guardrail replaced the result (also for a tool that failed on its own and whose error
+     *     result was sent as it is), and when an input guardrail rejected the call (the tool did not run, and
+     *     {@link #hasFailed()} is {@code true}). A fatal guardrail failure gives no execution.
+     * </p>
+     *
+     * @return whether a tool output guardrail replaced the result of the tool
+     * @since 1.25.0
+     */
+    @Experimental
+    public boolean isResultReplaced() {
+        return isResultReplaced;
+    }
+
     @Override
     public boolean equals(final Object object) {
         if (this == object) return true;
@@ -135,12 +159,13 @@ public class ToolExecution {
         return Objects.equals(request, that.request)
                 && Objects.equals(result, that.result)
                 && Objects.equals(startTime, that.startTime)
-                && Objects.equals(finishTime, that.finishTime);
+                && Objects.equals(finishTime, that.finishTime)
+                && (isResultReplaced == that.isResultReplaced);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(request, result, startTime, finishTime);
+        return Objects.hash(request, result, startTime, finishTime, isResultReplaced);
     }
 
     @Override
@@ -150,6 +175,7 @@ public class ToolExecution {
                 ", result=" + result +
                 ", startTime=" + startTime +
                 ", finishTime=" + finishTime +
+                ", isResultReplaced=" + isResultReplaced +
                 '}';
     }
 
@@ -164,6 +190,7 @@ public class ToolExecution {
         private LocalDateTime startTime;
         private LocalDateTime finishTime;
         private InvocationContext invocationContext;
+        private boolean isResultReplaced;
 
         private Builder() {
         }
@@ -190,6 +217,21 @@ public class ToolExecution {
 
         public Builder invocationContext(InvocationContext invocationContext) {
             this.invocationContext = invocationContext;
+            return this;
+        }
+
+        /**
+         * Sets whether a tool output guardrail replaced the result of the tool. {@code false} by default. A framework
+         * that runs its own tool loop passes {@code GuardedToolExecution.isResultReplaced()}.
+         *
+         * @param isResultReplaced whether a tool output guardrail replaced the result of the tool
+         * @return this builder
+         * @see ToolExecution#isResultReplaced()
+         * @since 1.25.0
+         */
+        @Experimental
+        public Builder resultReplaced(boolean isResultReplaced) {
+            this.isResultReplaced = isResultReplaced;
             return this;
         }
 
