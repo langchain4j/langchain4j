@@ -4,6 +4,8 @@ import static ai.onnxruntime.OnnxTensor.createTensor;
 import static dev.langchain4j.internal.Exceptions.illegalArgument;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static java.nio.LongBuffer.wrap;
+import static java.util.Collections.emptyList;
+import static java.util.Collections.singletonList;
 import static java.util.Collections.singletonMap;
 import static java.util.stream.Collectors.toList;
 
@@ -84,7 +86,9 @@ public class OnnxBertBiEncoder {
         List<List<String>> partitions = partition(tokens, MAX_SEQUENCE_LENGTH);
 
         if (partitions.isEmpty()) {
-            throw illegalArgument("Cannot embed empty or whitespace-only text");
+            // The tokenizer dropped every character (e.g. U+FFFD, zero-width or combining characters),
+            // so the model input is just [CLS] [SEP]: embed that empty sequence instead of failing.
+            partitions = singletonList(emptyList());
         }
 
         List<float[]> embeddings = new ArrayList<>();
