@@ -4,7 +4,6 @@ import static dev.langchain4j.data.message.UserMessage.userMessage;
 import static dev.langchain4j.internal.Utils.randomString;
 import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_HAIKU_4_5_20251001;
 import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_SONNET_4_6;
-import static java.lang.System.getenv;
 import static java.util.Arrays.asList;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -291,7 +290,7 @@ class AnthropicStreamingChatModelIT {
         // then
         assertThat(chatResponse.aiMessage().text()).contains("Berlin");
 
-        assertThat(spyingHttpClient.request().body().contains("context_management"));
+        assertThat(spyingHttpClient.request().body()).contains("context_management");
 
         AnthropicChatResponseMetadata metadata = (AnthropicChatResponseMetadata) chatResponse.metadata();
         assertThat(metadata.rawHttpResponse().headers()).containsKey("anthropic-organization-id");
