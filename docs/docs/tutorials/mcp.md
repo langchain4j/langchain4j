@@ -404,7 +404,7 @@ build with `AiServices.builder(..)`: the Quarkus LangChain4j extension builds th
 own tool guardrails (see [Tool Guardrails](/tutorials/tool-guardrails)).
 :::
 
-Set the guardrails on the `AiServices` builder. They apply to every tool, so they tell the tools apart by the
+Guardrails set on the `AiServices` builder apply to every tool. They can tell the tools apart by the
 [`ToolSource`](/tutorials/tool-guardrails#telling-the-tools-apart-toolsource) of the request. For an MCP tool, the
 `McpToolProvider` sets it to a `ToolSource.Mcp` whose `serverKeys()` holds the `key` of the `McpClient` of the tool.
 
@@ -489,6 +489,28 @@ with several clients. If one of those clients has no key, it holds no key at all
 client. With the check above, they are skipped only when all those servers are trusted. With a single
 client, their source is the same as the source of the regular tools of that client, so to treat them differently,
 check their `toolName()`.
+
+#### Selecting guardrails per MCP client
+
+Use `toolInputGuardrails(...)` and `toolOutputGuardrails(...)` on `McpToolProvider.builder()` to select
+guardrails for the tools that each client lists. For example, to check output from every client except
+the trusted `docsClient` instance above, configure the provider as follows.
+
+```java
+ToolOutputGuardrail check = new UntrustedContentOutputGuardrail();
+McpToolProvider toolProvider = McpToolProvider.builder()
+        .mcpClients(githubClient, docsClient)
+        .toolOutputGuardrails(client -> client == docsClient ? List.of() : List.of(check))
+        .build();
+```
+
+Each function receives the actual `McpClient` once per successful tool listing, even when tool names are mapped.
+Return an empty list for no guardrails, or the same list for every client to cover all listed tools.
+If a function throws or returns a null list or element, tool discovery fails even when `failIfOneServerFails` is false.
+
+Global input guardrails run before client input guardrails. Client output guardrails run before global output
+guardrails, so the global checks see any rewritten result. Use global guardrails for the synthetic
+`list_resources` and `get_resource` tools. The provider creates these separately and they can reach multiple clients.
 
 ### MCP Tool Name Mapping
 
