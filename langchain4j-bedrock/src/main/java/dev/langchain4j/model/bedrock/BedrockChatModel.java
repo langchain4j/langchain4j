@@ -82,7 +82,8 @@ public class BedrockChatModel extends AbstractBedrockChatModel implements ChatMo
             CompletableFuture<ConverseResponse> future = withRetryMappingExceptionsAsync(
                     () -> asyncClient().converse(converseRequest), maxRetries, BedrockExceptionMapper.INSTANCE);
 
-            CompletableFuture<ChatResponse> result = future.thenApply(response -> toChatResponse(converseRequest, response));
+            CompletableFuture<ChatResponse> result =
+                    future.thenApply(response -> toChatResponse(converseRequest, response));
 
             propagateCancellation(result, future);
             return result;

@@ -387,7 +387,8 @@ abstract class AbstractBedrockChatModel {
                 }
             }
             if (renamedBlocks != null) {
-                messages.set(i, messages.get(i).toBuilder().content(renamedBlocks).build());
+                messages.set(
+                        i, messages.get(i).toBuilder().content(renamedBlocks).build());
             }
         }
         return messages;
