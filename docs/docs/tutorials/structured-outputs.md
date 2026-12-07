@@ -81,7 +81,7 @@ ChatRequest chatRequest = ChatRequest.builder()
 
 ChatModel chatModel = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .logRequests(true)
         .logResponses(true)
         .build();
@@ -89,7 +89,7 @@ ChatModel chatModel = OpenAiChatModel.builder()
 ChatModel chatModel = AzureOpenAiChatModel.builder()
         .endpoint(System.getenv("AZURE_OPENAI_URL"))
         .apiKey(System.getenv("AZURE_OPENAI_API_KEY"))
-        .deploymentName("gpt-4o-mini")
+        .deploymentName("gpt-6-luna")
         .logRequestsAndResponses(true)
         .build();
 // OR
@@ -407,7 +407,7 @@ interface PersonExtractor {
 
 ChatModel chatModel = OpenAiChatModel.builder() // see [1] below
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA) // see [2] below
         .strictJsonSchema(true) // see [2] below
         .logRequests(true)
@@ -417,7 +417,7 @@ ChatModel chatModel = OpenAiChatModel.builder() // see [1] below
 ChatModel chatModel = AzureOpenAiChatModel.builder() // see [1] below
         .endpoint(System.getenv("AZURE_OPENAI_URL"))
         .apiKey(System.getenv("AZURE_OPENAI_API_KEY"))
-        .deploymentName("gpt-4o-mini")
+        .deploymentName("gpt-6-luna")
         .strictJsonSchema(true)
         .supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA) // see [3] below
         .logRequestsAndResponses(true)
