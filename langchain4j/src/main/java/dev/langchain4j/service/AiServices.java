@@ -55,6 +55,7 @@ import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.eviction.ToolExpirationStrategy;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import dev.langchain4j.spi.services.AiServicesFactory;
 import java.util.Collection;
@@ -1340,6 +1341,25 @@ public abstract class AiServices<T> {
         context.storeRetrievedContentInChatMemory = storeRetrievedContentInChatMemory;
         return this;
     }
+
+    /**
+     * Enable or disable tool eviction.
+     * When enabled, the tool eviction policy is applied to the tool calls.
+     * If disabled, the tool eviction policy is not applied.
+     */
+    public AiServices<T> enableToolExpirationStrategy(boolean isEnabled) {
+        context.toolService.enableToolExpirationStrategy(isEnabled);
+        return this;
+    }
+
+    /**
+     * When enableToolExpirationStrategy is enabled, you can use this method to set ToolExpirationStrategy.
+     */
+    public AiServices<T> toolExpirationStrategy(ToolExpirationStrategy strategies) {
+        context.toolService.setStrategies(strategies);
+        return this;
+    }
+
 
     /**
      * Enables or disables compensating actions on tool errors and on cancellation.

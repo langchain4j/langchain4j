@@ -51,6 +51,8 @@ import dev.langchain4j.observability.api.event.ToolExecutedEvent;
 import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.AiServiceStreamingEvent;
 import dev.langchain4j.service.IllegalConfigurationException;
+import dev.langchain4j.service.tool.eviction.ToolEvictionInfo;
+import dev.langchain4j.service.tool.eviction.ToolExpirationStrategy;
 import dev.langchain4j.service.tool.search.ToolSearchService;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import java.lang.reflect.InvocationTargetException;
@@ -141,6 +143,13 @@ public class ToolService {
     private BiConsumer<ToolExecution, Consumer<ToolExecution>> onCompensableToolExecution = null;
     private Consumer<InvocationContext> onToolExecutionError = null;
 
+    /** ToolList eviction parameter, whether to enable tool expiration strategy. */
+    private boolean toolExpirationStrategyEnabled = false;
+    /** ToolEvictionInfo map, key is tool name, value is ToolEvictionInfo */
+    private static final Map<String, ToolEvictionInfo> toolEvictionInfos = new HashMap<>();
+    /** ToolExpirationStrategy, used to expire tools.  */
+    private ToolExpirationStrategy expiredTool;
+
     public void hallucinatedToolNameStrategy(
             Function<ToolExecutionRequest, ToolExecutionResultMessage> toolHallucinationStrategy) {
         this.toolHallucinationStrategy = toolHallucinationStrategy;
@@ -160,6 +169,41 @@ public class ToolService {
             this.toolProviders.addAll(toolProviders);
         }
     }
+
+    /**
+     * Add toolExpirationStrategy to the service.
+     */
+
+    public void setStrategies(ToolExpirationStrategy strategy) {
+        if (strategy == null) {
+            throw new IllegalArgumentException("strategies must not be null");
+        }
+        this.expiredTool = strategy;
+    }
+
+    public ToolExpirationStrategy getStrategies () {
+        return expiredTool;
+    }
+
+    /**
+     * Enable or disable tool eviction.
+     */
+    public void enableToolExpirationStrategy(boolean isEnabled) {
+        this.toolExpirationStrategyEnabled = isEnabled;
+    }
+
+    /**
+     * this method will validate the configuration of the service.
+     */
+    public void validateConfiguration() {
+        if (toolExpirationStrategyEnabled && expiredTool == null) {
+            throw new IllegalStateException(
+                    "Tool expiration strategy is enabled, but no ToolExpirationStrategy is configured. "
+                            + "Configure it via toolExpirationStrategy(strategy) or disable it via "
+                            + "enableToolExpirationStrategy(false).");
+        }
+    }
+
 
     public void tools(Map<ToolSpecification, ToolExecutor> tools) {
         tools.forEach((toolSpecification, toolExecutor) -> {
@@ -578,8 +622,23 @@ public class ToolService {
                 return ToolServiceContext.Empty.INSTANCE;
             }
 
+            Map<String, ToolEvictionInfo> stringToolEvictionInfoMap;
+            List<ToolSpecification> res = new ArrayList<>();
+
+            // there is tool expiration strategy method entry
+            if (toolExpirationStrategyEnabled) {
+                if (this.expiredTool == null) {
+                    throw new IllegalArgumentException("expiredTool must not be null");
+                }
+                // you can get a tool eviction info map from expiredTool
+                // and then filter the tools from toolSpecifications
+                // and return the effective tools
+                stringToolEvictionInfoMap = this.expiredTool.updateAndEvict(toolEvictionInfos);
+                res = this.expiredTool.filterEvictedTools(this.toolSpecifications, stringToolEvictionInfoMap);
+            }
+
             return ToolServiceContext.builder()
-                    .effectiveTools(this.toolSpecifications)
+                    .effectiveTools(res) // <- add processed tools to effectiveTools
                     .availableTools(this.toolSpecifications)
                     .toolExecutors(this.toolExecutors)
                     .returnBehaviors(this.returnBehaviors)
@@ -622,9 +681,28 @@ public class ToolService {
             List<ToolSpecification> toolSpecifications,
             Map<String, ReturnBehavior> returnBehaviors) {
         for (AiServiceTool tool : tools) {
+
             if (toolExecutors.putIfAbsent(tool.name(), tool.toolExecutor()) != null) {
                 throw new IllegalConfigurationException("Duplicated definition for tool: " + tool.name());
             }
+
+            // Initialize the toolEvictionInfo object here
+            String toolName = tool.name();
+            ToolSpecification spec = tool.toolSpecification();
+            ToolEvictionInfo toolEvictionInfo = new ToolEvictionInfo();
+            toolSpecifications.add(spec);
+            toolExecutors.put(toolName, tool.toolExecutor());
+
+            toolEvictionInfo.setToolName(toolName);
+            toolEvictionInfo.setRecoverStatus(0);
+            toolEvictionInfo.setRecoverTimes(0);
+            toolEvictionInfo.setCallTime(System.nanoTime());
+            toolEvictionInfo.setAccessSeq(0L);
+            toolEvictionInfo.setCallCount(0);
+            toolEvictionInfo.setCallSuccess(true);
+            toolEvictionInfo.setEffective(true);
+
+            toolEvictionInfos.put(toolName, toolEvictionInfo);
             toolSpecifications.add(tool.toolSpecification());
             returnBehaviors.put(tool.name(), tool.returnBehavior());
         }
@@ -2688,6 +2766,18 @@ public class ToolService {
                 ? CurrentInvocation.callWith(invocationContext, () -> applyToolHallucinationStrategy(toolRequest))
                 : executeWithErrorHandling(
                         toolRequest, executor, invocationContext, argumentsErrorHandler(), executionErrorHandler());
+
+        String toolName = toolRequest.name();
+        // get toolEvictionInfo by toolname from toolEvictionInfos
+        ToolEvictionInfo evictionInfo = toolEvictionInfos.get(toolName);
+        if (evictionInfo != null) {
+            // mark call success
+            evictionInfo.setCallSuccess(true);
+            // add timestamp
+            evictionInfo.setCallTime(System.nanoTime());
+            // add call count
+            evictionInfo.setCallCount(evictionInfo.getCallCount() + 1);
+        }
 
         if (afterToolExecution != null) {
             afterToolExecution.accept(ToolExecution.builder()
