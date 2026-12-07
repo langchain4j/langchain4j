@@ -50,7 +50,7 @@ openai.api.key=${OPENAI_API_KEY}
 openai.chat.model=gpt-4o-mini
 
 google-ai-gemini.chat-model.api-key=${GEMINI_KEY}
-google-ai-gemini.chat-model.model-name=gemini-2.0-flash-lite
+google-ai-gemini.chat-model.model-name=gemini-3.5-flash-lite
 
 deepseek.api.key=${DEEPSEEK_API_KEY}
 deepseek.chat.model=deepseek-reasoner

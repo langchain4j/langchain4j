@@ -810,7 +810,7 @@ for (ModelDescription model : modelCatalog.listModels()) {
     System.out.println(model.name() + " (" + model.owner() + ")");
 }
 // → gpt-4o (openai)
-// → claude-3-5-sonnet (anthropic)
+// → claude-sonnet-5-5 (anthropic)
 ```
 
 ### How the gateway models are mapped

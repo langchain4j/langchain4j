@@ -95,7 +95,7 @@ ChatModel chatModel = AzureOpenAiChatModel.builder()
 // OR
 ChatModel chatModel = GoogleAiGeminiChatModel.builder()
         .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-        .modelName("gemini-1.5-flash")
+        .modelName("gemini-3.8-flash")
         .logRequestsAndResponses(true)
         .build();
 // OR
@@ -425,7 +425,7 @@ ChatModel chatModel = AzureOpenAiChatModel.builder() // see [1] below
 // OR
 ChatModel chatModel = GoogleAiGeminiChatModel.builder() // see [1] below
         .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-        .modelName("gemini-1.5-flash")
+        .modelName("gemini-3.8-flash")
         .supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA) // see [4] below
         .logRequestsAndResponses(true)
         .build();

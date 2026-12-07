@@ -42,7 +42,7 @@ All generated images include a [SynthID watermark](https://ai.google.dev/respons
 | Model | Description | Max Resolution | Max Input Images |
 |-------|-------------|----------------|------------------|
 | `gemini-2.5-flash-image` | Fast, efficient image generation (Nano Banana) | 1024px | 3 |
-| `gemini-3-pro-image-preview` | Advanced features, thinking mode, Google Search grounding (Nano Banana Pro) | 4K | 14 |
+| `gemini-3-pro-image` | Advanced features, thinking mode, Google Search grounding (Nano Banana Pro) | 4K | 14 |
 
 ## GoogleAiGeminiImageModel
 
@@ -69,7 +69,7 @@ Files.write(Paths.get("nano-banana.png"), imageBytes);
 ```java
 ImageModel imageModel = GoogleAiGeminiImageModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-3-pro-image-preview")
+    .modelName("gemini-3-pro-image")
     .aspectRatio("16:9")              // Output aspect ratio
     .imageSize("2K")                   // Resolution (Gemini 3 Pro only)
     .timeout(Duration.ofSeconds(120))
@@ -147,7 +147,7 @@ ImageModel imageModel = GoogleAiGeminiImageModel.builder()
 ```java
 ImageModel imageModel = GoogleAiGeminiImageModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-3-pro-image-preview")
+    .modelName("gemini-3-pro-image")
     .aspectRatio("1:1")
     .imageSize("4K")  // High resolution output
     .build();
@@ -276,7 +276,7 @@ for (int i = 0; i < results.size(); i++) {
 - **Output Count**: The model may not always generate the exact number of images requested
 - **Input Images**:
     - `gemini-2.5-flash-image`: Up to 3 input images
-    - `gemini-3-pro-image-preview`: Up to 14 input images (including 5 human images for consistency)
+    - `gemini-3-pro-image`: Up to 14 input images (including 5 human images for consistency)
 - **URL Images**: URL-based images are not supported for editing; use base64-encoded images
 - **Watermark**: All generated images include a SynthID watermark
 
