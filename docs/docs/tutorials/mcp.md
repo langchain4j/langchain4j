@@ -588,12 +588,16 @@ The provider maps the annotations of a trusted server to hints like this:
 | `readOnlyHint: true` | `READ_ONLY` | no hint (MCP default: `false`) |
 | `destructiveHint: false` | `NON_DESTRUCTIVE` | no hint (MCP default: `true`) |
 | `openWorldHint: false` | `CLOSED_WORLD` | no hint (MCP default: `true`) |
+| `idempotentHint: true` | `IDEMPOTENT` | no hint (MCP default: `false`) |
 
 MCP annotations can say both "safe" and "risky" (`destructiveHint: true` or `false`), and a missing annotation means
 its default, the risky side. LangChain4j hints only say "safe", and a missing hint means the risky side too. So only
 the safe value of each annotation becomes a hint: `destructiveHint: true`, a value that is not a boolean, and a missing
-annotation give no hint. A tool with `READ_ONLY` also has `NON_DESTRUCTIVE`, because MCP says that `destructiveHint` is
-meaningful only when `readOnlyHint` is `false`. `idempotentHint` gives no hint. An annotation that is not in the tool
+annotation give no hint. A tool with `READ_ONLY` also has `NON_DESTRUCTIVE` and `IDEMPOTENT`, because MCP says that
+`destructiveHint` and `idempotentHint` are meaningful only when `readOnlyHint` is `false`. `IDEMPOTENT` does not
+change approvals: it lets the tool run again when a
+[tool output guardrail](/tutorials/tool-guardrails#no-reprompt-and-retry-only-for-idempotent-tools) rejects its result.
+An annotation that is not in the tool
 annotations but is in the `_meta` field of the tool, with the value `true` or `false`, is used like an annotation.
 
 The tools of any other server have no hints, so every call of them waits for approval, whatever their annotations say.

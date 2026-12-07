@@ -3,10 +3,12 @@ package dev.langchain4j.service.guardrail;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static java.util.function.Predicate.not;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolHint;
 import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.guardrail.ToolInputGuardrailException;
@@ -16,6 +18,7 @@ import dev.langchain4j.guardrail.ToolOutputGuardrailException;
 import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
+import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
 import dev.langchain4j.internal.Json;
 import dev.langchain4j.internal.ToolArgumentsParser;
 import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
@@ -128,7 +131,10 @@ public final class ToolGuardrailSteps {
      * @return what the input guardrails decided
      */
     public static GuardedToolInput guardInput(
-            ToolGuardrailService service, ToolKey key, ToolExecutionRequest call, GuardrailRequestParams requestParams) {
+            ToolGuardrailService service,
+            ToolKey key,
+            ToolExecutionRequest call,
+            GuardrailRequestParams requestParams) {
         var inputResult = service.hasInputGuardrails(key)
                 ? service.executeInputGuardrails(key, inputRequest(key, call, requestParams))
                 : ToolInputGuardrailResult.success();
@@ -141,7 +147,10 @@ public final class ToolGuardrailSteps {
      * the guardrails in flight.
      */
     public static CompletableFuture<GuardedToolInput> guardInputAsync(
-            ToolGuardrailService service, ToolKey key, ToolExecutionRequest call, GuardrailRequestParams requestParams) {
+            ToolGuardrailService service,
+            ToolKey key,
+            ToolExecutionRequest call,
+            GuardrailRequestParams requestParams) {
         return failOnThrow(() -> {
             if (!service.hasInputGuardrails(key)) {
                 return CompletableFuture.completedFuture(inputOutcome(ToolInputGuardrailResult.success(), call));
@@ -152,15 +161,14 @@ public final class ToolGuardrailSteps {
                     () -> service.executeInputGuardrailsAsync(key, inputRequest(key, call, requestParams)));
             // composed on the future of the service, so that what follows starts in its continuation, as in
             // ToolGuardrailService#executeGuardrailsAsync
-            CompletableFuture<GuardedToolInput> outcome = inputResult.thenCompose(
-                    result -> CompletableFuture.completedFuture(inputOutcome(result, call)));
+            CompletableFuture<GuardedToolInput> outcome =
+                    inputResult.thenCompose(result -> CompletableFuture.completedFuture(inputOutcome(result, call)));
             propagateCancellation(outcome, inputResult);
             return outcome;
         });
     }
 
-    private static GuardedToolInput inputOutcome(
-            ToolInputGuardrailResult inputResult, ToolExecutionRequest call) {
+    private static GuardedToolInput inputOutcome(ToolInputGuardrailResult inputResult, ToolExecutionRequest call) {
         var effectiveRequest = effectiveRequest(inputResult, call);
         return inputResult.isSuccess()
                 ? GuardedToolInput.passed(effectiveRequest)
@@ -193,11 +201,36 @@ public final class ToolGuardrailSteps {
             GuardrailRequestParams requestParams,
             Function<ToolExecutionRequest, ToolExecutionResult> tool) {
         boolean outputGuardrails = service.hasOutputGuardrails(key); // checks the key before the tool runs
-        var toolResult = tool.apply(guardedRequest);
-        var guardedResult = outputGuardrails
-                ? guardToolResult(service, key, guardedRequest, toolResult, requestParams)
-                : toolResult;
-        return withArgumentsRewriteNote(service, guardedExecution(guardedRequest, toolResult, guardedResult), call);
+        int maxAttempts = maxAttempts(service, key);
+        for (int attempt = 1; ; attempt++) {
+            var toolResult = tool.apply(guardedRequest);
+            if (!outputGuardrails) {
+                return withArgumentsRewriteNote(
+                        service, guardedExecution(guardedRequest, toolResult, toolResult), call);
+            }
+            var guardrailRequest = outputRequest(key, guardedRequest, toolResult, requestParams);
+            var outputResult = service.executeOutputGuardrails(key, guardrailRequest);
+            if (outputResult.isSuccess() || attempt >= maxAttempts) {
+                return withArgumentsRewriteNote(
+                        service,
+                        guardedExecution(
+                                guardedRequest, toolResult, guardedResult(outputResult, guardrailRequest, toolResult)),
+                        call);
+            }
+        }
+    }
+
+    /**
+     * How many times the tool runs for one call, including the first run: {@link ToolOutputGuardrailsConfig#maxAttempts()}
+     * for an idempotent tool whose output guardrails reject its result with a non-fatal failure, once otherwise.
+     */
+    private static int maxAttempts(ToolGuardrailService service, ToolKey key) {
+        return key.toolHints().contains(ToolHint.IDEMPOTENT)
+                ? Math.max(
+                        1,
+                        ensureNotNull(service.toolOutputGuardrailsConfig(), "toolOutputGuardrailsConfig")
+                                .maxAttempts())
+                : 1;
     }
 
     /**
@@ -223,7 +256,8 @@ public final class ToolGuardrailSteps {
             }
         });
 
-        failOnThrow(() -> toolAndOutputStages(service, key, call, guardedRequest, requestParams, tool, result, inFlight))
+        failOnThrow(() ->
+                        toolAndOutputStages(service, key, call, guardedRequest, requestParams, tool, result, inFlight))
                 .whenComplete((execution, error) -> {
                     if (error != null) {
                         result.completeExceptionally(unwrapCompletionException(error));
@@ -249,11 +283,61 @@ public final class ToolGuardrailSteps {
             CompletableFuture<?> execution,
             AtomicReference<CompletableFuture<?>> inFlight) {
         service.hasOutputGuardrails(key); // checks the key before the tool runs
-        return startStage(execution, inFlight, () -> tool.apply(guardedRequest), tool, "apply(ToolExecutionRequest)")
-                .thenCompose(toolResult -> applyOutputGuardrailsAsync(
-                                service, execution, inFlight, key, guardedRequest, toolResult, requestParams)
-                        .thenApply(guardedResult -> withArgumentsRewriteNote(
-                                service, guardedExecution(guardedRequest, toolResult, guardedResult), call)));
+        return toolAndOutputAttempts(
+                        service,
+                        key,
+                        guardedRequest,
+                        requestParams,
+                        tool,
+                        execution,
+                        inFlight,
+                        1,
+                        maxAttempts(service, key))
+                .thenApply(guarded -> withArgumentsRewriteNote(service, guarded, call));
+    }
+
+    /**
+     * Runs the tool, then its output guardrails, and runs the tool again while the guardrails reject its result with a
+     * non-fatal failure and {@code attempt} is below {@code maxAttempts}.
+     */
+    private static CompletableFuture<GuardedToolExecution> toolAndOutputAttempts(
+            ToolGuardrailService service,
+            ToolKey key,
+            ToolExecutionRequest request,
+            GuardrailRequestParams requestParams,
+            Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tool,
+            CompletableFuture<?> execution,
+            AtomicReference<CompletableFuture<?>> inFlight,
+            int attempt,
+            int maxAttempts) {
+        return startStage(execution, inFlight, () -> tool.apply(request), tool, "apply(ToolExecutionRequest)")
+                .thenCompose(toolResult -> {
+                    if (!service.hasOutputGuardrails(key)) {
+                        return CompletableFuture.completedFuture(guardedExecution(request, toolResult, toolResult));
+                    }
+                    var guardrailRequest = outputRequest(key, request, toolResult, requestParams);
+                    return startStage(
+                                    execution,
+                                    inFlight,
+                                    () -> service.executeOutputGuardrailsAsync(key, guardrailRequest),
+                                    service,
+                                    "executeOutputGuardrailsAsync(ToolKey, ToolOutputGuardrailRequest)")
+                            .thenCompose(outputResult -> outputResult.isSuccess() || attempt >= maxAttempts
+                                    ? CompletableFuture.completedFuture(guardedExecution(
+                                            request,
+                                            toolResult,
+                                            guardedResult(outputResult, guardrailRequest, toolResult)))
+                                    : toolAndOutputAttempts(
+                                            service,
+                                            key,
+                                            request,
+                                            requestParams,
+                                            tool,
+                                            execution,
+                                            inFlight,
+                                            attempt + 1,
+                                            maxAttempts));
+                });
     }
 
     /**
@@ -279,44 +363,6 @@ public final class ToolGuardrailSteps {
         }
 
         return future;
-    }
-
-    private static CompletableFuture<ToolExecutionResult> applyOutputGuardrailsAsync(
-            ToolGuardrailService service,
-            CompletableFuture<?> execution,
-            AtomicReference<CompletableFuture<?>> inFlight,
-            ToolKey key,
-            ToolExecutionRequest request,
-            ToolExecutionResult toolResult,
-            GuardrailRequestParams requestParams) {
-
-        CompletableFuture<ToolExecutionResult> guarded;
-
-        if (service.hasOutputGuardrails(key)) {
-            var guardrailRequest = outputRequest(key, request, toolResult, requestParams);
-            guarded = startStage(
-                            execution,
-                            inFlight,
-                            () -> service.executeOutputGuardrailsAsync(key, guardrailRequest),
-                            service,
-                            "executeOutputGuardrailsAsync(ToolKey, ToolOutputGuardrailRequest)")
-                    .thenApply(outputResult -> guardedResult(outputResult, guardrailRequest, toolResult));
-        } else {
-            guarded = CompletableFuture.completedFuture(toolResult);
-        }
-        return guarded;
-    }
-
-    private static ToolExecutionResult guardToolResult(
-            ToolGuardrailService service,
-            ToolKey key,
-            ToolExecutionRequest request,
-            ToolExecutionResult toolResult,
-            GuardrailRequestParams requestParams) {
-
-        var guardrailRequest = outputRequest(key, request, toolResult, requestParams);
-
-        return guardedResult(service.executeOutputGuardrails(key, guardrailRequest), guardrailRequest, toolResult);
     }
 
     private static ToolInputGuardrailRequest inputRequest(
@@ -394,8 +440,7 @@ public final class ToolGuardrailSteps {
         return Optional.of(config)
                 .filter(ToolInputGuardrailsConfig::isArgumentsRewriteNoteEnabled)
                 .flatMap(enabled -> changedArguments(call, execution.toolExecutionRequest()))
-                .map(changedArguments -> execution
-                        .toBuilder()
+                .map(changedArguments -> execution.toBuilder()
                         .argumentsRewriteNote(config.argumentsRewriteNoteTemplate(), changedArguments)
                         .build())
                 .orElse(execution);
@@ -422,8 +467,8 @@ public final class ToolGuardrailSteps {
                 .flatMap(request -> modelArguments(call)
                         // a rewrite is a JSON object (an input guardrail that rewrites to anything else fails), so it
                         // parses
-                        .map(modelArguments -> changedValues(
-                                modelArguments, ToolArgumentsParser.argumentsAsMap(request.arguments()))))
+                        .map(modelArguments ->
+                                changedValues(modelArguments, ToolArgumentsParser.argumentsAsMap(request.arguments()))))
                 .filter(not(Map::isEmpty))
                 .map(Json::toJson);
     }
@@ -490,7 +535,6 @@ public final class ToolGuardrailSteps {
         }
         return arguments;
     }
-
 
     private static GuardedToolExecution guardedExecution(
             ToolExecutionRequest request, ToolExecutionResult result, Optional<ToolGuardrailStage> failedStage) {

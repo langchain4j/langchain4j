@@ -560,13 +560,14 @@ Hints alone change nothing: only a policy that reads them, such as `requireAppro
 Without such a policy, a tool with hints runs like any other tool. Both ways can be used together: a tool with
 `requiresApproval = true` must always be approved, whatever its hints say.
 
-There are three hints. They are the same three facts as the tool annotations of MCP:
+There are four hints. They are the same four facts as the tool annotations of MCP:
 
 | `ToolHint` | The tool... | MCP tool annotation | MCP default |
 |---|---|---|---|
 | `READ_ONLY` | does not modify its environment: it only reads or computes. For example, a tool that returns a balance or searches the web. | `readOnlyHint: true` | `false` |
 | `NON_DESTRUCTIVE` | performs only additive updates: it may add data, but never deletes or overwrites anything. For example, a tool that adds a note. An overwrite is destructive, also of one value: a tool that sets a status or changes an address is not `NON_DESTRUCTIVE`. | `destructiveHint: false` | `true` |
 | `CLOSED_WORLD` | has a closed domain of interaction: it does not interact with an open world of external entities. For example, the world of a web search tool is open, whereas that of a memory tool is not. | `openWorldHint: false` | `true` |
+| `IDEMPOTENT` | has no additional effect when called again with the same arguments. For example, a tool that sets a status to a given value. A tool that sends an email each time is not `IDEMPOTENT`. | `idempotentHint: true` | `false` |
 
 Each hint is a **safe claim**: it says that the tool is safe in one way. A tool without hints is the worst case: it
 may change, delete or overwrite data, and may reach the outside world. So a hint you forget leads to more approvals,
@@ -574,8 +575,14 @@ never to fewer. MCP works the same way: a missing annotation means its default, 
 the names of the hints are the safe side of the MCP annotations: `NON_DESTRUCTIVE` is `destructiveHint: false`, and
 `CLOSED_WORLD` is `openWorldHint: false`.
 
-A tool with `READ_ONLY` also has `NON_DESTRUCTIVE`: a tool that changes nothing does not delete or overwrite anything
-either. `AiServiceTool.hints()` returns the hints of a tool, with `NON_DESTRUCTIVE` added in this case.
+A tool with `READ_ONLY` also has `NON_DESTRUCTIVE` and `IDEMPOTENT`: a tool that changes nothing does not delete or
+overwrite anything either, and has no effect that a second call could repeat. `AiServiceTool.hints()` returns the
+hints of a tool, with `NON_DESTRUCTIVE` and `IDEMPOTENT` added in this case.
+
+`IDEMPOTENT` says nothing about whether a call is safe to run without approval: setting a status is idempotent and
+still overwrites data. `ToolCallPolicy.requireApprovalForSideEffects()` does not read it. It lets an idempotent tool
+run again when a [tool output guardrail](/tutorials/tool-guardrails#no-reprompt-and-retry-only-for-idempotent-tools)
+rejects its result.
 
 LangChain4j does not check the hints: a tool marked `READ_ONLY` that deletes data still deletes it. Give a hint only
 when it is true for every call of the tool, whatever its arguments. Not destructive does not mean harmless: sharing a
