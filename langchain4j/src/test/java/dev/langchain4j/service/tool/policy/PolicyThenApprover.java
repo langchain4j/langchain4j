@@ -3,7 +3,9 @@ package dev.langchain4j.service.tool.policy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /**
@@ -26,13 +28,16 @@ public final class PolicyThenApprover {
 
     public Decisions decide(ToolCallPolicyRequest request) {
         ToolCallPolicyResult result = policy.decide(request);
-        return merge(result, ToolCallPolicyUtils.askApprover(approver, request, calls(request, result), positions(result)));
+        return merge(
+                result,
+                ToolCallPolicyUtils.askApprover(
+                        approver, request, calls(request, result), positions(result), applicationOnlyCalls(result)));
     }
 
     public CompletableFuture<Decisions> decideAsync(ToolCallPolicyRequest request) {
         return policy.decideAsync(request)
                 .thenCompose(result -> ToolCallPolicyUtils.askApproverAsync(
-                                approver, request, calls(request, result), positions(result))
+                                approver, request, calls(request, result), positions(result), applicationOnlyCalls(result))
                         .thenApply(approved -> merge(result, approved)));
     }
 
@@ -46,7 +51,7 @@ public final class PolicyThenApprover {
             ToolCallPolicyDecision decision = result.decisions().get(i);
             PendingToolCall.Builder call =
                     PendingToolCall.builder().toolExecutionRequest(request.toolCalls().get(i).toolExecutionRequest());
-            if (decision.isApprovalRequired()) {
+            if (decision.isApprovalRequired() || decision.isApplicationApprovalRequired()) {
                 call.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED).approvalRequiredReason(decision.approvalRequiredReason());
             } else if (decision.isDenied()) {
                 call.outcome(PendingToolCall.Outcome.DENIED).toolResultText(decision.toolResultText());
@@ -56,6 +61,13 @@ public final class PolicyThenApprover {
             calls.add(call.build());
         }
         return calls;
+    }
+
+    private static Set<Integer> applicationOnlyCalls(ToolCallPolicyResult result) {
+        return IntStream.range(0, result.decisions().size())
+                .filter(i -> result.decisions().get(i).isApplicationApprovalRequired())
+                .boxed()
+                .collect(Collectors.toSet());
     }
 
     private static List<Integer> positions(ToolCallPolicyResult result) {

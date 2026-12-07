@@ -85,7 +85,8 @@ public interface ToolCallPolicy {
 
     /**
      * Whether this policy can ever decide that a call must be approved
-     * ({@link ToolCallPolicyDecision#requireApproval()}). An AI Service needs a chat memory, return types that can carry
+     * ({@link ToolCallPolicyDecision#requireApproval()} or {@link ToolCallPolicyDecision#requireApplicationApproval()}).
+     * An AI Service needs a chat memory, return types that can carry
      * a suspension, a resume method (a method that takes a {@link ToolApprovalResponse}) and, for a {@code TokenStream}, an
      * {@code onToolApprovalRequested} handler only when an invocation can suspend: when its policy can require approval,
      * or when it has a tool that requires approval.
@@ -144,7 +145,32 @@ public interface ToolCallPolicy {
      * @return the policy.
      */
     static ToolCallPolicy requireApprovalFor(String... toolNames) {
-        return new RequireApprovalForToolsPolicy(toolNames);
+        return new RequireApprovalForToolsPolicy(false, toolNames);
+    }
+
+    /**
+     * Creates a policy under which every call of the given tools must be approved by your application, and every other
+     * call is allowed. Use it for tools that only your application, or a person it asks, may decide, when a
+     * {@link ToolCallApprover} reviews the other calls: the approver does not decide about these calls. See
+     * {@link ToolCallPolicyDecision#requireApplicationApproval()}. For example, a reviewing LLM decides about transfers,
+     * and a person always decides about deleting an account:
+     * <pre>{@code
+     * ToolCallPolicy policy = ToolCallPolicy.strictest(
+     *         ToolCallPolicy.requireApprovalFor("transferMoney"),
+     *         ToolCallPolicy.requireApplicationApprovalFor("deleteAccount"));
+     * }</pre>
+     * Without a tool call approver, it works like {@link #requireApprovalFor(String...)}. It works with every kind of AI
+     * Service, including asynchronous, streaming and reactive ones.
+     * <p>
+     * An AI Service without a tool provider fails when it is built if it has no tool with one of these names, also
+     * when this policy is inside {@link #strictest(ToolCallPolicy...)}.
+     *
+     * @param toolNames the names of the tools whose calls must be approved by your application; at least one, none
+     *                  blank.
+     * @return the policy.
+     */
+    static ToolCallPolicy requireApplicationApprovalFor(String... toolNames) {
+        return new RequireApprovalForToolsPolicy(true, toolNames);
     }
 
     /**
@@ -199,8 +225,10 @@ public interface ToolCallPolicy {
     }
 
     /**
-     * Combines policies: for each call, the strictest decision of all policies wins. A deny is stricter than a
-     * required approval, which is stricter than an allow. When several policies give the strictest decision for a
+     * Combines policies: for each call, the strictest decision of all policies wins. A deny is stricter than an
+     * approval that only your application may give ({@link ToolCallPolicyDecision#requireApplicationApproval()}),
+     * which is stricter than a required approval ({@link ToolCallPolicyDecision#requireApproval()}), which is stricter
+     * than an allow. When several policies give the strictest decision for a
      * call, the one from the first of them (in the order given here) is used, with its
      * {@link ToolCallPolicyDecision#toolResultText() tool result text} or
      * {@link ToolCallPolicyDecision#approvalRequiredReason() approval reason}.

@@ -12,6 +12,7 @@ import dev.langchain4j.service.tool.AiServiceTool;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -35,17 +36,21 @@ public final class ToolCallApproverRequest {
     /**
      * @param positionsInPolicyRequest for each call of {@code toolCalls}, its position in the calls of
      *                                 {@code policyRequest}; {@code null} for a call the policy was not asked about
+     * @param applicationOnlyCalls     the positions in {@code toolCalls} of the calls that wait for approval, and that
+     *                                 only the application decides: the approver does not decide about them
      */
     private ToolCallApproverRequest(
             ToolCallPolicyRequest policyRequest,
             List<PendingToolCall> toolCalls,
-            List<@Nullable Integer> positionsInPolicyRequest) {
+            List<@Nullable Integer> positionsInPolicyRequest,
+            Set<Integer> applicationOnlyCalls) {
         this.policyRequest = policyRequest;
         this.toolCalls = List.copyOf(toolCalls);
         List<PendingToolCall> toApprove = new ArrayList<>();
         List<Integer> positions = new ArrayList<>();
         for (int i = 0; i < this.toolCalls.size(); i++) {
-            if (this.toolCalls.get(i).outcome() == PendingToolCall.Outcome.APPROVAL_REQUIRED) {
+            if (this.toolCalls.get(i).outcome() == PendingToolCall.Outcome.APPROVAL_REQUIRED
+                    && !applicationOnlyCalls.contains(i)) {
                 toApprove.add(this.toolCalls.get(i));
                 positions.add(ensureNotNull(positionsInPolicyRequest.get(i), "positionsInPolicyRequest[%s]", i));
             }
@@ -61,13 +66,15 @@ public final class ToolCallApproverRequest {
     /**
      * The request of an AI Service: every call of the LLM response, each with what was decided about it, and the
      * position of each call in the calls of {@code policyRequest} ({@code null} for a call the policy was not asked
-     * about).
+     * about). {@code applicationOnlyCalls} are the positions in {@code toolCalls} of the calls that wait for approval
+     * and that the approver does not decide about.
      */
     static ToolCallApproverRequest from(
             ToolCallPolicyRequest policyRequest,
             List<PendingToolCall> toolCalls,
-            List<@Nullable Integer> positionsInPolicyRequest) {
-        return new ToolCallApproverRequest(policyRequest, toolCalls, positionsInPolicyRequest);
+            List<@Nullable Integer> positionsInPolicyRequest,
+            Set<Integer> applicationOnlyCalls) {
+        return new ToolCallApproverRequest(policyRequest, toolCalls, positionsInPolicyRequest, applicationOnlyCalls);
     }
 
     /**
@@ -90,6 +97,10 @@ public final class ToolCallApproverRequest {
      * allowed it, denied it or requires approval for it. These are the same calls, in the same order, as the ones of
      * the {@link ToolApprovalRequest} your application gets when the AI Service suspends. A call of a tool search tool
      * is {@link PendingToolCall.Outcome#ALLOWED}: it only searches for tools.
+     * <p>
+     * A call that only your application may decide ({@link ToolCallPolicyDecision#requireApplicationApproval()}) is
+     * here with the outcome {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}, but it is not in
+     * {@link #toolCallsRequiringApproval()}.
      *
      * @return the calls; the list cannot be modified.
      */
@@ -99,7 +110,9 @@ public final class ToolCallApproverRequest {
 
     /**
      * Returns the calls to decide about: the calls of {@link #toolCalls()} whose outcome is
-     * {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}, in the same order.
+     * {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}, in the same order, except the calls that only your application
+     * may decide ({@link ToolCallPolicyDecision#requireApplicationApproval()}). The approver gives one decision for each
+     * call of this list, and none for the other calls.
      *
      * @return the calls, never empty; the list cannot be modified.
      */
@@ -230,7 +243,8 @@ public final class ToolCallApproverRequest {
                 throw new IllegalArgumentException(
                         "toolCalls must contain at least one call whose outcome is APPROVAL_REQUIRED");
             }
-            return new ToolCallApproverRequest(policyRequest.toolExecutionRequests(calls).build(), toolCalls, positions);
+            return new ToolCallApproverRequest(
+                    policyRequest.toolExecutionRequests(calls).build(), toolCalls, positions, Set.of());
         }
     }
 }

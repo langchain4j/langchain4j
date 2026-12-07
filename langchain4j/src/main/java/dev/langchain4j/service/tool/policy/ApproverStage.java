@@ -6,6 +6,7 @@ import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellat
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import org.jspecify.annotations.Nullable;
 
@@ -21,11 +22,19 @@ final class ApproverStage {
             ToolCallApprover approver,
             ToolCallPolicyRequest policyRequest,
             List<PendingToolCall> toolCalls,
-            List<@Nullable Integer> positionsInPolicyRequest) {
-        ToolCallApproverRequest approverRequest = approverRequest(policyRequest, toolCalls, positionsInPolicyRequest);
+            List<@Nullable Integer> positionsInPolicyRequest,
+            Set<Integer> applicationOnlyCalls) {
+        ToolCallApproverRequest approverRequest =
+                approverRequest(policyRequest, toolCalls, positionsInPolicyRequest, applicationOnlyCalls);
         return approverRequest == null
                 ? Map.of()
-                : byPosition(approver, approverRequest, toolCalls, approver.decide(approverRequest), "decide");
+                : byPosition(
+                        approver,
+                        approverRequest,
+                        toolCalls,
+                        applicationOnlyCalls,
+                        approver.decide(approverRequest),
+                        "decide");
     }
 
     /**
@@ -35,17 +44,19 @@ final class ApproverStage {
             ToolCallApprover approver,
             ToolCallPolicyRequest policyRequest,
             List<PendingToolCall> toolCalls,
-            List<@Nullable Integer> positionsInPolicyRequest) {
+            List<@Nullable Integer> positionsInPolicyRequest,
+            Set<Integer> applicationOnlyCalls) {
         return failOnThrow(() -> {
             ToolCallApproverRequest approverRequest =
-                    approverRequest(policyRequest, toolCalls, positionsInPolicyRequest);
+                    approverRequest(policyRequest, toolCalls, positionsInPolicyRequest, applicationOnlyCalls);
             if (approverRequest == null) {
                 return CompletableFuture.completedFuture(Map.of());
             }
             CompletableFuture<ToolCallApproverResult> approved = failOnThrow(
                     approver, "decideAsync(ToolCallApproverRequest)", () -> approver.decideAsync(approverRequest));
             CompletableFuture<Map<Integer, ToolCallApproverDecision>> decided = approved.thenApply(
-                    result -> byPosition(approver, approverRequest, toolCalls, result, "decideAsync"));
+                    result -> byPosition(
+                            approver, approverRequest, toolCalls, applicationOnlyCalls, result, "decideAsync"));
             propagateCancellation(decided, approved);
             return decided;
         });
@@ -54,10 +65,22 @@ final class ApproverStage {
     private static @Nullable ToolCallApproverRequest approverRequest(
             ToolCallPolicyRequest policyRequest,
             List<PendingToolCall> toolCalls,
-            List<@Nullable Integer> positionsInPolicyRequest) {
-        boolean anyToApprove =
-                toolCalls.stream().anyMatch(call -> call.outcome() == PendingToolCall.Outcome.APPROVAL_REQUIRED);
-        return anyToApprove ? ToolCallApproverRequest.from(policyRequest, toolCalls, positionsInPolicyRequest) : null;
+            List<@Nullable Integer> positionsInPolicyRequest,
+            Set<Integer> applicationOnlyCalls) {
+        boolean anyToApprove = false;
+        for (int i = 0; i < toolCalls.size(); i++) {
+            anyToApprove |= isDecidedByApprover(toolCalls, i, applicationOnlyCalls);
+        }
+        return anyToApprove
+                ? ToolCallApproverRequest.from(
+                        policyRequest, toolCalls, positionsInPolicyRequest, applicationOnlyCalls)
+                : null;
+    }
+
+    private static boolean isDecidedByApprover(
+            List<PendingToolCall> toolCalls, int position, Set<Integer> applicationOnlyCalls) {
+        return toolCalls.get(position).outcome() == PendingToolCall.Outcome.APPROVAL_REQUIRED
+                && !applicationOnlyCalls.contains(position);
     }
 
     /**
@@ -67,6 +90,7 @@ final class ApproverStage {
             ToolCallApprover approver,
             ToolCallApproverRequest approverRequest,
             List<PendingToolCall> toolCalls,
+            Set<Integer> applicationOnlyCalls,
             @Nullable ToolCallApproverResult approved,
             String method) {
         int expected = approverRequest.toolCallsRequiringApproval().size();
@@ -81,7 +105,7 @@ final class ApproverStage {
         Map<Integer, ToolCallApproverDecision> decisions = new LinkedHashMap<>();
         int decision = 0;
         for (int i = 0; i < toolCalls.size(); i++) {
-            if (toolCalls.get(i).outcome() == PendingToolCall.Outcome.APPROVAL_REQUIRED) {
+            if (isDecidedByApprover(toolCalls, i, applicationOnlyCalls)) {
                 decisions.put(i, approved.decisions().get(decision++));
             }
         }

@@ -21,7 +21,7 @@ class AgentToolApprovalTest {
 
     static class Bank {
 
-        @Tool(value = "transfers money", requiresApproval = true)
+        @Tool(description = "transfers money", requiresApproval = true)
         String transfer(@P(name = "to") String to) {
             return "transferred";
         }

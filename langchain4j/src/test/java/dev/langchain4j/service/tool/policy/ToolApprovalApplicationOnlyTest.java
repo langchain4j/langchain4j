@@ -1,0 +1,334 @@
+package dev.langchain4j.service.tool.policy;
+
+import static dev.langchain4j.service.tool.policy.ToolApprovalHarness.model;
+import static dev.langchain4j.test.mock.MockChatModel.toolCall;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
+
+import dev.langchain4j.agent.tool.P;
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
+import dev.langchain4j.observability.api.event.ToolCallEscalatedEvent;
+import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
+import dev.langchain4j.observability.api.listener.ToolCallEscalatedEventListener;
+import dev.langchain4j.service.IllegalConfigurationException;
+import dev.langchain4j.service.tool.policy.ToolApprovalHarness.End;
+import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Mode;
+import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Model;
+import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Service;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+/**
+ * A call that only the application may decide ({@link ToolCallPolicyDecision#requireApplicationApproval()}) is not
+ * decided by the {@link ToolCallApprover}: the approver sees it, but it goes to the application like an escalated call.
+ * Every scenario runs in the 4 modes of an AI Service.
+ */
+class ToolApprovalApplicationOnlyTest {
+
+    static class Bank {
+
+        final List<String> calls = new CopyOnWriteArrayList<>();
+
+        @Tool
+        String balance() {
+            calls.add("balance");
+            return "100 EUR";
+        }
+
+        @Tool
+        String transferMoney(@P(name = "to") String to) {
+            calls.add("transferMoney " + to);
+            return "transferred";
+        }
+
+        @Tool
+        String deleteAccount() {
+            calls.add("deleteAccount");
+            return "deleted";
+        }
+
+        @Tool(requiresApproval = true)
+        String closeAccount() {
+            calls.add("closeAccount");
+            return "closed";
+        }
+    }
+
+    static final ToolCallPolicy POLICY = ToolCallPolicy.strictest(
+            ToolCallPolicy.requireApprovalFor("transferMoney"),
+            ToolCallPolicy.requireApplicationApprovalFor("deleteAccount"));
+
+    final Bank bank = new Bank();
+    final List<ToolCallApproverRequest> approverRequests = new CopyOnWriteArrayList<>();
+    final List<ToolCallEscalatedEvent> escalated = new CopyOnWriteArrayList<>();
+    final List<ToolCallDecidedEvent> decided = new CopyOnWriteArrayList<>();
+
+    /**
+     * Approves everything it is asked to decide about, and records what it was asked.
+     */
+    final ToolCallApprover approvingEverything = ToolCallApprover.forEachToolCall((call, request) -> {
+        approverRequests.add(request);
+        return ToolCallApproverDecision.approve();
+    });
+
+    Service service(Mode mode, Model model, ToolCallPolicy policy, ToolCallApprover approver) {
+        return ToolApprovalHarness.service(mode, model, services -> services.tools(bank)
+                .toolCallPolicy(policy)
+                .toolCallApprover(approver)
+                .registerListeners(
+                        (ToolCallEscalatedEventListener) escalated::add, (ToolCallDecidedEventListener) decided::add));
+    }
+
+    static Model deleteModel(Mode mode) {
+        return model(mode, AiMessage.from(toolCall("deleteAccount", Map.of())), AiMessage.from("Done."));
+    }
+
+    static Model transferAndDeleteModel(Mode mode) {
+        return model(
+                mode,
+                AiMessage.from(
+                        toolCall("transferMoney", Map.of("to", "Ann")),
+                        toolCall("deleteAccount", Map.of()),
+                        toolCall("balance", Map.of())),
+                AiMessage.from("Done."));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_call_that_only_the_application_decides_suspends_and_the_approver_is_not_asked(Mode mode) {
+        Service service = service(mode, deleteModel(mode), POLICY, approvingEverything);
+
+        ToolApprovalRequest suspended = service.chat("Delete my account").suspension();
+
+        assertThat(approverRequests).isEmpty();
+        assertThat(suspended.toolCalls())
+                .extracting(PendingToolCall::toolName, PendingToolCall::outcome)
+                .containsExactly(tuple("deleteAccount", PendingToolCall.Outcome.APPROVAL_REQUIRED));
+        assertThat(suspended.toolCallsRequiringApproval())
+                .extracting(PendingToolCall::toolName)
+                .containsExactly("deleteAccount");
+        assertThat(bank.calls).isEmpty();
+        assertThat(decided).isEmpty();
+        assertThat(escalated)
+                .extracting(event -> event.request().name(), ToolCallEscalatedEvent::escalatedBy)
+                .containsExactly(tuple("deleteAccount", ToolCallEscalatedEvent.EscalatedBy.POLICY));
+
+        End resumed = service.resume(suspended.approveAll());
+
+        assertThat(resumed.answer()).isEqualTo("Done.");
+        assertThat(bank.calls).containsExactly("deleteAccount");
+        assertThat(decided)
+                .extracting(ToolCallDecidedEvent::outcome, ToolCallDecidedEvent::decidedBy)
+                .containsExactly(tuple(ToolCallDecidedEvent.Outcome.APPROVED, ToolCallDecidedEvent.DecidedBy.APPLICATION));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void the_approver_sees_the_call_with_its_reason_but_does_not_decide_about_it(Mode mode) {
+        ToolCallPolicy policy = ToolCallPolicy.strictest(
+                ToolCallPolicy.requireApprovalFor("transferMoney"),
+                ToolCallPolicy.forEachToolCall((call, request) -> call.toolName().equals("deleteAccount")
+                        ? ToolCallPolicyDecision.requireApplicationApproval("Only the owner may delete")
+                        : ToolCallPolicyDecision.allow()));
+        Service service = service(mode, transferAndDeleteModel(mode), policy, approvingEverything);
+
+        ToolApprovalRequest suspended = service.chat("Pay Ann and delete my account").suspension();
+
+        assertThat(approverRequests).isNotEmpty();
+        ToolCallApproverRequest request = approverRequests.get(0);
+        assertThat(request.toolCalls())
+                .extracting(PendingToolCall::toolName, PendingToolCall::outcome, PendingToolCall::approvalRequiredReason)
+                .containsExactly(
+                        tuple("transferMoney", PendingToolCall.Outcome.APPROVAL_REQUIRED, null),
+                        tuple(
+                                "deleteAccount",
+                                PendingToolCall.Outcome.APPROVAL_REQUIRED,
+                                "Only the owner may delete"),
+                        tuple("balance", PendingToolCall.Outcome.ALLOWED, null));
+        assertThat(request.toolCallsRequiringApproval())
+                .extracting(PendingToolCall::toolName)
+                .containsExactly("transferMoney");
+        assertThat(suspended.toolCallsRequiringApproval())
+                .extracting(PendingToolCall::toolName, PendingToolCall::approvalRequiredReason)
+                .containsExactly(tuple("deleteAccount", "Only the owner may delete"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void in_a_mixed_round_the_approver_decides_the_call_that_requires_approval_and_the_application_the_other(
+            Mode mode) {
+        Service service = service(mode, transferAndDeleteModel(mode), POLICY, approvingEverything);
+
+        ToolApprovalRequest suspended = service.chat("Pay Ann and delete my account").suspension();
+
+        assertThat(suspended.toolCalls())
+                .extracting(PendingToolCall::toolName, PendingToolCall::outcome)
+                .containsExactly(
+                        tuple("transferMoney", PendingToolCall.Outcome.APPROVED),
+                        tuple("deleteAccount", PendingToolCall.Outcome.APPROVAL_REQUIRED),
+                        tuple("balance", PendingToolCall.Outcome.ALLOWED));
+        assertThat(suspended.toolCallsRequiringApproval())
+                .extracting(PendingToolCall::toolName)
+                .containsExactly("deleteAccount");
+        assertThat(bank.calls).isEmpty();
+        assertThat(escalated)
+                .extracting(event -> event.request().name(), ToolCallEscalatedEvent::escalatedBy)
+                .containsExactly(
+                        tuple("transferMoney", ToolCallEscalatedEvent.EscalatedBy.POLICY),
+                        tuple("deleteAccount", ToolCallEscalatedEvent.EscalatedBy.POLICY));
+        assertThat(decided)
+                .extracting(event -> event.request().name(), ToolCallDecidedEvent::decidedBy)
+                .containsExactly(
+                        tuple("transferMoney", ToolCallDecidedEvent.DecidedBy.APPROVER),
+                        tuple("balance", ToolCallDecidedEvent.DecidedBy.POLICY));
+
+        End resumed = service.resume(suspended.rejectAll("The owner said no."));
+
+        assertThat(resumed.answer()).isEqualTo("Done.");
+        assertThat(bank.calls).containsExactlyInAnyOrder("transferMoney Ann", "balance");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void an_approver_that_gives_a_decision_for_the_call_that_only_the_application_decides_fails_the_invocation(
+            Mode mode) {
+        ToolCallApprover decidesForEveryCall = new ToolCallApprover() {
+            @Override
+            public ToolCallApproverResult decide(ToolCallApproverRequest request) {
+                return ToolCallApproverResult.from(request.toolCalls().stream()
+                        .filter(call -> call.outcome() == PendingToolCall.Outcome.APPROVAL_REQUIRED)
+                        .map(call -> ToolCallApproverDecision.approve())
+                        .toList());
+            }
+
+            @Override
+            public CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
+                return CompletableFuture.completedFuture(decide(request));
+            }
+        };
+        Service service = service(mode, transferAndDeleteModel(mode), POLICY, decidesForEveryCall);
+
+        End end = service.chat("Pay Ann and delete my account");
+
+        assertThat(end.failure())
+                .isExactlyInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("returned 2 decisions for 1 tool calls");
+        assertThat(bank.calls).isEmpty();
+        assertThat(decided.stream().filter(event -> event.request().name().equals("deleteAccount"))).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void without_an_approver_it_works_like_require_approval(Mode mode) {
+        Service service = service(mode, transferAndDeleteModel(mode), POLICY, null);
+
+        ToolApprovalRequest suspended = service.chat("Pay Ann and delete my account").suspension();
+
+        assertThat(suspended.toolCalls())
+                .extracting(PendingToolCall::toolName, PendingToolCall::outcome)
+                .containsExactly(
+                        tuple("transferMoney", PendingToolCall.Outcome.APPROVAL_REQUIRED),
+                        tuple("deleteAccount", PendingToolCall.Outcome.APPROVAL_REQUIRED),
+                        tuple("balance", PendingToolCall.Outcome.ALLOWED));
+        assertThat(suspended.toolCallsRequiringApproval())
+                .extracting(PendingToolCall::toolName)
+                .containsExactly("transferMoney", "deleteAccount");
+        assertThat(escalated)
+                .extracting(event -> event.request().name(), ToolCallEscalatedEvent::escalatedBy)
+                .containsExactly(
+                        tuple("transferMoney", ToolCallEscalatedEvent.EscalatedBy.POLICY),
+                        tuple("deleteAccount", ToolCallEscalatedEvent.EscalatedBy.POLICY));
+
+        End resumed = service.resume(suspended.approveAll());
+
+        assertThat(resumed.answer()).isEqualTo("Done.");
+        assertThat(bank.calls).containsExactlyInAnyOrder("transferMoney Ann", "deleteAccount", "balance");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void the_reason_of_the_policy_reaches_the_application_and_the_escalated_event(Mode mode) {
+        ToolCallPolicy policy = ToolApprovalHarness.policy(
+                call -> ToolCallPolicyDecision.requireApplicationApproval("Only the owner may delete"));
+        Service service = service(mode, deleteModel(mode), policy, approvingEverything);
+
+        ToolApprovalRequest suspended = service.chat("Delete my account").suspension();
+
+        assertThat(suspended.toolCallsRequiringApproval())
+                .extracting(PendingToolCall::approvalRequiredReason)
+                .containsExactly("Only the owner may delete");
+        assertThat(escalated)
+                .extracting(ToolCallEscalatedEvent::approvalRequiredReason)
+                .containsExactly("Only the owner may delete");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void an_application_only_decision_wins_over_a_tool_that_requires_approval(Mode mode) {
+        Model model = model(
+                mode,
+                AiMessage.from(toolCall("closeAccount", Map.of()), toolCall("deleteAccount", Map.of())),
+                AiMessage.from("Done."));
+        Service service = service(mode, model, POLICY, approvingEverything);
+
+        ToolApprovalRequest suspended = service.chat("Close and delete my account").suspension();
+
+        // the approver may decide about the call of the tool that requires approval, not about the other call
+        assertThat(approverRequests).isNotEmpty();
+        assertThat(approverRequests.get(0).toolCallsRequiringApproval())
+                .extracting(PendingToolCall::toolName)
+                .containsExactly("closeAccount");
+        assertThat(suspended.toolCalls())
+                .extracting(PendingToolCall::toolName, PendingToolCall::outcome)
+                .containsExactly(
+                        tuple("closeAccount", PendingToolCall.Outcome.APPROVED),
+                        tuple("deleteAccount", PendingToolCall.Outcome.APPROVAL_REQUIRED));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_tool_that_requires_approval_is_left_to_the_application_by_a_policy_that_says_so(Mode mode) {
+        Model model = model(mode, AiMessage.from(toolCall("closeAccount", Map.of())), AiMessage.from("Done."));
+        Service service = service(mode, model, ToolCallPolicy.requireApplicationApprovalFor("closeAccount"), approvingEverything);
+
+        ToolApprovalRequest suspended = service.chat("Close my account").suspension();
+
+        assertThat(approverRequests).isEmpty();
+        assertThat(suspended.toolCallsRequiringApproval())
+                .extracting(PendingToolCall::toolName)
+                .containsExactly("closeAccount");
+    }
+
+    @Test
+    void a_tool_name_the_ai_service_does_not_have_fails_the_build() {
+        assertThatThrownBy(() -> ToolApprovalHarness.service(
+                        Mode.BLOCKING,
+                        deleteModel(Mode.BLOCKING),
+                        services -> services.tools(bank)
+                                .toolCallPolicy(ToolCallPolicy.requireApplicationApprovalFor("deleteAcount"))))
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("ToolCallPolicy.requireApplicationApprovalFor([deleteAcount])")
+                .hasMessageContaining("names the tool 'deleteAcount'");
+    }
+
+    @Test
+    void a_tool_name_the_ai_service_does_not_have_fails_the_build_also_inside_strictest() {
+        assertThatThrownBy(() -> ToolApprovalHarness.service(
+                        Mode.BLOCKING,
+                        deleteModel(Mode.BLOCKING),
+                        services -> services.tools(bank)
+                                .toolCallPolicy(ToolCallPolicy.strictest(
+                                        ToolCallPolicy.requireApprovalFor("transferMoney"),
+                                        ToolCallPolicy.requireApplicationApprovalFor("deleteAcount")))))
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("names the tool 'deleteAcount'");
+    }
+}

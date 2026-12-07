@@ -60,7 +60,8 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
 
     /**
      * Returns why the call had to be approved. It went to whoever approved the call and was never sent to the LLM.
-     * It is the reason given by the tool call policy ({@code ToolCallPolicyDecision.requireApproval(reason)}), or,
+     * It is the reason given by the tool call policy ({@code ToolCallPolicyDecision.requireApproval(reason)} or
+     * {@code ToolCallPolicyDecision.requireApplicationApproval(reason)}), or,
      * when the tool call approver escalated the call with a reason ({@code ToolCallApproverDecision.escalate(reason)}),
      * the reason of the approver, which replaces the one of the policy.
      *

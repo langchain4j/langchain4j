@@ -686,7 +686,11 @@ public class ToolService {
             approverDecisions = CurrentInvocation.callWith(
                     invocationContext,
                     () -> ToolCallPolicyUtils.askApprover(
-                            toolCallApprover, policyRequest, callsSoFar.calls(), callsSoFar.positionsInPolicyRequest()));
+                            toolCallApprover,
+                            policyRequest,
+                            callsSoFar.calls(),
+                            callsSoFar.positionsInPolicyRequest(),
+                            callsSoFar.applicationOnlyCalls()));
         }
         return applyDecisions(
                 round,
@@ -865,7 +869,10 @@ public class ToolService {
      * Every call of an LLM response with what was decided about it before the approver: what the person gets when the
      * invocation suspends, without the decisions of the approver.
      */
-    private record CallsSoFar(List<PendingToolCall> calls, List<@Nullable Integer> positionsInPolicyRequest) {}
+    private record CallsSoFar(
+            List<PendingToolCall> calls,
+            List<@Nullable Integer> positionsInPolicyRequest,
+            Set<Integer> applicationOnlyCalls) {}
 
     private CallsSoFar callsSoFar(
             List<ToolExecutionRequest> calls,
@@ -874,6 +881,7 @@ public class ToolService {
             ToolServiceContext toolServiceContext) {
         List<PendingToolCall> pendingCalls = new ArrayList<>(calls.size());
         List<Integer> positions = new ArrayList<>(calls.size());
+        Set<Integer> applicationOnlyCalls = new HashSet<>();
         int decision = 0;
         for (int i = 0; i < calls.size(); i++) {
             ToolExecutionRequest call = calls.get(i);
@@ -896,12 +904,15 @@ public class ToolService {
                 } else {
                     pending.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED)
                             .approvalRequiredReason(policyDecision.approvalRequiredReason());
+                    if (policyDecision.isApplicationApprovalRequired()) {
+                        applicationOnlyCalls.add(i);
+                    }
                 }
                 positions.add(position);
             }
             pendingCalls.add(pending.build());
         }
-        return new CallsSoFar(pendingCalls, positions);
+        return new CallsSoFar(pendingCalls, positions, applicationOnlyCalls);
     }
 
     private static PendingToolCall.Builder pendingCall(
@@ -2163,7 +2174,8 @@ public class ToolService {
                                                 toolCallApprover,
                                                 policyRequest,
                                                 callsSoFar.calls(),
-                                                callsSoFar.positionsInPolicyRequest()));
+                                                callsSoFar.positionsInPolicyRequest(),
+                                                callsSoFar.applicationOnlyCalls()));
                             }
                             propagateCancellation(decided, approverDecisions);
                             return approverDecisions.thenApply(approved -> applyDecisions(

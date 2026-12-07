@@ -304,20 +304,21 @@ For a tool, the annotation `@Tool(requiresApproval = true)` and `requireApproval
 (`transferMoney` has both here): use the annotation for a tool whose calls always need approval, and a policy for
 rules that depend on the call, the user or the conversation.
 
-For each call, a policy returns one of three `ToolCallPolicyDecision`s:
+For each call, a policy returns one of four `ToolCallPolicyDecision`s:
 
 | Decision | Effect |
 |---|---|
 | `allow()` | The call runs, unless its tool is marked with `requiresApproval = true`: such a call still must be approved. |
 | `deny(toolResultText)` | The call does not run. The LLM gets `toolResultText` as the tool result of the call, instead of running it. |
 | `requireApproval()`, `requireApproval(reason)` | The call must be approved; the reason is shown with it. |
+| `requireApplicationApproval()`, `requireApplicationApproval(reason)` | The call must be approved by your application, and the [tool call approver](#tool-call-approvers) does not decide about it (see [Only the application decides](#only-the-application-decides)). Without an approver, it works like `requireApproval()`. |
 
 A policy never approves a call. A call that must be approved goes to the [tool call approver](#tool-call-approvers),
 if you configured one, and then to your application. Without a policy, an approver and marked tools, AI Services work
 as before.
 
 Policies name tools by the name the LLM sees: the `name` of `@Tool`, or the method name when it has none. Names are
-matched exactly. When `requireApprovalFor(...)` or `limitCalls(...)` (also inside `strictest(...)`) names a tool that
+matched exactly. When `requireApprovalFor(...)`, `requireApplicationApprovalFor(...)` or `limitCalls(...)` (also inside `strictest(...)`) names a tool that
 the AI Service does not have, for example because of a typo or a renamed tool, building the AI Service fails with an
 `IllegalConfigurationException` that names the unknown tool and the tools the AI Service has. With a tool provider,
 the names are not checked, because its tools are known only when the AI Service runs. Your own policies are not
@@ -328,10 +329,11 @@ checked either.
 | Policy | What it does |
 |---|---|
 | `ToolCallPolicy.requireApprovalFor("a", "b")` | Calls of the named tools must be approved; others are allowed. |
+| `ToolCallPolicy.requireApplicationApprovalFor("a", "b")` | Calls of the named tools must be approved by your application, without a decision of the tool call approver; others are allowed (see [Only the application decides](#only-the-application-decides)). |
 | `ToolCallPolicy.requireApprovalForAll()` | Every call must be approved. |
 | `ToolCallPolicy.limitCalls("searchWeb", 3)` | The LLM can call `searchWeb` at most 3 times per user message; calls over the limit are denied with a text that names the limit (or your own text: `limitCalls(name, max, toolResultText)`). It also counts the calls that a small memory window no longer holds, except calls the window dropped before a suspension, which a resume no longer knows. A call limit never requires approval, so an AI Service whose only policy is a call limit needs no resume method. |
 | `ToolCallPolicy.forEachToolCall((call, request) -> ...)` | Your own decision for each call (see [below](#your-own-policy)). |
-| `ToolCallPolicy.strictest(p1, p2, ...)` | Combines policies: for each call, the strictest decision wins (deny, then require approval, then allow). |
+| `ToolCallPolicy.strictest(p1, p2, ...)` | Combines policies: for each call, the strictest decision wins (deny, then require approval by the application only, then require approval, then allow). |
 | `McpToolCallPolicy.requireApprovalForSideEffects()` | For [MCP](/tutorials/mcp#approving-mcp-tool-calls) tools: calls must be approved unless the MCP server marks the tool as read-only, or as a tool that only adds data and does not interact with external entities (so sending an email must be approved, while a read-only tool such as a web search runs). Use it only with MCP servers you trust: the hints come from the server. Only tools that come from an `McpToolProvider` count as MCP tools: other tools, also MCP tools given with `tools(Map)`, are allowed. |
 
 For example, to ask before transfers and allow at most 5 web searches per question:
@@ -404,8 +406,8 @@ ToolCallPolicyDecision.deny("Only administrators can delete accounts.").withAttr
 ## Tool call approvers
 
 A `ToolCallApprover` approves or rejects, on behalf of a person, the calls that must be approved, before the AI
-Service suspends for them. It decides only about these calls: the calls the policy requires approval for, and the
-calls of marked tools. To let it decide every call, set `ToolCallPolicy.requireApprovalForAll()` as the policy. An approver
+Service suspends for them. It decides only about these calls: the calls the policy requires approval for (except the
+calls it leaves to [your application alone](#only-the-application-decides)), and the calls of marked tools. To let it decide every call, set `ToolCallPolicy.requireApprovalForAll()` as the policy. An approver
 that no call can ever reach (no policy that can require approval, no marked tool, and no tool provider) fails the
 build of the AI Service. For each call, it returns one of three `ToolCallApproverDecision`s:
 
@@ -440,11 +442,52 @@ The call is a `PendingToolCall`, the same type your application gets in a `ToolA
 approves calls automatically and the code that shows them to a person read calls the same way. The second argument,
 a `ToolCallApproverRequest`, has the calls to decide about (`toolCallsRequiringApproval()`), every call of the LLM response
 with its outcome so far (`toolCalls()`: the same calls your application gets in a `ToolApprovalRequest`, also the
-calls a guardrail blocked), the tools, the conversation and the context of the invocation.
+calls a guardrail blocked, and the calls that only your application decides), the tools, the conversation and the context
+of the invocation.
 
 The `ToolCallDecidedEvent` of a call the approver approved or rejected says `DecidedBy.APPROVER`, with the attributes
 of the approver's decision. A call it rejected next to calls that wait for a person is in the `ToolApprovalRequest`
 with the outcome `REJECTED`.
+
+### Only the application decides
+
+Sometimes an approver may decide about most calls that need approval, but never about some of them: a person, or your
+application, must decide. A policy says so with `requireApplicationApproval()`, or, by tool name, with
+`ToolCallPolicy.requireApplicationApprovalFor(...)`. For example, a reviewer LLM decides about transfers, and nobody but
+the application decides about deleting an account:
+
+```java
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
+        .tools(new BankTools())
+        .toolCallPolicy(ToolCallPolicy.strictest(
+                ToolCallPolicy.requireApprovalFor("transferMoney"),
+                ToolCallPolicy.requireApplicationApprovalFor("deleteAccount")))
+        .toolCallApprover(new ChatModelToolCallApprover(reviewerModel))
+        .build();
+```
+
+The reviewer decides about `transferMoney`. A call of `deleteAccount` always suspends the AI Service and goes to your
+application, as if the approver had escalated it. For your own rules, return the decision from a policy of your own:
+
+```java
+ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) ->
+        call.toolName().equals("deleteAccount")
+                ? ToolCallPolicyDecision.requireApplicationApproval("Only the account owner may delete the account")
+                : ToolCallPolicyDecision.allow());
+```
+
+The approver still sees such a call in `ToolCallApproverRequest.toolCalls()`, with the outcome `APPROVAL_REQUIRED` and
+the reason, so that it can take it into account when it decides about the other calls. But the call is not in
+`toolCallsRequiringApproval()`, and the approver gives no decision for it: an approver that returns a decision for it
+returns too many decisions, and the invocation fails. When the AI Service has no approver, `requireApplicationApproval()`
+works like `requireApproval()`.
+
+The call of a marked tool (`@Tool(requiresApproval = true)`) can be decided by the approver, unless a policy leaves it
+to your application alone: then only your application decides. The `ToolApprovalRequest` your application gets, and its
+JSON, are the same as for any other call that waits for approval. The `ToolCallEscalatedEvent` says
+`ToolCallEscalatedEvent.EscalatedBy.POLICY`, as for a call that requires approval when there is no approver.
 
 ## Asynchronous, streaming and reactive AI Services
 
@@ -718,9 +761,9 @@ A policy and an approver answer different questions:
 | | Tool call policy | Tool call approver |
 |---|---|---|
 | Question | Does this call need approval? | Can I approve this call instead of a person? |
-| Decides about | Every call of the LLM response (except calls a guardrail blocked and the calls of a tool search's own search tool) | Only the calls that must be approved |
+| Decides about | Every call of the LLM response (except calls a guardrail blocked and the calls of a tool search's own search tool) | Only the calls that must be approved, except the calls a policy leaves to your application alone |
 | Sees | The calls it decides about, as `RequestedToolCall` | Every call of the LLM response with what was decided about it so far, as `PendingToolCall` |
-| Answers | `allow()`, `deny(toolResultText)`, `requireApproval(reason)` | `approve()`, `reject(toolResultText)`, `escalate(reason)` |
+| Answers | `allow()`, `deny(toolResultText)`, `requireApproval(reason)`, `requireApplicationApproval(reason)` | `approve()`, `reject(toolResultText)`, `escalate(reason)` |
 | Can make a call run without a person | Only a call that needs no approval (not a call of a marked tool) | Yes: that is its purpose |
 | Can stop a call | Yes (`deny`) | Yes (`reject`), only a call that must be approved |
 | When it is not sure | Requires approval | Escalates to a person |
@@ -755,6 +798,7 @@ Common combinations:
 | A policy and an approver with rules in code | The policy marks the risky calls; the approver approves the clear cases; a person decides the rest | Many calls that need approval, most of them clearly fine |
 | `DecisionModelToolCallPolicy` or `ChatModelToolCallPolicy` | A model picks the calls a person must see | Many tools, where marking each one is too coarse |
 | `requireApprovalForAll()` and `ChatModelToolCallApprover` | A second LLM reviews every call; a person decides what it escalates | A reviewer for every call, with a person as a backup |
+| `requireApprovalFor(...)` with `requireApplicationApprovalFor(...)`, and an approver | The approver decides about the first tools; the application alone decides about the others | A few tools that nobody but a person may approve |
 | A model-based policy and a model-based approver | One model picks the risky calls, the other approves the ones the user clearly asked for | The fewest questions to a person, if mistakes are affordable |
 
 ### Examples

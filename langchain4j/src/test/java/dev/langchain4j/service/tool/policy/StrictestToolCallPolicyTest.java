@@ -59,6 +59,97 @@ class StrictestToolCallPolicyTest {
     }
 
     @Test
+    void deny_beats_application_approval_which_beats_approval_which_beats_allow() {
+        ToolCallPolicy first = fixed(
+                ToolCallPolicyDecision.allow(),
+                ToolCallPolicyDecision.requireApproval("approver may decide"),
+                ToolCallPolicyDecision.requireApplicationApproval("only the application"));
+        ToolCallPolicy second = fixed(
+                ToolCallPolicyDecision.requireApplicationApproval("only the application"),
+                ToolCallPolicyDecision.requireApplicationApproval("only the application"),
+                ToolCallPolicyDecision.deny("Deleting is not allowed."));
+        ToolCallPolicy third = fixed(
+                ToolCallPolicyDecision.requireApproval("approver may decide"),
+                ToolCallPolicyDecision.allow(),
+                ToolCallPolicyDecision.requireApproval("approver may decide"));
+
+        ToolCallPolicyResult result = ToolCallPolicy.strictest(first, second, third).decide(THREE_CALLS);
+
+        assertThat(result.decisions())
+                .containsExactly(
+                        ToolCallPolicyDecision.requireApplicationApproval("only the application"),
+                        ToolCallPolicyDecision.requireApplicationApproval("only the application"),
+                        ToolCallPolicyDecision.deny("Deleting is not allowed."));
+    }
+
+    @Test
+    void application_approval_wins_over_approval_whatever_the_order() {
+        ToolCallPolicy approval = ToolCallPolicy.requireApprovalFor("transferMoney");
+        ToolCallPolicy applicationApproval = ToolCallPolicy.requireApplicationApprovalFor("transferMoney");
+
+        assertThat(ToolCallPolicy.strictest(approval, applicationApproval)
+                        .decide(THREE_CALLS)
+                        .decisions())
+                .containsExactly(
+                        ToolCallPolicyDecision.allow(),
+                        ToolCallPolicyDecision.requireApplicationApproval(),
+                        ToolCallPolicyDecision.allow());
+        assertThat(ToolCallPolicy.strictest(applicationApproval, approval)
+                        .decide(THREE_CALLS)
+                        .decisions())
+                .containsExactly(
+                        ToolCallPolicyDecision.allow(),
+                        ToolCallPolicyDecision.requireApplicationApproval(),
+                        ToolCallPolicyDecision.allow());
+    }
+
+    @Test
+    void the_first_of_equally_strict_application_approvals_wins() {
+        ToolCallPolicy first = fixed(
+                ToolCallPolicyDecision.requireApplicationApproval(),
+                ToolCallPolicyDecision.requireApplicationApproval("first reason"),
+                ToolCallPolicyDecision.requireApplicationApproval("first reason"));
+        ToolCallPolicy second = fixed(
+                ToolCallPolicyDecision.requireApplicationApproval("second reason"),
+                ToolCallPolicyDecision.requireApplicationApproval("second reason"),
+                ToolCallPolicyDecision.requireApplicationApproval("second reason"));
+
+        assertThat(ToolCallPolicy.strictest(first, second).decide(THREE_CALLS).decisions())
+                .containsExactly(
+                        ToolCallPolicyDecision.requireApplicationApproval(),
+                        ToolCallPolicyDecision.requireApplicationApproval("first reason"),
+                        ToolCallPolicyDecision.requireApplicationApproval("first reason"));
+    }
+
+    @Test
+    void decide_async_gives_the_same_order_of_strictness() {
+        ToolCallPolicy policy = ToolCallPolicy.strictest(
+                ToolCallPolicy.requireApprovalFor("transferMoney", "deleteAccount"),
+                ToolCallPolicy.requireApplicationApprovalFor("deleteAccount"));
+
+        assertThat(policy.decideAsync(THREE_CALLS))
+                .succeedsWithin(Duration.ofSeconds(1))
+                .extracting(ToolCallPolicyResult::decisions)
+                .isEqualTo(List.of(
+                        ToolCallPolicyDecision.allow(),
+                        ToolCallPolicyDecision.requireApproval(),
+                        ToolCallPolicyDecision.requireApplicationApproval()));
+    }
+
+    @Test
+    void can_require_approval_with_an_application_approval_policy() {
+        assertThat(ToolCallPolicy.strictest(ToolCallPolicy.requireApplicationApprovalFor("deleteAccount"))
+                        .canRequireApproval())
+                .isTrue();
+    }
+
+    @Test
+    void to_string_shows_the_application_approval_policy() {
+        assertThat(ToolCallPolicy.strictest(ToolCallPolicy.requireApplicationApprovalFor("deleteAccount")))
+                .hasToString("ToolCallPolicy.strictest([ToolCallPolicy.requireApplicationApprovalFor([deleteAccount])])");
+    }
+
+    @Test
     void one_policy_gives_its_own_decisions() {
         ToolCallPolicy policy = ToolCallPolicy.strictest(ToolCallPolicy.requireApprovalFor("transferMoney"));
 

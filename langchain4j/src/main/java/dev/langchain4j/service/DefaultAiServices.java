@@ -219,8 +219,9 @@ class DefaultAiServices<T> extends AiServices<T> {
         if (approverIsNeverAsked()) {
             throw illegalConfiguration(
                     "The AI Service '%s' has a tool call approver, but no tool call can require approval, so the"
-                            + " approver is never asked: it only decides the calls that must be approved. Set a tool"
-                            + " call policy that can require approval, for example"
+                            + " approver is never asked: it only decides the calls that must be approved, except the"
+                            + " calls that only the application decides (ToolCallPolicy.requireApplicationApprovalFor)."
+                            + " Set a tool call policy that can require approval, for example"
                             + " ToolCallPolicy.requireApprovalForAll() to let the approver decide every call, or"
                             + " mark tools with @Tool(requiresApproval = true)",
                     serviceClass.getName());
@@ -333,7 +334,8 @@ class DefaultAiServices<T> extends AiServices<T> {
     }
 
     /**
-     * Fails when a built-in policy, such as {@link ToolCallPolicy#requireApprovalFor(String...)} or
+     * Fails when a built-in policy, such as {@link ToolCallPolicy#requireApprovalFor(String...)},
+     * {@link ToolCallPolicy#requireApplicationApprovalFor(String...)} or
      * {@link ToolCallPolicy#limitCalls(String, int)}, names a tool the AI Service does not have, for example because of
      * a typo: the policy would never apply to it. Not checked with a tool provider, whose tools are known only when an
      * invocation runs.
@@ -374,7 +376,7 @@ class DefaultAiServices<T> extends AiServices<T> {
         String toolsText = tools.isEmpty()
                 ? null
                 : "tools that require approval (" + String.join(", ", tools) + ")";
-        if (context.toolService.toolCallPolicy().filter(ToolCallPolicy::canRequireApproval).isPresent()) {
+        if (context.toolService.toolCallPolicy().filter(ToolCallPolicyUtils::canLeaveCallsToApprover).isPresent()) {
             return toolsText == null ? "a tool call policy" : "a tool call policy and " + toolsText;
         }
         if (context.toolService.toolCallApprover().isPresent()) {
@@ -390,7 +392,7 @@ class DefaultAiServices<T> extends AiServices<T> {
     private boolean approverIsNeverAsked() {
         ToolService toolService = context.toolService;
         return toolService.toolCallApprover().isPresent()
-                && toolService.toolCallPolicy().filter(ToolCallPolicy::canRequireApproval).isEmpty()
+                && toolService.toolCallPolicy().filter(ToolCallPolicyUtils::canLeaveCallsToApprover).isEmpty()
                 && toolService.toolsRequiringApproval().isEmpty()
                 && toolService.toolProviders().isEmpty();
     }

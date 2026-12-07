@@ -46,38 +46,61 @@ public final class ToolCallPolicyUtils {
      *                                 decided about it so far
      * @param positionsInPolicyRequest for each call of {@code toolCalls}, its position in the calls of
      *                                 {@code policyRequest}; {@code null} for a call the policy was not asked about
+     * @param applicationOnlyCalls     the positions in {@code toolCalls} of the calls that wait for approval and that
+     *                                 only the application decides (see
+     *                                 {@link ToolCallPolicyDecision#requireApplicationApproval()}): the approver sees
+     *                                 them in {@link ToolCallApproverRequest#toolCalls()}, but does not decide about them
      * @return what the approver decided, by the position of the call in {@code toolCalls}; empty when no call must be
-     *         approved
+     *         approved by the approver
      * @throws IllegalStateException if the approver returns {@code null} or a different number of decisions
      */
     public static Map<Integer, ToolCallApproverDecision> askApprover(
             ToolCallApprover approver,
             ToolCallPolicyRequest policyRequest,
             List<PendingToolCall> toolCalls,
-            List<@Nullable Integer> positionsInPolicyRequest) {
-        return ApproverStage.decide(approver, policyRequest, toolCalls, positionsInPolicyRequest);
+            List<@Nullable Integer> positionsInPolicyRequest,
+            Set<Integer> applicationOnlyCalls) {
+        return ApproverStage.decide(approver, policyRequest, toolCalls, positionsInPolicyRequest, applicationOnlyCalls);
     }
 
     /**
      * Non-blocking counterpart of
-     * {@link #askApprover(ToolCallApprover, ToolCallPolicyRequest, List, List)}: nothing is thrown, every failure fails
+     * {@link #askApprover(ToolCallApprover, ToolCallPolicyRequest, List, List, Set)}: nothing is thrown, every failure fails
      * the returned future. Cancelling the returned future cancels the pending decision of the approver.
      */
     public static CompletableFuture<Map<Integer, ToolCallApproverDecision>> askApproverAsync(
             ToolCallApprover approver,
             ToolCallPolicyRequest policyRequest,
             List<PendingToolCall> toolCalls,
-            List<@Nullable Integer> positionsInPolicyRequest) {
-        return ApproverStage.decideAsync(approver, policyRequest, toolCalls, positionsInPolicyRequest);
+            List<@Nullable Integer> positionsInPolicyRequest,
+            Set<Integer> applicationOnlyCalls) {
+        return ApproverStage.decideAsync(
+                approver, policyRequest, toolCalls, positionsInPolicyRequest, applicationOnlyCalls);
     }
 
     /**
-     * The names of the tools that the built-in policies in {@code policy} name: {@link ToolCallPolicy#requireApprovalFor(String...)}
-     * and {@link ToolCallPolicy#limitCalls(String, int)}, also inside {@link ToolCallPolicy#strictest(ToolCallPolicy...)}.
+     * The names of the tools that the built-in policies in {@code policy} name: {@link ToolCallPolicy#requireApprovalFor(String...)},
+     * {@link ToolCallPolicy#requireApplicationApprovalFor(String...)} and {@link ToolCallPolicy#limitCalls(String, int)}, also inside {@link ToolCallPolicy#strictest(ToolCallPolicy...)}.
      * Other policies name no tools.
      */
     public static Set<String> namedTools(ToolCallPolicy policy) {
         return policy instanceof NamesTools namesTools ? namesTools.toolNames() : Set.of();
+    }
+
+    /**
+     * Whether {@code policy} can ever leave a call to the {@link ToolCallApprover}: it can require approval
+     * ({@link ToolCallPolicy#canRequireApproval()}), and it is not only {@link
+     * ToolCallPolicy#requireApplicationApprovalFor(String...)}, whose calls only the application decides, also inside
+     * {@link ToolCallPolicy#strictest(ToolCallPolicy...)}.
+     */
+    public static boolean canLeaveCallsToApprover(ToolCallPolicy policy) {
+        if (policy instanceof StrictestToolCallPolicy strictest) {
+            return strictest.policies().stream().anyMatch(ToolCallPolicyUtils::canLeaveCallsToApprover);
+        }
+        if (policy instanceof RequireApprovalForToolsPolicy requireApprovalForTools) {
+            return !requireApprovalForTools.applicationOnly();
+        }
+        return policy.canRequireApproval();
     }
 
     /**

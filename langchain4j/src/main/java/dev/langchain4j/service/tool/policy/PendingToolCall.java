@@ -233,7 +233,9 @@ public final class PendingToolCall {
         BLOCKED_BY_GUARDRAIL,
 
         /**
-         * The call must be approved: your application approves or rejects it when it resumes the invocation.
+         * The call must be approved: your application approves or rejects it when it resumes the invocation. A
+         * {@link ToolCallApprover} may have decided about it first, unless the policy left the call to your application
+         * alone ({@link ToolCallPolicyDecision#requireApplicationApproval()}).
          */
         APPROVAL_REQUIRED
     }

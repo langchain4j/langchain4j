@@ -42,7 +42,8 @@ public interface ToolCallEscalatedEvent extends AiServiceEvent {
      * and is never sent to the LLM.
      *
      * @return for {@link EscalatedBy#POLICY}, the reason given by the tool call policy
-     * ({@code ToolCallPolicyDecision.requireApproval(reason)}); for {@link EscalatedBy#APPROVER}, the reason given by
+     * ({@code ToolCallPolicyDecision.requireApproval(reason)} or
+     * {@code ToolCallPolicyDecision.requireApplicationApproval(reason)}); for {@link EscalatedBy#APPROVER}, the reason given by
      * the tool call approver ({@code ToolCallApproverDecision.escalate(reason)}); {@code null} when whoever escalated
      * the call gave none.
      */

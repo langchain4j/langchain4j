@@ -12,19 +12,22 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * The policy behind {@link ToolCallPolicy#requireApprovalFor(String...)}.
+ * The policy behind {@link ToolCallPolicy#requireApprovalFor(String...)} and
+ * {@link ToolCallPolicy#requireApplicationApprovalFor(String...)}.
  */
 final class RequireApprovalForToolsPolicy implements ToolCallPolicy, NamesTools {
 
     private final Set<String> toolNames;
+    private final boolean applicationOnly;
 
-    RequireApprovalForToolsPolicy(String... toolNames) {
+    RequireApprovalForToolsPolicy(boolean applicationOnly, String... toolNames) {
         ensureNotEmpty(toolNames, "toolNames");
         Set<String> names = new LinkedHashSet<>();
         for (int i = 0; i < toolNames.length; i++) {
             names.add(ensureNotBlank(toolNames[i], "toolNames[%s] cannot be null or blank", i));
         }
         this.toolNames = Collections.unmodifiableSet(names);
+        this.applicationOnly = applicationOnly;
     }
 
     @Override
@@ -37,9 +40,12 @@ final class RequireApprovalForToolsPolicy implements ToolCallPolicy, NamesTools 
     }
 
     private ToolCallPolicyDecision decide(RequestedToolCall call) {
-        return toolNames.contains(call.toolName())
-                ? ToolCallPolicyDecision.requireApproval()
-                : ToolCallPolicyDecision.allow();
+        if (!toolNames.contains(call.toolName())) {
+            return ToolCallPolicyDecision.allow();
+        }
+        return applicationOnly
+                ? ToolCallPolicyDecision.requireApplicationApproval()
+                : ToolCallPolicyDecision.requireApproval();
     }
 
     @Override
@@ -52,8 +58,13 @@ final class RequireApprovalForToolsPolicy implements ToolCallPolicy, NamesTools 
         return toolNames;
     }
 
+    boolean applicationOnly() {
+        return applicationOnly;
+    }
+
     @Override
     public String toString() {
-        return "ToolCallPolicy.requireApprovalFor(" + toolNames + ")";
+        return (applicationOnly ? "ToolCallPolicy.requireApplicationApprovalFor(" : "ToolCallPolicy.requireApprovalFor(")
+                + toolNames + ")";
     }
 }

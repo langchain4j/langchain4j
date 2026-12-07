@@ -694,6 +694,91 @@ class FrameworkToolLoopTest {
         assertThat(route).containsExactly("escalated by POLICY (null)", "decided APPROVED by APPLICATION");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void a_call_only_the_application_decides_is_seen_by_the_approver_but_not_decided_by_it(boolean async) {
+        ToolService toolService = new ToolService();
+        toolService.toolCallPolicy(ToolCallPolicy.strictest(
+                ToolCallPolicy.requireApprovalFor("transfer"),
+                ToolCallPolicy.forEachToolCall((call, request) -> call.toolName().equals("lookup")
+                        ? ToolCallPolicyDecision.requireApplicationApproval("Only the owner looks up")
+                        : ToolCallPolicyDecision.allow())));
+        List<ToolCallApproverRequest> approverRequests = new CopyOnWriteArrayList<>();
+        toolService.toolCallApprover(new ToolCallApprover() {
+            @Override
+            public ToolCallApproverResult decide(ToolCallApproverRequest request) {
+                approverRequests.add(request);
+                return ToolCallApproverResult.from(request.toolCallsRequiringApproval().stream()
+                        .map(call -> ToolCallApproverDecision.approve())
+                        .toList());
+            }
+
+            @Override
+            public CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
+                return CompletableFuture.completedFuture(decide(request));
+            }
+        });
+        ToolServiceContext context = context(false, false);
+
+        List<PendingToolCall> decided = decideRoute(async, toolService, context, LOOKUP_CALL, TRANSFER_CALL);
+
+        assertThat(approverRequests).hasSize(1);
+        assertThat(approverRequests.get(0).toolCalls())
+                .extracting(PendingToolCall::toolName, PendingToolCall::outcome, PendingToolCall::approvalRequiredReason)
+                .containsExactly(
+                        tuple("lookup", PendingToolCall.Outcome.APPROVAL_REQUIRED, "Only the owner looks up"),
+                        tuple("transfer", PendingToolCall.Outcome.APPROVAL_REQUIRED, null));
+        assertThat(approverRequests.get(0).toolCallsRequiringApproval())
+                .extracting(PendingToolCall::toolName)
+                .containsExactly("transfer");
+        assertThat(decided)
+                .extracting(PendingToolCall::toolName, PendingToolCall::outcome, PendingToolCall::approvalRequiredReason)
+                .containsExactly(
+                        tuple("lookup", PendingToolCall.Outcome.APPROVAL_REQUIRED, "Only the owner looks up"),
+                        tuple("transfer", PendingToolCall.Outcome.APPROVED, null));
+        assertThat(route)
+                .containsExactly(
+                        "escalated by POLICY (Only the owner looks up)",
+                        "escalated by POLICY (null)",
+                        "decided APPROVED by APPROVER");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void when_only_the_application_decides_the_approver_is_not_asked(boolean async) {
+        ToolService toolService = new ToolService();
+        toolService.toolCallPolicy(ToolCallPolicy.requireApplicationApprovalFor("transfer"));
+        List<ToolCallApproverRequest> approverRequests = new CopyOnWriteArrayList<>();
+        toolService.toolCallApprover(ToolCallApprover.forEachToolCall((call, request) -> {
+            approverRequests.add(request);
+            return ToolCallApproverDecision.approve();
+        }));
+        ToolServiceContext context = context(false, false);
+
+        List<PendingToolCall> decided = decideRoute(async, toolService, context, TRANSFER_CALL);
+
+        assertThat(approverRequests).isEmpty();
+        assertThat(decided)
+                .extracting(PendingToolCall::outcome)
+                .containsExactly(PendingToolCall.Outcome.APPROVAL_REQUIRED);
+        assertThat(route).containsExactly("escalated by POLICY (null)");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void without_an_approver_a_call_only_the_application_decides_waits_like_a_required_approval(boolean async) {
+        ToolService toolService = new ToolService();
+        toolService.toolCallPolicy(ToolCallPolicy.requireApplicationApprovalFor("transfer"));
+        ToolServiceContext context = context(false, false);
+
+        List<PendingToolCall> decided = decideRoute(async, toolService, context, LOOKUP_CALL, TRANSFER_CALL);
+
+        assertThat(decided)
+                .extracting(PendingToolCall::outcome)
+                .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
+        assertThat(route).containsExactly("decided ALLOWED by POLICY", "escalated by POLICY (null)");
+    }
+
     /**
      * Decides a round the blocking or the asynchronous way, with the effective policy of the context, and reports the
      * escalated and decided events of the calls in {@link #route}.

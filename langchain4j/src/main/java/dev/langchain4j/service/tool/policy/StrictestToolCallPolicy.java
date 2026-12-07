@@ -27,6 +27,10 @@ final class StrictestToolCallPolicy implements ToolCallPolicy, NamesTools {
         this.policies = List.of(policies);
     }
 
+    List<ToolCallPolicy> policies() {
+        return policies;
+    }
+
     @Override
     public Set<String> toolNames() {
         Set<String> names = new LinkedHashSet<>();
@@ -81,10 +85,13 @@ final class StrictestToolCallPolicy implements ToolCallPolicy, NamesTools {
     }
 
     /**
-     * Deny, then require approval, then allow.
+     * Deny, then require approval by the application only, then require approval, then allow.
      */
     private static int strictness(ToolCallPolicyDecision decision) {
         if (decision.isDenied()) {
+            return 3;
+        }
+        if (decision.isApplicationApprovalRequired()) {
             return 2;
         }
         return decision.isApprovalRequired() ? 1 : 0;

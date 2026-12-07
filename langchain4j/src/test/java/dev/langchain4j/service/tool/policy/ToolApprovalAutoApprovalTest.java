@@ -67,6 +67,14 @@ class ToolApprovalAutoApprovalTest {
         }
     }
 
+    static class Clock {
+
+        @Tool
+        String time() {
+            return "12:00";
+        }
+    }
+
     static class Weather {
 
         @Tool
@@ -301,6 +309,37 @@ class ToolApprovalAutoApprovalTest {
                         .build())
                 .isExactlyInstanceOf(IllegalConfigurationException.class)
                 .hasMessageContaining("no tool call can require approval");
+    }
+
+    @Test
+    void an_approver_with_a_policy_that_leaves_every_call_to_the_application_fails_the_build() {
+        assertThatThrownBy(() -> AiServices.builder(Assistant.class)
+                        .chatModel(MockChatModel.thatResponds("unused"))
+                        .chatMemory(MessageWindowChatMemory.withMaxMessages(50))
+                        .tools(new Weather())
+                        .toolCallPolicy(ToolCallPolicy.strictest(
+                                ToolCallPolicy.requireApplicationApprovalFor("weather"),
+                                ToolCallPolicy.limitCalls("weather", 3)))
+                        .toolCallApprover(smallTransfersApproved)
+                        .build())
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("no tool call can require approval")
+                .hasMessageContaining("ToolCallPolicy.requireApplicationApprovalFor");
+    }
+
+    @Test
+    void an_approver_with_a_policy_that_leaves_some_calls_to_it_builds() {
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(MockChatModel.thatResponds("Hi."))
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(50))
+                .tools(new Weather(), new Clock())
+                .toolCallPolicy(ToolCallPolicy.strictest(
+                        ToolCallPolicy.requireApplicationApprovalFor("weather"),
+                        ToolCallPolicy.requireApprovalFor("time")))
+                .toolCallApprover(smallTransfersApproved)
+                .build();
+
+        assertThat(assistant.chat("Hello").content()).isEqualTo("Hi.");
     }
 
     @Test

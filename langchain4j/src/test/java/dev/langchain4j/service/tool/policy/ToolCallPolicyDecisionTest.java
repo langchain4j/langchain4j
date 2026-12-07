@@ -19,6 +19,7 @@ class ToolCallPolicyDecisionTest {
         assertThat(decision.isAllowed()).isTrue();
         assertThat(decision.isDenied()).isFalse();
         assertThat(decision.isApprovalRequired()).isFalse();
+        assertThat(decision.isApplicationApprovalRequired()).isFalse();
         assertThat(decision.toolResultText()).isNull();
         assertThat(decision.approvalRequiredReason()).isNull();
         assertThat(decision).hasToString("ToolCallPolicyDecision.allow()");
@@ -31,6 +32,7 @@ class ToolCallPolicyDecisionTest {
         assertThat(decision.isAllowed()).isFalse();
         assertThat(decision.isDenied()).isTrue();
         assertThat(decision.isApprovalRequired()).isFalse();
+        assertThat(decision.isApplicationApprovalRequired()).isFalse();
         assertThat(decision.toolResultText()).isEqualTo("Not allowed for this user.");
         assertThat(decision.approvalRequiredReason()).isNull();
         assertThat(decision).hasToString("ToolCallPolicyDecision.deny(\"Not allowed for this user.\")");
@@ -43,9 +45,37 @@ class ToolCallPolicyDecisionTest {
         assertThat(decision.isAllowed()).isFalse();
         assertThat(decision.isDenied()).isFalse();
         assertThat(decision.isApprovalRequired()).isTrue();
+        assertThat(decision.isApplicationApprovalRequired()).isFalse();
         assertThat(decision.toolResultText()).isNull();
         assertThat(decision.approvalRequiredReason()).isNull();
         assertThat(decision).hasToString("ToolCallPolicyDecision.requireApproval()");
+    }
+
+    @Test
+    void require_application_approval_without_reason() {
+        ToolCallPolicyDecision decision = ToolCallPolicyDecision.requireApplicationApproval();
+
+        assertThat(decision.isAllowed()).isFalse();
+        assertThat(decision.isDenied()).isFalse();
+        assertThat(decision.isApprovalRequired()).isFalse();
+        assertThat(decision.isApplicationApprovalRequired()).isTrue();
+        assertThat(decision.toolResultText()).isNull();
+        assertThat(decision.approvalRequiredReason()).isNull();
+        assertThat(decision).hasToString("ToolCallPolicyDecision.requireApplicationApproval()");
+    }
+
+    @Test
+    void require_application_approval_with_reason() {
+        ToolCallPolicyDecision decision = ToolCallPolicyDecision.requireApplicationApproval("Only the owner decides");
+
+        assertThat(decision.isAllowed()).isFalse();
+        assertThat(decision.isDenied()).isFalse();
+        assertThat(decision.isApprovalRequired()).isFalse();
+        assertThat(decision.isApplicationApprovalRequired()).isTrue();
+        assertThat(decision.approvalRequiredReason()).isEqualTo("Only the owner decides");
+        assertThat(decision.toolResultText()).isNull();
+        assertThat(decision)
+                .hasToString("ToolCallPolicyDecision.requireApplicationApproval(\"Only the owner decides\")");
     }
 
     @Test
@@ -76,6 +106,15 @@ class ToolCallPolicyDecisionTest {
                 .hasMessage("approvalRequiredReason cannot be null or blank");
     }
 
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "\n"})
+    void require_application_approval_with_reason_needs_an_approval_reason(String approvalRequiredReason) {
+        assertThatThrownBy(() -> ToolCallPolicyDecision.requireApplicationApproval(approvalRequiredReason))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("approvalRequiredReason cannot be null or blank");
+    }
+
     @Test
     void equals_and_hash_code() {
         assertThat(ToolCallPolicyDecision.deny("no"))
@@ -88,6 +127,28 @@ class ToolCallPolicyDecisionTest {
         assertThat(ToolCallPolicyDecision.allow())
                 .isEqualTo(ToolCallPolicyDecision.allow())
                 .isNotEqualTo(ToolCallPolicyDecision.requireApproval());
+        assertThat(ToolCallPolicyDecision.requireApplicationApproval("why"))
+                .isEqualTo(ToolCallPolicyDecision.requireApplicationApproval("why"))
+                .hasSameHashCodeAs(ToolCallPolicyDecision.requireApplicationApproval("why"))
+                .isNotEqualTo(ToolCallPolicyDecision.requireApplicationApproval())
+                .isNotEqualTo(ToolCallPolicyDecision.requireApproval("why"));
+        assertThat(ToolCallPolicyDecision.requireApplicationApproval())
+                .isEqualTo(ToolCallPolicyDecision.requireApplicationApproval())
+                .hasSameHashCodeAs(ToolCallPolicyDecision.requireApplicationApproval())
+                .isNotEqualTo(ToolCallPolicyDecision.requireApproval());
+    }
+
+    @Test
+    void with_attributes_keeps_the_application_approval() {
+        ToolCallPolicyDecision decision =
+                ToolCallPolicyDecision.requireApplicationApproval("why").withAttributes(Map.of("rule", "r"));
+
+        assertThat(decision.isApplicationApprovalRequired()).isTrue();
+        assertThat(decision.isApprovalRequired()).isFalse();
+        assertThat(decision.approvalRequiredReason()).isEqualTo("why");
+        assertThat(decision.attributes()).containsExactly(Map.entry("rule", "r"));
+        assertThat(decision)
+                .hasToString("ToolCallPolicyDecision.requireApplicationApproval(\"why\").withAttributes({rule=r})");
     }
 
     @Test
