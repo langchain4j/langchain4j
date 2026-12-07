@@ -633,8 +633,9 @@ public class ToolService {
                 // you can get a tool eviction info map from expiredTool
                 // and then filter the tools from toolSpecifications
                 // and return the effective tools
-                stringToolEvictionInfoMap = this.expiredTool.updateAndEvict(toolEvictionInfos);
-                res = this.expiredTool.filterEvictedTools(this.toolSpecifications, stringToolEvictionInfoMap);
+                res = expiredTool.filterEvictedTools(
+                        this.toolSpecifications,
+                        expiredTool.updateAndEvict(toolEvictionInfos));
             }
 
             return ToolServiceContext.builder()
