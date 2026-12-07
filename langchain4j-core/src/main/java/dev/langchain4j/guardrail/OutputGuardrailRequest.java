@@ -1,10 +1,10 @@
 package dev.langchain4j.guardrail;
 
-import dev.langchain4j.model.chat.request.ChatRequest;
-import dev.langchain4j.Experimental;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
+import dev.langchain4j.Experimental;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import java.util.List;
 import java.util.Optional;
@@ -17,12 +17,14 @@ public final class OutputGuardrailRequest implements GuardrailRequest<OutputGuar
     private final ChatExecutor chatExecutor;
     private final GuardrailRequestParams requestParams;
     private final ChatRequest chatRequest;
+    private final List<OutputGuardrailAttempt> previousAttempts;
 
     private OutputGuardrailRequest(Builder builder) {
         this.responseFromLLM = ensureNotNull(builder.responseFromLLM, "responseFromLLM");
         this.requestParams = ensureNotNull(builder.requestParams, "requestParams");
         this.chatExecutor = ensureNotNull(builder.chatExecutor, "chatExecutor");
         this.chatRequest = builder.chatRequest;
+        this.previousAttempts = builder.previousAttempts == null ? List.of() : List.copyOf(builder.previousAttempts);
     }
 
     /**
@@ -47,6 +49,34 @@ public final class OutputGuardrailRequest implements GuardrailRequest<OutputGuar
     @Experimental
     public ChatRequest chatRequest() {
         return chatRequest;
+    }
+
+    /**
+     * Returns the earlier attempts of this validation, oldest first: the responses of the model that the output
+     * guardrails rejected with a retry or a reprompt before {@link #responseFromLLM()}, each with the result the
+     * guardrails returned for it. Empty for the first response.
+     * <p>
+     * A guardrail can use them to see what a retry or reprompt changed, for example to fail a reprompted response that
+     * quietly changed values the reprompt did not ask to change.
+     *
+     * @return the earlier attempts, oldest first, never {@code null}
+     * @since 1.25.0
+     */
+    @Experimental
+    public List<OutputGuardrailAttempt> previousAttempts() {
+        return previousAttempts;
+    }
+
+    /**
+     * Returns the number of this attempt: {@code 1} for the first response of the model, {@code 2} for the response
+     * after the first retry or reprompt, and so on.
+     *
+     * @return the number of this attempt, starting at {@code 1}
+     * @since 1.25.0
+     */
+    @Experimental
+    public int attempt() {
+        return previousAttempts.size() + 1;
     }
 
     /**
@@ -87,6 +117,7 @@ public final class OutputGuardrailRequest implements GuardrailRequest<OutputGuar
                 .chatExecutor(this.chatExecutor)
                 .requestParams(this.requestParams)
                 .chatRequest(this.chatRequest)
+                .previousAttempts(this.previousAttempts)
                 .build();
     }
 
@@ -107,6 +138,7 @@ public final class OutputGuardrailRequest implements GuardrailRequest<OutputGuar
         private ChatExecutor chatExecutor;
         private GuardrailRequestParams requestParams;
         private ChatRequest chatRequest;
+        private List<OutputGuardrailAttempt> previousAttempts;
 
         private Builder() {}
 
@@ -153,6 +185,20 @@ public final class OutputGuardrailRequest implements GuardrailRequest<OutputGuar
         @Experimental
         public Builder chatRequest(ChatRequest chatRequest) {
             this.chatRequest = chatRequest;
+            return this;
+        }
+
+        /**
+         * Sets the earlier attempts of this validation, oldest first.
+         *
+         * @param previousAttempts the earlier attempts, or {@code null} (the default) for none
+         * @return this builder
+         * @see OutputGuardrailRequest#previousAttempts()
+         * @since 1.25.0
+         */
+        @Experimental
+        public Builder previousAttempts(List<OutputGuardrailAttempt> previousAttempts) {
+            this.previousAttempts = previousAttempts;
             return this;
         }
 

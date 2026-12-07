@@ -304,6 +304,23 @@ When the AI Service method returns a `TokenStream`, the `OutputGuardrailExceptio
 
 A retry or reprompt resends the conversation of the original call (the system message, the user message, any tool calls and results, and the rejected response), whether or not the AI Service has a [chat memory](/tutorials/chat-memory). Without one, the conversation is kept for the duration of the call only.
 
+A guardrail can see the earlier attempts of the same validation with `OutputGuardrailRequest.previousAttempts()`: the responses rejected with a retry or a reprompt, oldest first, each with the result the guardrails returned for it. `attempt()` gives the number of the current attempt, starting at `1`. This helps catch a retried or reprompted response that fixed the reported problem but quietly changed other values:
+
+```java
+public class KeepValuesOnRepromptGuardrail implements OutputGuardrail {
+
+    @Override
+    public OutputGuardrailResult validate(OutputGuardrailRequest request) {
+        String answer = request.responseFromLLM().aiMessage().text();
+        if (request.attempt() == 1) {
+            return answer.contains("USD") ? success() : reprompt("Missing currency", "Add the currency to the amount");
+        }
+        String firstAnswer = request.previousAttempts().get(0).responseFromLLM().aiMessage().text();
+        return answer.startsWith(firstAnswer) ? success() : fatal("The reprompt changed the amount");
+    }
+}
+```
+
 ### Declaring Output Guardrails
 
 There are several ways to declare output guardrails, listed here in order of precedence:
