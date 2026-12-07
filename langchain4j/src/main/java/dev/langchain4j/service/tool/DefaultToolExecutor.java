@@ -15,6 +15,7 @@ import static dev.langchain4j.spi.ServiceHelper.loadFactories;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolCallId;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolMemoryId;
 import dev.langchain4j.data.image.Image;
@@ -299,7 +300,8 @@ public class DefaultToolExecutor implements ToolExecutor {
     private Object[] prepareArguments(ToolExecutionRequest toolExecutionRequest, InvocationContext context) {
         try {
             Map<String, Object> argumentsMap = argumentsAsMap(toolExecutionRequest.arguments());
-            return prepareArguments(originalMethod, toolExecutionRequest.name(), argumentsMap, context);
+            return prepareArguments(
+                    originalMethod, toolExecutionRequest.name(), toolExecutionRequest.id(), argumentsMap, context);
         } catch (Exception e) {
             if (wrapToolArgumentsExceptions) {
                 throw new ToolArgumentsException(unwrapRuntimeException(e));
@@ -357,6 +359,15 @@ public class DefaultToolExecutor implements ToolExecutor {
 
     static Object[] prepareArguments(
             Method method, String toolName, Map<String, Object> argumentsMap, InvocationContext context) {
+        return prepareArguments(method, toolName, null, argumentsMap, context);
+    }
+
+    static Object[] prepareArguments(
+            Method method,
+            String toolName,
+            String toolCallId,
+            Map<String, Object> argumentsMap,
+            InvocationContext context) {
         Parameter[] parameters = method.getParameters();
         Object[] arguments = new Object[parameters.length];
 
@@ -366,6 +377,11 @@ public class DefaultToolExecutor implements ToolExecutor {
 
             if (parameter.isAnnotationPresent(ToolMemoryId.class)) {
                 arguments[i] = context.chatMemoryId();
+                continue;
+            }
+
+            if (parameter.isAnnotationPresent(ToolCallId.class)) {
+                arguments[i] = toolCallId;
                 continue;
             }
 

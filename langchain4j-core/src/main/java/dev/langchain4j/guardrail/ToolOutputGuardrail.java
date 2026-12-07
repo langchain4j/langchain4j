@@ -10,8 +10,10 @@ import org.jspecify.annotations.Nullable;
 /**
  * A tool output guardrail is a rule applied after a tool was executed, to validate or rewrite the result before the LLM sees it.
  * <p>
- *     Unlike {@link OutputGuardrail}, it has no retry or reprompt: a non-fatal failure becomes an error tool result
- *     sent to the LLM, which may then correct itself.
+ *     Unlike {@link OutputGuardrail}, it has no reprompt: a non-fatal failure becomes an error tool result
+ *     sent to the LLM, which may then correct itself. Only an idempotent tool (see
+ *     {@link dev.langchain4j.agent.tool.Tool#idempotent()}) runs again first, up to
+ *     {@link dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig#maxAttempts()} times.
  * </p>
  * <p>
  *     A non-fatal failure does not stop the other guardrails of the chain from running; their failures are
