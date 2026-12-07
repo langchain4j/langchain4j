@@ -973,6 +973,11 @@ public abstract class AiServices<T> {
      * <p>
      * Building the AI Service fails if no call can ever reach the approver: no tool call policy that can require
      * approval, no tool that requires approval, and no tool provider, which could bring such tools.
+     * <p>
+     * An asynchronous, streaming or reactive AI Service calls {@link ToolCallApprover#decideAsync} of the approver. An
+     * approver that does not implement it, such as a lambda, fails with an {@code AsyncNotSupportedException} only on
+     * the first call that must be approved, which can be rare: building the AI Service does not detect it. Use
+     * {@link ToolCallApprover#forEachToolCall(BiFunction)}, or implement {@code decideAsync}.
      *
      * @param toolCallApprover the tool call approver; {@code null} for none
      * @return builder

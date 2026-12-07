@@ -522,7 +522,11 @@ class LargeTransferPolicy implements ToolCallPolicy {
 }
 ```
 
-An approver works the same way, with its own `decide(...)` and `decideAsync(...)`.
+An approver works the same way, with its own `decide(...)` and `decideAsync(...)`. Take extra care with an approver:
+the AI Service asks it only when a call must be approved, so an approver without `decideAsync(...)` fails only on the
+first such call, which can be rare. Building the AI Service does not detect it. Use
+`ToolCallApprover.forEachToolCall(...)`, or implement `decideAsync(...)`, and test at least one call that needs
+approval.
 
 The [tool input guardrails](/tutorials/tool-guardrails) run before the policy decides, so that it sees the arguments
 as the guardrails let them through. These AI Services run them without blocking too, with `validateAsync(...)`: also
