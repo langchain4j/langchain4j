@@ -15,6 +15,7 @@ on:
   pull_request:
     branches:
       - main
+      - 'release/**'
     paths-ignore:
       - '.gitignore'
       - '*.md'
@@ -37,12 +38,12 @@ jobs:
           - 25
     steps:
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Set up JDK ${{ matrix.java_version }}
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5
         with:
           java-version: ${{ matrix.java_version }}
           distribution: 'temurin'
@@ -53,7 +54,7 @@ jobs:
           mvn -B -U -DembeddingsSkipCache -T8C test javadoc:aggregate
 
       - name: Publish Test Report
-        uses: mikepenz/action-junit-report@v5
+        uses: mikepenz/action-junit-report@3585e9575db828022551b4231f165eb59a0e74e3 # v5.6.2
         if: success() || failure() # always run even if the previous step fails
         with:
           report_paths: '**/target/*-reports/TEST-*.xml'
@@ -70,7 +71,7 @@ jobs:
           - 21
     steps:
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -83,7 +84,7 @@ jobs:
           fi
 
       - name: Set up JDK ${{ matrix.java_version }}
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5
         with:
           java-version: ${{ matrix.java_version }}
           distribution: 'temurin'
@@ -91,7 +92,7 @@ jobs:
 
       - name: Setup JBang
         # Required for MCP module
-        uses: jbangdev/setup-jbang@main
+        uses: jbangdev/setup-jbang@2b1b465a7b75f4222b81426f23a01e013aa7b95c # v0.1.1
         continue-on-error: true
 
       - name: Integration test with JDK ${{ matrix.java_version }}
@@ -150,7 +151,7 @@ jobs:
         run: docker system prune -af || true
 
       - name: Publish Test Report
-        uses: mikepenz/action-junit-report@v5
+        uses: mikepenz/action-junit-report@3585e9575db828022551b4231f165eb59a0e74e3 # v5.6.2
         if: success() || failure() # always run even if the previous step fails
         with:
           report_paths: '**/target/*-reports/TEST-*.xml'
@@ -160,9 +161,9 @@ jobs:
   compliance:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -174,11 +175,11 @@ jobs:
   spotless:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5
         with:
           java-version: '17'
           distribution: 'temurin'
