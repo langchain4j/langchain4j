@@ -85,7 +85,7 @@ public interface ToolOutputGuardrail extends Guardrail<ToolOutputGuardrailReques
      * Produces a non-fatal failure. The tool result is replaced by an error tool result, and the message is sent to the LLM
      * <strong>verbatim</strong> as the content of an error tool result, so it is fully under your control. The one
      * addition: when an input guardrail changed the arguments of the call, the note that says so comes before the
-     * message (see {@link ToolInputGuardrailsConfig}), since the changed arguments may be why the result was rejected.
+     * message (see {@link dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig}), since the changed arguments may be why the result was rejected.
      * <p>
      *     Do not quote the checked content in the message: that would send it to the LLM anyway. Do not leave it
      *     blank either: some LLM providers reject an empty tool result.
