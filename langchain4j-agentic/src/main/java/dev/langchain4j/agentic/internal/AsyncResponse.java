@@ -12,8 +12,10 @@ public class AsyncResponse<T> implements DelayedResponse<T> {
     private final AtomicBoolean failureReported = new AtomicBoolean();
 
     public AsyncResponse(Supplier<T> responseSupplier) {
-        this.futureResponse =
-                CompletableFuture.supplyAsync(responseSupplier, DefaultExecutorProvider.getDefaultExecutor());
+        this.futureResponse = CompletableFuture.supplyAsync(
+                responseSupplier,
+                DefaultExecutorProvider.wrapping(
+                        DefaultExecutorProvider.getDefaultExecutor(), DefaultExecutorProvider.captureContext()));
     }
 
     /**

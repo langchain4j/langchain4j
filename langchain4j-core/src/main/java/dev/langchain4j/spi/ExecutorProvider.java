@@ -73,8 +73,12 @@ public interface ExecutorProvider {
      * is called, not when the result is subscribed). It applies the returned {@link CapturedContext} to the tasks that the
      * invocation offloads to an executor (tools, blocking RAG stages, moderation), whichever thread submits them.
      * Work that runs without being offloaded (guardrails, chat memory, listeners, streaming callbacks) is not
-     * wrapped, and neither is work offloaded outside an AI Service invocation (retry backoff, threads that a model
-     * integration starts on its own, parallel and asynchronous agents of {@code langchain4j-agentic}).
+     * wrapped.
+     * <p>
+     * The same capture is also applied at public entry points that offload work outside an AI Service invocation,
+     * including retry backoff, asynchronous document parsing, model integrations that start their own worker
+     * threads, and parallel or asynchronous agents of {@code langchain4j-agentic}. Long-lived I/O reader threads of
+     * the MCP stdio and Docker transports are intentionally left unwrapped: they outlive any one caller.
      * <p>
      * This applies to AI Services created with {@code AiServices}. A framework that builds its own AI Service
      * implementation decides itself how it propagates context.

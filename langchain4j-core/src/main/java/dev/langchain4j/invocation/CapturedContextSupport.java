@@ -2,7 +2,6 @@ package dev.langchain4j.invocation;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.internal.DefaultExecutorProvider;
-import dev.langchain4j.spi.CapturedContext;
 import dev.langchain4j.spi.ExecutorProvider;
 import java.util.concurrent.Executor;
 
@@ -37,7 +36,6 @@ public final class CapturedContextSupport {
                 || defaultInvocationContext.capturedContext() == null) {
             return executor;
         }
-        CapturedContext capturedContext = defaultInvocationContext.capturedContext();
-        return task -> executor.execute(capturedContext.wrap(task));
+        return DefaultExecutorProvider.wrapping(executor, defaultInvocationContext.capturedContext());
     }
 }

@@ -85,9 +85,10 @@ public class WatsonxModerationModel implements ModerationModel {
             throw new UnsupportedFeatureException("can't change model name dynamically");
         }
 
+        var executor = DefaultExecutorProvider.wrapping(
+                DefaultExecutorProvider.getDefaultExecutor(), DefaultExecutorProvider.captureContext());
         var futures = moderationRequest.texts().stream()
-                .map(input -> CompletableFuture.supplyAsync(
-                        () -> moderateSingleInput(input), DefaultExecutorProvider.getDefaultExecutor()))
+                .map(input -> CompletableFuture.supplyAsync(() -> moderateSingleInput(input), executor))
                 .toList();
 
         try {

@@ -90,8 +90,25 @@ public class DefaultExecutorProvider {
             return null;
         }
         CapturedContext capturedContext = ensureNotNull(
-                provider.captureContext(), "%s.captureContext()", provider.getClass().getName());
+                provider.captureContext(),
+                "%s.captureContext()",
+                provider.getClass().getName());
         return capturedContext == CapturedContext.NONE ? null : capturedContext;
+    }
+
+    /**
+     * Returns a view of {@code executor} that wraps every submitted task with {@code capturedContext},
+     * so tasks submitted later, possibly from another thread, still run with the context captured at a
+     * public entry point. The given executor itself is returned when {@code capturedContext} is
+     * {@code null} or {@link CapturedContext#NONE}.
+     *
+     * @since 1.25.0
+     */
+    public static Executor wrapping(Executor executor, CapturedContext capturedContext) {
+        if (executor == null || capturedContext == null || capturedContext == CapturedContext.NONE) {
+            return executor;
+        }
+        return task -> executor.execute(capturedContext.wrap(task));
     }
 
     private static Executor resolveProvidedExecutor() {

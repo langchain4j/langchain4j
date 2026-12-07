@@ -9,8 +9,11 @@ import static org.mockito.Mockito.mock;
 
 import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.service.TokenStream;
+import dev.langchain4j.spi.CapturedContext;
+import dev.langchain4j.spi.ExecutorProvider;
 import java.io.IOException;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -18,6 +21,41 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 class DelayedResponseTest {
+
+    @Test
+    void asyncResponse_runs_the_supplier_with_the_context_captured_at_construction() {
+        ThreadLocal<String> requestId = new ThreadLocal<>();
+        ExecutorProvider previous = ExecutorProvider.get();
+        ExecutorProvider.set(new ExecutorProvider() {
+            @Override
+            public Executor executor() {
+                return null;
+            }
+
+            @Override
+            public CapturedContext captureContext() {
+                String captured = requestId.get();
+                return task -> () -> {
+                    String previousContext = requestId.get();
+                    requestId.set(captured);
+                    try {
+                        task.run();
+                    } finally {
+                        requestId.set(previousContext);
+                    }
+                };
+            }
+        });
+        try {
+            requestId.set("request-42");
+            AsyncResponse<String> response = new AsyncResponse<>(requestId::get);
+            requestId.remove();
+            assertThat(response.blockingGet()).isEqualTo("request-42");
+        } finally {
+            ExecutorProvider.set(previous);
+            requestId.remove();
+        }
+    }
 
     @Test
     void asyncResponse_rethrows_original_runtime_exception_not_completionException() {

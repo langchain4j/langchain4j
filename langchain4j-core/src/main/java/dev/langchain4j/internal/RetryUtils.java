@@ -3,6 +3,7 @@ package dev.langchain4j.internal;
 import dev.langchain4j.Internal;
 import dev.langchain4j.exception.LangChain4jException;
 import dev.langchain4j.exception.NonRetriableException;
+import dev.langchain4j.spi.CapturedContext;
 import java.util.Random;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
@@ -254,7 +255,7 @@ public final class RetryUtils {
         public <T> CompletableFuture<T> withRetryAsync(
                 Supplier<CompletableFuture<T>> action, int maxRetries, ExceptionMapper exceptionMapper) {
             CompletableFuture<T> result = new CompletableFuture<>();
-            attemptAsync(action, maxRetries, exceptionMapper, 0, result);
+            attemptAsync(action, maxRetries, exceptionMapper, 0, result, DefaultExecutorProvider.captureContext());
             return result;
         }
 
@@ -263,7 +264,8 @@ public final class RetryUtils {
                 int maxRetries,
                 ExceptionMapper exceptionMapper,
                 int retry,
-                CompletableFuture<T> result) {
+                CompletableFuture<T> result,
+                CapturedContext capturedContext) {
 
             if (result.isDone()) {
                 return;
@@ -293,8 +295,9 @@ public final class RetryUtils {
                                 .formatted(maxRetries - retry, maxRetries),
                         mapped);
                 Executor delayed = CompletableFuture.delayedExecutor(
-                        jitterDelayMillis(retry), TimeUnit.MILLISECONDS, failingOnRejection(result));
-                delayed.execute(() -> attemptAsync(action, maxRetries, exceptionMapper, retry + 1, result));
+                        jitterDelayMillis(retry), TimeUnit.MILLISECONDS, failingOnRejection(result, capturedContext));
+                delayed.execute(
+                        () -> attemptAsync(action, maxRetries, exceptionMapper, retry + 1, result, capturedContext));
             });
         }
     }
@@ -303,10 +306,12 @@ public final class RetryUtils {
      * The default executor, but a task it rejects fails {@code result}: a delayed executor of
      * {@link CompletableFuture} drops what its executor throws, so the retry would never complete it.
      */
-    private static Executor failingOnRejection(CompletableFuture<?> result) {
+    private static Executor failingOnRejection(CompletableFuture<?> result, CapturedContext capturedContext) {
+        Executor executor =
+                DefaultExecutorProvider.wrapping(DefaultExecutorProvider.getDefaultExecutor(), capturedContext);
         return task -> {
             try {
-                DefaultExecutorProvider.getDefaultExecutor().execute(task);
+                executor.execute(task);
             } catch (Throwable error) {
                 Exceptions.restoreInterruptIfInterrupted(error);
                 result.completeExceptionally(error);

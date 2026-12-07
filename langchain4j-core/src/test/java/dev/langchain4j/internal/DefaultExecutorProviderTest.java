@@ -2,7 +2,9 @@ package dev.langchain4j.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.langchain4j.spi.CapturedContext;
 import dev.langchain4j.spi.ExecutorProvider;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -72,5 +74,40 @@ class DefaultExecutorProviderTest {
         ExecutorProvider.set(() -> null);
         assertThat(DefaultExecutorProvider.getDefaultExecutor()).isNotNull();
         assertThat(DefaultExecutorProvider.getDefaultExecutorService()).isNotNull();
+    }
+
+    @Test
+    void wrapping_returns_the_same_executor_when_nothing_was_captured() {
+        Executor exec = Runnable::run;
+        assertThat(DefaultExecutorProvider.wrapping(exec, null)).isSameAs(exec);
+        assertThat(DefaultExecutorProvider.wrapping(exec, CapturedContext.NONE)).isSameAs(exec);
+        assertThat(DefaultExecutorProvider.wrapping(null, CapturedContext.NONE)).isNull();
+    }
+
+    @Test
+    void wrapping_applies_the_captured_context_on_the_executor_thread() throws Exception {
+        ThreadLocal<String> requestId = new ThreadLocal<>();
+        CapturedContext context = task -> () -> {
+            String previous = requestId.get();
+            requestId.set("request-42");
+            try {
+                task.run();
+            } finally {
+                requestId.set(previous);
+            }
+        };
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Executor wrapping = DefaultExecutorProvider.wrapping(executor, context);
+            assertThat(CompletableFuture.supplyAsync(requestId::get, wrapping)
+                            .get(5, java.util.concurrent.TimeUnit.SECONDS))
+                    .isEqualTo("request-42");
+            assertThat(CompletableFuture.supplyAsync(requestId::get, executor)
+                            .get(5, java.util.concurrent.TimeUnit.SECONDS))
+                    .as("the captured context is only restored while the task runs")
+                    .isNull();
+        } finally {
+            executor.shutdownNow();
+        }
     }
 }

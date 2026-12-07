@@ -23,12 +23,14 @@ import dev.langchain4j.data.document.BlankDocumentException;
 import dev.langchain4j.data.document.Document;
 import dev.langchain4j.data.document.DocumentParser;
 import dev.langchain4j.data.document.Metadata;
+import dev.langchain4j.spi.CapturedContext;
 import dev.langchain4j.spi.ExecutorProvider;
 import java.io.ByteArrayInputStream;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -53,7 +55,8 @@ class DoclingDocumentParserTest {
 
     @Test
     void shouldThrowWhenInputStreamIsNull() {
-        DoclingDocumentParser parser = DoclingDocumentParser.builder().doclingClient(mockApi).build();
+        DoclingDocumentParser parser =
+                DoclingDocumentParser.builder().doclingClient(mockApi).build();
 
         assertThatThrownBy(() -> parser.parse(null))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -62,7 +65,8 @@ class DoclingDocumentParserTest {
 
     @Test
     void shouldThrowWhenInputStreamIsEmpty() {
-        DoclingDocumentParser parser = DoclingDocumentParser.builder().doclingClient(mockApi).build();
+        DoclingDocumentParser parser =
+                DoclingDocumentParser.builder().doclingClient(mockApi).build();
 
         assertThatThrownBy(() -> parser.parse(new ByteArrayInputStream(new byte[0])))
                 .isInstanceOf(BlankDocumentException.class);
@@ -90,7 +94,8 @@ class DoclingDocumentParserTest {
         byte[] content = "document content".getBytes();
         mockResponseWithMarkdown("Parsed text");
 
-        DoclingDocumentParser parser = DoclingDocumentParser.builder().doclingClient(mockApi).build();
+        DoclingDocumentParser parser =
+                DoclingDocumentParser.builder().doclingClient(mockApi).build();
         Document document = parser.parse(new ByteArrayInputStream(content));
 
         assertThat(document.metadata().getString("document_size_bytes")).isEqualTo(String.valueOf(content.length));
@@ -99,7 +104,8 @@ class DoclingDocumentParserTest {
     @Test
     void shouldHandleEmptyDocumentWhenApiReturnsEmptyContent() {
         mockResponseWithMarkdown("");
-        DoclingDocumentParser parser = DoclingDocumentParser.builder().doclingClient(mockApi).build();
+        DoclingDocumentParser parser =
+                DoclingDocumentParser.builder().doclingClient(mockApi).build();
 
         assertThatThrownBy(() -> parser.parse(new ByteArrayInputStream("data".getBytes())))
                 .isInstanceOf(BlankDocumentException.class);
@@ -107,7 +113,8 @@ class DoclingDocumentParserTest {
 
     @Test
     void shouldImplementDocumentParserInterface() {
-        assertThat(DoclingDocumentParser.builder().doclingClient(mockApi).build()).isInstanceOf(DocumentParser.class);
+        assertThat(DoclingDocumentParser.builder().doclingClient(mockApi).build())
+                .isInstanceOf(DocumentParser.class);
     }
 
     @Test
@@ -522,6 +529,59 @@ class DoclingDocumentParserTest {
     }
 
     @Test
+    void parseAsyncShouldMapTheResponseWithTheContextCapturedOnTheCallingThread() throws Exception {
+        ThreadLocal<String> requestId = new ThreadLocal<>();
+        var executor = namedSingleThreadExecutor(PARSER_THREAD);
+        var previousProvider = ExecutorProvider.get();
+        var seenOnMapping = new AtomicReference<String>();
+        var stream = new ThreadRecordingInputStream("data".getBytes());
+        var doclingResponse = new CompletableFuture<InBodyConvertDocumentResponse>();
+
+        when(mockApi.convertSourceAsync(any(ConvertDocumentRequest.class))).thenAnswer(invocation -> doclingResponse);
+
+        var parser = DoclingDocumentParser.builder()
+                .doclingClient(mockApi)
+                .executor(executor)
+                .documentTextExtractor(convertResponse -> {
+                    seenOnMapping.set(requestId.get());
+                    return convertResponse.getDocument().getMarkdownContent();
+                })
+                .build();
+
+        ExecutorProvider.set(capturingProvider(requestId));
+        try {
+            requestId.set("request-42");
+            var document = parser.parseAsync(stream).toCompletableFuture();
+            requestId.remove();
+
+            // single-thread executor: this no-op runs only after the parser's task has attached its continuation
+            executor.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            var client = new Thread(
+                    () -> doclingResponse.complete(InBodyConvertDocumentResponse.builder()
+                            .document(DocumentResponse.builder()
+                                    .markdownContent("# Content")
+                                    .build())
+                            .build()),
+                    CLIENT_THREAD);
+            client.start();
+            client.join();
+
+            assertThat(document)
+                    .succeedsWithin(Duration.ofSeconds(5))
+                    .extracting(Document::text)
+                    .isEqualTo("# Content");
+            assertThat(seenOnMapping.get())
+                    .as(
+                            "mapping runs on the parser executor but with the caller's captured context, not the client thread")
+                    .isEqualTo("request-42");
+        } finally {
+            ExecutorProvider.set(previousProvider);
+            requestId.remove();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
     void parseAsyncShouldFailTheStageWhenTheExecutorRejectsTheTask() {
         var executor = Executors.newSingleThreadExecutor();
         executor.shutdown();
@@ -672,5 +732,28 @@ class DoclingDocumentParserTest {
                                 .doctagsContent(doctags)
                                 .build())
                         .build()));
+    }
+
+    private static ExecutorProvider capturingProvider(ThreadLocal<String> requestId) {
+        return new ExecutorProvider() {
+            @Override
+            public Executor executor() {
+                return null;
+            }
+
+            @Override
+            public CapturedContext captureContext() {
+                String captured = requestId.get();
+                return task -> () -> {
+                    String previous = requestId.get();
+                    requestId.set(captured);
+                    try {
+                        task.run();
+                    } finally {
+                        requestId.set(previous);
+                    }
+                };
+            }
+        };
     }
 }
