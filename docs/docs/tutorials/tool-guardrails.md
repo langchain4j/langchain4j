@@ -503,11 +503,39 @@ too, until you remove that message from the memory or clear it. For content that
 where the whole invocation must stop.
 :::
 
-### No retry and no reprompt
+### No reprompt, and retry only for idempotent tools
 
-There is no counterpart of `retry` or `reprompt` of [output guardrails](/tutorials/guardrails#output-guardrails),
-and no `maxRetries`. The failure message already is the feedback to the LLM: it decides what to do next. A model
-that keeps calling a tool will be stopped by `maxToolCallingRoundTrips` (default: 100).
+There is no counterpart of `reprompt` of [output guardrails](/tutorials/guardrails#output-guardrails). The failure
+message already is the feedback to the LLM: it decides what to do next. A model that keeps calling a tool will be
+stopped by `maxToolCallingRoundTrips` (default: 100).
+
+A tool that can run again with the same arguments without side effects can be marked idempotent. When a non-fatal
+output guardrail failure rejects its result, it runs again with the same call, up to `maxAttempts` runs in total,
+before the failure message goes to the LLM:
+
+```java
+class Tools {
+
+    @Tool(idempotent = true)
+    String latestPrice(String ticker, @ToolCallId String callId) {
+        ...
+    }
+}
+
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .tools(new Tools())
+        .toolOutputGuardrails(new CompletePriceGuardrail())
+        .toolOutputGuardrailsConfig(ToolOutputGuardrailsConfig.builder()
+                .maxAttempts(3) // the first run plus up to 2 retries
+                .build())
+        .build();
+```
+
+`maxAttempts` defaults to 1 (no retry). Only an output guardrail failure is retried: a fatal failure, a rewrite and an
+input guardrail failure (the tool did not run) are not. A tool specified programmatically is idempotent when its
+`ToolSpecification` metadata has `ToolSpecification.METADATA_IDEMPOTENT` set to `true`. Every run gets the same
+tool call, so a tool can use its id ([`@ToolCallId`](/tutorials/tools#toolcallid)) as an idempotency key.
 
 ## Declaring tool guardrails
 

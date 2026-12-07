@@ -1036,6 +1036,21 @@ String answer = assistant.chat("Tomorrow I will have a meeting with Klaus at 14:
 ```
 
 The value provided to the AI Service method will be automatically passed to the `@Tool` method.
+
+### `@ToolCallId`
+A `String` parameter of a `@Tool` method annotated with `@ToolCallId` gets the id of the tool call
+(`ToolExecutionRequest.id()`). It is not part of the tool's JSON schema, so the LLM does not see it.
+The id is `null` when the LLM provider sends no id.
+
+```java
+class Tools {
+    @Tool
+    String sendInvoice(String customerId, @ToolCallId String callId) {
+        // use callId as an idempotency key, so a retried call does not send the invoice twice
+        ...
+    }
+}
+```
 This feature is useful if you have multiple users and/or multiple chats/memories per user
 and wish to distinguish between them inside the `@Tool` method.
 
