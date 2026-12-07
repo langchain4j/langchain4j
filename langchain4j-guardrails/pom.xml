@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
@@ -14,6 +13,12 @@
     <version>1.25.0-beta35-SNAPSHOT</version>
     <name>LangChain4j :: Guardrails</name>
     <description>Input and output out-of-the-box guardrails</description>
+
+    <properties>
+        <jakarta.validation-api.version>3.1.1</jakarta.validation-api.version>
+        <hibernate-validator.version>9.1.6.Final</hibernate-validator.version>
+        <expressly.version>6.0.0</expressly.version>
+    </properties>
 
     <dependencies>
 
@@ -44,6 +49,14 @@
             <artifactId>slf4j-api</artifactId>
         </dependency>
 
+        <!-- only needed by BeanValidatingJsonExtractorOutputGuardrail -->
+        <dependency>
+            <groupId>jakarta.validation</groupId>
+            <artifactId>jakarta.validation-api</artifactId>
+            <version>${jakarta.validation-api.version}</version>
+            <optional>true</optional>
+        </dependency>
+
         <!-- test dependencies -->
 
         <dependency>
@@ -63,6 +76,20 @@
         <dependency>
             <groupId>ch.qos.logback</groupId>
             <artifactId>logback-classic</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.hibernate.validator</groupId>
+            <artifactId>hibernate-validator</artifactId>
+            <version>${hibernate-validator.version}</version>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.glassfish.expressly</groupId>
+            <artifactId>expressly</artifactId>
+            <version>${expressly.version}</version>
             <scope>test</scope>
         </dependency>
 

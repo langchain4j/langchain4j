@@ -9,6 +9,7 @@ import dev.langchain4j.guardrail.OutputGuardrail;
 import dev.langchain4j.guardrail.OutputGuardrailResult;
 import dev.langchain4j.internal.JsonParsingUtils;
 import java.lang.reflect.Type;
+import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,6 +24,12 @@ import org.slf4j.LoggerFactory;
  * <p>
  *     When the response is already clean JSON, the result is a plain {@code SUCCESS} carrying the deserialized
  *     object, not a rewritten output: a rewrite would prevent any guardrail later in the chain from reprompting.
+ * </p>
+ * <p>
+ *     After a successful deserialization, {@link #validateObject(Object)} can check the object itself, for example
+ *     its constraints. If it reports problems, the LLM is reprompted with
+ *     {@link #getInvalidObjectReprompt(AiMessage, String, List)}, which lists them. By default it reports none; see
+ *     {@link BeanValidatingJsonExtractorOutputGuardrail} for a subclass that runs Bean Validation.
  * </p>
  * <p>
  *     Deserialization uses a plain Jackson {@link ObjectMapper} with its default settings. A
@@ -49,6 +56,18 @@ public class JsonExtractorOutputGuardrail<T> implements OutputGuardrail {
      */
     public static final String DEFAULT_REPROMPT_PROMPT =
             "Make sure you return a valid JSON object following the specified format";
+
+    /**
+     * The default message to use when reprompting because the deserialized object has problems
+     */
+    public static final String DEFAULT_INVALID_OBJECT_MESSAGE = "Invalid JSON object";
+
+    /**
+     * The default prompt to append to the LLM, followed by one line per problem, when reprompting because the
+     * deserialized object has problems
+     */
+    public static final String DEFAULT_INVALID_OBJECT_REPROMPT_PROMPT =
+            "Fix the following problems and return the whole JSON object again:";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(JsonExtractorOutputGuardrail.class);
     private final ObjectMapper objectMapper;
@@ -89,10 +108,88 @@ public class JsonExtractorOutputGuardrail<T> implements OutputGuardrail {
         var llmResponse = ensureNotNull(responseFromLLM, "responseFromLLM").text();
         LOGGER.debug("LLM output: {}", llmResponse);
 
-        return deserialize(llmResponse)
-                .map(r ->
-                        r.json().equals(llmResponse) ? successWithResult(r.value()) : successWith(r.json(), r.value()))
-                .orElseGet(() -> invokeInvalidJson(responseFromLLM, llmResponse));
+        Optional<JsonParsingUtils.ParsedJson<T>> parsed = deserialize(llmResponse);
+        if (parsed.isEmpty()) {
+            return invokeInvalidJson(responseFromLLM, llmResponse);
+        }
+        JsonParsingUtils.ParsedJson<T> r = parsed.get();
+
+        List<String> problems = validateObject(r.value());
+        if (problems != null && !problems.isEmpty()) {
+            return invokeInvalidObject(responseFromLLM, r.json(), problems);
+        }
+
+        return r.json().equals(llmResponse) ? successWithResult(r.value()) : successWith(r.json(), r.value());
+    }
+
+    /**
+     * Checks the object deserialized from the response, after deserialization succeeded.
+     * <p>
+     *     Override it to check what deserialization can't, such as constraints on the values. Each returned problem
+     *     should be one short line that tells the LLM what to fix, for example {@code "age: must be greater than or
+     *     equal to 0"}.
+     * </p>
+     *
+     * @param value the deserialized object; can be {@code null} if the response was the JSON literal {@code null}
+     * @return the problems found, or an empty list (the default) if the object is valid
+     * @since 1.25.0
+     */
+    protected List<String> validateObject(@SuppressWarnings("unused") T value) {
+        return List.of();
+    }
+
+    /**
+     * Called when {@link #validateObject(Object)} reports problems. Reprompts the LLM with
+     * {@link #getInvalidObjectMessage(AiMessage, String, List)} and
+     * {@link #getInvalidObjectReprompt(AiMessage, String, List)}.
+     *
+     * @param aiMessage the AI message whose object has problems
+     * @param json      the JSON that was deserialized
+     * @param problems  the problems reported by {@link #validateObject(Object)}, never empty
+     * @return the result of this guardrail
+     * @since 1.25.0
+     */
+    protected OutputGuardrailResult invokeInvalidObject(AiMessage aiMessage, String json, List<String> problems) {
+        LOGGER.debug(
+                "Found invalid JSON object for aiMessage = {}, json = {}, problems = {}", aiMessage, json, problems);
+        return reprompt(
+                getInvalidObjectMessage(aiMessage, json, problems),
+                getInvalidObjectReprompt(aiMessage, json, problems));
+    }
+
+    /**
+     * Generates the failure message when the deserialized object has problems.
+     *
+     * @param aiMessage the AI message whose object has problems. This parameter is not used.
+     * @param json      the JSON that was deserialized. This parameter is not used.
+     * @param problems  the problems reported by {@link #validateObject(Object)}
+     * @return {@link #DEFAULT_INVALID_OBJECT_MESSAGE} followed by the problems
+     * @since 1.25.0
+     */
+    protected String getInvalidObjectMessage(
+            @SuppressWarnings("unused") AiMessage aiMessage,
+            @SuppressWarnings("unused") String json,
+            List<String> problems) {
+        return DEFAULT_INVALID_OBJECT_MESSAGE + ": " + String.join("; ", problems);
+    }
+
+    /**
+     * Generates the reprompt when the deserialized object has problems.
+     * <p>
+     *     This message is appended to the user message from the previous request.
+     * </p>
+     *
+     * @param aiMessage the AI message whose object has problems. This parameter is not used.
+     * @param json      the JSON that was deserialized. This parameter is not used.
+     * @param problems  the problems reported by {@link #validateObject(Object)}
+     * @return {@link #DEFAULT_INVALID_OBJECT_REPROMPT_PROMPT} followed by one line per problem
+     * @since 1.25.0
+     */
+    protected String getInvalidObjectReprompt(
+            @SuppressWarnings("unused") AiMessage aiMessage,
+            @SuppressWarnings("unused") String json,
+            List<String> problems) {
+        return DEFAULT_INVALID_OBJECT_REPROMPT_PROMPT + "\n" + String.join("\n", problems);
     }
 
     protected OutputGuardrailResult invokeInvalidJson(AiMessage aiMessage, String json) {
