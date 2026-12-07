@@ -5,9 +5,14 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolHint;
 import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.exception.ToolArgumentsException;
+import dev.langchain4j.guardrail.Guardrail;
+import dev.langchain4j.guardrail.GuardrailRequest;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
+import dev.langchain4j.guardrail.InputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolInputGuardrail;
 import dev.langchain4j.guardrail.ToolInputGuardrailException;
 import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
@@ -21,18 +26,14 @@ import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
 import dev.langchain4j.service.guardrail.spi.ToolGuardrailServiceBuilderFactory;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecutionResult;
-import java.util.List;
-import java.util.Optional;
-import java.util.ServiceLoader;
-import java.util.concurrent.CompletableFuture;
-import java.util.function.Function;
-import dev.langchain4j.exception.ToolArgumentsException;
-import dev.langchain4j.guardrail.Guardrail;
-import dev.langchain4j.guardrail.GuardrailRequest;
-import dev.langchain4j.guardrail.InputGuardrailRequest;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.spi.classloading.ClassInstanceFactory;
 import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
+import java.util.List;
+import java.util.ServiceLoader;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -146,6 +147,17 @@ public interface ToolGuardrailService {
      * @return The configuration, the default one if none was given, never {@code null}.
      */
     ToolInputGuardrailsConfig toolInputGuardrailsConfig();
+
+    /**
+     * The configuration of the output guardrails of the tools, which sets {@link ToolOutputGuardrailsConfig#maxAttempts()}
+     * of an idempotent tool (see {@link ToolKey#toolHints()}).
+     *
+     * @return The configuration, the default one if none was given, never {@code null}.
+     * @since 1.26.0
+     */
+    default ToolOutputGuardrailsConfig toolOutputGuardrailsConfig() {
+        return ToolOutputGuardrailsConfig.builder().build();
+    }
 
     /**
      * Executes the input guardrails of the tool.
@@ -396,7 +408,6 @@ public interface ToolGuardrailService {
         }
     }
 
-
     /**
      * Non-blocking counterpart of {@link #executeGuardrails(ToolKey, ToolExecutionRequest, GuardrailRequestParams,
      * Function)}, with the same rules, for the asynchronous ({@code CompletableFuture}) and reactive
@@ -447,7 +458,6 @@ public interface ToolGuardrailService {
         });
     }
 
-
     /**
      * Creates a builder of {@link ToolGuardrailService}. If a {@link ToolGuardrailServiceBuilderFactory} is found by
      * {@link ServiceLoader}, the first one found provides the builder; otherwise the default builder is used.
@@ -494,6 +504,20 @@ public interface ToolGuardrailService {
         default String toolName() {
             return toolSpecification().name();
         }
+
+        /**
+         * The {@link AiServiceTool#hints() hints} of the tool. {@link ToolHint#IDEMPOTENT} lets an idempotent tool run
+         * again when its output guardrails reject its result (see {@link ToolOutputGuardrailsConfig#maxAttempts()}).
+         * <p>
+         * This is a default method, so keys written before it was added keep working: they return no hints, and their
+         * tools never run again.
+         *
+         * @return The hints, never {@code null}.
+         * @since 1.26.0
+         */
+        default Set<ToolHint> toolHints() {
+            return Set.of();
+        }
     }
 
     /**
@@ -532,7 +556,8 @@ public interface ToolGuardrailService {
          * @param <I> The type of the input guardrails
          * @return This builder.
          */
-        <I extends ToolInputGuardrail> Builder inputGuardrailClasses(@Nullable List<Class<? extends I>> guardrailClasses);
+        <I extends ToolInputGuardrail> Builder inputGuardrailClasses(
+                @Nullable List<Class<? extends I>> guardrailClasses);
 
         /**
          * Sets the classes of the input guardrails that apply to every tool, replacing the ones set before.
@@ -553,7 +578,8 @@ public interface ToolGuardrailService {
          * @param <O> The type of the output guardrails
          * @return This builder.
          */
-        <O extends ToolOutputGuardrail> Builder outputGuardrailClasses(@Nullable List<Class<? extends O>> guardrailClasses);
+        <O extends ToolOutputGuardrail> Builder outputGuardrailClasses(
+                @Nullable List<Class<? extends O>> guardrailClasses);
 
         /**
          * Sets the classes of the output guardrails that apply to every tool, replacing the ones set before.
@@ -563,8 +589,7 @@ public interface ToolGuardrailService {
          * @return This builder.
          */
         @SuppressWarnings("unchecked")
-        default <O extends ToolOutputGuardrail> Builder outputGuardrailClasses(
-                Class<? extends O>... guardrailClasses) {
+        default <O extends ToolOutputGuardrail> Builder outputGuardrailClasses(Class<? extends O>... guardrailClasses) {
             return outputGuardrailClasses((guardrailClasses != null) ? List.of(guardrailClasses) : null);
         }
 

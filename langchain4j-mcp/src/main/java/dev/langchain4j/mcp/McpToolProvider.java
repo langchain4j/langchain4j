@@ -9,7 +9,10 @@ import static java.util.Arrays.asList;
 import dev.langchain4j.agent.tool.ToolHint;
 import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
 import dev.langchain4j.internal.Utils;
+import dev.langchain4j.mcp.client.DefaultMcpClient;
 import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.mcp.client.McpToolMetadataKeys;
 import dev.langchain4j.mcp.resourcesastools.McpResourcesAsToolsPresenter;
@@ -42,9 +45,6 @@ import java.util.function.BiPredicate;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import dev.langchain4j.guardrail.ToolInputGuardrail;
-import dev.langchain4j.guardrail.ToolOutputGuardrail;
-import dev.langchain4j.mcp.client.DefaultMcpClient;
 
 /**
  * A tool provider backed by one or more MCP clients.
@@ -73,7 +73,9 @@ import dev.langchain4j.mcp.client.DefaultMcpClient;
  * <ul>
  *     <li>{@code readOnlyHint: true} becomes {@link ToolHint#READ_ONLY};</li>
  *     <li>{@code destructiveHint: false} becomes {@link ToolHint#NON_DESTRUCTIVE};</li>
- *     <li>{@code openWorldHint: false} becomes {@link ToolHint#CLOSED_WORLD}.</li>
+ *     <li>{@code openWorldHint: false} becomes {@link ToolHint#CLOSED_WORLD};</li>
+ *     <li>{@code idempotentHint: true} becomes {@link ToolHint#IDEMPOTENT}, which that policy does not read; it lets
+ *     the tool run again when a tool output guardrail rejects its result.</li>
  * </ul>
  * An annotation that the server does not send, or sends with a value that is not a boolean, gives no hint, as with the
  * default of the MCP specification (the worst case). An annotation that the tool annotations do not have, but that the
@@ -328,9 +330,10 @@ public class McpToolProvider implements ToolProvider {
     private Set<String> sharedKeys(List<McpClient> clients) {
         Map<String, Set<McpClient>> clientsByKey = new HashMap<>();
         for (McpClient client : clients) {
-            key(client).ifPresent(key -> clientsByKey
-                    .computeIfAbsent(key, ignored -> Collections.newSetFromMap(new IdentityHashMap<>()))
-                    .add(client));
+            key(client)
+                    .ifPresent(key -> clientsByKey
+                            .computeIfAbsent(key, ignored -> Collections.newSetFromMap(new IdentityHashMap<>()))
+                            .add(client));
         }
         Set<String> sharedKeys = new HashSet<>();
         clientsByKey.forEach((key, clientsWithKey) -> {
@@ -360,8 +363,11 @@ public class McpToolProvider implements ToolProvider {
         } catch (RuntimeException e) {
             key = Optional.empty();
             if (keylessClientsReported.add(mcpClient)) {
-                log.warn("Failed to get the key() of MCP client {}: tool guardrails see its tools as an MCP source "
-                        + "without server keys", mcpClient.getClass().getName(), e);
+                log.warn(
+                        "Failed to get the key() of MCP client {}: tool guardrails see its tools as an MCP source "
+                                + "without server keys",
+                        mcpClient.getClass().getName(),
+                        e);
             }
         }
 
@@ -400,6 +406,9 @@ public class McpToolProvider implements ToolProvider {
         }
         if (Boolean.FALSE.equals(metadata.get(McpToolMetadataKeys.OPEN_WORLD_HINT))) {
             hints.add(ToolHint.CLOSED_WORLD);
+        }
+        if (Boolean.TRUE.equals(metadata.get(McpToolMetadataKeys.IDEMPOTENT_HINT))) {
+            hints.add(ToolHint.IDEMPOTENT);
         }
         return hints;
     }

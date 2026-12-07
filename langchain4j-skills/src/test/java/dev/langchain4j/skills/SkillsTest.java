@@ -1,31 +1,6 @@
 package dev.langchain4j.skills;
 
-import dev.langchain4j.agent.tool.Tool;
-import dev.langchain4j.agent.tool.ToolExecutionRequest;
-import dev.langchain4j.agent.tool.ToolSpecification;
-import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.data.message.ToolExecutionResultMessage;
-import dev.langchain4j.memory.chat.MessageWindowChatMemory;
-import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.test.mock.MockChatModel;
-import dev.langchain4j.model.chat.request.ChatRequest;
-import dev.langchain4j.service.AiServices;
-import dev.langchain4j.service.Result;
-import dev.langchain4j.service.tool.AiServiceTool;
-import dev.langchain4j.service.tool.ToolProvider;
-import dev.langchain4j.service.tool.ToolProviderResult;
-import dev.langchain4j.service.tool.policy.ToolCallPolicy;
-import org.junit.jupiter.api.Test;
-import org.mockito.InOrder;
-
-import java.net.URISyntaxException;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.stream.Stream;
-
+import static dev.langchain4j.agent.tool.ToolHint.IDEMPOTENT;
 import static dev.langchain4j.agent.tool.ToolHint.NON_DESTRUCTIVE;
 import static dev.langchain4j.agent.tool.ToolHint.READ_ONLY;
 import static dev.langchain4j.service.AiServicesIT.verifyNoMoreInteractionsFor;
@@ -38,6 +13,31 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
+
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.Result;
+import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.test.mock.MockChatModel;
+import java.net.URISyntaxException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 class SkillsTest {
 
@@ -63,12 +63,10 @@ class SkillsTest {
         }
 
         @Tool
-        void finish() {
-        }
+        void finish() {}
 
         @Tool
-        void reset() {
-        }
+        void reset() {}
 
         @Tool
         String poll() {
@@ -90,8 +88,13 @@ class SkillsTest {
         assertThat(getToolNames(skills.toolProvider()))
                 .containsExactlyInAnyOrder("activate_skill", "read_skill_resource");
         assertThat(skills.toolProvider().provideTools(null).tools().keySet().stream()
-                .filter(it -> it.name().equals("read_skill_resource")).findFirst().get()
-                .parameters().properties().get("relative_path").description())
+                        .filter(it -> it.name().equals("read_skill_resource"))
+                        .findFirst()
+                        .get()
+                        .parameters()
+                        .properties()
+                        .get("relative_path")
+                        .description())
                 .matches(".*For example: references/\\d+\\.md");
 
         // given
@@ -118,8 +121,7 @@ class SkillsTest {
                         .name("reset")
                         .arguments("{}")
                         .build()),
-                AiMessage.from("Done.")
-        );
+                AiMessage.from("Done."));
 
         Assistant assistant = AiServices.builder(Assistant.class)
                 .chatModel(chatModelMock)
@@ -148,25 +150,24 @@ class SkillsTest {
                 .content("""
                         When user asks you to use the 'process' tool, you need to first call the 'generate' tool with
                         2 arguments: arg0 (surname) and arg1 (name).
-                        
+
                         When you have an id, call the 'process' tool with 3 arguments:
                         arg0 (name), arg1 (id), arg2 (surname).
-                        
+
                         If 'process' tool returns code 17, proceed with [this](references/17.md) guide,
                         if it returns code 25, proceed with [this](references/25.md) guide.
                         """)
                 .resources(List.of(
                         SkillResource.builder()
                                 .relativePath("references/17.md")
-                                .content("If 'process' tool returns code 17, you need to call the 'finish' tool. " +
-                                        "Do not call the 'reset' tool!")
+                                .content("If 'process' tool returns code 17, you need to call the 'finish' tool. "
+                                        + "Do not call the 'reset' tool!")
                                 .build(),
                         SkillResource.builder()
                                 .relativePath("references/25.md")
-                                .content("If 'process' tool returns code 25, you need to call the 'reset' tool. " +
-                                        "Do not call the 'finish' tool!")
-                                .build()
-                ))
+                                .content("If 'process' tool returns code 25, you need to call the 'reset' tool. "
+                                        + "Do not call the 'finish' tool!")
+                                .build()))
                 .build();
 
         // when
@@ -201,8 +202,7 @@ class SkillsTest {
                         .name("reset")
                         .arguments("{}")
                         .build()),
-                AiMessage.from("Done.")
-        );
+                AiMessage.from("Done."));
 
         Assistant assistant = AiServices.builder(Assistant.class)
                 .chatModel(chatModelMock)
@@ -276,8 +276,7 @@ class SkillsTest {
                         .name("reset")
                         .arguments("{}")
                         .build()),
-                AiMessage.from("Done.")
-        );
+                AiMessage.from("Done."));
 
         Assistant assistant = AiServices.builder(Assistant.class)
                 .chatModel(chatModelMock)
@@ -324,8 +323,8 @@ class SkillsTest {
         assertThat(tools)
                 .extracting(AiServiceTool::name, AiServiceTool::hints)
                 .containsExactlyInAnyOrder(
-                        tuple("activate_skill", Set.of(READ_ONLY, NON_DESTRUCTIVE)),
-                        tuple("read_skill_resource", Set.of(READ_ONLY, NON_DESTRUCTIVE)));
+                        tuple("activate_skill", Set.of(READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT)),
+                        tuple("read_skill_resource", Set.of(READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT)));
         assertThat(tools).noneMatch(ToolCallPolicy::hasSideEffectsToApprove);
     }
 
@@ -338,7 +337,8 @@ class SkillsTest {
                 .description("Describes how to query and manage the internal inventory system")
                 .content("When asked about inventory or stock levels, use the 'query_inventory' tool.")
                 .toolProviders(request -> ToolProviderResult.builder()
-                        .add(ToolSpecification.builder()
+                        .add(
+                                ToolSpecification.builder()
                                         .name("query_inventory")
                                         .description("Queries the internal inventory system for stock levels")
                                         .build(),
@@ -362,8 +362,7 @@ class SkillsTest {
                                 .name("query_inventory")
                                 .description("Queries the internal inventory system for stock levels")
                                 .build(),
-                        (req, memoryId) -> "47 units in stock"
-                ))
+                        (req, memoryId) -> "47 units in stock"))
                 .build();
 
         verifyToolsHiddenBeforeActivationAndVisibleAfter(skill);
@@ -393,7 +392,8 @@ class SkillsTest {
                 .content("When asked about inventory or stock levels, use the 'query_inventory' tool.")
                 .tools(new InventoryTools())
                 .toolProviders(request -> ToolProviderResult.builder()
-                        .add(ToolSpecification.builder()
+                        .add(
+                                ToolSpecification.builder()
                                         .name("update_inventory")
                                         .description("Updates inventory stock level")
                                         .build(),
@@ -412,8 +412,7 @@ class SkillsTest {
                         .name("query_inventory")
                         .arguments("{}")
                         .build()),
-                AiMessage.from("There are 47 units in stock for widgets.")
-        );
+                AiMessage.from("There are 47 units in stock for widgets."));
         ChatModel spyChatModel = spy(chatModelMock);
 
         Assistant assistant = AiServices.builder(Assistant.class)
@@ -434,17 +433,15 @@ class SkillsTest {
         // then
         InOrder inOrder = inOrder(spyChatModel);
 
-        inOrder.verify(spyChatModel).chat(argThat((ChatRequest request) ->
-                containsTool(request, "activate_skill")
+        inOrder.verify(spyChatModel)
+                .chat(argThat((ChatRequest request) -> containsTool(request, "activate_skill")
                         && !containsTool(request, "query_inventory")
-                        && !containsTool(request, "update_inventory")
-        ));
+                        && !containsTool(request, "update_inventory")));
 
-        inOrder.verify(spyChatModel, atLeast(1)).chat(argThat((ChatRequest request) ->
-                containsTool(request, "activate_skill")
+        inOrder.verify(spyChatModel, atLeast(1))
+                .chat(argThat((ChatRequest request) -> containsTool(request, "activate_skill")
                         && containsTool(request, "query_inventory")
-                        && containsTool(request, "update_inventory")
-        ));
+                        && containsTool(request, "update_inventory")));
 
         verifyNoMoreInteractionsFor(spyChatModel);
     }
@@ -474,8 +471,7 @@ class SkillsTest {
                         .name("query_inventory")
                         .arguments("{}")
                         .build()),
-                AiMessage.from("There are 47 units in stock for gadgets.")
-        );
+                AiMessage.from("There are 47 units in stock for gadgets."));
         ChatModel spyChatModel = spy(chatModelMock);
 
         Assistant assistant = AiServices.builder(Assistant.class)
@@ -496,15 +492,13 @@ class SkillsTest {
         // then
         InOrder inOrder = inOrder(spyChatModel);
 
-        inOrder.verify(spyChatModel).chat(argThat((ChatRequest request) ->
-                containsTool(request, "activate_skill")
-                        && !containsTool(request, "query_inventory")
-        ));
+        inOrder.verify(spyChatModel)
+                .chat(argThat((ChatRequest request) ->
+                        containsTool(request, "activate_skill") && !containsTool(request, "query_inventory")));
 
-        inOrder.verify(spyChatModel, times(2)).chat(argThat((ChatRequest request) ->
-                containsTool(request, "activate_skill")
-                        && containsTool(request, "query_inventory")
-        ));
+        inOrder.verify(spyChatModel, times(2))
+                .chat(argThat((ChatRequest request) ->
+                        containsTool(request, "activate_skill") && containsTool(request, "query_inventory")));
 
         verifyNoMoreInteractionsFor(spyChatModel);
 
@@ -512,10 +506,9 @@ class SkillsTest {
         assistant.chat("Now check the inventory for gadgets");
 
         // then
-        inOrder.verify(spyChatModel, times(2)).chat(argThat((ChatRequest request) ->
-                containsTool(request, "activate_skill")
-                        && containsTool(request, "query_inventory")
-        ));
+        inOrder.verify(spyChatModel, times(2))
+                .chat(argThat((ChatRequest request) ->
+                        containsTool(request, "activate_skill") && containsTool(request, "query_inventory")));
 
         verifyNoMoreInteractionsFor(spyChatModel);
     }
@@ -563,8 +556,7 @@ class SkillsTest {
                         .name("get_weather")
                         .arguments("{}")
                         .build()),
-                AiMessage.from("The weather is sunny.")
-        );
+                AiMessage.from("The weather is sunny."));
         ChatModel spyChatModel = spy(chatModelMock);
 
         Assistant assistant = AiServices.builder(Assistant.class)
@@ -588,17 +580,15 @@ class SkillsTest {
         InOrder inOrder = inOrder(spyChatModel);
 
         // First call: only activate_skill, no skill-specific tools
-        inOrder.verify(spyChatModel).chat(argThat((ChatRequest request) ->
-                containsTool(request, "activate_skill")
+        inOrder.verify(spyChatModel)
+                .chat(argThat((ChatRequest request) -> containsTool(request, "activate_skill")
                         && !containsTool(request, "get_weather")
-                        && !containsTool(request, "get_time")
-        ));
+                        && !containsTool(request, "get_time")));
 
         // After activating weather skill: get_weather should appear, get_time should NOT
-        inOrder.verify(spyChatModel, atLeast(1)).chat(argThat((ChatRequest request) ->
-                containsTool(request, "get_weather")
-                        && !containsTool(request, "get_time")
-        ));
+        inOrder.verify(spyChatModel, atLeast(1))
+                .chat(argThat((ChatRequest request) ->
+                        containsTool(request, "get_weather") && !containsTool(request, "get_time")));
 
         verifyNoMoreInteractionsFor(spyChatModel);
     }
@@ -634,8 +624,7 @@ class SkillsTest {
                         .name("query_inventory")
                         .arguments("{}")
                         .build()),
-                AiMessage.from("There are 47 units in stock.")
-        );
+                AiMessage.from("There are 47 units in stock."));
         ChatModel spyChatModel = spy(chatModelMock);
 
         Assistant assistant = AiServices.builder(Assistant.class)
@@ -658,23 +647,21 @@ class SkillsTest {
         InOrder inOrder = inOrder(spyChatModel);
 
         // first call: normal tools + activate_skill, but NOT query_inventory (skill not yet activated)
-        inOrder.verify(spyChatModel).chat(argThat((ChatRequest request) ->
-                containsTool(request, "activate_skill")
+        inOrder.verify(spyChatModel)
+                .chat(argThat((ChatRequest request) -> containsTool(request, "activate_skill")
                         && containsTool(request, "process")
                         && containsTool(request, "generate")
                         && containsTool(request, "finish")
                         && containsTool(request, "reset")
                         && containsTool(request, "poll")
-                        && !containsTool(request, "query_inventory")
-        ));
+                        && !containsTool(request, "query_inventory")));
 
         // after activation: normal tools still present alongside skill-scoped tool
-        inOrder.verify(spyChatModel, atLeast(1)).chat(argThat((ChatRequest request) ->
-                containsTool(request, "activate_skill")
+        inOrder.verify(spyChatModel, atLeast(1))
+                .chat(argThat((ChatRequest request) -> containsTool(request, "activate_skill")
                         && containsTool(request, "process")
                         && containsTool(request, "generate")
-                        && containsTool(request, "query_inventory")
-        ));
+                        && containsTool(request, "query_inventory")));
 
         verifyNoMoreInteractionsFor(spyChatModel);
     }
@@ -688,12 +675,14 @@ class SkillsTest {
                 .description("Inventory management")
                 .content("Use query_inventory to check stock and reorder_item to reorder.")
                 .toolProviders(request -> ToolProviderResult.builder()
-                        .add(ToolSpecification.builder()
+                        .add(
+                                ToolSpecification.builder()
                                         .name("query_inventory")
                                         .description("Queries inventory levels")
                                         .build(),
                                 (req, memoryId) -> "47 units")
-                        .add(ToolSpecification.builder()
+                        .add(
+                                ToolSpecification.builder()
                                         .name("reorder_item")
                                         .description("Reorders an item")
                                         .build(),
@@ -706,12 +695,14 @@ class SkillsTest {
                 .description("Reporting")
                 .content("Use query_inventory to get data and generate_report to produce a report.")
                 .toolProviders(request -> ToolProviderResult.builder()
-                        .add(ToolSpecification.builder()
+                        .add(
+                                ToolSpecification.builder()
                                         .name("query_inventory")
                                         .description("Queries inventory levels")
                                         .build(),
                                 (req, memoryId) -> "47 units")
-                        .add(ToolSpecification.builder()
+                        .add(
+                                ToolSpecification.builder()
                                         .name("generate_report")
                                         .description("Generates a report")
                                         .build(),
@@ -740,8 +731,7 @@ class SkillsTest {
                         .name("generate_report")
                         .arguments("{}")
                         .build()),
-                AiMessage.from("Report generated.")
-        );
+                AiMessage.from("Report generated."));
         ChatModel spyChatModel = spy(chatModelMock);
 
         Assistant assistant = AiServices.builder(Assistant.class)
@@ -764,12 +754,11 @@ class SkillsTest {
         InOrder inOrder = inOrder(spyChatModel);
 
         // first call: only activate_skill, no skill-scoped tools
-        inOrder.verify(spyChatModel).chat(argThat((ChatRequest request) ->
-                containsTool(request, "activate_skill")
+        inOrder.verify(spyChatModel)
+                .chat(argThat((ChatRequest request) -> containsTool(request, "activate_skill")
                         && !containsTool(request, "query_inventory")
                         && !containsTool(request, "reorder_item")
-                        && !containsTool(request, "generate_report")
-        ));
+                        && !containsTool(request, "generate_report")));
 
         // after activation(s): all unique tools present, no duplicates
         inOrder.verify(spyChatModel, atLeast(1)).chat(argThat((ChatRequest request) -> {
@@ -810,10 +799,11 @@ class SkillsTest {
                 .description("Inventory management skill")
                 .content("Use query_inventory to check stock.")
                 .tools(Map.of(
-                        ToolSpecification.builder().name("query_inventory")
-                                .description("Queries inventory").build(),
-                        (req, memoryId) -> "47 units"
-                ))
+                        ToolSpecification.builder()
+                                .name("query_inventory")
+                                .description("Queries inventory")
+                                .build(),
+                        (req, memoryId) -> "47 units"))
                 .build();
 
         Skills skills = Skills.from(skill);
@@ -827,8 +817,7 @@ class SkillsTest {
                         .name("activate_skill")
                         .arguments("{\"skill_name\": \"inventory\"}")
                         .build()),
-                AiMessage.from("Done.")
-        );
+                AiMessage.from("Done."));
         MockChatModel spyChatModel = spy(chatModel);
 
         Assistant assistant = AiServices.builder(Assistant.class)
@@ -850,10 +839,9 @@ class SkillsTest {
         InOrder inOrder = inOrder(spyChatModel);
 
         // first call: no skill tools yet
-        inOrder.verify(spyChatModel).chat(argThat((ChatRequest request) ->
-                containsTool(request, "activate_skill")
-                        && !containsTool(request, "query_inventory")
-        ));
+        inOrder.verify(spyChatModel)
+                .chat(argThat((ChatRequest request) ->
+                        containsTool(request, "activate_skill") && !containsTool(request, "query_inventory")));
 
         // subsequent calls: query_inventory visible, no duplicates
         inOrder.verify(spyChatModel, times(2)).chat(argThat((ChatRequest request) -> {
@@ -870,21 +858,18 @@ class SkillsTest {
     void activating_invalid_skill_should_return_error_to_llm() {
 
         // given
-        Skills skills = Skills.from(
-                Skill.builder()
-                        .name("inventory")
-                        .description("Inventory management skill")
-                        .content("Use query_inventory to check stock.")
-                        .build()
-        );
+        Skills skills = Skills.from(Skill.builder()
+                .name("inventory")
+                .description("Inventory management skill")
+                .content("Use query_inventory to check stock.")
+                .build());
 
         MockChatModel chatModel = MockChatModel.thatResponds(
                 AiMessage.from(ToolExecutionRequest.builder()
                         .name("activate_skill")
                         .arguments("{\"skill_name\": \"non-existent\"}")
                         .build()),
-                AiMessage.from("Sorry, that skill doesn't exist.")
-        );
+                AiMessage.from("Sorry, that skill doesn't exist."));
         MockChatModel spyChatModel = spy(chatModel);
 
         Assistant assistant = AiServices.builder(Assistant.class)
@@ -903,18 +888,15 @@ class SkillsTest {
         var inOrder = inOrder(spyChatModel);
 
         // LLM call 1: activate_skill with invalid name
-        inOrder.verify(spyChatModel).chat(argThat((ChatRequest request) ->
-                containsTool(request, "activate_skill")
-        ));
+        inOrder.verify(spyChatModel).chat(argThat((ChatRequest request) -> containsTool(request, "activate_skill")));
 
         // LLM call 2: error message sent back containing available skill names
-        inOrder.verify(spyChatModel).chat(argThat((ChatRequest request) ->
-                request.messages().stream()
+        inOrder.verify(spyChatModel)
+                .chat(argThat((ChatRequest request) -> request.messages().stream()
                         .filter(msg -> msg instanceof ToolExecutionResultMessage)
                         .map(msg -> (ToolExecutionResultMessage) msg)
-                        .anyMatch(msg -> msg.text().contains("'inventory'")
-                                && msg.text().contains("non-existent"))
-        ));
+                        .anyMatch(msg ->
+                                msg.text().contains("'inventory'") && msg.text().contains("non-existent"))));
 
         verifyNoMoreInteractionsFor(spyChatModel);
     }

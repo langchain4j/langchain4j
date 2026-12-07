@@ -1,7 +1,7 @@
 package dev.langchain4j.service.tool.policy;
 
-import static dev.langchain4j.agent.tool.ToolHint.NON_DESTRUCTIVE;
 import static dev.langchain4j.agent.tool.ToolHint.CLOSED_WORLD;
+import static dev.langchain4j.agent.tool.ToolHint.NON_DESTRUCTIVE;
 import static dev.langchain4j.agent.tool.ToolHint.READ_ONLY;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.aiServiceTool;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.call;
@@ -31,12 +31,14 @@ class RequireApprovalUnlessAllPolicyTest {
     @Test
     void requires_approval_and_says_what_the_tool_may_do() {
         assertThat(decisionFor(aiServiceTool("searchWeb", READ_ONLY)))
-                .isEqualTo(ToolCallPolicyDecision.requireApproval("The tool may reach the outside world (no CLOSED_WORLD hint)."));
+                .isEqualTo(ToolCallPolicyDecision.requireApproval(
+                        "The tool may reach the outside world (no CLOSED_WORLD hint)."));
         assertThat(decisionFor(aiServiceTool("addNote", NON_DESTRUCTIVE, CLOSED_WORLD)))
                 .isEqualTo(ToolCallPolicyDecision.requireApproval("The tool may change data (no READ_ONLY hint)."));
         assertThat(decisionFor(aiServiceTool("transferMoney")))
-                .isEqualTo(ToolCallPolicyDecision.requireApproval(
-                        "The tool may change data (no READ_ONLY hint) and may reach the outside world (no CLOSED_WORLD hint)."));
+                .isEqualTo(
+                        ToolCallPolicyDecision.requireApproval(
+                                "The tool may change data (no READ_ONLY hint) and may reach the outside world (no CLOSED_WORLD hint)."));
     }
 
     @Test
@@ -51,11 +53,29 @@ class RequireApprovalUnlessAllPolicyTest {
     }
 
     @Test
+    void says_what_a_tool_without_the_idempotent_hint_may_do() {
+        ToolCallPolicy idempotent = ToolCallPolicy.requireApprovalUnlessAll(ToolHint.IDEMPOTENT);
+
+        assertThat(idempotent
+                        .decide(request(
+                                List.of(aiServiceTool("getBalance", READ_ONLY), aiServiceTool("sendEmail")),
+                                call("1", "getBalance"),
+                                call("2", "sendEmail")))
+                        .decisions())
+                .containsExactly(
+                        ToolCallPolicyDecision.allow(),
+                        ToolCallPolicyDecision.requireApproval(
+                                "The tool may have more effect when called again (no IDEMPOTENT hint)."));
+    }
+
+    @Test
     void with_one_hint() {
         ToolCallPolicy readOnly = ToolCallPolicy.requireApprovalUnlessAll(READ_ONLY);
 
         assertThat(readOnly.decide(request(
-                                List.of(aiServiceTool("getBalance", READ_ONLY), aiServiceTool("addNote", NON_DESTRUCTIVE)),
+                                List.of(
+                                        aiServiceTool("getBalance", READ_ONLY),
+                                        aiServiceTool("addNote", NON_DESTRUCTIVE)),
                                 call("1", "getBalance"),
                                 call("2", "addNote")))
                         .decisions())
@@ -66,9 +86,11 @@ class RequireApprovalUnlessAllPolicyTest {
 
     @Test
     void non_destructive_can_be_a_required_hint() {
-        ToolCallPolicy nonDestructiveClosedWorld = ToolCallPolicy.requireApprovalUnlessAll(NON_DESTRUCTIVE, CLOSED_WORLD);
+        ToolCallPolicy nonDestructiveClosedWorld =
+                ToolCallPolicy.requireApprovalUnlessAll(NON_DESTRUCTIVE, CLOSED_WORLD);
 
-        assertThat(nonDestructiveClosedWorld.decide(request(
+        assertThat(nonDestructiveClosedWorld
+                        .decide(request(
                                 List.of(
                                         aiServiceTool("updateAddress", CLOSED_WORLD),
                                         aiServiceTool("addNote", NON_DESTRUCTIVE, CLOSED_WORLD),

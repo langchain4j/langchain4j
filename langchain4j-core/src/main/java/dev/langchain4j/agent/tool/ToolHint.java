@@ -40,6 +40,7 @@ import dev.langchain4j.Experimental;
  *     <tr><td>{@link #READ_ONLY}</td><td>{@code readOnlyHint: true}</td><td>{@code false}</td></tr>
  *     <tr><td>{@link #NON_DESTRUCTIVE}</td><td>{@code destructiveHint: false}</td><td>{@code true}</td></tr>
  *     <tr><td>{@link #CLOSED_WORLD}</td><td>{@code openWorldHint: false}</td><td>{@code true}</td></tr>
+ *     <tr><td>{@link #IDEMPOTENT}</td><td>{@code idempotentHint: true}</td><td>{@code false}</td></tr>
  * </table>
  *
  * @since 1.26.0
@@ -76,5 +77,25 @@ public enum ToolHint {
      * example, the world of a web search tool is open, whereas that of a memory tool is not. Same as
      * {@code openWorldHint: false} in MCP.
      */
-    CLOSED_WORLD
+    CLOSED_WORLD,
+
+    /**
+     * Calling the tool again with the same arguments has no additional effect on its environment. For example, a
+     * tool that sets the status of a ticket to a given value. Same as {@code idempotentHint: true} in MCP.
+     * <p>
+     * A tool that sends an email or appends a row each time it runs is not {@code IDEMPOTENT}. An idempotent tool can
+     * still be destructive: setting a status overwrites the old one.
+     * <p>
+     * A read-only tool has no effect to repeat, so a tool marked {@link #READ_ONLY} is also {@code IDEMPOTENT}:
+     * AI Services add {@code IDEMPOTENT} to its hints (in MCP, {@code idempotentHint} only has a meaning when
+     * {@code readOnlyHint} is {@code false}).
+     * <p>
+     * AI Services run an idempotent tool again when a non-fatal tool output guardrail rejects its result, up to
+     * {@code ToolOutputGuardrailsConfig.maxAttempts()} runs, before the failure message goes to the LLM. Each run gets
+     * the same tool call, so the tool can use its id ({@link ToolCallId}) as an idempotency key.
+     * {@code ToolCallPolicy.requireApprovalForSideEffects()} does not read this hint.
+     *
+     * @since 1.26.0
+     */
+    IDEMPOTENT
 }
