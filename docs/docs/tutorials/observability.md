@@ -114,6 +114,18 @@ var myService = AiServices.builder(MyAiService.class)
         .build();
 ```
 
+By default, the `invocationId` is a random UUID and the `timestamp` is the current time. Both can be supplied, for
+example when the AI Service runs inside a durable execution engine (Temporal, DBOS, Restate) that replays code and
+needs every value it reads to be the same on replay:
+
+```java
+var myService = AiServices.builder(MyAiService.class)
+        .chatModel(chatModel)
+        .invocationIdSupplier(Workflow::randomUUID)
+        .invocationTimestampSupplier(() -> Instant.ofEpochMilli(Workflow.currentTimeMillis()))
+        .build();
+```
+
 ### Listening for the whole invocation
 
 Rather than listening for each individual event, you can register an [`AiServiceInvocationSummaryListener`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/listener/AiServiceInvocationSummaryListener.java) to receive a single [`AiServiceInvocationSummaryEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/AiServiceInvocationSummaryEvent.java) once an invocation is over. Its `events()` method returns every event fired for the invocation (i.e. every event with the same `invocationId`), in the order they were fired, starting with the `AiServiceStartedEvent` and ending with the `AiServiceCompletedEvent`, `AiServiceErrorEvent` or `AiServiceCancelledEvent`. It also contains the other events of the invocation, such as `RetrievalAugmentedEvent`s and `ToolExecutedEvent`s. If the invocation calls other AI Services (for example from a tool), it also contains their `AiServiceInvocationSummaryEvent`s, which have their own `invocationId` (see below).
