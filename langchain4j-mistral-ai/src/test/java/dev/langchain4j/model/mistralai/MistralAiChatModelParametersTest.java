@@ -6,6 +6,7 @@ import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.http.client.MockHttpClient;
 import dev.langchain4j.http.client.MockHttpClientBuilder;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class MistralAiChatModelParametersTest {
@@ -87,5 +88,80 @@ class MistralAiChatModelParametersTest {
         }
 
         assertThat(mockHttpClient.request().body().replaceAll("\\s", "")).contains("\"safe_prompt\":true");
+    }
+
+    @Test
+    void reasoning_effort_and_custom_parameters_from_model_builder_are_sent() {
+        MockHttpClient mockHttpClient = new MockHttpClient();
+        MistralAiChatModel model = MistralAiChatModel.builder()
+                .httpClientBuilder(new MockHttpClientBuilder(mockHttpClient))
+                .apiKey("dummy")
+                .modelName("mistral-medium-3-5")
+                .reasoningEffort("high")
+                .customParameters(Map.of("custom_flag", true))
+                .maxRetries(0)
+                .build();
+
+        assertThat(model.defaultRequestParameters().reasoningEffort()).isEqualTo("high");
+
+        try {
+            model.chat("hi");
+        } catch (Exception ignored) {
+        }
+
+        assertThat(mockHttpClient.request().body().replaceAll("\\s", ""))
+                .contains("\"reasoning_effort\":\"high\"")
+                .contains("\"custom_flag\":true")
+                .doesNotContain("custom_parameters")
+                .doesNotContain("customParameters");
+    }
+
+    @Test
+    void per_call_reasoning_effort_and_custom_parameters_override_model_defaults() {
+        MockHttpClient mockHttpClient = new MockHttpClient();
+        MistralAiChatModel model = MistralAiChatModel.builder()
+                .httpClientBuilder(new MockHttpClientBuilder(mockHttpClient))
+                .apiKey("dummy")
+                .modelName("mistral-medium-3-5")
+                .reasoningEffort("none")
+                .customParameters(Map.of("from_model", 1))
+                .maxRetries(0)
+                .build();
+
+        ChatRequest request = ChatRequest.builder()
+                .messages(UserMessage.from("hi"))
+                .parameters(MistralAiChatRequestParameters.builder()
+                        .reasoningEffort("high")
+                        .customParameters(Map.of("from_call", 2))
+                        .build())
+                .build();
+
+        try {
+            model.chat(request);
+        } catch (Exception ignored) {
+        }
+
+        assertThat(mockHttpClient.request().body().replaceAll("\\s", ""))
+                .contains("\"reasoning_effort\":\"high\"")
+                .contains("\"from_call\":2")
+                .doesNotContain("from_model");
+    }
+
+    @Test
+    void reasoning_effort_is_not_sent_when_not_set() {
+        MockHttpClient mockHttpClient = new MockHttpClient();
+        MistralAiChatModel model = MistralAiChatModel.builder()
+                .httpClientBuilder(new MockHttpClientBuilder(mockHttpClient))
+                .apiKey("dummy")
+                .modelName("mistral-small-latest")
+                .maxRetries(0)
+                .build();
+
+        try {
+            model.chat("hi");
+        } catch (Exception ignored) {
+        }
+
+        assertThat(mockHttpClient.request().body()).doesNotContain("reasoning_effort");
     }
 }
