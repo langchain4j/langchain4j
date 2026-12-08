@@ -303,7 +303,7 @@ public final class GoogleGenAiBatchEmbeddingModel implements BatchEmbeddingModel
          * It limits each request (submitting, retrieving, listing or cancelling a batch),
          * not how long a batch job runs.
          * Batch submission retries are controlled by {@link #maxRetries(Integer)};
-         * other operations use the SDK retry policy. Each attempt gets the full timeout.
+         * other operations use the SDK retry policy. Each submission attempt gets the full timeout.
          * Defaults to 20 minutes.
          * Ignored when {@link #client(Client)} is set.
          *

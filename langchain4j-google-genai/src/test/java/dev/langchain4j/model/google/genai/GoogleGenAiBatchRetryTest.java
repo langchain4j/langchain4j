@@ -136,8 +136,8 @@ class GoogleGenAiBatchRetryTest {
         BatchPage<?> page = calls.list().apply(new BatchPagination(2, "page-1"));
 
         assertThat(requests).hasSize(2);
-        assertThat(requests).allSatisfy(uri -> assertThat(uri.getRawQuery())
-                .contains("pageSize=2", "pageToken=page-1"));
+        assertThat(requests)
+                .allSatisfy(uri -> assertThat(uri.getRawQuery()).contains("pageSize=2", "pageToken=page-1"));
         assertThat(page.batches()).hasSize(1);
         assertThat(page.batches().get(0).batchId()).isEqualTo(BATCH_ID);
     }
@@ -191,9 +191,8 @@ class GoogleGenAiBatchRetryTest {
     private static Stream<Arguments> customClientPolicies() {
         return Arrays.stream(ModelKind.values())
                 .flatMap(kind -> Stream.of(Operation.SUBMIT, Operation.SUBMIT_FILE)
-                        .flatMap(operation -> Stream.of(
-                                Arguments.of(kind, operation, 2, 0),
-                                Arguments.of(kind, operation, 1, 1))));
+                        .flatMap(operation ->
+                                Stream.of(Arguments.of(kind, operation, 2, 0), Arguments.of(kind, operation, 1, 1))));
     }
 
     private BatchCalls calls(ModelKind kind, Integer maxRetries, Client client) {

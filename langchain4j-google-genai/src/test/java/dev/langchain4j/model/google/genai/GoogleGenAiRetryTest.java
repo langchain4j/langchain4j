@@ -198,40 +198,49 @@ class GoogleGenAiRetryTest {
     }
 
     static Stream<Arguments> otherModelRetryCases() {
-        return otherModels().flatMap(model -> Stream.of(
-                Arguments.of(model, 0, 1), Arguments.of(model, 1, 2), Arguments.of(model, null, 4)));
+        return otherModels()
+                .flatMap(model ->
+                        Stream.of(Arguments.of(model, 0, 1), Arguments.of(model, 1, 2), Arguments.of(model, null, 4)));
     }
 
     static Stream<Named<ModelRequestFactory>> otherModels() {
         return Stream.of(
-                Named.of("embedding", (url, maxRetries) -> () -> GoogleGenAiEmbeddingModel.builder()
-                        .apiKey("test-key")
-                        .apiEndpoint(url)
-                        .modelName("gemini-test")
-                        .maxRetries(maxRetries)
-                        .build()
-                        .embed("Hi")),
-                Named.of("image", (url, maxRetries) -> () -> GoogleGenAiImageModel.builder()
-                        .apiKey("test-key")
-                        .apiEndpoint(url)
-                        .modelName("gemini-test")
-                        .maxRetries(maxRetries)
-                        .build()
-                        .generate("Hi")),
-                Named.of("text to speech", (url, maxRetries) -> () -> GoogleGenAiTextToSpeechModel.builder()
-                        .apiKey("test-key")
-                        .apiEndpoint(url)
-                        .modelName("gemini-test")
-                        .maxRetries(maxRetries)
-                        .build()
-                        .synthesize("Hi")),
-                Named.of("token counting", (url, maxRetries) -> () -> GoogleGenAiTokenCountEstimator.builder()
-                        .apiKey("test-key")
-                        .apiEndpoint(url)
-                        .modelName("gemini-test")
-                        .maxRetries(maxRetries)
-                        .build()
-                        .estimateTokenCountInText("Hi")));
+                Named.of(
+                        "embedding",
+                        (url, maxRetries) -> () -> GoogleGenAiEmbeddingModel.builder()
+                                .apiKey("test-key")
+                                .apiEndpoint(url)
+                                .modelName("gemini-test")
+                                .maxRetries(maxRetries)
+                                .build()
+                                .embed("Hi")),
+                Named.of(
+                        "image",
+                        (url, maxRetries) -> () -> GoogleGenAiImageModel.builder()
+                                .apiKey("test-key")
+                                .apiEndpoint(url)
+                                .modelName("gemini-test")
+                                .maxRetries(maxRetries)
+                                .build()
+                                .generate("Hi")),
+                Named.of(
+                        "text to speech",
+                        (url, maxRetries) -> () -> GoogleGenAiTextToSpeechModel.builder()
+                                .apiKey("test-key")
+                                .apiEndpoint(url)
+                                .modelName("gemini-test")
+                                .maxRetries(maxRetries)
+                                .build()
+                                .synthesize("Hi")),
+                Named.of(
+                        "token counting",
+                        (url, maxRetries) -> () -> GoogleGenAiTokenCountEstimator.builder()
+                                .apiKey("test-key")
+                                .apiEndpoint(url)
+                                .modelName("gemini-test")
+                                .maxRetries(maxRetries)
+                                .build()
+                                .estimateTokenCountInText("Hi")));
     }
 
     @ParameterizedTest
@@ -247,21 +256,27 @@ class GoogleGenAiRetryTest {
 
     static Stream<Named<Function<String, ThrowingCallable>>> sdkManagedRequests() {
         return Stream.of(
-                Named.of("files", url -> () -> GoogleGenAiFiles.builder()
-                        .apiKey("test-key")
-                        .apiEndpoint(url)
-                        .build()
-                        .getMetadata("files/test")),
-                Named.of("caches", url -> () -> GoogleGenAiCaches.builder()
-                        .apiKey("test-key")
-                        .apiEndpoint(url)
-                        .build()
-                        .getCache("cachedContents/test")),
-                Named.of("model catalog", url -> () -> GoogleGenAiModelCatalog.builder()
-                        .apiKey("test-key")
-                        .apiEndpoint(url)
-                        .build()
-                        .listModels()));
+                Named.of(
+                        "files",
+                        url -> () -> GoogleGenAiFiles.builder()
+                                .apiKey("test-key")
+                                .apiEndpoint(url)
+                                .build()
+                                .getMetadata("files/test")),
+                Named.of(
+                        "caches",
+                        url -> () -> GoogleGenAiCaches.builder()
+                                .apiKey("test-key")
+                                .apiEndpoint(url)
+                                .build()
+                                .getCache("cachedContents/test")),
+                Named.of(
+                        "model catalog",
+                        url -> () -> GoogleGenAiModelCatalog.builder()
+                                .apiKey("test-key")
+                                .apiEndpoint(url)
+                                .build()
+                                .listModels()));
     }
 
     @Test
