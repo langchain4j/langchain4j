@@ -26,9 +26,12 @@ import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 class ToolSpecificationHelperTest {
 
@@ -1717,5 +1720,323 @@ class ToolSpecificationHelperTest {
 
         assertThat(parameters.properties()).containsOnlyKeys("title");
         assertThat(parameters.properties().get("title")).isInstanceOf(JsonStringSchema.class);
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void allOfRefFanOutIsExcludedAndOtherToolsAreKept() {
+        // Each definition references the next one twice, so inlining them all would create about 2^16 nodes
+        // from a schema of a few kilobytes. With 40 levels instead of 16, that would be 2^40 nodes.
+        List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
+                toolList(toolListJson(tool("fan_out", fanOutSchema(16)), tool("plain", "{\"type\": \"object\"}"))),
+                1_000);
+
+        assertThat(toolSpecifications).extracting(ToolSpecification::name).containsExactly("plain");
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void allOfRefsToEveryOtherDefinitionAreExcluded() {
+        // Every definition references every definition: the cycle guard stops loops, but without a limit
+        // the number of distinct paths grows factorially.
+        int count = 7;
+        StringBuilder refs = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            refs.append(i == 0 ? "" : ", ").append("{\"$ref\": \"#/$defs/C%d\"}".formatted(i));
+        }
+        StringBuilder definitions = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            definitions.append(i == 0 ? "" : ", ");
+            definitions.append("\"C%d\": {\"properties\": {\"p%d\": {\"type\": \"string\"}}, \"allOf\": [%s]}"
+                    .formatted(i, i, refs));
+        }
+        String schema = "{\"type\": \"object\", \"$defs\": {" + definitions
+                + "}, \"allOf\": [{\"$ref\": \"#/$defs/C0\"}]}";
+
+        List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
+                toolList(toolListJson(tool("all_to_all", schema))), 1_000);
+
+        assertThat(toolSpecifications).isEmpty();
+    }
+
+    @Test
+    void deeplyNestedAllOfRefsAreExcludedWithoutStackOverflow() {
+        List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
+                toolList(toolListJson(tool("deep", refChainSchema(2_000)), tool("plain", "{\"type\": \"object\"}"))));
+
+        assertThat(toolSpecifications).extracting(ToolSpecification::name).containsExactly("plain");
+    }
+
+    @Test
+    void allOfRefChainWithinTheLimitIsInlined() {
+        List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
+                toolList(toolListJson(tool("chain", refChainSchema(64)))));
+
+        assertThat(toolSpecifications).hasSize(1);
+        assertThat(toolSpecifications.get(0).parameters().properties()).containsOnlyKeys("leaf");
+    }
+
+    @Test
+    void allOfRefChainOverTheLimitIsExcluded() {
+        List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
+                toolList(toolListJson(tool("chain", refChainSchema(65)))));
+
+        assertThat(toolSpecifications).isEmpty();
+    }
+
+    @Test
+    void deeplyNestedPropertiesInsideAllOfRefsAreExcludedWithoutStackOverflow() {
+        // 64 definitions, each nesting 300 object levels before it references the next one: every '$ref'
+        // stays within the nesting limit, but the walk is 64 * 300 levels deep.
+        StringBuilder definitions = new StringBuilder();
+        for (int i = 0; i < 64; i++) {
+            String last = i == 63
+                    ? "{\"type\": \"object\", \"properties\": {\"leaf\": {\"type\": \"string\"}}}"
+                    : "{\"type\": \"object\", \"allOf\": [{\"$ref\": \"#/$defs/N%d\"}]}".formatted(i + 1);
+            definitions.append(i == 0 ? "" : ", ").append("\"N%d\": ".formatted(i));
+            definitions.append("{\"type\": \"object\", \"properties\": {\"p\": ".repeat(300));
+            definitions.append(last).append("}}".repeat(300));
+        }
+        String schema = "{\"type\": \"object\", \"$defs\": {" + definitions
+                + "}, \"allOf\": [{\"$ref\": \"#/$defs/N0\"}]}";
+
+        List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
+                toolList(toolListJson(tool("deep", schema), tool("plain", "{\"type\": \"object\"}"))));
+
+        assertThat(toolSpecifications).extracting(ToolSpecification::name).containsExactly("plain");
+    }
+
+    @Test
+    void copiedDescriptionsCountTowardsTheLimit() {
+        // 8 levels of fan-out make 256 copies of a 100,000-character description: about 25,600,000 characters
+        // in every request to the model, although the schema has only a few hundred nodes.
+        String description = "d".repeat(100_000);
+        String tools = toolListJson(tool("described", fanOutSchema(8, description)));
+
+        assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(tools)))
+                .isEmpty();
+        assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(tools), 100_000_000))
+                .extracting(ToolSpecification::name)
+                .containsExactly("described");
+    }
+
+    @Test
+    void copiedEnumValuesCountTowardsTheLimit() {
+        String values = String.join(", ", Collections.nCopies(1_000, "\"v\""));
+        String schema = "{\"type\": \"object\", \"$defs\": {\"E\": {\"properties\": {\"p\": {\"type\": \"string\", \"enum\": ["
+                + values + "]}}}}, \"allOf\": [{\"$ref\": \"#/$defs/E\"}]}";
+        String tools = toolListJson(tool("enumerated", schema));
+
+        assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(tools), 1_000))
+                .isEmpty();
+        assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(tools), 10_000))
+                .extracting(ToolSpecification::name)
+                .containsExactly("enumerated");
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void unresolvableAllOfRefsInsideAnInlinedDefinitionCountTowardsTheLimit() {
+        // The leaf definition is inlined about 2^11 times, and each copy visits 10 'allOf' entries that refer
+        // to a missing definition: nothing is inlined for them, but each one counts.
+        String plain = toolListJson(tool("plain", fanOutSchemaWithLeafAllOf(10, null, 0)));
+        String unresolvable = toolListJson(tool("unresolvable", fanOutSchemaWithLeafAllOf(10, "#/$defs/Missing", 10)));
+
+        assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(plain), 500_000))
+                .extracting(ToolSpecification::name)
+                .containsExactly("plain");
+        assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(unresolvable), 500_000))
+                .isEmpty();
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void cyclicAllOfRefsInsideAnInlinedDefinitionCountTowardsTheLimit() {
+        // The leaf definition D10 is inlined about 2^11 times, and each copy visits 10 'allOf' entries that
+        // refer to D10 itself: they are skipped as cycles, but each one counts.
+        String plain = toolListJson(tool("plain", fanOutSchemaWithLeafAllOf(10, null, 0)));
+        String cyclic = toolListJson(tool("cyclic", fanOutSchemaWithLeafAllOf(10, "#/$defs/D10", 10)));
+
+        assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(plain), 500_000))
+                .extracting(ToolSpecification::name)
+                .containsExactly("plain");
+        assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(cyclic), 500_000))
+                .isEmpty();
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void refTextInsideAnInlinedDefinitionCountsTowardsTheLimit() {
+        // The leaf definition is inlined about 2^11 times, and each copy processes one '$ref' with a key of
+        // 40,000 characters: about 80 million characters in total, over the default limit.
+        String key = "K" + "x".repeat(40_000);
+        String longKeyDefinition = ", \"" + key + "\": {\"properties\": {\"k\": {\"type\": \"string\"}}}";
+        String unresolvable = fanOutSchemaWithLeafAllOf(10, "#/$defs/" + key, 1);
+        String resolvable = fanOutSchemaWithLeafAllOf(10, "#/$defs/" + key, 1)
+                .replace("}, \"allOf\": [{\"$ref\": \"#/$defs/D0\"}]}", longKeyDefinition + "}, \"allOf\": [{\"$ref\": \"#/$defs/D0\"}]}");
+        String property = fanOutSchemaWithLeafAllOf(10, null, 0)
+                .replace("\"leaf\": {\"type\": \"string\"}", "\"leaf\": {\"$ref\": \"#/$defs/" + key + "\"}");
+        assertThat(resolvable).contains(longKeyDefinition);
+        assertThat(property).contains("\"leaf\": {\"$ref\"");
+
+        Map<String, String> schemas = Map.of("unresolvable", unresolvable, "resolvable", resolvable, "property", property);
+        schemas.forEach((name, schema) -> assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
+                        toolList(toolListJson(tool(name, schema)))))
+                .as(name)
+                .isEmpty());
+        assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
+                        toolList(toolListJson(tool("plain", fanOutSchemaWithLeafAllOf(10, null, 0))))))
+                .extracting(ToolSpecification::name)
+                .containsExactly("plain");
+    }
+
+    @Test
+    void nearestDeclaredDefinitionWinsAndDefinitionsStayInTheirScope() {
+        String schema = """
+                {
+                  "type": "object",
+                  "$defs": {"E": {"properties": {"outer": {"type": "string"}}}},
+                  "properties": {
+                    "outerRef": {"allOf": [{"$ref": "#/$defs/E"}]},
+                    "innerRef": {
+                      "type": "object",
+                      "definitions": {
+                        "E": {"properties": {"inner": {"type": "string"}}},
+                        "OnlyInner": {"properties": {"onlyInner": {"type": "string"}}}
+                      },
+                      "allOf": [{"$ref": "#/definitions/E"}, {"$ref": "#/definitions/OnlyInner"}]
+                    },
+                    "siblingRef": {"allOf": [{"$ref": "#/$defs/OnlyInner"}]}
+                  }
+                }
+                """;
+
+        JsonObjectSchema parameters = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
+                        toolList(toolListJson(tool("scoped", schema))))
+                .get(0)
+                .parameters();
+
+        assertThat(((JsonObjectSchema) parameters.properties().get("outerRef")).properties())
+                .containsOnlyKeys("outer");
+        assertThat(((JsonObjectSchema) parameters.properties().get("innerRef")).properties())
+                .containsOnlyKeys("inner", "onlyInner");
+        assertThat(((JsonObjectSchema) parameters.properties().get("siblingRef")).properties())
+                .isEmpty();
+    }
+
+    @Test
+    void allOfRefInliningLimitIsSharedByAllToolsOfTheResponse() {
+        String withDescription = "{\"type\": \"object\", \"$defs\": {\"D\": {\"properties\": {\"p\": {\"type\": \"string\","
+                + " \"description\": \"" + "d".repeat(1_000) + "\"}}}}, \"allOf\": [{\"$ref\": \"#/$defs/D\"}]}";
+        String tools = toolListJson(
+                tool("first", withDescription), tool("second", withDescription), tool("plain", "{\"type\": \"object\"}"));
+
+        assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(tools), 1_500))
+                .extracting(ToolSpecification::name)
+                .containsExactly("first", "plain");
+    }
+
+    @Test
+    void typeArrayAlternativesCreatedWhileInliningCountTowardsTheLimit() {
+        String types = String.join(", ", Collections.nCopies(150, "\"string\""));
+        String schema = "{\"type\": \"object\", \"$defs\": {\"T\": {\"properties\": {\"p\": {\"type\": [" + types
+                + "]}}}}, \"allOf\": [{\"$ref\": \"#/$defs/T\"}]}";
+        String tools = toolListJson(tool("type_array", schema));
+
+        assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(tools), 100))
+                .isEmpty();
+        assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(tools), 10_000))
+                .extracting(ToolSpecification::name)
+                .containsExactly("type_array");
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    void definitionsDeclaredInsideAnInlinedDefinitionDoNotCopyTheInheritedOnes() {
+        // The leaf definition declares its own '$defs' and is inlined 2^14 times, next to 100,000 unused
+        // definitions on the root: copying the inherited definitions for every inlined leaf would copy
+        // about 1.6 billion entries, although the inlined schema stays within the size limit used here.
+        StringBuilder definitions = new StringBuilder();
+        for (int i = 0; i < 100_000; i++) {
+            definitions.append("\"U%d\": {\"type\": \"string\"}, ".formatted(i));
+        }
+        for (int i = 0; i < 14; i++) {
+            definitions.append("\"D%d\": {\"properties\": {\"a\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]},"
+                    .formatted(i, i + 1));
+            definitions.append(" \"b\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]}}},".formatted(i + 1));
+        }
+        definitions.append("\"D14\": {\"$defs\": {\"Inner\": {\"properties\": {\"leaf\": {\"type\": \"string\"}}}},"
+                + " \"allOf\": [{\"$ref\": \"#/$defs/Inner\"}]}");
+        String schema =
+                "{\"type\": \"object\", \"$defs\": {" + definitions + "}, \"allOf\": [{\"$ref\": \"#/$defs/D0\"}]}";
+
+        List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
+                toolList(toolListJson(tool("nested_defs", schema))), 100_000_000);
+
+        assertThat(toolSpecifications).extracting(ToolSpecification::name).containsExactly("nested_defs");
+        JsonObjectSchema a = (JsonObjectSchema)
+                toolSpecifications.get(0).parameters().properties().get("a");
+        for (int i = 0; i < 13; i++) {
+            a = (JsonObjectSchema) a.properties().get("a");
+        }
+        assertThat(a.properties()).containsOnlyKeys("leaf");
+    }
+
+    /**
+     * Like {@link #fanOutSchema(int)}, with a 'leaf' string property on the last definition and {@code count}
+     * 'allOf' entries on it that refer to {@code ref}.
+     */
+    private static String fanOutSchemaWithLeafAllOf(int depth, String ref, int count) {
+        StringBuilder definitions = new StringBuilder();
+        for (int i = 0; i < depth; i++) {
+            definitions.append("\"D%d\": {\"properties\": {\"a\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]},".formatted(i, i + 1));
+            definitions.append(" \"b\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]}}},".formatted(i + 1));
+        }
+        String refs = String.join(", ", Collections.nCopies(count, "{\"$ref\": \"" + ref + "\"}"));
+        definitions.append("\"D%d\": {\"properties\": {\"leaf\": {\"type\": \"string\"}}, \"allOf\": [%s]}"
+                .formatted(depth, refs));
+        return "{\"type\": \"object\", \"$defs\": {" + definitions + "}, \"allOf\": [{\"$ref\": \"#/$defs/D0\"}]}";
+    }
+
+    /**
+     * Each definition references the next one twice, so inlining creates about 2^{@code depth} nodes.
+     */
+    private static String fanOutSchema(int depth) {
+        return fanOutSchema(depth, "leaf");
+    }
+
+    /**
+     * Like {@link #fanOutSchema(int)}, with the given description on the 'leaf' property.
+     */
+    private static String fanOutSchema(int depth, String leafDescription) {
+        StringBuilder definitions = new StringBuilder();
+        for (int i = 0; i < depth; i++) {
+            definitions.append("\"D%d\": {\"properties\": {\"a\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]},".formatted(i, i + 1));
+            definitions.append(" \"b\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]}}},".formatted(i + 1));
+        }
+        definitions.append("\"D%d\": {\"properties\": {\"leaf\": {\"type\": \"string\", \"description\": \"%s\"}}}"
+                .formatted(depth, leafDescription));
+        return "{\"type\": \"object\", \"$defs\": {" + definitions + "}, \"allOf\": [{\"$ref\": \"#/$defs/D0\"}]}";
+    }
+
+    /**
+     * A schema whose 'allOf' references E0, whose 'allOf' references E1, and so on: {@code length} nested
+     * definitions, the last one declaring the 'leaf' property.
+     */
+    private static String refChainSchema(int length) {
+        StringBuilder definitions = new StringBuilder();
+        for (int i = 1; i < length; i++) {
+            definitions.append("\"E%d\": {\"allOf\": [{\"$ref\": \"#/$defs/E%d\"}]}, ".formatted(i - 1, i));
+        }
+        definitions.append("\"E%d\": {\"properties\": {\"leaf\": {\"type\": \"string\"}}}".formatted(length - 1));
+        return "{\"type\": \"object\", \"$defs\": {" + definitions + "}, \"allOf\": [{\"$ref\": \"#/$defs/E0\"}]}";
+    }
+
+    private static String tool(String name, String inputSchema) {
+        return "{\"name\": \"%s\", \"inputSchema\": %s}".formatted(name, inputSchema);
+    }
+
+    private static String toolListJson(String... tools) {
+        return "[" + String.join(", ", tools) + "]";
     }
 }

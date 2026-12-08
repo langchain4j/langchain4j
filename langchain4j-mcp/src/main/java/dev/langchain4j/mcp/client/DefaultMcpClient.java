@@ -2,6 +2,7 @@ package dev.langchain4j.mcp.client;
 
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
+import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -57,6 +58,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -138,6 +140,7 @@ public class DefaultMcpClient implements McpClient {
 
     private volatile @Nullable McpInitializeResult initializeResult;
     private final int multiRoundTripMaxRetries;
+    private final int maxToolSchemaSize;
     private final boolean subscribeToToolListChanges;
     private final boolean subscribeToPromptListChanges;
     private final boolean subscribeToResourceListChanges;
@@ -146,6 +149,9 @@ public class DefaultMcpClient implements McpClient {
     private volatile CompletableFuture<JsonNode> listChangeSubscriptionFuture;
 
     public DefaultMcpClient(Builder builder) {
+        maxToolSchemaSize = ensureGreaterThanZero(
+                getOrDefault(builder.maxToolSchemaSize, ToolSpecificationHelper.DEFAULT_MAX_TOOL_SCHEMA_SIZE),
+                "maxToolSchemaSize");
         try {
             transport = ensureNotNull(builder.transport, "transport");
             key = getOrDefault(builder.key, () -> UUID.randomUUID().toString());
@@ -1292,15 +1298,22 @@ public class DefaultMcpClient implements McpClient {
                         T result = retriever.apply(invocationContext);
                         newUpdate.complete(result);
                         return result;
-                    } catch (RuntimeException e) {
-                        newUpdate.completeExceptionally(e);
-                        throw e;
+                    } catch (Throwable t) {
+                        newUpdate.completeExceptionally(t);
+                        throw t;
                     } finally {
                         updateInProgressReference.set(null);
                     }
                 } else {
                     // if an update is already in progress, wait for it to finish and return its result
-                    return updateInProgress.join();
+                    try {
+                        return updateInProgress.join();
+                    } catch (CompletionException e) {
+                        if (e.getCause() instanceof Error error) {
+                            throw error;
+                        }
+                        throw e;
+                    }
                 }
             }
         } else {
@@ -1329,7 +1342,8 @@ public class DefaultMcpClient implements McpClient {
                             log.warn("Result does not contain 'tools' element: {}", result);
                             throw new IllegalResponseException("Result does not contain 'tools' element");
                         }
-                        return ToolSpecificationHelper.toolSpecificationListFromMcpResponse(parsed.getTools());
+                        return ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
+                                parsed.getTools(), maxToolSchemaSize);
                     });
             toolListRefs.set(list);
             notifyListeners(l -> l.afterToolsList(listenerContext, list));
@@ -1685,6 +1699,7 @@ public class DefaultMcpClient implements McpClient {
         private McpToolResultExtractor toolResultExtractor;
 
         private Integer multiRoundTripMaxRetries;
+        private Integer maxToolSchemaSize;
         private Boolean subscribeToToolListChanges;
         private Boolean subscribeToPromptListChanges;
         private Boolean subscribeToResourceListChanges;
@@ -2034,6 +2049,34 @@ public class DefaultMcpClient implements McpClient {
          */
         public Builder multiRoundTripMaxRetries(int multiRoundTripMaxRetries) {
             this.multiRoundTripMaxRetries = multiRoundTripMaxRetries;
+            return this;
+        }
+
+        /**
+         * The maximum size, in characters, that the client adds to the tool input schemas of one tools/list
+         * response (one page of the tool list) when it inlines the {@code $ref} definitions inside {@code allOf}.
+         * Inlining copies the referenced definition each time it is used, so a small schema can expand into
+         * millions of schema nodes, use up memory and CPU, and make every request to the model very large.
+         * The size is an estimate of the JSON text of the copies: each schema node, its description, property
+         * names, required names and enum values.
+         * The tools of one response share this limit, in the order the server lists them.
+         * When the limit is reached, the tool that goes over it, and every later tool in the same response
+         * that inlines {@code $ref} definitions, is left out of the tool list with a warning in the log.
+         * Schemas without such {@code $ref} definitions are not counted.
+         * Defaults to 10,000,000.
+         * <p>
+         * Independently of this limit, a tool is also left out when its input schema nests more than 64
+         * {@code $ref} definitions inside {@code allOf}, or is nested more than 500 levels deep while
+         * definitions are inlined. Raising this limit does not help in these cases.
+         *
+         * @param maxToolSchemaSize the maximum size in characters, must be greater than zero;
+         *                          {@code null} means the default. {@link #build()} throws an
+         *                          {@link IllegalArgumentException} for zero or a negative value.
+         * @return this builder
+         * @since 1.19.8
+         */
+        public Builder maxToolSchemaSize(Integer maxToolSchemaSize) {
+            this.maxToolSchemaSize = maxToolSchemaSize;
             return this;
         }
 
