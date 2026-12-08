@@ -15,12 +15,32 @@ class ToolGuardrailsConfigTest {
                 .returns(true, ToolInputGuardrailsConfig::isArgumentsRewriteNoteEnabled)
                 .returns(
                         ToolInputGuardrailsConfig.DEFAULT_ARGUMENTS_REWRITE_NOTE_TEMPLATE,
-                        ToolInputGuardrailsConfig::argumentsRewriteNoteTemplate);
+                        ToolInputGuardrailsConfig::argumentsRewriteNoteTemplate)
+                .returns(false, ToolInputGuardrailsConfig::stopOnFirstFailure);
     }
 
     @Test
     void should_build_default_tool_output_guardrails_config() {
-        assertThat(ToolOutputGuardrailsConfig.builder().build()).isNotNull().isInstanceOf(GuardrailsConfig.class);
+        assertThat(ToolOutputGuardrailsConfig.builder().build())
+                .isNotNull()
+                .isInstanceOf(GuardrailsConfig.class)
+                .returns(false, ToolOutputGuardrailsConfig::stopOnFirstFailure);
+    }
+
+    @Test
+    void should_build_a_tool_output_guardrails_config_that_stops_on_the_first_failure() {
+        var config =
+                ToolOutputGuardrailsConfig.builder().stopOnFirstFailure(true).build();
+
+        assertThat(config)
+                .returns(true, ToolOutputGuardrailsConfig::stopOnFirstFailure)
+                .isEqualTo(ToolOutputGuardrailsConfig.builder()
+                        .stopOnFirstFailure(true)
+                        .build())
+                .hasSameHashCodeAs(ToolOutputGuardrailsConfig.builder()
+                        .stopOnFirstFailure(true)
+                        .build())
+                .isNotEqualTo(ToolOutputGuardrailsConfig.builder().build());
     }
 
     @Test
@@ -37,23 +57,32 @@ class ToolGuardrailsConfigTest {
         var config = ToolInputGuardrailsConfig.builder()
                 .argumentsRewriteNoteEnabled(false)
                 .argumentsRewriteNoteTemplate(template)
+                .stopOnFirstFailure(true)
                 .build();
 
         assertThat(config)
                 .returns(false, ToolInputGuardrailsConfig::isArgumentsRewriteNoteEnabled)
                 .returns(template, ToolInputGuardrailsConfig::argumentsRewriteNoteTemplate)
+                .returns(true, ToolInputGuardrailsConfig::stopOnFirstFailure)
                 // PromptTemplate has no equals: configs with templates of the same text are equal
                 .isEqualTo(ToolInputGuardrailsConfig.builder()
                         .argumentsRewriteNoteEnabled(false)
                         .argumentsRewriteNoteTemplate(PromptTemplate.from("{{result}}\n(ran with {{arguments}})"))
+                        .stopOnFirstFailure(true)
                         .build())
                 .hasSameHashCodeAs(ToolInputGuardrailsConfig.builder()
                         .argumentsRewriteNoteEnabled(false)
                         .argumentsRewriteNoteTemplate(PromptTemplate.from("{{result}}\n(ran with {{arguments}})"))
+                        .stopOnFirstFailure(true)
                         .build())
                 .isNotEqualTo(ToolInputGuardrailsConfig.builder()
                         .argumentsRewriteNoteEnabled(false)
                         .argumentsRewriteNoteTemplate(PromptTemplate.from("{{result}}"))
+                        .stopOnFirstFailure(true)
+                        .build())
+                .isNotEqualTo(ToolInputGuardrailsConfig.builder()
+                        .argumentsRewriteNoteEnabled(false)
+                        .argumentsRewriteNoteTemplate(template)
                         .build());
     }
 

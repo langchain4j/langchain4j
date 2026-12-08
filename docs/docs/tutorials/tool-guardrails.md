@@ -186,7 +186,7 @@ There are helper methods on the `ToolInputGuardrail` interface for the outcomes:
 | **_success_**                   | `success()`                                    | - The arguments are valid.<br/> - The next guardrail in the chain is executed, then the tool.                                                                                                                                                                                                 |
 | **_success with rewrite_**      | `successWith(String)`                          | - The argument is a JSON object, the new arguments of the tool call. `null` means no rewrite (a plain success). Anything else (malformed JSON, an array, a number) is treated as a fatal failure of the guardrail: the invocation is aborted with a `ToolInputGuardrailException` before the tool runs.<br/> - The following guardrails and the tool receive the rewritten arguments, and so do the output guardrails, the `afterToolExecution` callback and the [events](#observability). `beforeToolExecution` runs before the guardrails and sees the original arguments.<br/> - The chat memory keeps the tool call as the LLM made it: the memory is the conversation as the LLM said it, and the events are what was executed. The tool result the LLM gets starts with a note that the arguments were changed (see [What the LLM is told about a rewrite](#what-the-llm-is-told-about-a-rewrite)). The tool call is stored before the tool runs, so an [AI Service output guardrail](/tutorials/guardrails#output-guardrails), which checks the final answer, cannot keep it out of the stored history: to filter what is stored, use a custom `ChatMemory` / `ChatMemoryStore`. Put values that only the tool needs in [`InvocationParameters`](/tutorials/tools#invocationparameters), not in the arguments. |
 | **_success with rewritten arguments_** | `successWithArguments(Map<String, ?>)` | - Like **_success with rewrite_**, with the new arguments given as a map of argument names to values. The map is serialized to a JSON object with the same JSON codec `argumentsAsMap()` parses with, so quotes and other special characters need no escaping (see [Rewriting the arguments](#rewriting-the-arguments)).<br/> - Unlike `successWith(String)`, `null` is **not** a plain success: a `null` map, or a value that has no JSON representation, is a fatal failure of the guardrail, so a redacting guardrail that returns `null` by mistake never lets the original arguments through. |
-| **_failure_**                   | `failure(String)` or `failure(String, Throwable)` | - The call is rejected and **the tool is not executed**.<br/> - The remaining guardrails of the chain still run, to accumulate all the failures.<br/> - The message is sent to the LLM as an error tool result. See [Failures](#failures-are-error-results-for-the-llm).                       |
+| **_failure_**                   | `failure(String)` or `failure(String, Throwable)` | - The call is rejected and **the tool is not executed**.<br/> - By default the remaining guardrails of the chain still run, to accumulate all the failures. [`ToolInputGuardrailsConfig.stopOnFirstFailure(true)`](#failures-are-error-results-for-the-llm) stops the chain at this failure.<br/> - The message is sent to the LLM as an error tool result. See [Failures](#failures-are-error-results-for-the-llm).                       |
 | **_fatal_**                     | `fatal(String)` or `fatal(String, Throwable)`  | - The call is rejected, **the tool is not executed**, the remaining guardrails do not run, and the AI Service invocation is aborted with a `ToolInputGuardrailException`. See [Fatal failures](#fatal-failures).                                                                                |
 
 ### Rewriting the arguments
@@ -354,7 +354,7 @@ them, and a `failure(..)` drops them.
 | **_success_**                                 | `success()`                                            | - The result is valid.<br/> - The next guardrail in the chain is executed, then the LLM sees the result.                                                                                                                                                                                                                                                            |
 | **_success with rewritten text_**             | `successWith(String)`                                  | - Replaces the text contents of the result with the given text. Non-text contents and the `isError` flag **are kept**.<br/> - `null` means no rewrite (a plain success). To remove the text, prefer a short placeholder (such as "The content was removed.") to an empty text, which some LLM providers reject.<br/> - Use it to redact or sanitize: a sanitized success stays a success, and a sanitized error result stays an error (see [Compensation](#compensation)).                                                                                  |
 | **_success with rewritten contents_**         | `successWith(List<Content>, boolean isError)`          | - Replaces **all** the contents of the result **and** its `isError` flag.<br/> - The only way to turn a result into an error result, or an error result into a success, without a failure. The list must not be empty.                                                                                                                                              |
-| **_failure_**                                 | `failure(String)` or `failure(String, Throwable)`      | - The result is replaced by an error result with the message. The LLM never sees the original result.<br/> - The remaining guardrails of the chain still run, to accumulate all the failures.<br/> - See [Failures](#failures-are-error-results-for-the-llm).                                                                                                          |
+| **_failure_**                                 | `failure(String)` or `failure(String, Throwable)`      | - The result is replaced by an error result with the message. The LLM never sees the original result.<br/> - By default the remaining guardrails of the chain still run, to accumulate all the failures. [`ToolOutputGuardrailsConfig.stopOnFirstFailure(true)`](#failures-are-error-results-for-the-llm) stops the chain at this failure.<br/> - See [Failures](#failures-are-error-results-for-the-llm).                                                                                                          |
 | **_fatal_**                                   | `fatal(String)` or `fatal(String, Throwable)`          | - The remaining guardrails do not run, and the AI Service invocation is aborted with a `ToolOutputGuardrailException`.<br/> - See [Fatal failures](#fatal-failures).                                                                                                                                                                                               |
 
 ### Output guardrails also see error results
@@ -464,16 +464,32 @@ may be all that the LLM gets: write it so that it reads as a rejection and says 
   message of an output guardrail.
 - A failing input guardrail means the tool is **not executed**.
 - A failing output guardrail means the tool **was executed**, and its real result is replaced.
-- Like AI service guardrails, **a chain keeps running after a non-fatal failure**, and failures are aggregated.
-  A guardrail that costs money (for instance one that calls an LLM) still runs after an earlier guardrail failed.
-  Within one level (the builder, a class annotation, a method annotation or an `AiServiceTool`), put the cheap and
-  most selective guardrails first. The input guardrails given to the builder always run first, and the output ones
-  always run last (see [Resolution order](#resolution-order-the-levels-add-up)).
-- Since the chain keeps running, **the order of the guardrails does not keep rejected content away from a later
-  guardrail**: every guardrail of the chain gets it, whether it runs before or after the one that failed. Only
-  `fatal(..)` stops the chain, and only a rewrite (`successWith(..)`, or `successWithArguments(..)` for the input)
-  changes what the later guardrails get. Keep this in mind for a guardrail that sends what it checks to an external
-  service or to another LLM.
+- Like AI service guardrails, **a chain keeps running after a non-fatal failure** by default, and failures are
+  aggregated. A guardrail that costs money (for instance one that calls an LLM) still runs after an earlier
+  guardrail failed. Within one level (the builder, a class annotation, a method annotation or an `AiServiceTool`),
+  put the cheap and most selective guardrails first. The input guardrails given to the builder always run first,
+  and the output ones always run last (see [Resolution order](#resolution-order-the-levels-add-up)).
+- To skip the rest of the chain once a call is already rejected, set `stopOnFirstFailure(true)` on
+  `ToolInputGuardrailsConfig` and/or `ToolOutputGuardrailsConfig`, and pass the config to
+  `AiServices.toolInputGuardrailsConfig(..)` / `toolOutputGuardrailsConfig(..)`, or to the same setters on the
+  agentic `AgentBuilder`. The default stays "keep running". A fatal failure always stops the chain.
+
+  ```java
+  var assistant = AiServices.builder(Assistant.class)
+          .chatModel(model)
+          .tools(new ShoppingTools())
+          .toolInputGuardrails(new BudgetGuardrail(), new ContentPolicyGuardrail())
+          .toolInputGuardrailsConfig(ToolInputGuardrailsConfig.builder()
+                  .stopOnFirstFailure(true)
+                  .build())
+          .build();
+  ```
+
+- Since the chain keeps running by default, **the order of the guardrails does not keep rejected content away from a
+  later guardrail**: every guardrail of the chain gets it, whether it runs before or after the one that failed.
+  Only `fatal(..)`, or a non-fatal failure when `stopOnFirstFailure` is enabled, stops the chain, and only a rewrite
+  (`successWith(..)`, or `successWithArguments(..)` for the input) changes what the later guardrails get. Keep this
+  in mind for a guardrail that sends what it checks to an external service or to another LLM.
 
 ### Fatal failures
 

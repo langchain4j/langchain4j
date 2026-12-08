@@ -57,6 +57,7 @@ import dev.langchain4j.service.guardrail.OutputGuardrails;
 import dev.langchain4j.service.guardrail.ToolInputGuardrails;
 import dev.langchain4j.service.guardrail.ToolOutputGuardrails;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
+import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutor;
@@ -75,7 +76,6 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
-import dev.langchain4j.service.tool.AiServiceTool;
 
 public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
 
@@ -716,6 +716,8 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
      * result that the LLM gets carries a note that says so, since the chat memory keeps the call as the LLM made it.
      * {@link ToolInputGuardrailsConfig#isArgumentsRewriteNoteEnabled()} turns the note on or off (it is on by default),
      * and {@link ToolInputGuardrailsConfig#argumentsRewriteNoteTemplate()} is its text.
+     * {@link ToolInputGuardrailsConfig#stopOnFirstFailure()} stops the input chain at the first non-fatal failure
+     * (it is off by default).
      *
      * @param toolInputGuardrailsConfig the tool input guardrails configuration
      * @return {@code this}
@@ -729,6 +731,8 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
 
     /**
      * Sets the configuration of the tool output guardrail executors of the agent. It applies to every tool.
+     * {@link ToolOutputGuardrailsConfig#stopOnFirstFailure()} stops the output chain at the first non-fatal failure
+     * (it is off by default).
      *
      * @param toolOutputGuardrailsConfig the tool output guardrails configuration
      * @return {@code this}
