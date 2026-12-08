@@ -5,15 +5,19 @@ import static dev.langchain4j.mcp.client.McpToolMetadataKeys.IDEMPOTENT_HINT;
 import static dev.langchain4j.mcp.client.McpToolMetadataKeys.OPEN_WORLD_HINT;
 import static dev.langchain4j.mcp.client.McpToolMetadataKeys.READ_ONLY_HINT;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
-import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.mcp.McpToolCallPolicy;
+import dev.langchain4j.mcp.McpToolProvider;
 import dev.langchain4j.mcp.client.transport.McpJson;
 import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.ToolProviderRequest;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
 import java.util.List;
@@ -93,11 +97,22 @@ class McpToolAnnotationHintsTest {
                 """
                 [{"name":"create_note","description":"d","inputSchema":{"type":"object"},
                  "annotations":{"destructiveHint":null,"openWorldHint":null}}]""");
-        AiServiceTool tool = AiServiceTool.builder()
-                .toolSpecification(toolSpecification)
-                .toolExecutor((request, memoryId) -> "done")
-                .toolSource(ToolSource.mcp("notes"))
+        McpClient trustedClient = mock(McpClient.class);
+        when(trustedClient.key()).thenReturn("notes");
+        when(trustedClient.trustsToolHints()).thenReturn(true);
+        when(trustedClient.listTools()).thenReturn(List.of(toolSpecification));
+        InvocationContext invocationContext = InvocationContext.builder()
+                .interfaceName("Assistant")
+                .methodName("chat")
                 .build();
+        List<AiServiceTool> tools = McpToolProvider.builder()
+                .mcpClients(trustedClient)
+                .build()
+                .provideTools(ToolProviderRequest.builder()
+                        .invocationContext(invocationContext)
+                        .userMessage(UserMessage.from("hi"))
+                        .build())
+                .aiServiceTools();
         ToolExecutionRequest call = ToolExecutionRequest.builder()
                 .id("1")
                 .name("create_note")
@@ -105,12 +120,9 @@ class McpToolAnnotationHintsTest {
                 .build();
         ToolCallPolicyRequest request = ToolCallPolicyRequest.builder()
                 .toolExecutionRequests(List.of(call))
-                .tools(List.of(tool))
+                .tools(tools)
                 .aiMessage(AiMessage.from(List.of(call)))
-                .invocationContext(InvocationContext.builder()
-                        .interfaceName("Assistant")
-                        .methodName("chat")
-                        .build())
+                .invocationContext(invocationContext)
                 .build();
 
         List<ToolCallPolicyDecision> decisions =

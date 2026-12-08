@@ -651,4 +651,11 @@ class McpToolProviderTest {
 
         assertThat(client.hasExplicitKey()).isTrue();
     }
+
+    @Test
+    void an_mcp_client_does_not_trust_the_tool_hints_of_its_server_unless_it_says_otherwise() {
+        McpClient client = mock(McpClient.class, CALLS_REAL_METHODS);
+
+        assertThat(client.trustsToolHints()).isFalse();
+    }
 }

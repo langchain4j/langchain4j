@@ -351,7 +351,7 @@ checked either.
 | `ToolCallPolicy.limitCalls("searchWeb", 3)` | The LLM can call `searchWeb` at most 3 times per user message; calls over the limit are denied with a text that names the limit (or your own text: `limitCalls(name, max, toolResultText)`). It also counts the calls that a small memory window no longer holds, except calls the window dropped before a suspension, which a resume no longer knows. A call limit never requires approval, so an AI Service whose only policy is a call limit needs no resume method. |
 | `ToolCallPolicy.forEachToolCall((call, request) -> ...)` | Your own decision for each call (see [below](#your-own-policy)). |
 | `ToolCallPolicy.strictest(p1, p2, ...)` | Combines policies: for each call, the strictest decision wins (deny, then require approval by the application only, then require approval, then allow). |
-| `McpToolCallPolicy.requireApprovalForSideEffects()` | For [MCP](/tutorials/mcp#approving-mcp-tool-calls) tools: calls must be approved unless the MCP server marks the tool as read-only, or as a tool that only adds data and does not interact with external entities (so sending an email must be approved, while a read-only tool such as a web search runs). Use it only with MCP servers you trust: the hints come from the server. Only tools that come from an `McpToolProvider` count as MCP tools: other tools, also MCP tools given with `tools(Map)`, are allowed. |
+| `McpToolCallPolicy.requireApprovalForSideEffects()` | For [MCP](/tutorials/mcp#approving-mcp-tool-calls) tools: calls must be approved unless the MCP server marks the tool as read-only, or as a tool that only adds data and does not interact with external entities (so sending an email must be approved, while a read-only tool such as a web search runs). The hints come from the server, so the policy relies on them only for servers whose client trusts them (`DefaultMcpClient.builder().trustToolHints(true)`): every call of a tool of another server must be approved. Only tools that come from an `McpToolProvider` count as MCP tools: other tools, also MCP tools given with `tools(Map)`, are allowed. |
 
 For example, to ask before transfers and allow at most 5 web searches per question:
 
@@ -1045,7 +1045,7 @@ To let a model approve too, use `DecisionModelToolCallApprover` (see
 <summary>9. MCP tools: approve a known safe tool that the MCP policy holds back</summary>
 
 `McpToolCallPolicy.requireApprovalForSideEffects()` requires approval for every MCP tool that the server does not mark
-as read-only. If you know that one of these tools is safe in your application, for example a tool that only creates
+as read-only, and for every tool of a server whose hints the client does not trust. If you know that one of these tools is safe in your application, for example a tool that only creates
 a draft, approve its calls with an approver. A second policy could not do this, because `strictest(...)` can only make
 the decision stricter:
 
@@ -1395,7 +1395,8 @@ whose result is the suspended result; the resume is a new invocation, with its o
   for every call of the response, also for a call that a tool input guardrail blocked, or whose arguments it changed
   or restructured. If the reviewing model comes from another provider than the model of the AI Service, that provider
   receives these arguments too. Do not rely on a guardrail to keep a value from the reviewing model.
-- MCP tool hints come from the MCP server: rely on `McpToolCallPolicy` only with servers you trust.
+- MCP tool hints come from the MCP server: `McpToolCallPolicy` relies on them only for the servers whose client has
+  `trustToolHints(true)`. Set it only for servers you control or trust.
 
 ## Testing
 

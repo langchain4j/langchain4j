@@ -260,6 +260,26 @@ public class DefaultMcpClientTest {
     }
 
     @Test
+    public void trusts_the_tool_hints_of_its_server_only_when_set() throws Exception {
+        try (DefaultMcpClient byDefault = new DefaultMcpClient.Builder()
+                        .transport(getMinimalMcpTransportMock())
+                        .build();
+                DefaultMcpClient trusting = new DefaultMcpClient.Builder()
+                        .transport(getMinimalMcpTransportMock())
+                        .trustToolHints(true)
+                        .build();
+                DefaultMcpClient notTrusting = new DefaultMcpClient.Builder()
+                        .transport(getMinimalMcpTransportMock())
+                        .trustToolHints(false)
+                        .build()) {
+
+            assertThat(byDefault.trustsToolHints()).isFalse();
+            assertThat(trusting.trustsToolHints()).isTrue();
+            assertThat(notTrusting.trustsToolHints()).isFalse();
+        }
+    }
+
+    @Test
     public void should_throw_from_build_when_there_is_no_transport() {
         // given
         final DefaultMcpClient.Builder clientBuilder = new DefaultMcpClient.Builder();

@@ -7,6 +7,7 @@ import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
+import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.exception.HttpException;
@@ -86,6 +87,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import dev.langchain4j.agent.tool.ToolSource;
+import dev.langchain4j.mcp.McpToolCallPolicy;
 import dev.langchain4j.mcp.McpToolProvider;
 
 public class DefaultMcpClient implements McpClient {
@@ -107,6 +109,7 @@ public class DefaultMcpClient implements McpClient {
     private final McpTransport transport;
     private final String key;
     private final boolean hasExplicitKey;
+    private final boolean trustToolHints;
     private final String clientName;
     private final String clientVersion;
     private final String protocolVersion;
@@ -173,6 +176,7 @@ public class DefaultMcpClient implements McpClient {
         try {
             key = getOrDefault(builder.key, () -> UUID.randomUUID().toString());
             hasExplicitKey = builder.key != null;
+            trustToolHints = getOrDefault(builder.trustToolHints, false);
             clientName = getOrDefault(builder.clientName, "langchain4j");
             clientVersion = getOrDefault(builder.clientVersion, "1.0");
             protocolVersion = builder.protocolVersion;
@@ -892,6 +896,11 @@ public class DefaultMcpClient implements McpClient {
     @Override
     public boolean hasExplicitKey() {
         return hasExplicitKey;
+    }
+
+    @Override
+    public boolean trustsToolHints() {
+        return trustToolHints;
     }
 
     @Override
@@ -2046,6 +2055,7 @@ public class DefaultMcpClient implements McpClient {
         private String toolExecutionTimeoutErrorMessage;
         private McpTransport transport;
         private String key;
+        private Boolean trustToolHints;
         private String clientName;
         private String clientVersion;
         private String protocolVersion;
@@ -2105,6 +2115,27 @@ public class DefaultMcpClient implements McpClient {
          */
         public Builder key(String key) {
             this.key = key;
+            return this;
+        }
+
+        /**
+         * Sets whether the hints that the MCP server gives about its tools (the tool annotations of the MCP
+         * specification, such as {@code readOnlyHint}) can be trusted. The MCP specification says: "clients MUST
+         * consider tool annotations to be untrusted unless they come from trusted servers". Set it to {@code true}
+         * only for a server you control or trust.
+         * <p>
+         * {@link McpToolCallPolicy#requireApprovalForSideEffects()} relaxes approval only for the tools of a client
+         * that trusts the hints of its server; the hints are in the {@link ToolSpecification#metadata() metadata} of
+         * each tool in both cases. The default is {@code false}.
+         *
+         * @param trustToolHints whether the hints of the MCP server can be trusted
+         * @return this builder
+         * @see McpClient#trustsToolHints()
+         * @since 1.25.0
+         */
+        @Experimental
+        public Builder trustToolHints(boolean trustToolHints) {
+            this.trustToolHints = trustToolHints;
             return this;
         }
 

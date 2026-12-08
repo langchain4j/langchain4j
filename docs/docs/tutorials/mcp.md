@@ -549,11 +549,27 @@ If the tool has icons, they are exposed under the `McpToolMetadataKeys.ICONS` ke
 ### Approving MCP tool calls
 
 `McpToolCallPolicy.requireApprovalForSideEffects()` is a [tool call policy](/tutorials/tool-approval#tool-call-policies)
-that makes calls of MCP tools wait for approval, unless the MCP server marks the tool as read-only
+that makes calls of MCP tools wait for approval, unless a trusted MCP server marks the tool as read-only
 (`readOnlyHint: true`), or as a tool that only adds data (`destructiveHint: false`) and does not interact with
 external entities (`openWorldHint: false`). So a tool that sends an email or posts a message waits for approval,
 even when the server marks it as non-destructive, while a tool that adds a note to a memory kept by the server does
 not, when the server marks it with both hints.
+
+These hints are only what the server says about its own tools, and a server can mark a destructive tool as read-only.
+The MCP specification says: "clients MUST consider tool annotations to be untrusted unless they come from trusted
+servers". So the policy relies on the hints of a server only when its client trusts them, which is not the default.
+Set `trustToolHints(true)` on the client of each server that you control or trust:
+
+```java
+McpClient trustedClient = DefaultMcpClient.builder()
+        .key("my-server")
+        .transport(transport)
+        .trustToolHints(true)
+        .build();
+```
+
+Every call of a tool of any other server waits for approval, whatever its hints say. The hints stay in the metadata of
+the tools in both cases (see [above](#mcp-tool-metadata)).
 A hint that the server does not send counts as its default in the MCP specification: `readOnlyHint: false`,
 `destructiveHint: true` and `openWorldHint: true`, so a tool without hints waits for approval. A hint that is not in the
 tool annotations but is in the `_meta` field of the tool, with the value `true` or `false`, is used like an annotation.
@@ -574,9 +590,8 @@ Assistant assistant = AiServices.builder(Assistant.class)
 ```
 
 A read-only tool does not wait for approval, even when it reaches external entities, as a web search or fetching a
-URL does: it changes nothing, but its arguments can carry data from the conversation to a third party. Also, the hints
-come from the server: use this policy only with servers you trust. In both cases, require approval by tool name as
-well:
+URL does: it changes nothing, but its arguments can carry data from the conversation to a third party. Also, even a
+trusted server can describe a tool wrongly. In both cases, require approval by tool name as well:
 
 ```java
 ToolCallPolicy policy = ToolCallPolicy.strictest(
@@ -585,7 +600,8 @@ ToolCallPolicy policy = ToolCallPolicy.strictest(
 ```
 
 The synthetic `list_resources` and `get_resource` tools (see [below](#exposing-resources-automatically-via-synthetic-tools))
-are marked as read-only.
+are marked as read-only. Their hints come from the resources presenter, not from a server, so they are trusted
+whatever the clients trust.
 
 ### MCP tool result conversion
 

@@ -2,6 +2,7 @@ package dev.langchain4j.mcp.resourcesastools;
 
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.mcp.McpToolCallPolicy;
+import dev.langchain4j.mcp.McpToolProvider;
 import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.mcp.client.McpToolMetadataKeys;
 import dev.langchain4j.service.tool.ToolExecutor;
@@ -13,8 +14,10 @@ import java.util.List;
  * one for obtaining a list of resources, one for obtaining a particular resource. See {@link DefaultMcpResourcesAsToolsPresenter}
  * for the default implementation.
  * <p>
- * {@link McpToolCallPolicy#requireApprovalForSideEffects()} judges these tools like any other MCP
- * tool: an implementation whose tools only read should mark their specifications with
+ * {@link McpToolCallPolicy#requireApprovalForSideEffects()} judges these tools by their hints like any other MCP
+ * tool. {@link McpToolProvider} marks these hints as trusted, whatever the clients trust, because the presenter gives
+ * them, not an MCP server. An
+ * implementation whose tools only read should mark their specifications with
  * {@link McpToolMetadataKeys#READ_ONLY_HINT readOnlyHint} {@code true} in the metadata, as
  * {@link DefaultMcpResourcesAsToolsPresenter} does; otherwise their calls must be approved.
  */

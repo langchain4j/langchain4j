@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import org.jspecify.annotations.Nullable;
 import dev.langchain4j.agent.tool.ToolSource;
+import dev.langchain4j.mcp.McpToolCallPolicy;
 import dev.langchain4j.mcp.McpToolProvider;
 
 /**
@@ -43,6 +44,23 @@ public interface McpClient extends AutoCloseable {
     @Experimental
     default boolean hasExplicitKey() {
         return true;
+    }
+
+    /**
+     * Returns whether the hints that the MCP server gives about its tools (the tool annotations of the MCP
+     * specification, such as {@code readOnlyHint}) can be trusted. The MCP specification says: "clients MUST consider
+     * tool annotations to be untrusted unless they come from trusted servers".
+     * <p>
+     * {@link McpToolCallPolicy#requireApprovalForSideEffects()} relaxes approval only for the tools of a client that
+     * returns {@code true}: a call of a tool of any other client must be approved, whatever its hints say.
+     *
+     * @return {@code false} by default; {@link DefaultMcpClient} returns the value set with
+     * {@link DefaultMcpClient.Builder#trustToolHints(boolean)}.
+     * @since 1.25.0
+     */
+    @Experimental
+    default boolean trustsToolHints() {
+        return false;
     }
 
     /**

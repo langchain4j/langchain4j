@@ -6,6 +6,8 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.mcp.client.DefaultMcpClient;
+import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.mcp.client.McpToolMetadataKeys;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
@@ -34,21 +36,37 @@ import org.jspecify.annotations.Nullable;
  *         .toolCallPolicy(McpToolCallPolicy.requireApprovalForSideEffects())
  *         .build();
  * }</pre>
- * <b>Warning:</b> these policies rely on what an MCP server says about its own tools, which may be wrong. Use them
- * only with MCP servers you trust (see {@link #requireApprovalForSideEffects()}).
+ * These policies rely on what an MCP server says about its own tools, which may be wrong, so they do it only for the
+ * servers you trust (see {@link #requireApprovalForSideEffects()}).
  *
  * @since 1.25.0
  */
 @Experimental
 public final class McpToolCallPolicy {
 
+    // set by McpToolProvider on the tools of a client that trusts the hints of its server
+    static final String TRUSTED_TOOL_HINTS = "langchain4j.mcp.trustedToolHints";
+
     private McpToolCallPolicy() {}
 
     /**
-     * Creates a policy under which a call of an MCP tool must be approved, unless the MCP server marks the tool as
-     * read-only, or as a tool that only adds data and does not interact with external entities. So calls of tools that
-     * may delete or overwrite data, and of tools that change something in the outside world, such as sending an email
-     * or posting a message, must be approved. Calls of other tools are allowed.
+     * Creates a policy under which a call of an MCP tool must be approved, unless a trusted MCP server marks the tool
+     * as read-only, or as a tool that only adds data and does not interact with external entities. So calls of tools
+     * that may delete or overwrite data, and of tools that change something in the outside world, such as sending an
+     * email or posting a message, must be approved. Calls of other tools are allowed.
+     * <p>
+     * The policy relies on the hints of a server only when its client trusts them, which is not the default: set
+     * {@link DefaultMcpClient.Builder#trustToolHints(boolean) trustToolHints(true)} on the client of each server you
+     * control or trust (see {@link McpClient#trustsToolHints()}). The MCP specification says: "clients MUST consider
+     * tool annotations to be untrusted unless they come from trusted servers". A call of a tool of any other MCP server
+     * must be approved, whatever its hints say:
+     * <pre>{@code
+     * McpClient trustedClient = DefaultMcpClient.builder()
+     *         .key("my-server")
+     *         .transport(trustedTransport)
+     *         .trustToolHints(true)
+     *         .build();
+     * }</pre>
      * <p>
      * An MCP server can describe each of its tools with hints, the tool annotations of the MCP specification.
      * LangChain4j puts them into the {@link ToolSpecification#metadata() metadata} of the tool. This policy reads three
@@ -66,11 +84,13 @@ public final class McpToolCallPolicy {
      * in the same way. When the server does not send a hint, or sends a value that is not a boolean, the policy uses the
      * default of the MCP specification given above. So a call of an MCP tool:
      * <ul>
+     *     <li>must be approved when its client does not trust the hints of its server. The
+     *     {@link ToolCallPolicyDecision#approvalRequiredReason() approval reason} says that the hints of the MCP server
+     *     are not trusted;</li>
      *     <li>is allowed when {@code readOnlyHint} is {@code true}, whatever the other hints are;</li>
      *     <li>is allowed when {@code destructiveHint} is {@code false} and {@code openWorldHint} is {@code false};</li>
-     *     <li>must be approved in every other case, also for a tool without any hints. The
-     *     {@link ToolCallPolicyDecision#approvalRequiredReason() approval reason} says that the MCP server does not mark the
-     *     tool as read-only, or as non-destructive and closed to external entities.</li>
+     *     <li>must be approved in every other case, also for a tool without any hints. The approval reason says that the
+     *     MCP server does not mark the tool as read-only, or as non-destructive and closed to external entities.</li>
      * </ul>
      * A read-only tool runs without approval even when it reaches the outside world, as a web search or fetching a URL
      * does: it changes nothing, but its arguments can carry data from the conversation to a third party. To require
@@ -87,10 +107,9 @@ public final class McpToolCallPolicy {
      * Combine it with other policies with {@link ToolCallPolicy#strictest(ToolCallPolicy...)}.
      * <p>
      * <b>Warning:</b> the hints are only what the MCP server says about its own tools. They are not guaranteed to be
-     * correct, and a server can mark a destructive tool as read-only. The MCP specification says: "Clients should
-     * never make tool use decisions based on ToolAnnotations received from untrusted servers." Use this policy only
-     * with MCP servers you trust. For other servers, combine it with a stricter policy that does not depend on what
-     * the server says, for example one that requires approval for some of their tools by name:
+     * correct, and a server can mark a destructive tool as read-only. Trust the hints only of servers you control or
+     * trust. To require approval for some tools of a trusted server whatever their hints say, combine this policy
+     * with one that names them:
      * <pre>{@code
      * ToolCallPolicy policy = ToolCallPolicy.strictest(
      *         McpToolCallPolicy.requireApprovalForSideEffects(),
@@ -105,13 +124,18 @@ public final class McpToolCallPolicy {
     }
 
     /**
-     * Whether {@link #requireApprovalForSideEffects()} requires approval for a call of an MCP tool with this
-     * specification: {@code true} unless the hints in its {@link ToolSpecification#metadata() metadata} mark the tool as
-     * read-only, or as non-destructive and closed to external entities. The rules, the defaults of missing hints and the
-     * warning about servers you do not trust are the ones of {@link #requireApprovalForSideEffects()}.
+     * Whether the hints in the {@link ToolSpecification#metadata() metadata} of an MCP tool leave a side effect to
+     * approve: {@code true} unless they mark the tool as read-only, or as non-destructive and closed to external
+     * entities. The rules and the defaults of missing hints are the ones of {@link #requireApprovalForSideEffects()}.
      * <p>
      * For integrations with their own tool loop that decide about MCP tool calls themselves, so that they follow the
-     * same rule as the policy.
+     * same rule as the policy. This method reads only the hints: it does not check whether they can be trusted. Like
+     * the policy, allow a call without approval only when the client of the tool
+     * {@link McpClient#trustsToolHints() trusts the hints} of its server and this method returns {@code false}:
+     * <pre>{@code
+     * boolean approvalRequired = !mcpClient.trustsToolHints()
+     *         || McpToolCallPolicy.hasSideEffectsToApprove(toolSpecification);
+     * }</pre>
      *
      * @param toolSpecification the specification of an MCP tool, as {@link McpToolProvider} gives it
      * @return {@code true} if a call of the tool must be approved
@@ -134,6 +158,9 @@ public final class McpToolCallPolicy {
                 "The MCP server does not mark this tool as read-only, or as non-destructive and closed to external "
                         + "entities.");
 
+        private static final ToolCallPolicyDecision REQUIRE_APPROVAL_UNTRUSTED = ToolCallPolicyDecision.requireApproval(
+                "The hints of this MCP server about its tools are not trusted.");
+
         @Override
         public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
             ensureNotNull(request, "request");
@@ -143,12 +170,14 @@ public final class McpToolCallPolicy {
         }
 
         private static ToolCallPolicyDecision decide(@Nullable AiServiceTool tool) {
-            if (tool == null
-                    || !(tool.toolSource() instanceof ToolSource.Mcp)
-                    || !hasSideEffectsToApprove(tool.toolSpecification())) {
+            if (tool == null || !(tool.toolSource() instanceof ToolSource.Mcp)) {
                 return ToolCallPolicyDecision.allow();
             }
-            return REQUIRE_APPROVAL;
+            ToolSpecification toolSpecification = tool.toolSpecification();
+            if (!Boolean.TRUE.equals(toolSpecification.metadata().get(TRUSTED_TOOL_HINTS))) {
+                return REQUIRE_APPROVAL_UNTRUSTED;
+            }
+            return hasSideEffectsToApprove(toolSpecification) ? REQUIRE_APPROVAL : ToolCallPolicyDecision.allow();
         }
 
         @Override
