@@ -4,6 +4,17 @@ import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static java.util.function.Predicate.not;
 
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolInputGuardrailExecutor;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrailExecutor;
+import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
+import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
+import dev.langchain4j.internal.ArgumentsRewriteNoteTemplates;
+import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.DefaultToolExecutor;
+import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -21,17 +32,6 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
-import dev.langchain4j.guardrail.ToolInputGuardrail;
-import dev.langchain4j.guardrail.ToolInputGuardrailExecutor;
-import dev.langchain4j.guardrail.ToolOutputGuardrail;
-import dev.langchain4j.guardrail.ToolOutputGuardrailExecutor;
-import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
-import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
-import dev.langchain4j.internal.ArgumentsRewriteNoteTemplates;
-import dev.langchain4j.service.tool.AiServiceTool;
-import dev.langchain4j.service.tool.DefaultToolExecutor;
-import dev.langchain4j.service.tool.ToolProvider;
-import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -90,9 +90,8 @@ final class ToolGuardrailChainResolver {
         this.globalInputGuardrails = copy(globalInputGuardrails);
         this.globalOutputGuardrails = copy(globalOutputGuardrails);
         this.inputConfig = inputConfig;
-        this.effectiveInputConfig = ensureValidNoteTemplate(
-                Optional.ofNullable(inputConfig).orElseGet(() -> ToolInputGuardrailsConfig.builder()
-                        .build()));
+        this.effectiveInputConfig = ensureValidNoteTemplate(Optional.ofNullable(inputConfig)
+                .orElseGet(() -> ToolInputGuardrailsConfig.builder().build()));
         this.outputConfig = outputConfig;
         this.classMetadataProviderFactory = ensureNotNull(classMetadataProviderFactory, "classMetadataProviderFactory");
         this.globalInputExecutor = executor(
@@ -121,6 +120,14 @@ final class ToolGuardrailChainResolver {
     }
 
     /**
+     * The configuration of the output guardrails, the default one if none was given.
+     */
+    ToolOutputGuardrailsConfig outputConfig() {
+        return Optional.ofNullable(this.outputConfig)
+                .orElseGet(() -> ToolOutputGuardrailsConfig.builder().build());
+    }
+
+    /**
      * Resolves the chains of the tool, and returns the key that holds their executors. The annotations are read when
      * the executor of the tool is a {@link DefaultToolExecutor}: the class hierarchy starts at the runtime class of
      * the object it invokes the method on (see {@link #annotatedClass}).
@@ -133,7 +140,8 @@ final class ToolGuardrailChainResolver {
         var defaultToolExecutor = Optional.of(tool.toolExecutor())
                 .filter(DefaultToolExecutor.class::isInstance)
                 .map(DefaultToolExecutor.class::cast);
-        var method = defaultToolExecutor.map(DefaultToolExecutor::originalMethod).orElse(null);
+        var method =
+                defaultToolExecutor.map(DefaultToolExecutor::originalMethod).orElse(null);
 
         Class<?> annotatedClass = defaultToolExecutor
                 .<Class<?>>map(DefaultToolExecutor::targetClass)
@@ -238,8 +246,10 @@ final class ToolGuardrailChainResolver {
                         toolMethod,
                         annotationType));
         return (stage == ToolGuardrailStage.OUTPUT)
-                ? Stream.concat(methodAnnotation.stream(), classAnnotation.stream()).toList()
-                : Stream.concat(classAnnotation.stream(), methodAnnotation.stream()).toList();
+                ? Stream.concat(methodAnnotation.stream(), classAnnotation.stream())
+                        .toList()
+                : Stream.concat(classAnnotation.stream(), methodAnnotation.stream())
+                        .toList();
     }
 
     /**
@@ -271,12 +281,13 @@ final class ToolGuardrailChainResolver {
      */
     private static <G> List<GuardrailEntry<G>> ownGuardrails(
             List<GuardrailEntry<G>> fromAnnotations, List<? extends G> guardrailInstances, ToolGuardrailStage stage) {
-        var fromInstances = guardrailInstances.stream()
-                .map(GuardrailEntry::<G>fromInstance)
-                .toList();
+        var fromInstances =
+                guardrailInstances.stream().map(GuardrailEntry::<G>fromInstance).toList();
         return (stage == ToolGuardrailStage.OUTPUT)
-                ? Stream.concat(fromInstances.stream(), fromAnnotations.stream()).toList()
-                : Stream.concat(fromAnnotations.stream(), fromInstances.stream()).toList();
+                ? Stream.concat(fromInstances.stream(), fromAnnotations.stream())
+                        .toList()
+                : Stream.concat(fromAnnotations.stream(), fromInstances.stream())
+                        .toList();
     }
 
     /**
@@ -288,10 +299,9 @@ final class ToolGuardrailChainResolver {
     private <A extends Annotation> Optional<A> findClassAnnotation(Class<?> clazz, Class<A> annotationType) {
         return nearest(
                 hierarchy(clazz)
-                        .flatMap(c -> this.classMetadataProviderFactory
-                                .getDeclaredAnnotation(c, annotationType)
-                                .stream()
-                                .map(annotation -> new Declared<>(c.getName(), annotation)))
+                        .flatMap(
+                                c -> this.classMetadataProviderFactory.getDeclaredAnnotation(c, annotationType).stream()
+                                        .map(annotation -> new Declared<>(c.getName(), annotation)))
                         .toList(),
                 clazz.getName(),
                 annotationType);
@@ -348,7 +358,8 @@ final class ToolGuardrailChainResolver {
      * it: neither is private or static, and a package-private one is in the same package as the other.
      */
     private static boolean canBeInOverrideChain(Method candidate, Method method) {
-        var samePackage = candidate.getDeclaringClass()
+        var samePackage = candidate
+                .getDeclaringClass()
                 .getPackageName()
                 .equals(method.getDeclaringClass().getPackageName());
         return isOverridable(candidate)
@@ -450,9 +461,8 @@ final class ToolGuardrailChainResolver {
      * guardrail runs at the global position (last); any other duplicate at its first occurrence.
      */
     static <G> List<G> outputChain(List<GuardrailEntry<G>> own, List<GuardrailEntry<G>> global) {
-        var globalIdentities = global.stream()
-                .map(ToolGuardrailChainResolver::identity)
-                .collect(Collectors.toUnmodifiableSet());
+        var globalIdentities =
+                global.stream().map(ToolGuardrailChainResolver::identity).collect(Collectors.toUnmodifiableSet());
         return withoutDuplicates(Stream.concat(
                 own.stream().filter(entry -> !globalIdentities.contains(identity(entry))), global.stream()));
     }
@@ -463,7 +473,8 @@ final class ToolGuardrailChainResolver {
      * identity.
      */
     private static <G> List<G> withoutDuplicates(Stream<GuardrailEntry<G>> entries) {
-        return entries.collect(Collectors.toMap(
+        return entries
+                .collect(Collectors.toMap(
                         ToolGuardrailChainResolver::identity,
                         GuardrailEntry::guardrail,
                         (first, duplicate) -> first,

@@ -1,13 +1,12 @@
 package dev.langchain4j.agent.tool;
 
-import dev.langchain4j.Experimental;
-import dev.langchain4j.model.chat.ChatModel;
-
-import java.lang.annotation.Retention;
-import java.lang.annotation.Target;
-
 import static java.lang.annotation.ElementType.METHOD;
 import static java.lang.annotation.RetentionPolicy.RUNTIME;
+
+import dev.langchain4j.Experimental;
+import dev.langchain4j.model.chat.ChatModel;
+import java.lang.annotation.Retention;
+import java.lang.annotation.Target;
 
 /**
  * Java methods annotated with {@code @Tool} are considered tools/functions that language model can execute/call.
@@ -86,6 +85,21 @@ public @interface Tool {
      */
     @Experimental
     SearchBehavior searchBehavior() default SearchBehavior.SEARCHABLE;
+
+    /**
+     * Whether the tool is idempotent: it can run again with the same arguments without side effects.
+     * <p>
+     * An idempotent tool whose result is rejected by a non-fatal tool output guardrail runs again, up to
+     * {@code ToolOutputGuardrailsConfig.maxAttempts()} times in total, instead of the failure message going to the LLM
+     * right away. Each run gets the same tool call; a tool can read its id with {@link ToolCallId}.
+     * <p>
+     * Sets {@link ToolSpecification#METADATA_IDEMPOTENT} in {@link ToolSpecification#metadata()}.
+     *
+     * @return whether the tool is idempotent, {@code false} by default.
+     * @since 1.25.0
+     */
+    @Experimental
+    boolean idempotent() default false;
 
     /**
      * A valid JSON string that contains LLM-provider-specific tool metadata entries.

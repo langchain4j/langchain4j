@@ -20,6 +20,15 @@ public class ToolSpecification {
 
     public static final String METADATA_SEARCH_BEHAVIOR = "searchBehavior";
 
+    /**
+     * Metadata key that marks a tool as idempotent: it can run again with the same arguments without side effects.
+     * The value is {@code true}. Set by {@link Tool#idempotent()}; a tool specified programmatically can put it into
+     * its {@link #metadata()} itself.
+     *
+     * @since 1.25.0
+     */
+    public static final String METADATA_IDEMPOTENT = "idempotent";
+
     private final String name;
     private final String description;
     private final JsonObjectSchema parameters;

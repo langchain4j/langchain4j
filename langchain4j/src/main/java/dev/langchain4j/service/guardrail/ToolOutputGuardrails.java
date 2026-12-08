@@ -1,18 +1,18 @@
 package dev.langchain4j.service.guardrail;
 
 import dev.langchain4j.Experimental;
+import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
+import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.IllegalConfigurationException;
+import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
 import java.lang.annotation.Documented;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
-import dev.langchain4j.agent.tool.Tool;
-import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
-import dev.langchain4j.service.AiServices;
-import dev.langchain4j.service.tool.AiServiceTool;
-import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
-import dev.langchain4j.service.IllegalConfigurationException;
 
 /**
  * Applies {@link ToolOutputGuardrail}s to a tool: they validate, or rewrite, the result of the tool
@@ -62,7 +62,8 @@ import dev.langchain4j.service.IllegalConfigurationException;
  * <p>
  *     The guardrails also run on error results; use
  *     {@link ToolOutputGuardrailRequest#isError() isError()} to skip them. Unlike
- *     {@link OutputGuardrails}, there is no retry or reprompt: a failure is sent to the LLM as the result of the tool.
+ *     {@link OutputGuardrails}, there is no reprompt: a failure is sent to the LLM as the result of the tool. Only an
+ *     idempotent tool runs again first (see {@link dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig#maxAttempts()}).
  * </p>
  * <p>
  *     Duplicates are removed: the same guardrail <strong>class</strong> declared by annotations or by the {@code
