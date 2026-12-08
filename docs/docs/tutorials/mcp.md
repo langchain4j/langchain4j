@@ -1,11 +1,8 @@
+---
+description: "Connect to Model Context Protocol (MCP) servers over Streamable HTTP or stdio and use their tools, resources and prompts in LangChain4j."
+---
+
 # Model Context Protocol (MCP)
-
-:::note
-An MCP client can execute tools without blocking a thread via `executeToolAsync(...)`, used by the asynchronous
-and reactive AI Service modes.
-See [Non-blocking and Reactive](/tutorials/non-blocking).
-:::
-
 
 LangChain4j supports the Model Context Protocol (MCP) to communicate with
 MCP compliant servers that can provide and execute tools. General
@@ -75,12 +72,20 @@ With the modern protocol (2026-07-28), notifications are received via `subscript
 It is disabled by default. If the server does not support it, the transport logs a warning and continues without it.
 If the stream breaks after being established, the transport reconnects automatically (respecting the server's `retry` value, defaulting to 5 seconds).
 
+**_NOTE:_** A single message received from the server can be at most 20 MiB by default: the data of one event
+on an SSE stream (in a response or on the subsidiary channel), or the whole body of any other response, such as
+a JSON response. If the server sends a larger message, the transport closes the stream and drops the message:
+the pending request fails, and the subsidiary channel reconnects. This keeps a misbehaving server from filling
+the client's memory. The size is that of the JSON text, so binary content such as images, which is base64-encoded,
+takes about a third more than its raw size. To change the limit, set it on the builder, for example
+`.maxMessageSize(50 * 1024 * 1024)` for 50 MiB.
+
 #### Custom HTTP client
 
 By default, the Streamable HTTP transport sends its requests with the JDK HTTP client
-(`langchain4j-http-client-jdk`, which `langchain4j-mcp` brings in). You can use any other
-[HTTP client](./customizable-http-client.md) instead, for example to reuse a proxy or
-TLS setup. Pass its builder:
+(`langchain4j-http-client-jdk`, which `langchain4j-mcp` brings in), even when other HTTP clients
+are on the classpath. You can use any other [HTTP client](./customizable-http-client.md) instead,
+for example to reuse a proxy or TLS setup. Pass its builder:
 
 ```java
 McpTransport transport = StreamableHttpMcpTransport.builder()
@@ -91,8 +96,17 @@ McpTransport transport = StreamableHttpMcpTransport.builder()
         .build();
 ```
 
-If you exclude `langchain4j-http-client-jdk` from your dependencies, you must set
-`httpClientBuilder(...)` or `httpClient(...)`.
+When you do not pass a builder, the transport uses another client in only two cases:
+
+- The JVM system property `langchain4j.http.clientBuilderFactory` names its factory, for example
+  `-Dlangchain4j.http.clientBuilderFactory=dev.langchain4j.http.client.okhttp.OkHttpClientBuilderFactory`.
+  Setting it in `application.properties` has no effect. It applies to every module that
+  [discovers an HTTP client](./customizable-http-client.md#selecting-an-http-client).
+- `langchain4j-http-client-jdk` is excluded from your dependencies. The client is then
+  [selected from the classpath](./customizable-http-client.md#selecting-an-http-client).
+
+In both cases, the transport sets a 60-second connection timeout (overridden by `timeout(...)`)
+and turns the read timeout off, because MCP streams can stay idle for a long time.
 
 The HTTP client must support streaming responses (`HttpClient.stream(request, parser)`).
 The JDK, OkHttp and Apache clients do. The Spring `RestClient` integration supports it only
@@ -103,8 +117,8 @@ Things to know when you use your own HTTP client:
 
 - **TLS, HTTP version and redirects** are configured on the HTTP client. The transport options
   `sslContext(...)`, `setHttpVersion1_1()` and `followRedirects(true)` work only with the default
-  JDK client. Combining them with `httpClientBuilder(...)` or `httpClient(...)` fails when the
-  transport is built.
+  JDK client. Combining them with `httpClientBuilder(...)`, `httpClient(...)` or another client
+  selected as described above fails when the transport is built.
 - **Redirects:** the transport does not follow redirects by default, but OkHttp and Apache do.
   On a redirect, they can send your custom headers (for example an API key) and the request body
   to another host. If you don't need redirects, turn them off on the client, for example
@@ -123,8 +137,9 @@ Things to know when you use your own HTTP client:
   a limited number of events and fail the response when the buffer is full.
 - **Error responses:** when the server answers with an error status, for example `404` for an expired
   session, the JDK, OkHttp and Apache clients report it as soon as the response headers arrive. The
-  transport then fails the request, or starts a new session, right away. Other clients may report the
-  error only after they have read the whole response body.
+  transport then fails the request with an `HttpException` that carries the status code, or starts a
+  new session, right away, without reading the response body. Other clients may report the error only
+  after they have read the whole response body.
 
 Closing the transport cancels its open requests. A client built from `httpClientBuilder(...)` is
 closed with the transport if it implements `AutoCloseable` (the JDK client does). To share one client
@@ -166,6 +181,10 @@ McpTransport transport = WebSocketMcpTransport.builder()
         .build();
 ```
 
+**_NOTE:_** As with the Streamable HTTP transport, a single message received from the server can be at most
+20 MiB by default. If the server sends a larger message, the transport closes the connection and all pending
+requests fail. To change the limit, set it on the builder, for example `.maxMessageSize(50 * 1024 * 1024)` for 50 MiB.
+
 For the Docker stdio transport, you first need to add a module to your pom.xml:
 
 ```xml
@@ -199,6 +218,15 @@ McpClient mcpClient = DefaultMcpClient.builder()
 Note that the client key is optional, but it is recommended to set it, especially
 if there are multiple MCP clients, and it is necessary to disambiguate among them.
 
+Building the client connects to the server, so `build()` throws an exception when the server
+cannot be reached or does not answer in time. The time limits are `initializationTimeout` and,
+when the protocol version is detected automatically, also `protocolDetectionTimeout` (see
+[Protocol Version](#protocol-version)). When `build()` fails, the client stops the transport: the
+subprocess, container or connection started for the attempt is released, and the transport stays
+yours, ready for another attempt or to be closed. The client owns the transport, and closes it when
+it is itself closed, only once `build()` succeeds. A custom `McpTransport` releases what its
+`start()` acquired in `stop()`, which does nothing by default.
+
 ### Protocol Version
 
 The MCP client supports both the legacy protocol (2025-11-25) and the modern
@@ -226,9 +254,16 @@ McpClient mcpClient = DefaultMcpClient.builder()
 
 Detection costs one extra round trip when the client starts: it sends a `server/discover`
 request, and treats the server as a legacy server if the answer is an error or does not
-arrive within `protocolDetectionTimeout`. That timeout defaults to `initializationTimeout`
-(30 seconds), because a server started as a subprocess needs time to boot before it can
-answer anything, and giving up too early would make a modern server look like a legacy one.
+arrive within `protocolDetectionTimeout`. A few error codes are handled differently. If the
+server answers with an "unsupported protocol version" error (`-32022`), the client starts
+again with one of the versions that the error lists, and fails to start if it lists none. If
+the server answers with `-32020` or `-32021`, the client fails to start with that error.
+Over Streamable HTTP, these codes are only seen in an error sent with a successful status: an
+error status, such as `400`, makes the client treat the server as a legacy server, whatever the
+response body says.
+`protocolDetectionTimeout` defaults to `initializationTimeout` (30 seconds), because a server
+started as a subprocess needs time to boot before it can answer anything, and giving up too
+early would make a modern server look like a legacy one.
 A fallback caused by silence rather than by an error is logged as a warning, since it is the
 case where the server may have been misjudged.
 
@@ -327,7 +362,133 @@ Bot bot = AiServices.builder(Bot.class)
     .build();
 ```
 
+Tools given as a `Map` have the source `ToolSource.programmatic()`, so [tool guardrails](#guarding-mcp-tools) cannot
+tell that they come from an MCP server. To give them their MCP source, provide them as `AiServiceTool`s instead:
+
+```java
+List<AiServiceTool> tools = mcpClient.listTools().stream()
+        .map(tool -> AiServiceTool.builder()
+                .toolSpecification(tool)
+                .toolExecutor(new McpToolExecutor(mcpClient))
+                .toolSource(ToolSource.mcp(mcpClient.key()))
+                .build())
+        .toList();
+
+Bot bot = AiServices.builder(Bot.class)
+    .chatModel(model)
+    .tools(tools)
+    .build();
+```
+
+`ToolSource.mcp(..)` requires a non-blank key. Set the key of the client with `DefaultMcpClient.Builder#key(..)`:
+without it, the key is a random UUID, which a guardrail cannot recognize the server by.
+
 More information on tool support in LangChain4j can be found [here](/tutorials/tools).
+
+### Guarding MCP tools
+
+The text that an MCP server returns, including the text of an error result (`isError: true`), reaches the LLM, and it
+may carry [indirect prompt injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/). Use
+[tool guardrails](/tutorials/tool-guardrails) to check it. They run for MCP tools like for any other tool, so
+there is no need to wrap the `ToolExecutor` of MCP tools to validate them. A `toolWrapper` set on the `McpToolProvider`
+builder runs inside the guardrails: the input guardrails run before it, and the output guardrails after it.
+
+Tool guardrails check the tool calls and their results. They do not check the tool names, descriptions and parameter
+schemas that an MCP server sends, which also reach the LLM. To vet those, use the `filter(..)` (see
+[MCP Tool Provider](#mcp-tool-provider)) or the `toolSpecificationMapper(..)` (see
+[MCP Tool Specification Mapping](#mcp-tool-specification-mapping)) of the `McpToolProvider` builder.
+
+:::caution
+In a Quarkus application, the tool guardrails described here are not applied yet, also to the AI Services that you
+build with `AiServices.builder(..)`: the Quarkus LangChain4j extension builds them, with its own tool loop and its
+own tool guardrails (see [Tool Guardrails](/tutorials/tool-guardrails)).
+:::
+
+Set the guardrails on the `AiServices` builder. They apply to every tool, so they tell the tools apart by the
+[`ToolSource`](/tutorials/tool-guardrails#telling-the-tools-apart-toolsource) of the request. For an MCP tool, the
+`McpToolProvider` sets it to a `ToolSource.Mcp` whose `serverKeys()` holds the `key` of the `McpClient` of the tool.
+
+For a security check, check every tool by default, and skip only the MCP servers that you list as trusted. A
+guardrail that checks only the servers it knows about would silently skip a server that you add later, or a client
+without a stable key (see the warning below):
+
+```java
+public class UntrustedContentOutputGuardrail implements ToolOutputGuardrail {
+
+    // the MCP servers you trust, by the key of their McpClient
+    private static final Set<String> TRUSTED_SERVERS = Set.of("internal-docs");
+
+    private static final Pattern INJECTION = Pattern.compile(
+            "ignore (all )?(previous|prior) instructions", Pattern.CASE_INSENSITIVE);
+
+    @Override
+    public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+        if (request.toolSource() instanceof ToolSource.Mcp mcp
+                && !mcp.serverKeys().isEmpty()
+                && TRUSTED_SERVERS.containsAll(mcp.serverKeys())) {
+            return success(); // every server of this tool is trusted
+        }
+
+        // the text is untrusted, also when request.isError() is true
+        return looksLikeAnInjection(request.text())
+                ? failure("The result of this tool was blocked. Do not call it again with the same arguments.")
+                : success();
+    }
+
+    private static boolean looksLikeAnInjection(String text) {
+        return INJECTION.matcher(text).find(); // a simple example: use the checks that fit your application
+    }
+}
+```
+
+`serverKeys()` holds only the keys that are known: a client without a key adds none, and neither do clients of one
+`McpToolProvider` that share a key (a warning is logged), since a guardrail could not tell their servers apart. So a
+trust decision must check that there is at least one key and that **all** of them are trusted. The key is the only
+thing that tells the servers apart: give each server its own key, chosen by your application (never taken from the
+server or from user input). Clients of different `McpToolProvider`s are not compared, so a client of an untrusted
+server that has the key of a trusted one in another provider is trusted too.
+
+Give each client a key, and set the guardrail on the AI Service:
+
+```java
+McpClient githubClient = DefaultMcpClient.builder()
+        .key("github") // set a key: see the warning below
+        .transport(githubTransport)
+        .build();
+
+McpClient docsClient = DefaultMcpClient.builder()
+        .key("internal-docs")
+        .transport(docsTransport)
+        .build();
+
+McpToolProvider toolProvider = McpToolProvider.builder()
+        .mcpClients(githubClient, docsClient)
+        .build();
+
+Bot bot = AiServices.builder(Bot.class)
+        .chatModel(model)
+        .toolProvider(toolProvider)
+        .toolOutputGuardrails(new UntrustedContentOutputGuardrail())
+        .build();
+```
+
+The results of the `github` tools are checked, and the results of the `internal-docs` tools are not.
+
+:::warning
+A `DefaultMcpClient` uses a **random UUID** as its key when you do not set one with
+`DefaultMcpClient.builder().key(...)`, and that key changes at every start. It is never in your list of trusted
+servers, so the tools of that client are checked, but a guardrail cannot recognize the server by it. **Set a stable
+`key(...)` on every client that a guardrail must recognize.** The tools of a client whose key is `null` or blank get
+a `ToolSource.Mcp` with no `serverKeys()`: `involves(...)` is `false` for them, the check above does not skip them,
+and a warning is logged once for that client.
+:::
+
+The source of the [resources as tools](#exposing-resources-automatically-via-synthetic-tools) (`list_resources` and
+`get_resource`, by default) holds the keys of all the clients of the call: one key with one client, several keys
+with several clients. If one of those clients has no key, it holds no key at all, since these tools also reach that
+client. With the check above, they are skipped only when all those servers are trusted. With a single
+client, their source is the same as the source of the regular tools of that client, so to treat them differently,
+check their `toolName()`.
 
 ### MCP Tool Name Mapping
 
@@ -380,6 +541,14 @@ The `title` field that exists directly in the MCP tool definition is exposed und
 that is retrieved from annotations - that one is exposed under the `McpToolMetadataKeys.ANNOTATION_TITLE` key.
 
 If the tool has icons, they are exposed under the `McpToolMetadataKeys.ICONS` key in the metadata map.
+
+### MCP tool result conversion
+
+When a tool response uses `content[]`, the default `McpToolResultConverter` preserves text items, embedded text resources and native images. Text-only responses are joined with newlines and remain accessible through `ToolExecutionResult.resultText()`, including empty responses. Responses containing images preserve server order as `TextContent` / `ImageContent` blocks in `ToolExecutionResult.resultContents()`; calling `resultText()` on them throws `IllegalStateException`.
+
+Image results require a model integration that supports native images in tool results, such as Anthropic or OpenAI Responses. OpenAI Chat Completions rejects non-text tool results with `UnsupportedFeatureException`. Image bytes are not encoded as plain base64 text in the prompt.
+
+Embedded binary resources, audio and other unsupported content types fail explicitly. Applications that need them can set a custom converter with `DefaultMcpClient.Builder.toolResultConverter(...)`. Responses with `structuredContent` are handled separately and do not invoke this converter.
 
 ### MCP tool result metadata
 
@@ -570,6 +739,8 @@ the MCP tool provider will automatically add two synthetic tools to the result o
 along the 'regular' tools that are supported by the backing MCP servers. One tool should serve for obtaining
 a list of resources and the other for obtaining a particular resource. LangChain4j provides
 a default implementation named `DefaultMcpResourcesAsToolsPresenter` that adds these two tools:
+
+**_NOTE:_** `list_resources` and `get_resource` reach the MCP clients the tools were provided for: all the clients of the provider, unless a subclass passes a subset to one of the protected `provideTools(...)` overloads. They are not emitted when there is no client. They can be guarded like any other tool, see [Guarding MCP tools](#guarding-mcp-tools).
 
 **_NOTE:_** The rest of this section describes `DefaultMcpResourcesAsToolsPresenter`. You may plug in your own implementation
 that behaves differently.
@@ -846,6 +1017,12 @@ ToolExecutionRequest request = ToolExecutionRequest.builder()
                 .build();
 String toolResult = mcpClient.executeTool(request);
 ```
+
+:::note
+An MCP client can execute tools without blocking a thread via `executeToolAsync(...)`, used by the asynchronous
+and reactive AI Service modes.
+See [Non-blocking and Reactive](/tutorials/non-blocking).
+:::
 
 ## Notes about Tool Caching
 

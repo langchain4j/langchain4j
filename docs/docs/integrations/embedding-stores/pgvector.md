@@ -15,13 +15,13 @@ RAG, and more.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-pgvector</artifactId>
-    <version>1.23.0-beta33</version>
+    <version>1.24.1-beta34</version>
 </dependency>
 ```
 
 ## Gradle Dependency
 
-```implementation 'dev.langchain4j:langchain4j-pgvector:1.23.0-beta33'```
+```implementation 'dev.langchain4j:langchain4j-pgvector:1.24.1-beta34'```
 
 ## APIs
 
@@ -193,6 +193,8 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
+import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
+import dev.langchain4j.store.embedding.EmbeddingSearchResult;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -230,10 +232,10 @@ String promptWithContext = String.format("""
 // Send to LLM with context
 ChatModel chatModel = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4")
+        .modelName("gpt-6.1-sol")
         .build();
 
-String answer = chatModel.generate(promptWithContext);
+String answer = chatModel.chat(promptWithContext);
 System.out.println("Answer: " + answer);
 ```
 
@@ -410,15 +412,6 @@ Adjust the `rrfK` parameter to control ranking sensitivity:
 - **Higher k (80-100)**: More balanced ranking distribution
 - **Default (60)**: Good balance for most use cases
 
-### Spring Boot Integration
+## Examples
 
-For a complete production-ready example integrating pgvector with Spring Boot microservices,
-see the [pgvector RAG Spring Boot example](https://github.com/langchain4j/langchain4j-examples/tree/main/pgvector-rag-springboot).
-
-This example demonstrates:
-- Spring Boot autoconfiguration for PgVectorEmbeddingStore
-- REST API endpoints for document ingestion and querying
-- Proper connection pooling and error handling
-- Docker Compose setup for local development
-
-- [More Examples](https://github.com/langchain4j/langchain4j-examples/tree/main/pgvector-example/src/main/java)
+- [PgVectorEmbeddingStore examples](https://github.com/langchain4j/langchain4j-examples/tree/main/pgvector-example/src/main/java)

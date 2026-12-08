@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 668" width="1200" height="668" role="img" aria-labelledby="title">
+<title id="title">Example trace: a span named 'chat gpt-4o-mini', created by langchain4j-observation for one chat model call, inside a span of the application, with its attributes</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#202124"/></marker></defs>
+<rect x="4" y="4" width="1192" height="660" rx="30" fill="#FFFFFF" stroke="#4285F4" stroke-width="4"/>
+<text x="600.0" y="44.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="central">Example trace of one chat call</text>
+<rect x="40.0" y="92.0" width="1120.0" height="54.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="600.0" y="119.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">POST /chat   ·   service my-assistant   ·   1.45 s</text>
+<rect x="150.0" y="160.0" width="900.0" height="54.0" rx="14" fill="#4285F4"/>
+<text x="600.0" y="187.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">chat gpt-4o-mini   ·   1.27 s</text>
+<text x="600.0" y="236.2" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="normal" fill="#5F6368" text-anchor="middle" dominant-baseline="central">Parent span: created by your application (here an HTTP request).</text>
+<text x="600.0" y="263.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="normal" fill="#5F6368" text-anchor="middle" dominant-baseline="central">Child span: created by langchain4j-observation for each chat model call.</text>
+<rect x="40.0" y="300.0" width="1120.0" height="340.0" rx="22" fill="#E8F0FE" stroke="#4285F4" stroke-width="2"/>
+<text x="60.0" y="326.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="600" fill="#1A56C4" text-anchor="start" dominant-baseline="central">Attributes of the chat span</text>
+<text x="90" y="362" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="21" fill="#202124" dominant-baseline="central">gen_ai.operation.name</text>
+<text x="520" y="362" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="21" fill="#1A56C4" dominant-baseline="central">"chat"</text>
+<text x="90" y="404" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="21" fill="#202124" dominant-baseline="central">gen_ai.provider.name</text>
+<text x="520" y="404" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="21" fill="#1A56C4" dominant-baseline="central">"OPEN_AI"</text>
+<text x="90" y="446" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="21" fill="#202124" dominant-baseline="central">gen_ai.request.model</text>
+<text x="520" y="446" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="21" fill="#1A56C4" dominant-baseline="central">"gpt-4o-mini"</text>
+<text x="90" y="488" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="21" fill="#202124" dominant-baseline="central">gen_ai.response.model</text>
+<text x="520" y="488" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="21" fill="#1A56C4" dominant-baseline="central">"gpt-4o-mini-2024-07-18"</text>
+<text x="90" y="530" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="21" fill="#202124" dominant-baseline="central">outcome</text>
+<text x="520" y="530" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="21" fill="#1A56C4" dominant-baseline="central">"SUCCESS"</text>
+<text x="90" y="572" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="21" fill="#202124" dominant-baseline="central">input_tokens</text>
+<text x="520" y="572" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="21" fill="#1A56C4" dominant-baseline="central">"273"</text>
+<text x="90" y="614" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="21" fill="#202124" dominant-baseline="central">output_tokens</text>
+<text x="520" y="614" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="21" fill="#1A56C4" dominant-baseline="central">"26"</text>
+</svg>

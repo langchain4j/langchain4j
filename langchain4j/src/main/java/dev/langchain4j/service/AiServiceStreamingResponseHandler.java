@@ -8,9 +8,12 @@ import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.guardrail.ChatExecutor;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.guardrail.OutputGuardrailRequest;
+import dev.langchain4j.internal.CurrentInvocation;
+import dev.langchain4j.internal.HandlerWithoutInvocation;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.model.chat.request.ChatRequest;
@@ -28,16 +31,18 @@ import dev.langchain4j.model.chat.response.StreamingHandle;
 import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.observability.api.event.AiServiceRequestIssuedEvent;
 import dev.langchain4j.observability.api.event.AiServiceResponseReceivedEvent;
+import dev.langchain4j.service.guardrail.GuardedToolExecution;
+import dev.langchain4j.service.memory.ChatMemoryService;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionResult;
-import dev.langchain4j.service.tool.ToolExecutor;
+import dev.langchain4j.service.tool.ToolExecutionRound;
 import dev.langchain4j.service.tool.ToolService;
+import dev.langchain4j.service.tool.ToolService.CompensableToolExecution;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -45,10 +50,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
-import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -88,19 +93,27 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     private final TokenUsage tokenUsage;
 
     private final ToolServiceContext toolServiceContext;
-    private final Map<String, ToolExecutor> toolExecutors;
     private final ToolArgumentsErrorHandler toolArgumentsErrorHandler;
     private final ToolExecutionErrorHandler toolExecutionErrorHandler;
     private final Executor toolExecutor;
     private final Executor completeResponseProcessingExecutor;
-    private final Queue<Future<ToolRequestResult>> toolExecutionFutures = new ConcurrentLinkedQueue<>();
+    private final Queue<StartedTool> startedTools = new ConcurrentLinkedQueue<>();
+    private final ToolExecutionRound toolRound;
+    private final @Nullable List<CompensableToolExecution> compensableExecutions;
+
+    // Only used when compensation on tool errors is enabled, and written under the monitor of compensableExecutions.
+    // A cancellation rolls back the tools of this round itself, unless the response of the round was claimed first by
+    // its processing, which then runs them to the end, saves their results and rolls them back, or delivers the
+    // final answer.
+    private volatile boolean cancelled;
+    private boolean responseClaimed;
 
     private final List<String> responseBuffer = new ArrayList<>();
     private final boolean hasOutputGuardrails;
 
     private int toolCallingRoundTripsLeft;
 
-    private record ToolRequestResult(ToolExecutionRequest request, ToolExecutionResult result, Throwable error) {}
+    private record StartedTool(ToolExecutionRequest request, CompletableFuture<GuardedToolExecution> execution) {}
 
     AiServiceStreamingResponseHandler(
             ChatRequest chatRequest,
@@ -128,7 +141,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             Executor toolExecutor,
             Executor completeResponseProcessingExecutor,
             GuardrailRequestParams commonGuardrailParams,
-            Object methodKey) {
+            Object methodKey,
+            @Nullable List<CompensableToolExecution> compensableExecutions) {
         this.chatRequest = ensureNotNull(chatRequest, "chatRequest");
         this.chatExecutor = ensureNotNull(chatExecutor, "chatExecutor");
         this.context = ensureNotNull(context, "context");
@@ -153,7 +167,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         this.commonGuardrailParams = commonGuardrailParams;
 
         this.toolServiceContext = toolServiceContext;
-        this.toolExecutors = toolServiceContext != null ? toolServiceContext.toolExecutors() : Map.of();
+        this.toolRound =
+                context.toolService.startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar);
         this.toolArgumentsErrorHandler = ensureNotNull(toolArgumentsErrorHandler, "toolArgumentsErrorHandler");
         this.toolExecutionErrorHandler = ensureNotNull(toolExecutionErrorHandler, "toolExecutionErrorHandler");
         this.toolExecutor = toolExecutor;
@@ -162,6 +177,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         this.hasOutputGuardrails = context.guardrailService().hasOutputGuardrails(methodKey);
 
         this.toolCallingRoundTripsLeft = toolCallingRoundTripsLeft;
+        this.compensableExecutions = compensableExecutions;
     }
 
     @Override
@@ -235,19 +251,30 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         // The complete-response handler reports exhausted budgets; do not dispatch tools before that check.
         if (toolExecutor != null && toolCallingRoundTripsLeft > 0) {
             ToolExecutionRequest toolRequest = completeToolCall.toolExecutionRequest();
-            var future = CompletableFuture.supplyAsync(
-                    () -> {
-                        try {
-                            return new ToolRequestResult(toolRequest, execute(toolRequest), null);
-                        } catch (VirtualMachineError e) {
-                            throw e;
-                        } catch (Throwable e) {
-                            return new ToolRequestResult(toolRequest, null, e);
-                        }
-                    },
-                    toolExecutor);
-            toolExecutionFutures.add(future);
+            if (compensableExecutions == null) {
+                startedTools.add(new StartedTool(toolRequest, startTool(toolRequest)));
+            } else {
+                // registered before it starts, so that a cancellation waits for it, also when the executor runs it
+                // inline
+                CompletableFuture<Void> start = new CompletableFuture<>();
+                StartedTool startedTool =
+                        new StartedTool(toolRequest, start.thenCompose(ignored -> startTool(toolRequest)));
+                boolean registered;
+                synchronized (compensableExecutions) {
+                    registered = !cancelled;
+                    if (registered) {
+                        startedTools.add(startedTool);
+                    }
+                }
+                if (registered) {
+                    start.complete(null);
+                }
+            }
         }
+    }
+
+    private CompletableFuture<GuardedToolExecution> startTool(ToolExecutionRequest toolRequest) {
+        return toolRound.executeToolAsync(toolRequest, beforeToolExecutionHandler, toolExecutionHandler, toolExecutor);
     }
 
     @Override
@@ -278,7 +305,11 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         public void cancel() {
             delegate.cancel();
             if (terminated.compareAndSet(false, true)) {
-                TerminalEvents.fireCancelled(context.eventListenerRegistrar, invocationContext);
+                try {
+                    TerminalEvents.fireCancelled(context.eventListenerRegistrar, invocationContext);
+                } finally {
+                    compensateOnCancellation();
+                }
             }
         }
 
@@ -339,86 +370,116 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     }
 
     private void processCompleteResponse(ChatResponse chatResponse) {
+        if (compensableExecutions != null) {
+            synchronized (compensableExecutions) {
+                if (cancelled) {
+                    return; // the cancellation rolls back the tools that had already run, nothing is delivered
+                }
+                responseClaimed = true;
+            }
+        }
+
         fireResponseReceivedEvent(chatResponse);
         AiMessage aiMessage = chatResponse.aiMessage();
+
+        if (aiMessage.hasToolExecutionRequests() && toolCallingRoundTripsLeft-- == 0) {
+            throw runtime(
+                    "Something is wrong, exceeded %s tool calling round trips (maxToolCallingRoundTrips)",
+                    context.toolService.maxToolCallingRoundTrips());
+        }
+
         addToMemory(aiMessage);
 
         if (aiMessage.hasToolExecutionRequests()) {
-
-            if (toolCallingRoundTripsLeft-- == 0) {
-                throw runtime(
-                        "Something is wrong, exceeded %s tool calling round trips (maxToolCallingRoundTrips)",
-                        context.toolService.maxToolCallingRoundTrips());
-            }
 
             if (intermediateResponseHandler != null) {
                 intermediateResponseHandler.accept(chatResponse);
             }
 
-            List<ToolExecutionRequest> executedRequests = aiMessage.toolExecutionRequests();
-            Map<ToolExecutionRequest, ToolExecutionResult> toolResults = new LinkedHashMap<>();
+            // the calls as they were started: the final response can reformat their JSON arguments
+            List<ToolExecutionRequest> calls = aiMessage.toolExecutionRequests();
             if (toolExecutor != null) {
-                executedRequests = new ArrayList<>();
-                Map<ToolExecutionRequest, Throwable> toolErrors = new LinkedHashMap<>();
-                for (Future<ToolRequestResult> toolExecutionFuture : toolExecutionFutures) {
+                calls = new ArrayList<>();
+                // The round records the failure of every call (ToolExecutionRound#executeToolAsync), and reports each
+                // one with its own ToolExecutedEvent (ToolExecutionRound#failBeforeRethrow). Only the first failure, in
+                // the order of the calls, is rethrown; the others are not attached to it.
+                Throwable firstError = null;
+                for (StartedTool startedTool : startedTools) {
+                    calls.add(startedTool.request());
                     try {
-                        ToolRequestResult toolRequestResult = toolExecutionFuture.get();
-                        executedRequests.add(toolRequestResult.request());
-                        if (toolRequestResult.error() != null) {
-                            toolErrors.put(toolRequestResult.request(), toolRequestResult.error());
-                        } else {
-                            toolResults.put(toolRequestResult.request(), toolRequestResult.result());
-                        }
-                    } catch (ExecutionException e) {
-                        if (e.getCause() instanceof VirtualMachineError vmError) {
+                        // the failure as the call threw it: get() would unwrap a CompletionException the tool threw
+                        Throwable failure = startedTool
+                                .execution()
+                                .handle((ignored, error) -> error)
+                                .get();
+                        if (failure instanceof VirtualMachineError vmError) {
                             throw vmError;
-                        } else if (e.getCause() instanceof RuntimeException re) {
-                            throw re;
-                        } else {
-                            throw new RuntimeException(e.getCause());
                         }
+                        firstError = (firstError != null) ? firstError : failure;
+                    } catch (ExecutionException e) {
+                        firstError = (firstError != null) ? firstError : e.getCause();
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         throw new RuntimeException(e);
                     }
                 }
-                if (!toolErrors.isEmpty()) {
-                    ToolService.fireToolExecutedEventsOfFailedRound(
-                            invocationContext,
-                            executedRequests,
-                            toolResults,
-                            toolErrors,
-                            context.eventListenerRegistrar);
-                    Throwable error = toolErrors.values().iterator().next();
-                    if (error instanceof RuntimeException re) {
-                        throw re;
-                    }
-                    throw new RuntimeException(error);
+                if (firstError != null) {
+                    RuntimeException errorToRethrow =
+                            (firstError instanceof RuntimeException re) ? re : new RuntimeException(firstError);
+                    failRoundBeforeRethrow(calls, errorToRethrow);
+                    throw errorToRethrow;
                 }
             } else {
-                for (ToolExecutionRequest toolRequest : executedRequests) {
+                for (ToolExecutionRequest toolRequest : calls) {
                     try {
-                        toolResults.put(toolRequest, execute(toolRequest));
+                        execute(toolRequest);
                     } catch (VirtualMachineError e) {
                         throw e;
                     } catch (RuntimeException | Error e) {
-                        ToolService.fireToolExecutedEventsOfFailedRound(
-                                invocationContext,
-                                executedRequests,
-                                toolResults,
-                                Map.of(toolRequest, e),
-                                context.eventListenerRegistrar);
+                        failRoundBeforeRethrow(calls, e);
                         throw e;
                     }
                 }
             }
 
-            // Use the requests that were executed: the final response can reformat their JSON arguments.
+            ToolExecutionRound.Outcome round = toolRound.complete(calls);
+            Map<ToolExecutionRequest, ToolExecutionResult> toolResults = round.results();
+
             ToolService.ToolResultsOutcome outcome = context.toolService.processToolResults(
-                    context, executedRequests, toolResults, new ArrayList<>(), invocationContext, toolServiceContext);
+                    context, round, new ArrayList<>(), invocationContext, toolServiceContext);
+
+            if (cancelled) {
+                // saved first, so that no tool call in the chat memory is left without a result
+                int saved = 0;
+                try {
+                    ChatMemory memory = getMemory();
+                    for (ToolExecutionResultMessage resultMessage : outcome.resultMessages()) {
+                        memory.add(resultMessage);
+                        saved++;
+                    }
+                } finally {
+                    List<ToolExecutionRequest> requests = round.requests();
+                    compensateOnCancellation(round, requests.subList(saved, requests.size()));
+                }
+                return;
+            }
+
+            context.toolService.compensateIfNeeded(
+                    round,
+                    outcome.resultMessages(),
+                    compensableExecutions,
+                    outcome.anyToolErrored(),
+                    getMemory(),
+                    List.of(),
+                    invocationContext,
+                    context.eventListenerRegistrar);
 
             List<ChatMessage> nextMessages = context.toolService.persistToolResultsAndResolveMessagesSync(
                     context, getMemory(), null, outcome.resultMessages(), invocationContext);
+
+            if (rolledBackOnCancellation()) {
+                return;
+            }
 
             if (ToolService.shouldReturnImmediately(outcome.anyToolErrored(), outcome.returnBehaviors())) {
                 ChatResponse finalChatResponse = finalResponse(chatResponse, aiMessage);
@@ -440,6 +501,10 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                     toolServiceContext,
                     toolResults,
                     parameters);
+
+            if (rolledBackOnCancellation()) {
+                return;
+            }
 
             var handler = new AiServiceStreamingResponseHandler(
                     next.chatRequest(),
@@ -467,9 +532,10 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                     toolExecutor,
                     completeResponseProcessingExecutor,
                     commonGuardrailParams,
-                    methodKey);
+                    methodKey,
+                    compensableExecutions);
 
-            context.streamingChatModel.chat(next.chatRequest(), handler);
+            CurrentInvocation.runWith(invocationContext, () -> context.streamingChatModel.chat(next.chatRequest(), HandlerWithoutInvocation.wrap(handler)));
         } else {
             ChatResponse finalChatResponse = finalResponse(chatResponse, aiMessage);
 
@@ -478,7 +544,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 if (hasOutputGuardrails) {
                     if (commonGuardrailParams != null) {
                         var newCommonParams = commonGuardrailParams.toBuilder()
-                                .chatMemory(getMemory())
+                                .chatMemory(ChatMemoryService.unwrap(getMemory()))
                                 .build();
 
                         var outputGuardrailParams = OutputGuardrailRequest.builder()
@@ -564,9 +630,90 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 .build();
     }
 
-    private ToolExecutionResult execute(ToolExecutionRequest toolRequest) {
-        return context.toolService.executeTool(
-                invocationContext, toolExecutors, toolRequest, beforeToolExecutionHandler, toolExecutionHandler);
+    /**
+     * Rolls back the compensable tools on cancellation, the way the non-blocking modes do: the tools of this round
+     * that had already started are drained first, and then every compensable tool that succeeded, in this round and in
+     * the earlier ones, is rolled back. The thread that cancels does not wait for the running tools: the rollback runs
+     * on the {@code completeResponseProcessingExecutor} when it is set, otherwise on the thread that cancels (when no
+     * tool is running) or on the one that finishes the last running tool. A failure is logged, as the invocation was
+     * cancelled and there is nobody to report it to. Nothing to do when the processing of the response claimed it
+     * first: it runs the tools of the round to the end, saves their results and then rolls back, or delivers the final
+     * answer.
+     */
+    private void compensateOnCancellation() {
+        if (compensableExecutions != null) {
+            List<StartedTool> drained = List.of();
+            boolean isResponseClaimed;
+            synchronized (compensableExecutions) {
+                cancelled = true;
+                isResponseClaimed = responseClaimed;
+                if (!isResponseClaimed) {
+                    drained = new ArrayList<>(startedTools);
+                }
+            }
+            if (!isResponseClaimed) {
+                List<ToolExecutionRequest> calls =
+                        drained.stream().map(StartedTool::request).toList();
+                CompletableFuture.allOf(
+                                drained.stream().map(StartedTool::execution).toArray(CompletableFuture<?>[]::new))
+                        .handle((ignored, ignoredError) -> null)
+                        .thenCompose(ignored -> toolRound.completeAsync(calls))
+                        .whenComplete((round, error) -> runRollback(
+                                () -> compensateOnCancellation(round, (round != null) ? round.requests() : null)));
+            }
+        }
+    }
+
+    /**
+     * Rolls back when the invocation was cancelled after this processing claimed the response, once the results of
+     * its round are saved. The round is not passed on: {@code compensateIfNeeded} already collected its compensable
+     * tools, or already rolled them back when one of its tools failed.
+     */
+    private boolean rolledBackOnCancellation() {
+        if (!cancelled) {
+            return false;
+        }
+        compensateOnCancellation(null, null);
+        return true;
+    }
+
+    private void runRollback(Runnable rollback) {
+        if (completeResponseProcessingExecutor == null) {
+            rollback.run();
+            return;
+        }
+        try {
+            completeResponseProcessingExecutor.execute(rollback);
+        } catch (RuntimeException rejected) {
+            rollback.run();
+        }
+    }
+
+    /**
+     * @param currentRound    the drained round, or {@code null} when there is none or it was already collected
+     * @param unsavedRequests the requests of the round whose results are not in the chat memory, or {@code null}
+     */
+    private void compensateOnCancellation(
+            ToolExecutionRound.@Nullable Outcome currentRound, @Nullable List<ToolExecutionRequest> unsavedRequests) {
+        try {
+            context.toolService.compensateOnCancellation(
+                    currentRound,
+                    unsavedRequests,
+                    compensableExecutions,
+                    getMemory(),
+                    invocationContext,
+                    context.eventListenerRegistrar);
+        } catch (RuntimeException e) {
+            LOG.warn("Failed to roll back the tools after the invocation was cancelled", e);
+        }
+    }
+
+    private void failRoundBeforeRethrow(List<ToolExecutionRequest> calls, Throwable errorToRethrow) {
+        toolRound.failBeforeRethrow(calls, errorToRethrow, compensableExecutions, getMemory(), null);
+    }
+
+    private GuardedToolExecution execute(ToolExecutionRequest toolRequest) {
+        return toolRound.executeTool(toolRequest, beforeToolExecutionHandler, toolExecutionHandler);
     }
 
     private ChatMemory getMemory() {
@@ -575,7 +722,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
     private ChatMemory getMemory(Object memId) {
         return context.hasChatMemory()
-                ? context.chatMemoryService.getOrCreateChatMemory(invocationContext.chatMemoryId())
+                ? context.chatMemoryService.getOrCreateInvocationChatMemory(invocationContext)
                 : temporaryMemory;
     }
 

@@ -8,10 +8,15 @@ import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
 
 import dev.langchain4j.agentic.scope.AgentInvocation;
+import dev.langchain4j.agentic.scope.PersistedDecisionAnswers;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 public class VotingPlanner implements Planner {
+
+    private static final String COMPLETED_VOTERS_KEY = "completedVoters";
+    private static final String VOTES_KEY = "votes";
 
     private final VotingStrategy strategy;
 
@@ -37,6 +42,10 @@ public class VotingPlanner implements Planner {
         if (subagents.isEmpty()) {
             return done();
         }
+        if (completedCount >= subagents.size()) {
+            // resumed once all the voters had voted, with a result that could not be saved with its completion
+            return doneWithTheVotes();
+        }
         return call(subagents);
     }
 
@@ -53,7 +62,37 @@ public class VotingPlanner implements Planner {
             return noOp();
         }
 
+        return doneWithTheVotes();
+    }
+
+    private Action doneWithTheVotes() {
         return votes.isEmpty() ? done() : done(strategy.aggregate(votes));
+    }
+
+    /**
+     * The votes collected so far, and how many voters completed: when the voting is resumed, only the voters that
+     * had not completed are invoked, so without them the votes would never be all in. The votes that are answers of
+     * decision agents are saved in their persistable form, as the ones written to the scope are.
+     */
+    @Override
+    public Map<String, Object> executionState() {
+        return completedCount == 0
+                ? Map.of()
+                : Map.of(
+                        COMPLETED_VOTERS_KEY,
+                        completedCount,
+                        VOTES_KEY,
+                        votes.stream().map(PersistedDecisionAnswers::toPersisted).toList());
+    }
+
+    @Override
+    public void restoreExecutionState(Map<String, Object> state) {
+        if (state.get(COMPLETED_VOTERS_KEY) instanceof Number completedVoters) {
+            this.completedCount = completedVoters.intValue();
+        }
+        if (state.get(VOTES_KEY) instanceof List<?> savedVotes) {
+            savedVotes.forEach(vote -> this.votes.add(PersistedDecisionAnswers.fromPersisted(vote)));
+        }
     }
 
     @Override

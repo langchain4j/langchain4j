@@ -12,6 +12,8 @@ import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.guardrail.ChatExecutor;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
+import dev.langchain4j.internal.CurrentInvocation;
+import dev.langchain4j.internal.HandlerWithoutInvocation;
 import dev.langchain4j.invocation.CapturedContextSupport;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
@@ -33,6 +35,7 @@ import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -208,6 +211,13 @@ public class AiServiceTokenStream implements TokenStream {
 
     @Override
     public void start() {
+        CurrentInvocation.callWithout(() -> {
+            startRun();
+            return null;
+        });
+    }
+
+    private void startRun() {
         boolean startedAgain = startedBefore.getAndSet(true);
         InvocationContext runContext = startedAgain ? newRunContext() : invocationContext;
         try {
@@ -228,15 +238,16 @@ public class AiServiceTokenStream implements TokenStream {
         List<ToolSpecification> effectiveTools =
                 toolServiceContext != null ? toolServiceContext.effectiveTools() : null;
 
-        ChatRequest chatRequest = context.chatRequestTransformer.apply(
-                ChatRequest.builder()
-                        .messages(messages)
-                        .parameters(chatRequestParameters(runContext.methodArguments(), effectiveTools))
-                        .build(),
-                runContext.chatMemoryId());
+        ChatRequest chatRequest = CurrentInvocation.callWith(
+                runContext,
+                () -> context.chatRequestTransformer.apply(
+                        ChatRequest.builder()
+                                .messages(messages)
+                                .parameters(chatRequestParameters(runContext.methodArguments(), effectiveTools))
+                                .build(),
+                        runContext.chatMemoryId()));
 
         ChatExecutor chatExecutor = ChatExecutor.builder(context.streamingChatModel)
-                .errorHandler(errorHandler)
                 .chatRequest(chatRequest)
                 .invocationContext(runContext)
                 .eventListenerRegistrar(context.eventListenerRegistrar)
@@ -261,14 +272,15 @@ public class AiServiceTokenStream implements TokenStream {
                 errorHandler,
                 initTemporaryMemory(context, messages),
                 null,
-                toolServiceContext,
+                toolServiceContext(runContext),
                 context.toolService.maxToolCallingRoundTrips(),
                 toolArgumentsErrorHandler,
                 toolExecutionErrorHandler,
                 toolExecutor,
                 completeResponseProcessingExecutor,
                 guardrailParams(runContext),
-                methodKey);
+                methodKey,
+                context.toolService.newCompensableExecutionsAccumulator());
 
         if (contentsHandler != null && retrievedContents != null) {
             contentsHandler.accept(retrievedContents);
@@ -279,7 +291,33 @@ public class AiServiceTokenStream implements TokenStream {
                 .request(chatRequest)
                 .build());
 
-        context.streamingChatModel.chat(chatRequest, handler);
+        CurrentInvocation.runWith(
+                runContext, () -> context.streamingChatModel.chat(chatRequest, HandlerWithoutInvocation.wrap(handler)));
+    }
+
+    /**
+     * The tool context of a run: a run started again has its own invocation context, which the parameters of its tool
+     * guardrails must carry too. A context that carries no guardrail parameters (one a framework built) gets the
+     * common guardrail parameters of the invocation, so its tool guardrails see the same context as the AI service
+     * guardrails.
+     */
+    private ToolServiceContext toolServiceContext(InvocationContext runContext) {
+        return Optional.ofNullable(toolServiceContext)
+                .filter(context -> !(context instanceof ToolServiceContext.Empty))
+                .map(context -> context.guardrailRequestParams()
+                        .map(params -> (runContext == invocationContext)
+                                ? context
+                                : context.toBuilder()
+                                        .guardrailRequestParams(params.toBuilder()
+                                                .invocationContext(runContext)
+                                                .build())
+                                        .build())
+                        .or(() -> Optional.ofNullable(guardrailParams(runContext))
+                                .map(params -> context.toBuilder()
+                                        .guardrailRequestParams(params)
+                                        .build()))
+                        .orElse(context))
+                .orElse(toolServiceContext);
     }
 
     private GuardrailRequestParams guardrailParams(InvocationContext runContext) {

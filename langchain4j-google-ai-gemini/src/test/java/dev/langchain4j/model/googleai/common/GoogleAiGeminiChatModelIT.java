@@ -39,7 +39,7 @@ class GoogleAiGeminiChatModelIT extends AbstractChatModelIT {
 
     @Override
     protected String customModelName() {
-        return "gemini-2.5-flash";
+        return "gemini-3.5-flash-lite";
     }
 
     @Override

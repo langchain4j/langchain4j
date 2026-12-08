@@ -32,6 +32,8 @@ This command builds the deployable static artifacts (i.e., html, js, css, etc) u
 npm run build
 ```
 
+Run it before you open a pull request: it checks links and anchors, and `npm run start` does not.
+
 ### Local Development
 
 This command starts a local development server and opens up a browser window. Most changes are reflected live without
