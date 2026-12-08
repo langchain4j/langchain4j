@@ -1,5 +1,7 @@
 package dev.langchain4j.model.google.genai;
 
+import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptions;
+
 import com.google.genai.Client;
 import com.google.genai.Pager;
 import com.google.genai.types.BatchJob;
@@ -20,7 +22,11 @@ final class GoogleGenAiBatchUtils {
     private GoogleGenAiBatchUtils() {}
 
     static <T> BatchPage<T> listBatchJobs(
-            Client client, Integer pageSize, String pageToken, Function<BatchJob, BatchResponse<T>> mapper) {
+            Client client,
+            Integer pageSize,
+            String pageToken,
+            int maxRetries,
+            Function<BatchJob, BatchResponse<T>> mapper) {
         ListBatchJobsConfig.Builder builder = ListBatchJobsConfig.builder();
         if (pageSize != null) {
             builder.pageSize(pageSize);
@@ -29,7 +35,9 @@ final class GoogleGenAiBatchUtils {
             builder.pageToken(pageToken);
         }
 
-        Pager pager = client.batches.list(builder.build());
+        ListBatchJobsConfig config = builder.build();
+        Pager pager = withRetryMappingExceptions(
+                () -> client.batches.list(config), maxRetries, GoogleGenAiExceptionMapper.INSTANCE);
 
         List<BatchResponse<T>> batches = new ArrayList<>();
         if (pager.page() != null) {

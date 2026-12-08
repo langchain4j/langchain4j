@@ -5,6 +5,7 @@ import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.google.genai.GoogleGenAiClientFactory.DEFAULT_TIMEOUT;
+import static dev.langchain4j.model.google.genai.GoogleGenAiClientFactory.NO_SDK_RETRIES;
 
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.genai.Client;
@@ -114,7 +115,8 @@ public final class GoogleGenAiBatchChatModel implements BatchChatModel {
                         getOrDefault(builder.timeout, DEFAULT_TIMEOUT),
                         builder.customHeaders,
                         builder.apiEndpoint,
-                        builder.apiVersion);
+                        builder.apiVersion,
+                        NO_SDK_RETRIES);
     }
 
     public static Builder builder() {
@@ -131,21 +133,29 @@ public final class GoogleGenAiBatchChatModel implements BatchChatModel {
 
     @Override
     public BatchResponse<ChatResponse> retrieve(String batchId) {
-        BatchJob batchJob =
-                client.batches.get(batchId, GetBatchJobConfig.builder().build());
+        BatchJob batchJob = withRetryMappingExceptions(
+                () -> client.batches.get(batchId, GetBatchJobConfig.builder().build()),
+                maxRetries,
+                GoogleGenAiExceptionMapper.INSTANCE);
         return processResponse(batchJob);
     }
 
     @Override
     public void cancel(String batchId) {
-        client.batches.cancel(batchId, CancelBatchJobConfig.builder().build());
+        withRetryMappingExceptions(
+                () -> {
+                    client.batches.cancel(batchId, CancelBatchJobConfig.builder().build());
+                    return null;
+                },
+                maxRetries,
+                GoogleGenAiExceptionMapper.INSTANCE);
     }
 
     @Override
     public BatchPage<ChatResponse> list(BatchPagination pagination) {
         Integer pageSize = pagination != null ? pagination.pageSize() : null;
         String pageToken = pagination != null ? pagination.pageToken() : null;
-        return GoogleGenAiBatchUtils.listBatchJobs(client, pageSize, pageToken, this::processResponse);
+        return GoogleGenAiBatchUtils.listBatchJobs(client, pageSize, pageToken, maxRetries, this::processResponse);
     }
 
     /**
@@ -201,7 +211,10 @@ public final class GoogleGenAiBatchChatModel implements BatchChatModel {
      * Deletes a batch job from the system.
      */
     public void deleteBatchJob(String batchId) {
-        client.batches.delete(batchId, DeleteBatchJobConfig.builder().build());
+        withRetryMappingExceptions(
+                () -> client.batches.delete(batchId, DeleteBatchJobConfig.builder().build()),
+                maxRetries,
+                GoogleGenAiExceptionMapper.INSTANCE);
     }
 
     private InlinedRequest createInlinedRequest(ChatRequest request) {
@@ -315,6 +328,11 @@ public final class GoogleGenAiBatchChatModel implements BatchChatModel {
         private List<String> responseModalities;
         private Consumer<GenerateContentConfig.Builder> generateContentConfigCustomizer;
 
+        /**
+         * Sets a preconfigured SDK client. Its retry settings are kept and run in addition to
+         * {@link #maxRetries(Integer)}. To avoid stacking retries, disable SDK retries on this client
+         * or set {@code maxRetries(0)} here.
+         */
         public Builder client(Client client) {
             this.client = client;
             return this;
@@ -345,6 +363,13 @@ public final class GoogleGenAiBatchChatModel implements BatchChatModel {
             return this;
         }
 
+        /**
+         * Sets the maximum number of retries for each batch SDK operation, including submitting,
+         * retrieving, listing, cancelling and deleting a batch. Defaults to {@code 3}.
+         * LangChain4j makes at most {@code maxRetries + 1} SDK calls per operation;
+         * {@code 0} disables these retries. A custom {@link #client(Client)} keeps its SDK retry
+         * settings, which can add attempts within each SDK call.
+         */
         public Builder maxRetries(Integer maxRetries) {
             this.maxRetries = maxRetries;
             return this;

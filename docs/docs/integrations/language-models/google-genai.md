@@ -14,6 +14,7 @@ https://github.com/googleapis/java-genai
 
 - [Maven Dependency](#maven-dependency)
 - [Authentication](#authentication)
+- [Retries](#retries)
 - [Models Available](#models-available)
 - [GoogleGenAiChatModel](#googlegenaichatmodel)
     - [Configuring](#configuring)
@@ -106,6 +107,48 @@ ChatModel gemini = GoogleGenAiChatModel.builder()
     .modelName("gemini-2.5-flash")
     .build();
 ```
+
+## Retries
+
+Models that expose `maxRetries` use LangChain4j to retry SDK operations on transient failures.
+SDK retries are disabled on clients created by these models, so the two retry policies do not multiply.
+`maxRetries(0)` disables framework retries; the default is 2 for chat and decision models, and 3 for
+embedding, image, text-to-speech, token-counting and batch models.
+
+For chat, the policy applies to both `chat(...)` and `chatAsync(...)`.
+For batch models, it applies to submitting, retrieving, cancelling, deleting and listing a page of jobs.
+Batch management errors are mapped to LangChain4j exceptions, like submission errors: for example,
+an invalid request fails with `InvalidRequestException` without being retried.
+
+The budget counts attempts of an SDK operation, not every HTTP request in an entire application call.
+Automatic continuation can send several HTTP requests during one successful chat operation, and
+embedding batches have separate SDK operations. These behaviors are unchanged.
+
+A client passed with `client(...)` keeps its SDK retry configuration. To let only LangChain4j retry,
+configure that client with:
+
+```java
+HttpRetryOptions noSdkRetries = HttpRetryOptions.builder()
+        .attempts(1)
+        .httpStatusCodes(List.of())
+        .build();
+
+Client client = Client.builder()
+        .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
+        .httpOptions(HttpOptions.builder()
+                .apiVersion("v1beta")
+                .retryOptions(noSdkRetries)
+                .build())
+        .build();
+```
+
+Alternatively, set `maxRetries(0)` to use only the supplied client's SDK retry policy.
+An explicit request-level `HttpOptions.retryOptions` set through
+`generateContentConfigCustomizer(...)` also takes precedence over the client's settings.
+Such explicit SDK retries are preserved and can add attempts to framework retries.
+
+Streaming chat, files, caches and the model catalog do not expose framework `maxRetries`;
+they continue to use their SDK client's retry policy.
 
 ## Models available
 
