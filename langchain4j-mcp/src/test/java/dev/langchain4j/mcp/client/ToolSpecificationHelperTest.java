@@ -1785,16 +1785,17 @@ class ToolSpecificationHelperTest {
 
     @Test
     void deeplyNestedPropertiesInsideAllOfRefsAreExcludedWithoutStackOverflow() {
-        // 64 definitions, each nesting 300 object levels before it references the next one: every '$ref'
-        // stays within the nesting limit, but the walk is 64 * 300 levels deep.
+        // 64 definitions, each nesting 200 object levels before it references the next one: every '$ref'
+        // stays within the nesting limit, but the walk is 64 * 200 levels deep. 200 levels (about 400 JSON
+        // levels) also stay under the 500 levels that Jackson 3 accepts in a JSON document.
         StringBuilder definitions = new StringBuilder();
         for (int i = 0; i < 64; i++) {
             String last = i == 63
                     ? "{\"type\": \"object\", \"properties\": {\"leaf\": {\"type\": \"string\"}}}"
                     : "{\"type\": \"object\", \"allOf\": [{\"$ref\": \"#/$defs/N%d\"}]}".formatted(i + 1);
             definitions.append(i == 0 ? "" : ", ").append("\"N%d\": ".formatted(i));
-            definitions.append("{\"type\": \"object\", \"properties\": {\"p\": ".repeat(300));
-            definitions.append(last).append("}}".repeat(300));
+            definitions.append("{\"type\": \"object\", \"properties\": {\"p\": ".repeat(200));
+            definitions.append(last).append("}}".repeat(200));
         }
         String schema = "{\"type\": \"object\", \"$defs\": {" + definitions
                 + "}, \"allOf\": [{\"$ref\": \"#/$defs/N0\"}]}";
