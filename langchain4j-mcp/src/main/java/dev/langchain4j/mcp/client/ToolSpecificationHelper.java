@@ -17,6 +17,7 @@ import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -33,13 +34,29 @@ class ToolSpecificationHelper {
     private static final Set<String> ALLOWED_HEADER_PARAM_TYPES = Set.of("string", "integer", "boolean");
     private static final List<String> HINTS =
             List.of(DESTRUCTIVE_HINT, IDEMPOTENT_HINT, OPEN_WORLD_HINT, READ_ONLY_HINT);
+    static final int DEFAULT_MAX_TOOL_SCHEMA_SIZE = 10_000_000;
+    private static final int SCHEMA_NODE_SIZE = 20;
+    private static final int MAX_NESTED_REFS = 64;
+    private static final int MAX_INLINING_DEPTH = 500;
 
     /**
      * Converts the 'tools' element from a ListToolsResult MCP message
      * to a list of ToolSpecification objects.
      */
     static List<ToolSpecification> toolSpecificationListFromMcpResponse(List<Map<String, Object>> tools) {
+        return toolSpecificationListFromMcpResponse(tools, DEFAULT_MAX_TOOL_SCHEMA_SIZE);
+    }
+
+    /**
+     * Converts the 'tools' element from a ListToolsResult MCP message
+     * to a list of ToolSpecification objects. A tool whose input schema makes inlining '$ref' definitions
+     * inside 'allOf' add more than {@code maxToolSchemaSize} characters of schema (estimated), counted over
+     * all tools of this response, is excluded with a warning.
+     */
+    static List<ToolSpecification> toolSpecificationListFromMcpResponse(
+            List<Map<String, Object>> tools, int maxToolSchemaSize) {
         List<ToolSpecification> result = new ArrayList<>();
+        RefInlining refInlining = new RefInlining(maxToolSchemaSize);
         for (Map<String, Object> tool : tools) {
             String toolName = string(tool.get("name"));
             final ToolSpecification.Builder builder = ToolSpecification.builder();
@@ -48,7 +65,14 @@ class ToolSpecificationHelper {
                 builder.description(string(tool.get("description")));
             }
             Map<String, Object> inputSchema = object(tool.get("inputSchema"));
-            builder.parameters((JsonObjectSchema) jsonNodeToJsonSchemaElement(inputSchema));
+            JsonSchemaElement parameters;
+            try {
+                parameters = jsonNodeToJsonSchemaElement(inputSchema, Definitions.NONE, refInlining);
+            } catch (SchemaTooLargeException e) {
+                log.warn("Excluding tool '{}' from tools/list: {}", toolName, e.getMessage());
+                continue;
+            }
+            builder.parameters((JsonObjectSchema) parameters);
             McpParamHeaders paramHeaders = extractAndValidateMcpParamHeaders(inputSchema, toolName);
             if (paramHeaders == null) {
                 continue;
@@ -80,16 +104,26 @@ class ToolSpecificationHelper {
      * to a JsonSchemaElement object that describes the tool's arguments.
      */
     static JsonSchemaElement jsonNodeToJsonSchemaElement(Map<String, Object> node) {
-        return jsonNodeToJsonSchemaElement(node, Map.of(), new HashSet<>());
+        return jsonNodeToJsonSchemaElement(node, Definitions.NONE, new RefInlining(DEFAULT_MAX_TOOL_SCHEMA_SIZE));
     }
 
     /**
-     * @param definitions   the '$defs'/'definitions' collected from this node and all of its ancestors,
-     *                       keyed by name, used to resolve a '$ref' that appears inside an 'allOf'
-     * @param resolvingRefs the definition keys currently being resolved, used to break reference cycles
+     * @param definitions the '$defs'/'definitions' declared on the ancestors of this node,
+     *                    used to resolve a '$ref' that appears inside an 'allOf'
+     * @param refInlining the definitions currently being inlined, and how many nodes inlining has produced so far
      */
     private static JsonSchemaElement jsonNodeToJsonSchemaElement(
-            Map<String, Object> node, Map<String, Object> definitions, Set<String> resolvingRefs) {
+            Map<String, Object> node, Definitions definitions, RefInlining refInlining) {
+        refInlining.enterNode(node);
+        try {
+            return convertNode(node, definitions, refInlining);
+        } finally {
+            refInlining.exitNode();
+        }
+    }
+
+    private static JsonSchemaElement convertNode(
+            Map<String, Object> node, Definitions definitions, RefInlining refInlining) {
         // MCP SEP-2106 allows composition keywords such as anyOf alongside type "object", and the tool
         // inputSchema root is always type "object". JsonObjectSchema cannot represent a schema-level anyOf,
         // so an object-typed node is parsed as an object (its anyOf constraint is not carried over) rather
@@ -97,7 +131,7 @@ class ToolSpecificationHelper {
         if (node.containsKey("anyOf") && !isObjectType(node)) {
             JsonAnyOfSchema.Builder anyOf = JsonAnyOfSchema.builder();
             JsonSchemaElement[] types = array(node.get("anyOf")).stream()
-                    .map(item -> jsonNodeToJsonSchemaElement(object(item), definitions, resolvingRefs))
+                    .map(item -> jsonNodeToJsonSchemaElement(object(item), definitions, refInlining))
                     .toArray(JsonSchemaElement[]::new);
             anyOf.anyOf(types);
             if (node.containsKey("description")) {
@@ -122,10 +156,9 @@ class ToolSpecificationHelper {
             // added to those inherited from ancestor schemas and threaded further down, so a '$ref' (e.g.
             // one appearing inside 'allOf') resolves even when its definition lives on an outer schema.
             Object defsNode = node.containsKey("$defs") ? node.get("$defs") : node.get("definitions");
-            Map<String, Object> availableDefinitions = definitions;
+            Definitions availableDefinitions = definitions;
             if (!object(defsNode).isEmpty()) {
-                availableDefinitions = new LinkedHashMap<>(definitions);
-                availableDefinitions.putAll(object(defsNode));
+                availableDefinitions = definitions.with(object(defsNode));
             }
             // MCP servers commonly compose object schemas with 'allOf' (e.g. one object schema per
             // capability). JsonObjectSchema cannot represent 'allOf' itself, so object-typed sub-schemas
@@ -141,7 +174,7 @@ class ToolSpecificationHelper {
                     mergeAllOfSubSchema(
                             object(allOfEntry),
                             availableDefinitions,
-                            resolvingRefs,
+                            refInlining,
                             mergedProperties,
                             mergedRequired,
                             mergedDefinitions);
@@ -153,7 +186,7 @@ class ToolSpecificationHelper {
                     mergedProperties.put(
                             property.getKey(),
                             jsonNodeToJsonSchemaElement(
-                                    object(property.getValue()), availableDefinitions, resolvingRefs));
+                                    object(property.getValue()), availableDefinitions, refInlining));
                 }
             }
             if (!mergedProperties.isEmpty()) {
@@ -184,7 +217,7 @@ class ToolSpecificationHelper {
                 for (Map.Entry<String, Object> entry : object(defsNode).entrySet()) {
                     mergedDefinitions.put(
                             entry.getKey(),
-                            jsonNodeToJsonSchemaElement(object(entry.getValue()), availableDefinitions, resolvingRefs));
+                            jsonNodeToJsonSchemaElement(object(entry.getValue()), availableDefinitions, refInlining));
                 }
             }
             if (!mergedDefinitions.isEmpty()) {
@@ -238,7 +271,7 @@ class ToolSpecificationHelper {
                     // which means "any value"
                     Object items = node.get("items");
                     if (!(items instanceof List) || !((List<?>) items).isEmpty()) {
-                        builder.items(jsonNodeToJsonSchemaElement(object(items), definitions, resolvingRefs));
+                        builder.items(jsonNodeToJsonSchemaElement(object(items), definitions, refInlining));
                     }
                 }
                 return builder.build();
@@ -291,42 +324,46 @@ class ToolSpecificationHelper {
      */
     private static void mergeAllOfSubSchema(
             Map<String, Object> entry,
-            Map<String, Object> definitions,
-            Set<String> resolvingRefs,
+            Definitions definitions,
+            RefInlining refInlining,
             Map<String, JsonSchemaElement> mergedProperties,
             Set<String> mergedRequired,
             Map<String, JsonSchemaElement> mergedDefinitions) {
         if (entry.containsKey("$ref")) {
             String ref = string(entry.get("$ref"));
+            refInlining.enterReference(ref);
             String refKey = extractReferenceKey(ref);
-            if (refKey == null || !definitions.containsKey(refKey)) {
-                log.warn(
+            Map<String, Object> declaringDefinitions = refKey == null ? null : definitions.declaring(refKey);
+            if (declaringDefinitions == null) {
+                refInlining.skipReference();
+                refInlining.warnOnce(
                         "Ignoring 'allOf' entry with unresolvable $ref '{}' while converting a tool input schema:"
                                 + " no matching definition was found",
                         ref);
                 return;
             }
-            if (!resolvingRefs.add(refKey)) {
+            if (!refInlining.tryStart(refKey)) {
                 // This $ref is already being resolved higher up the stack (a cyclic definition); its
                 // members are merged at that outer level, so the repeat is skipped to avoid looping.
+                refInlining.skipReference();
                 return;
             }
             try {
                 JsonSchemaElement resolved =
-                        jsonNodeToJsonSchemaElement(object(definitions.get(refKey)), definitions, resolvingRefs);
+                        jsonNodeToJsonSchemaElement(object(declaringDefinitions.get(refKey)), definitions, refInlining);
                 if (!mergeObjectSchema(resolved, mergedProperties, mergedRequired, mergedDefinitions)) {
-                    log.warn(
+                    refInlining.warnOnce(
                             "Ignoring 'allOf' $ref '{}' while converting a tool input schema: it resolves to a"
                                     + " non-object schema, which cannot be merged into the containing object",
                             ref);
                 }
             } finally {
-                resolvingRefs.remove(refKey);
+                refInlining.finish(refKey);
             }
         } else {
-            JsonSchemaElement element = jsonNodeToJsonSchemaElement(entry, definitions, resolvingRefs);
+            JsonSchemaElement element = jsonNodeToJsonSchemaElement(entry, definitions, refInlining);
             if (!mergeObjectSchema(element, mergedProperties, mergedRequired, mergedDefinitions)) {
-                log.warn(
+                refInlining.warnOnce(
                         "Ignoring non-object 'allOf' entry (declared type: {}) while converting a tool input schema:"
                                 + " only object sub-schemas can be merged into the containing object",
                         entry.get("type"));
@@ -350,6 +387,172 @@ class ToolSpecificationHelper {
             return true;
         }
         return false;
+    }
+
+    /**
+     * The '$defs'/'definitions' visible at a schema node: those the node declares, then those of its
+     * ancestors. A node that declares definitions adds a layer on top of the inherited ones instead of
+     * copying them, because a definition that declares its own '$defs' can be inlined many times, and each
+     * copy would cost as much as all the definitions of the schema.
+     */
+    private static final class Definitions {
+
+        static final Definitions NONE = new Definitions(null, Map.of());
+
+        private final Definitions inherited;
+        private final Map<String, Object> declared;
+
+        private Definitions(Definitions inherited, Map<String, Object> declared) {
+            this.inherited = inherited;
+            this.declared = declared;
+        }
+
+        Definitions with(Map<String, Object> declared) {
+            return new Definitions(this, declared);
+        }
+
+        /**
+         * Returns the definitions of the nearest layer that declares {@code key}, or {@code null} if none does.
+         */
+        Map<String, Object> declaring(String key) {
+            for (Definitions layer = this; layer != null; layer = layer.inherited) {
+                if (layer.declared.containsKey(key)) {
+                    return layer.declared;
+                }
+            }
+            return null;
+        }
+    }
+
+    /**
+     * Inlining a '$ref' from 'allOf' copies the whole definition, so a few kilobytes of schema can expand
+     * into millions of nodes (for example, definitions that each reference the next one twice), each one
+     * serialized again with its description and enum values in every request to the model, or nest deeply
+     * enough to overflow the stack. This tracks the definitions being inlined and stops when the estimated
+     * size of the inlined copies goes over {@code maxInlinedSize} characters per tools/list response, at
+     * {@value #MAX_NESTED_REFS} nested definitions, or at a schema nested {@value #MAX_INLINING_DEPTH} levels
+     * deep while inlining. The text of every '$ref' processed while inlining counts, and an 'allOf' '$ref'
+     * entry that is skipped (unresolvable or cyclic) also counts as a node, although it adds nothing to the
+     * schema. A warning about a skipped 'allOf' entry is logged only once per tools/list response, because
+     * each inlined copy would repeat it.
+     */
+    private static final class RefInlining {
+
+        private final Set<String> inliningRefs = new HashSet<>();
+        private final Map<String, Set<Object>> loggedWarnings = new HashMap<>();
+        private final int maxInlinedSize;
+        private long inlinedSize;
+        private int depth;
+
+        RefInlining(int maxInlinedSize) {
+            this.maxInlinedSize = maxInlinedSize;
+        }
+
+        /**
+         * Returns {@code false} when {@code refKey} is already being inlined higher up (a cycle).
+         */
+        boolean tryStart(String refKey) {
+            if (inliningRefs.contains(refKey)) {
+                return false;
+            }
+            if (inliningRefs.size() >= MAX_NESTED_REFS) {
+                throw new SchemaTooLargeException("its input schema nests more than " + MAX_NESTED_REFS
+                        + " '$ref' definitions inside 'allOf'");
+            }
+            inliningRefs.add(refKey);
+            return true;
+        }
+
+        void finish(String refKey) {
+            inliningRefs.remove(refKey);
+        }
+
+        void enterNode(Map<String, Object> node) {
+            depth++;
+            if (inliningRefs.isEmpty()) {
+                return;
+            }
+            if (depth > MAX_INLINING_DEPTH) {
+                throw new SchemaTooLargeException("its input schema is nested more than " + MAX_INLINING_DEPTH
+                        + " levels deep while inlining '$ref' definitions inside 'allOf'");
+            }
+            add(estimatedSize(node));
+        }
+
+        void enterReference(String ref) {
+            if (!inliningRefs.isEmpty() && ref != null) {
+                add(ref.length());
+            }
+        }
+
+        void skipReference() {
+            if (!inliningRefs.isEmpty()) {
+                add(SCHEMA_NODE_SIZE);
+            }
+        }
+
+        private void add(long size) {
+            inlinedSize += size;
+            if (inlinedSize > maxInlinedSize) {
+                throw new SchemaTooLargeException("inlining the '$ref' definitions inside 'allOf' of the tools in"
+                        + " this tools/list response adds more than " + maxInlinedSize
+                        + " characters of schema (see DefaultMcpClient.Builder.maxToolSchemaSize)");
+            }
+        }
+
+        void exitNode() {
+            depth--;
+        }
+
+        void warnOnce(String message, Object argument) {
+            if (loggedWarnings.computeIfAbsent(message, m -> new HashSet<>()).add(argument)) {
+                log.warn(message, argument);
+            }
+        }
+
+        /**
+         * Estimates how many characters the node adds when it is serialized: a fixed amount for the node itself,
+         * plus its description, property names, required names, enum values, the alternatives of a 'type' array
+         * and its '$ref'.
+         * Child schemas are estimated when they are converted.
+         */
+        private static long estimatedSize(Map<String, Object> node) {
+            long size = SCHEMA_NODE_SIZE;
+            if (node.get("description") instanceof String description) {
+                size += description.length();
+            }
+            if (node.get("properties") instanceof Map<?, ?> properties) {
+                size += textSize(properties.keySet());
+            }
+            if (node.get("required") instanceof List<?> required) {
+                size += textSize(required);
+            }
+            if (node.get("enum") instanceof List<?> enumValues) {
+                size += textSize(enumValues);
+            }
+            if (node.get("type") instanceof List<?> types) {
+                size += (long) types.size() * SCHEMA_NODE_SIZE;
+            }
+            if (node.get("$ref") instanceof String ref) {
+                size += ref.length();
+            }
+            return size;
+        }
+
+        private static long textSize(Collection<?> values) {
+            long size = 0;
+            for (Object value : values) {
+                size += String.valueOf(value).length() + 3; // quotes and separator
+            }
+            return size;
+        }
+    }
+
+    private static final class SchemaTooLargeException extends IllegalArgumentException {
+
+        SchemaTooLargeException(String message) {
+            super(message);
+        }
     }
 
     private static boolean isObjectType(Map<String, Object> node) {

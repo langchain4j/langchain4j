@@ -30,6 +30,16 @@
             <version>1.25.0-beta35-SNAPSHOT</version>
         </dependency>
 
+        <!-- the test classes of langchain4j-agentic, for the resume conformance kit, which checks that a planner -->
+        <!-- resumes from every saved copy of its scope -->
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-agentic</artifactId>
+            <version>1.25.0-beta35-SNAPSHOT</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-test</artifactId>

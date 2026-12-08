@@ -1,5 +1,6 @@
 package dev.langchain4j.model.ollama;
 
+import static dev.langchain4j.internal.DecisionModelInputUtils.questionInstructions;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
@@ -31,6 +32,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 class OllamaDecisionMapper {
 
@@ -50,12 +52,18 @@ class OllamaDecisionMapper {
         ollamaRequest.setState(state(request.input(), images));
         ollamaRequest.setImages(images.isEmpty() ? null : images);
         Map<String, OllamaDecisionRequest.Question> questions = new LinkedHashMap<>();
-        request.questions().forEach((name, question) -> questions.put(name, toQuestion(question)));
+        request.questions().forEach((name, question) -> questions.put(name, toQuestion(question, request.instructions())));
         ollamaRequest.setQuestions(questions);
         ollamaRequest.setKeepAlive(keepAlive);
         if (request.parameters() instanceof OllamaDecisionRequestParameters parameters
                 && !isNullOrEmpty(parameters.customParameters())) {
             Map<String, Object> customParameters = parameters.customParameters();
+            if (customParameters.containsKey("questions") && request.instructions() != null) {
+                throw new IllegalArgumentException("The instructions of the DecisionRequest cannot be combined with "
+                        + "the custom parameter 'questions': they are added to the text of each question in 'questions'. "
+                        + "Either add the instructions to the questions in the custom 'questions', "
+                        + "or remove the custom 'questions'");
+            }
             ollamaRequest.setCustomParameters(customParameters);
             // a custom parameter replaces the field of the same name, which is then omitted (not sent twice)
             if (customParameters.containsKey("model")) ollamaRequest.setModel(null);
@@ -119,9 +127,9 @@ class OllamaDecisionMapper {
         return String.join("\n\n", parts);
     }
 
-    private static OllamaDecisionRequest.Question toQuestion(Question question) {
+    private static OllamaDecisionRequest.Question toQuestion(Question question, @Nullable String instructions) {
+        String text = questionInstructions(instructions, question.text());
         OllamaDecisionRequest.Question result = new OllamaDecisionRequest.Question();
-        result.setInstructions(question.text());
         if (question instanceof YesNoQuestion yesNo) {
             result.setType("noul");
             if (yesNo.yesWhen() != null && yesNo.noWhen() != null) {
@@ -132,9 +140,9 @@ class OllamaDecisionMapper {
             } else if (yesNo.yesWhen() != null) {
                 // a single criterion is replaced by a model-specific default for the other side, which can turn
                 // the meaning around, so it is given in the instructions instead
-                result.setInstructions(question.text() + "\nAnswer yes when: " + yesNo.yesWhen());
+                text += "\nAnswer yes when: " + yesNo.yesWhen();
             } else if (yesNo.noWhen() != null) {
-                result.setInstructions(question.text() + "\nAnswer no when: " + yesNo.noWhen());
+                text += "\nAnswer no when: " + yesNo.noWhen();
             }
         } else if (question instanceof ChoiceQuestion choice) {
             result.setType("choice");
@@ -146,6 +154,7 @@ class OllamaDecisionMapper {
             throw new UnsupportedFeatureException(
                     "Ollama decision models do not support " + question.getClass().getName() + " questions");
         }
+        result.setInstructions(text);
         return result;
     }
 

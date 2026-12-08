@@ -94,6 +94,12 @@ public class DefaultAgenticScope implements AgenticScope {
      */
     private final transient Map<CompletableFuture<Void>, String> runningAsyncAgents = new ConcurrentHashMap<>();
 
+    /**
+     * The output keys of the asynchronous agents submitted on this instance of the scope, see
+     * {@link #asyncResponseLost(String)}.
+     */
+    private final transient Set<String> asyncOutputKeysSubmitted = ConcurrentHashMap.newKeySet();
+
     private transient boolean evicted;
 
     private static Predicate<Object> serializableStateFilter = Predicate.not(DefaultAgenticScope::isProxy)
@@ -443,6 +449,9 @@ public class DefaultAgenticScope implements AgenticScope {
      * settled anyway.
      */
     public void asyncPending(String agentName, String outputKey, AsyncResponse<?> response) {
+        if (outputKey != null && !outputKey.isBlank()) {
+            asyncOutputKeysSubmitted.add(outputKey);
+        }
         CompletableFuture<Void> ended = new CompletableFuture<>();
         runningAsyncAgents.put(ended, agentName);
         response.onComplete(completed -> {
@@ -453,6 +462,17 @@ public class DefaultAgenticScope implements AgenticScope {
                 ended.complete(null);
             }
         });
+    }
+
+    /**
+     * Tells whether the response of an asynchronous agent writing to the given output key, which was pending when
+     * this scope was saved, was lost with the instance of the scope that held it. That is the case when this
+     * instance was loaded from the store afterwards: it does not hold that response, which a saved copy never
+     * contains, and it has not seen that agent submitted. An instance that submitted the agent itself still holds
+     * its response or its result, or dropped its failure.
+     */
+    public boolean asyncResponseLost(String outputKey) {
+        return !state.containsKey(outputKey) && !asyncOutputKeysSubmitted.contains(outputKey);
     }
 
     /**
