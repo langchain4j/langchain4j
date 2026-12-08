@@ -930,6 +930,9 @@ The following metrics are currently collected:
 | `gen_ai.response.model` | The model name from the response | `gpt-4-0613`                                |
 | `gen_ai.token.type`     | The type of token counted | `input`, `output` (embeddings record `input` only) |
 
+The `output` count includes thinking (reasoning) tokens, also for providers such as Gemini that report them
+separately from the output tokens. It is read from `TokenUsage.outputTokenCountIncludingThinking()`.
+
 #### Tags on `gen_ai.client.operation.duration`
 
 | Tag                     | Description | Example Values                              |
@@ -1051,7 +1054,7 @@ The chat span has these attributes:
 | `gen_ai.response.model` | `gpt-4o-mini-2024-07-18` | The model that answered, as reported by the provider |
 | `outcome` | `SUCCESS` | `SUCCESS` or `ERROR` |
 | `input_tokens` | `273` | The number of tokens in the request |
-| `output_tokens` | `26` | The number of tokens in the response |
+| `output_tokens` | `26` | The number of tokens in the response, including thinking (reasoning) tokens |
 
 #### Metrics
 Histograms for:

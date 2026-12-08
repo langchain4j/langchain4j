@@ -624,6 +624,8 @@ Integer initialPromptTokenCount = tokenUsage.initialPromptTokenCount();
 Each is `null` when the model does not report it. `cachedContentTokenCount` is a subset of
 `inputTokenCount()`, whereas `toolUsePromptTokenCount` and `thoughtsTokenCount` are counted on top of it:
 Gemini defines the total as `inputTokenCount + outputTokenCount + toolUsePromptTokenCount + thoughtsTokenCount`.
+Thinking tokens are billed as output, so `outputTokenCountIncludingThinking()` returns
+`outputTokenCount + thoughtsTokenCount`. The Micrometer and Observation listeners report this value as output tokens.
 
 Gemini can end a long response early with the `CONTINUATION` finish reason. By default, the Google Gen AI SDK
 then sends the same request again, with a continuation token, until the model finishes, and returns all parts as one

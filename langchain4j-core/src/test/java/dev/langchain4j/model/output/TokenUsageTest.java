@@ -172,4 +172,11 @@ class TokenUsageTest implements WithAssertions {
                     sum(this.totalTokenCount(), that.totalTokenCount()));
         }
     }
+
+    @Test
+    void output_token_count_including_thinking_defaults_to_output_token_count() {
+        assertThat(new TokenUsage(1, 2, 3).outputTokenCountIncludingThinking()).isEqualTo(2);
+        assertThat(new TokenUsage(1, null, 1).outputTokenCountIncludingThinking())
+                .isNull();
+    }
 }
