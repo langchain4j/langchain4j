@@ -74,22 +74,23 @@ class GoogleGenAiBatchRetryTest {
     }
 
     @ParameterizedTest(name = "{0} {1}, maxRetries={2}")
-    @MethodSource("retryBudgets")
-    void should_honor_retry_budget(ModelKind kind, Operation operation, int maxRetries) {
-        for (int i = 0; i <= maxRetries; i++) {
+    @MethodSource("submissionRetryBudgets")
+    void should_honor_submission_retry_budget(ModelKind kind, Operation operation, Integer maxRetries) {
+        int expectedAttempts = maxRetries != null ? maxRetries + 1 : 4;
+        for (int i = 0; i < expectedAttempts; i++) {
             enqueue(503, errorBody(503));
         }
         BatchCalls calls = calls(kind, maxRetries, null);
 
         Throwable error = catchThrowable(() -> operation.invoke(calls));
 
-        assertThat(requests).hasSize(maxRetries + 1);
+        assertThat(requests).hasSize(expectedAttempts);
         assertThat(error).isInstanceOf(InternalServerException.class);
     }
 
     @ParameterizedTest(name = "{0} {1}")
-    @MethodSource("operations")
-    void should_retry_and_return_success(ModelKind kind, Operation operation) {
+    @MethodSource("submissionOperations")
+    void should_retry_submission_and_return_success(ModelKind kind, Operation operation) {
         enqueue(503, errorBody(503));
         enqueue(200, operation.successBody());
         BatchCalls calls = calls(kind, 1, null);
@@ -101,8 +102,8 @@ class GoogleGenAiBatchRetryTest {
     }
 
     @ParameterizedTest(name = "{0} {1}")
-    @MethodSource("operations")
-    void should_not_retry_invalid_request(ModelKind kind, Operation operation) {
+    @MethodSource("submissionOperations")
+    void should_not_retry_invalid_submission(ModelKind kind, Operation operation) {
         enqueue(400, errorBody(400));
         BatchCalls calls = calls(kind, 1, null);
 
@@ -112,12 +113,25 @@ class GoogleGenAiBatchRetryTest {
         assertThat(error).isInstanceOf(InvalidRequestException.class);
     }
 
+    @ParameterizedTest(name = "{0} {1}")
+    @MethodSource("managementOperations")
+    void should_preserve_sdk_retries_for_management_operations(ModelKind kind, Operation operation) {
+        enqueue(503, errorBody(503));
+        enqueue(200, operation.successBody());
+        BatchCalls calls = calls(kind, 0, null);
+
+        Object result = operation.invoke(calls);
+
+        assertThat(requests).hasSize(2);
+        assertSuccessfulResult(result);
+    }
+
     @ParameterizedTest
     @EnumSource(ModelKind.class)
     void should_keep_pagination_parameters_when_retrying(ModelKind kind) {
         enqueue(503, errorBody(503));
         enqueue(200, LIST_RESPONSE);
-        BatchCalls calls = calls(kind, 1, null);
+        BatchCalls calls = calls(kind, 0, null);
 
         BatchPage<?> page = calls.list().apply(new BatchPagination(2, "page-1"));
 
@@ -128,39 +142,58 @@ class GoogleGenAiBatchRetryTest {
         assertThat(page.batches().get(0).batchId()).isEqualTo(BATCH_ID);
     }
 
-    @ParameterizedTest
-    @EnumSource(ModelKind.class)
-    void should_preserve_retries_of_a_custom_client(ModelKind kind) {
+    @ParameterizedTest(name = "{0} {1}, sdkAttempts={2}, maxRetries={3}")
+    @MethodSource("customClientPolicies")
+    void should_preserve_submission_retry_settings_of_a_custom_client(
+            ModelKind kind, Operation operation, int sdkAttempts, int maxRetries) {
         enqueue(503, errorBody(503));
-        enqueue(200, BATCH_RESPONSE);
+        enqueue(200, operation.successBody());
         try (Client client = Client.builder()
                 .apiKey("test-key")
                 .httpOptions(HttpOptions.builder()
                         .baseUrl(baseUrl)
-                        .retryOptions(HttpRetryOptions.builder().attempts(2).build())
+                        .retryOptions(HttpRetryOptions.builder()
+                                .attempts(sdkAttempts)
+                                .initialDelay(0.001)
+                                .maxDelay(0.001)
+                                .jitter(0.0)
+                                .build())
                         .build())
                 .build()) {
-            BatchCalls calls = calls(kind, 0, client);
+            BatchCalls calls = calls(kind, maxRetries, client);
 
-            BatchResponse<?> response = calls.retrieve().get();
+            Object result = operation.invoke(calls);
 
             assertThat(requests).hasSize(2);
-            assertThat(response.batchId()).isEqualTo(BATCH_ID);
-            assertThat(response.state()).isEqualTo(BatchState.PENDING);
+            assertSuccessfulResult(result);
         }
     }
 
-    private static Stream<Arguments> retryBudgets() {
+    private static Stream<Arguments> submissionRetryBudgets() {
         return Arrays.stream(ModelKind.values())
-                .flatMap(kind -> Arrays.stream(Operation.values())
-                        .flatMap(operation -> Stream.of(0, 1)
+                .flatMap(kind -> Stream.of(Operation.SUBMIT, Operation.SUBMIT_FILE)
+                        .flatMap(operation -> Stream.<Integer>of(0, 1, null)
                                 .map(maxRetries -> Arguments.of(kind, operation, maxRetries))));
     }
 
-    private static Stream<Arguments> operations() {
+    private static Stream<Arguments> submissionOperations() {
         return Arrays.stream(ModelKind.values())
-                .flatMap(kind ->
-                        Arrays.stream(Operation.values()).map(operation -> Arguments.of(kind, operation)));
+                .flatMap(kind -> Stream.of(Operation.SUBMIT, Operation.SUBMIT_FILE)
+                        .map(operation -> Arguments.of(kind, operation)));
+    }
+
+    private static Stream<Arguments> managementOperations() {
+        return Arrays.stream(ModelKind.values())
+                .flatMap(kind -> Stream.of(Operation.RETRIEVE, Operation.CANCEL, Operation.DELETE, Operation.LIST)
+                        .map(operation -> Arguments.of(kind, operation)));
+    }
+
+    private static Stream<Arguments> customClientPolicies() {
+        return Arrays.stream(ModelKind.values())
+                .flatMap(kind -> Stream.of(Operation.SUBMIT, Operation.SUBMIT_FILE)
+                        .flatMap(operation -> Stream.of(
+                                Arguments.of(kind, operation, 2, 0),
+                                Arguments.of(kind, operation, 1, 1))));
     }
 
     private BatchCalls calls(ModelKind kind, Integer maxRetries, Client client) {

@@ -111,21 +111,21 @@ ChatModel gemini = GoogleGenAiChatModel.builder()
 ## Retries
 
 Models that expose `maxRetries` use LangChain4j to retry SDK operations on transient failures.
-SDK retries are disabled on clients created by these models, so the two retry policies do not multiply.
+When LangChain4j creates the client, it disables SDK retries for these operations so that the two
+retry policies do not multiply.
 `maxRetries(0)` disables framework retries; the default is 2 for chat and decision models, and 3 for
 embedding, image, text-to-speech, token-counting and batch models.
 
 For chat, the policy applies to both `chat(...)` and `chatAsync(...)`.
-For batch models, it applies to submitting, retrieving, cancelling, deleting and listing a page of jobs.
-Batch management errors are mapped to LangChain4j exceptions, like submission errors: for example,
-an invalid request fails with `InvalidRequestException` without being retried.
+For batch models, `maxRetries` applies to submitting jobs, using either inline requests or an uploaded file.
+Retrieving, cancelling, deleting and listing batch jobs keep the SDK's retry policy and error handling.
 
 The budget counts attempts of an SDK operation, not every HTTP request in an entire application call.
 Automatic continuation can send several HTTP requests during one successful chat operation, and
 embedding batches have separate SDK operations. These behaviors are unchanged.
 
-A client passed with `client(...)` keeps its SDK retry configuration. To let only LangChain4j retry,
-configure that client with:
+A client passed with `client(...)` keeps its SDK retry configuration. For operations retried by
+LangChain4j, you can disable SDK retries on that client with:
 
 ```java
 HttpRetryOptions noSdkRetries = HttpRetryOptions.builder()
@@ -142,8 +142,10 @@ Client client = Client.builder()
         .build();
 ```
 
-Alternatively, set `maxRetries(0)` to use only the supplied client's SDK retry policy.
-An explicit request-level `HttpOptions.retryOptions` set through
+Disabling SDK retries on a supplied batch client also disables retries for batch management operations,
+which do not have a LangChain4j retry layer. To keep the SDK policy for all operations instead,
+set `maxRetries(0)` on the model.
+For `GoogleGenAiChatModel`, an explicit request-level `HttpOptions.retryOptions` set through
 `generateContentConfigCustomizer(...)` also takes precedence over the client's settings.
 Such explicit SDK retries are preserved and can add attempts to framework retries.
 

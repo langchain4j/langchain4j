@@ -19,6 +19,7 @@ import com.google.genai.types.DeleteBatchJobConfig;
 import com.google.genai.types.File;
 import com.google.genai.types.GenerateContentConfig;
 import com.google.genai.types.GetBatchJobConfig;
+import com.google.genai.types.HttpOptions;
 import com.google.genai.types.InlinedRequest;
 import com.google.genai.types.JobState;
 import com.google.genai.types.JobState.Known;
@@ -58,6 +59,7 @@ import org.jspecify.annotations.Nullable;
 public final class GoogleGenAiBatchChatModel implements BatchChatModel {
 
     private final Client client;
+    private final boolean customClient;
     private final String modelName;
     private final Integer maxRetries;
 
@@ -105,6 +107,7 @@ public final class GoogleGenAiBatchChatModel implements BatchChatModel {
         this.defaultRequestParameters = builder.defaultRequestParameters;
         this.generateContentConfigCustomizer = builder.generateContentConfigCustomizer;
 
+        this.customClient = builder.client != null;
         this.client = builder.client != null
                 ? builder.client
                 : GoogleGenAiClientFactory.createClient(
@@ -115,8 +118,7 @@ public final class GoogleGenAiBatchChatModel implements BatchChatModel {
                         getOrDefault(builder.timeout, DEFAULT_TIMEOUT),
                         builder.customHeaders,
                         builder.apiEndpoint,
-                        builder.apiVersion,
-                        NO_SDK_RETRIES);
+                        builder.apiVersion);
     }
 
     public static Builder builder() {
@@ -133,29 +135,21 @@ public final class GoogleGenAiBatchChatModel implements BatchChatModel {
 
     @Override
     public BatchResponse<ChatResponse> retrieve(String batchId) {
-        BatchJob batchJob = withRetryMappingExceptions(
-                () -> client.batches.get(batchId, GetBatchJobConfig.builder().build()),
-                maxRetries,
-                GoogleGenAiExceptionMapper.INSTANCE);
+        BatchJob batchJob =
+                client.batches.get(batchId, GetBatchJobConfig.builder().build());
         return processResponse(batchJob);
     }
 
     @Override
     public void cancel(String batchId) {
-        withRetryMappingExceptions(
-                () -> {
-                    client.batches.cancel(batchId, CancelBatchJobConfig.builder().build());
-                    return null;
-                },
-                maxRetries,
-                GoogleGenAiExceptionMapper.INSTANCE);
+        client.batches.cancel(batchId, CancelBatchJobConfig.builder().build());
     }
 
     @Override
     public BatchPage<ChatResponse> list(BatchPagination pagination) {
         Integer pageSize = pagination != null ? pagination.pageSize() : null;
         String pageToken = pagination != null ? pagination.pageToken() : null;
-        return GoogleGenAiBatchUtils.listBatchJobs(client, pageSize, pageToken, maxRetries, this::processResponse);
+        return GoogleGenAiBatchUtils.listBatchJobs(client, pageSize, pageToken, this::processResponse);
     }
 
     /**
@@ -177,8 +171,13 @@ public final class GoogleGenAiBatchChatModel implements BatchChatModel {
         BatchJobSource src =
                 BatchJobSource.builder().inlinedRequests(inlinedRequests).build();
 
-        CreateBatchJobConfig config =
-                CreateBatchJobConfig.builder().displayName(displayName).build();
+        CreateBatchJobConfig.Builder batchConfigBuilder =
+                CreateBatchJobConfig.builder().displayName(displayName);
+        if (!customClient) {
+            batchConfigBuilder.httpOptions(
+                    HttpOptions.builder().retryOptions(NO_SDK_RETRIES).build());
+        }
+        CreateBatchJobConfig config = batchConfigBuilder.build();
 
         BatchJob batchJob = withRetryMappingExceptions(
                 () -> client.batches.create(modelName, src, config), maxRetries, GoogleGenAiExceptionMapper.INSTANCE);
@@ -199,8 +198,13 @@ public final class GoogleGenAiBatchChatModel implements BatchChatModel {
                 .fileName(file.name().isPresent() ? file.name().get() : null)
                 .build();
 
-        CreateBatchJobConfig config =
-                CreateBatchJobConfig.builder().displayName(displayName).build();
+        CreateBatchJobConfig.Builder batchConfigBuilder =
+                CreateBatchJobConfig.builder().displayName(displayName);
+        if (!customClient) {
+            batchConfigBuilder.httpOptions(
+                    HttpOptions.builder().retryOptions(NO_SDK_RETRIES).build());
+        }
+        CreateBatchJobConfig config = batchConfigBuilder.build();
 
         BatchJob batchJob = withRetryMappingExceptions(
                 () -> client.batches.create(modelName, src, config), maxRetries, GoogleGenAiExceptionMapper.INSTANCE);
@@ -211,10 +215,7 @@ public final class GoogleGenAiBatchChatModel implements BatchChatModel {
      * Deletes a batch job from the system.
      */
     public void deleteBatchJob(String batchId) {
-        withRetryMappingExceptions(
-                () -> client.batches.delete(batchId, DeleteBatchJobConfig.builder().build()),
-                maxRetries,
-                GoogleGenAiExceptionMapper.INSTANCE);
+        client.batches.delete(batchId, DeleteBatchJobConfig.builder().build());
     }
 
     private InlinedRequest createInlinedRequest(ChatRequest request) {
@@ -329,8 +330,9 @@ public final class GoogleGenAiBatchChatModel implements BatchChatModel {
         private Consumer<GenerateContentConfig.Builder> generateContentConfigCustomizer;
 
         /**
-         * Sets a preconfigured SDK client. Its retry settings are kept and run in addition to
-         * {@link #maxRetries(Integer)}. To avoid stacking retries, disable SDK retries on this client
+         * Sets a preconfigured SDK client. Its retry settings are kept and can add attempts within
+         * each batch submission attempt controlled by {@link #maxRetries(Integer)}.
+         * To avoid stacking submission retries, disable SDK retries on this client
          * or set {@code maxRetries(0)} here.
          */
         public Builder client(Client client) {
@@ -364,11 +366,12 @@ public final class GoogleGenAiBatchChatModel implements BatchChatModel {
         }
 
         /**
-         * Sets the maximum number of retries for each batch SDK operation, including submitting,
-         * retrieving, listing, cancelling and deleting a batch. Defaults to {@code 3}.
-         * LangChain4j makes at most {@code maxRetries + 1} SDK calls per operation;
-         * {@code 0} disables these retries. A custom {@link #client(Client)} keeps its SDK retry
+         * Sets the maximum number of retries when submitting a batch. Defaults to {@code 3}.
+         * LangChain4j makes at most {@code maxRetries + 1} SDK calls for each submission;
+         * {@code 0} disables these retries. SDK retries are disabled for submissions using
+         * a client created by this builder. A custom {@link #client(Client)} keeps its SDK retry
          * settings, which can add attempts within each SDK call.
+         * Retrieving, listing, cancelling and deleting batches use the SDK retry policy.
          */
         public Builder maxRetries(Integer maxRetries) {
             this.maxRetries = maxRetries;
@@ -379,7 +382,8 @@ public final class GoogleGenAiBatchChatModel implements BatchChatModel {
          * Sets the timeout of each HTTP request to the Google GenAI API.
          * It limits each request (submitting, retrieving, listing or cancelling a batch),
          * not how long a batch job runs.
-         * A request that times out is retried (see {@link #maxRetries(Integer)}), and each retry gets the full timeout.
+         * Batch submission retries are controlled by {@link #maxRetries(Integer)};
+         * other operations use the SDK retry policy. Each attempt gets the full timeout.
          * Defaults to 20 minutes.
          * Ignored when {@link #client(Client)} is set.
          *
