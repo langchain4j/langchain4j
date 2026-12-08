@@ -1,8 +1,8 @@
 package dev.langchain4j.service.tool.policy;
 
-import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.ALLOWED;
-import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.APPROVAL_REQUIRED;
-import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.DENIED;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.ALLOWED;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.APPROVAL_REQUIRED;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.DENIED;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.call;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -20,26 +20,24 @@ class ToolApprovalRequestTest {
 
     static final String METHOD_KEY = "com.example.Assistant#chat(java.lang.String)";
 
-    static final PendingToolCall ALLOWED_CALL = PendingToolCall.builder()
+    static final DecidedToolCall ALLOWED_CALL = DecidedToolCall.builder()
             .toolExecutionRequest(call("1", "balance"))
-            .outcome(ALLOWED)
+            .status(ALLOWED)
             .build();
     static final PendingToolCall TRANSFER = PendingToolCall.builder()
             .toolExecutionRequest(call("2", "transferMoney"))
-            .outcome(APPROVAL_REQUIRED)
             .approvalRequiredReason("Moves money.")
             .build();
-    static final PendingToolCall DENIED_CALL = PendingToolCall.builder()
+    static final DecidedToolCall DENIED_CALL = DecidedToolCall.builder()
             .toolExecutionRequest(call("3", "deleteAccount"))
-            .outcome(DENIED)
+            .status(DENIED)
             .toolResultText("Deleting accounts is not allowed.")
             .build();
     static final PendingToolCall CLOSE = PendingToolCall.builder()
             .toolExecutionRequest(call("4", "closeCard"))
-            .outcome(APPROVAL_REQUIRED)
             .build();
 
-    static ToolApprovalRequest request(PendingToolCall... toolCalls) {
+    static ToolApprovalRequest request(ToolCallWithStatus... toolCalls) {
         return ToolApprovalRequest.builder()
                 .suspendedMethodKey(METHOD_KEY)
                 .suspensionId("suspension-1")
@@ -58,7 +56,7 @@ class ToolApprovalRequestTest {
 
     @Test
     void lists_cannot_be_modified() {
-        List<PendingToolCall> toolCalls = new ArrayList<>(List.of(ALLOWED_CALL, TRANSFER));
+        List<ToolCallWithStatus> toolCalls = new ArrayList<>(List.of(ALLOWED_CALL, TRANSFER));
         ToolApprovalRequest request = ToolApprovalRequest.builder()
                 .suspendedMethodKey(METHOD_KEY)
                 .toolCalls(toolCalls)
@@ -110,13 +108,13 @@ class ToolApprovalRequestTest {
     void needs_a_call_to_approve() {
         assertThatThrownBy(() -> request(ALLOWED_CALL, DENIED_CALL))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("toolCalls must contain at least one call whose outcome is APPROVAL_REQUIRED");
+                .hasMessage("toolCalls must contain at least one PendingToolCall");
     }
 
     @Test
     void decide_asks_once_per_call_to_approve_in_order() {
         ToolApprovalRequest request = request(ALLOWED_CALL, TRANSFER, DENIED_CALL, CLOSE);
-        List<PendingToolCall> asked = new ArrayList<>();
+        List<ToolCallWithStatus> asked = new ArrayList<>();
 
         ToolApprovalResponse response = request.decide(call -> {
             asked.add(call);

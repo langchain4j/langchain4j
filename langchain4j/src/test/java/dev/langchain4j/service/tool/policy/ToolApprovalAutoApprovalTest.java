@@ -138,7 +138,7 @@ class ToolApprovalAutoApprovalTest {
         Result<String> result = assistant.chat("Pay Bob 5 EUR");
 
         assertThat(result.toolApprovalRequest().toolCallsRequiringApproval())
-                .extracting(PendingToolCall::toolName)
+                .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("transfer");
         assertThat(bank.calls).isEmpty();
         assertThat(events).isEmpty();
@@ -176,10 +176,10 @@ class ToolApprovalAutoApprovalTest {
 
         assertThat(bank.calls).isEmpty();
         assertThat(suspended.toolApprovalRequest().toolCalls())
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.APPROVED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.APPROVED, ToolCallWithStatus.Status.APPROVAL_REQUIRED);
         assertThat(suspended.toolApprovalRequest().toolCallsRequiringApproval())
-                .extracting(PendingToolCall::approvalRequiredReason)
+                .extracting(ToolCallPolicyTestData::approvalRequiredReasonOf)
                 .containsExactly("More than 50 EUR");
 
         Result<String> resumed = assistant.resume(suspended.toolApprovalRequest().rejectAll("Not approved."));
@@ -206,10 +206,10 @@ class ToolApprovalAutoApprovalTest {
         Result<String> suspended = assistant.chat("Pay Mallory 5 and Eve 5000");
 
         assertThat(suspended.toolApprovalRequest().toolCalls())
-                .extracting(PendingToolCall::outcome, PendingToolCall::toolResultText)
+                .extracting(ToolCallWithStatus::status, ToolCallPolicyTestData::toolResultTextOf)
                 .containsExactly(
-                        tuple(PendingToolCall.Outcome.REJECTED, "Transfers to Mallory are not allowed."),
-                        tuple(PendingToolCall.Outcome.APPROVAL_REQUIRED, null));
+                        tuple(ToolCallWithStatus.Status.REJECTED, "Transfers to Mallory are not allowed."),
+                        tuple(ToolCallWithStatus.Status.APPROVAL_REQUIRED, null));
         assertThat(events)
                 .extracting(ToolCallDecidedEvent::outcome, ToolCallDecidedEvent::decidedBy)
                 .containsExactly(tuple(Outcome.REJECTED, DecidedBy.APPROVER));
@@ -235,12 +235,12 @@ class ToolApprovalAutoApprovalTest {
 
         assertThat(approverRequests).hasSize(1);
         ToolCallApproverRequest request = approverRequests.get(0);
-        assertThat(request.toolCallsRequiringApproval()).extracting(PendingToolCall::toolName).containsExactly("transfer");
+        assertThat(request.toolCallsRequiringApproval()).extracting(ToolCallWithStatus::toolName).containsExactly("transfer");
         assertThat(request.toolCalls())
-                .extracting(PendingToolCall::toolName, PendingToolCall::outcome)
+                .extracting(ToolCallWithStatus::toolName, ToolCallWithStatus::status)
                 .containsExactly(
-                        tuple("balance", PendingToolCall.Outcome.ALLOWED),
-                        tuple("transfer", PendingToolCall.Outcome.APPROVAL_REQUIRED));
+                        tuple("balance", ToolCallWithStatus.Status.ALLOWED),
+                        tuple("transfer", ToolCallWithStatus.Status.APPROVAL_REQUIRED));
         assertThat(request.invocationContext().userMessage().singleText()).isEqualTo("Check my balance and pay Bob 5");
         assertThat(bank.calls).containsExactly("balance", "transfer Bob 5");
     }

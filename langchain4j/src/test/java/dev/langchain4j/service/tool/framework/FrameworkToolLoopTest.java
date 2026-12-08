@@ -28,6 +28,7 @@ import dev.langchain4j.service.tool.ToolExecutionRound;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
+import dev.langchain4j.service.tool.policy.DecidedToolCall;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalDecision;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
@@ -41,6 +42,7 @@ import dev.langchain4j.service.tool.policy.ToolCallApproverResult;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
+import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
 import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 import dev.langchain4j.store.memory.chat.InMemoryChatMemoryStore;
 import java.time.Duration;
@@ -140,11 +142,11 @@ class FrameworkToolLoopTest {
         ToolCallPolicy policy = toolService.toolCallPolicy(context).orElseThrow();
         ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
 
-        List<PendingToolCall> decided = decide(toolService, round, policy, context, LOOKUP_CALL, TRANSFER_CALL);
+        List<ToolCallWithStatus> decided = decide(toolService, round, policy, context, LOOKUP_CALL, TRANSFER_CALL);
 
         assertThat(decided)
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.ALLOWED, ToolCallWithStatus.Status.APPROVAL_REQUIRED);
         assertThat(ToolService.toolApprovalRequest(decided, context)).isPresent();
         assertThat(executedTools).isEmpty();
     }
@@ -161,20 +163,20 @@ class FrameworkToolLoopTest {
         ToolCallPolicy policy = toolService.toolCallPolicy(context).orElseThrow();
         ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
 
-        List<PendingToolCall> decided = decide(toolService, round, policy, context, LOOKUP_CALL, TRANSFER_CALL);
+        List<ToolCallWithStatus> decided = decide(toolService, round, policy, context, LOOKUP_CALL, TRANSFER_CALL);
 
         assertThat(approverRequests).hasSize(1);
         assertThat(approverRequests.get(0).toolCalls())
-                .extracting(PendingToolCall::toolName, PendingToolCall::outcome, PendingToolCall::toolResultText)
+                .extracting(ToolCallWithStatus::toolName, ToolCallWithStatus::status, FrameworkToolLoopTest::toolResultTextOf)
                 .containsExactly(
-                        tuple("lookup", PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL, "Lookups are not possible here."),
-                        tuple("transfer", PendingToolCall.Outcome.APPROVAL_REQUIRED, null));
+                        tuple("lookup", ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL, "Lookups are not possible here."),
+                        tuple("transfer", ToolCallWithStatus.Status.APPROVAL_REQUIRED, null));
         assertThat(approverRequests.get(0).toolCallsRequiringApproval())
-                .extracting(PendingToolCall::toolName)
+                .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("transfer");
         assertThat(decided)
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL, PendingToolCall.Outcome.APPROVED);
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL, ToolCallWithStatus.Status.APPROVED);
     }
 
     @Test
@@ -188,7 +190,7 @@ class FrameworkToolLoopTest {
         ToolServiceContext context = withGuardrailBlockingLookups(context(false, true));
         ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
 
-        CompletableFuture<List<PendingToolCall>> decided = toolService.decideRoundAsync(
+        CompletableFuture<List<ToolCallWithStatus>> decided = toolService.decideRoundAsync(
                 round,
                 toolService.toolCallPolicy(context).orElseThrow(),
                 AiMessage.from(List.of(LOOKUP_CALL, TRANSFER_CALL)),
@@ -199,13 +201,13 @@ class FrameworkToolLoopTest {
 
         assertThat(decided)
                 .succeedsWithin(TIMEOUT)
-                .asInstanceOf(InstanceOfAssertFactories.list(PendingToolCall.class))
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL, PendingToolCall.Outcome.REJECTED);
+                .asInstanceOf(InstanceOfAssertFactories.list(ToolCallWithStatus.class))
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL, ToolCallWithStatus.Status.REJECTED);
         assertThat(approverRequests).hasSize(1);
         assertThat(approverRequests.get(0).toolCalls())
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL, PendingToolCall.Outcome.APPROVAL_REQUIRED);
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL, ToolCallWithStatus.Status.APPROVAL_REQUIRED);
     }
 
     @Test
@@ -295,11 +297,11 @@ class FrameworkToolLoopTest {
         assertThat(askedCalls).isEmpty();
 
         ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
-        List<PendingToolCall> decided = decide(toolService, round, policy, context, LOOKUP_CALL, TRANSFER_CALL);
+        List<ToolCallWithStatus> decided = decide(toolService, round, policy, context, LOOKUP_CALL, TRANSFER_CALL);
 
         assertThat(decided)
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVED);
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.ALLOWED, ToolCallWithStatus.Status.APPROVED);
         assertThat(askedCalls).containsExactly("transfer");
         assertThat(round.isNotRun(TRANSFER_CALL)).isFalse();
     }
@@ -325,7 +327,7 @@ class FrameworkToolLoopTest {
         ToolCallPolicy policy = ToolCallPolicy.requireApprovalFor("transfer");
         ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
 
-        CompletableFuture<List<PendingToolCall>> decided = toolService.decideRoundAsync(
+        CompletableFuture<List<ToolCallWithStatus>> decided = toolService.decideRoundAsync(
                 round,
                 policy,
                 AiMessage.from(List.of(LOOKUP_CALL, TRANSFER_CALL)),
@@ -336,9 +338,9 @@ class FrameworkToolLoopTest {
 
         assertThat(decided)
                 .succeedsWithin(TIMEOUT)
-                .asInstanceOf(InstanceOfAssertFactories.list(PendingToolCall.class))
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.REJECTED);
+                .asInstanceOf(InstanceOfAssertFactories.list(ToolCallWithStatus.class))
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.ALLOWED, ToolCallWithStatus.Status.REJECTED);
         assertThat(round.isNotRun(TRANSFER_CALL)).isTrue();
     }
 
@@ -720,22 +722,22 @@ class FrameworkToolLoopTest {
         });
         ToolServiceContext context = context(false, false);
 
-        List<PendingToolCall> decided = decideRoute(async, toolService, context, LOOKUP_CALL, TRANSFER_CALL);
+        List<ToolCallWithStatus> decided = decideRoute(async, toolService, context, LOOKUP_CALL, TRANSFER_CALL);
 
         assertThat(approverRequests).hasSize(1);
         assertThat(approverRequests.get(0).toolCalls())
-                .extracting(PendingToolCall::toolName, PendingToolCall::outcome, PendingToolCall::approvalRequiredReason)
+                .extracting(ToolCallWithStatus::toolName, ToolCallWithStatus::status, FrameworkToolLoopTest::approvalRequiredReasonOf)
                 .containsExactly(
-                        tuple("lookup", PendingToolCall.Outcome.APPROVAL_REQUIRED, "Only the owner looks up"),
-                        tuple("transfer", PendingToolCall.Outcome.APPROVAL_REQUIRED, null));
+                        tuple("lookup", ToolCallWithStatus.Status.APPROVAL_REQUIRED, "Only the owner looks up"),
+                        tuple("transfer", ToolCallWithStatus.Status.APPROVAL_REQUIRED, null));
         assertThat(approverRequests.get(0).toolCallsRequiringApproval())
-                .extracting(PendingToolCall::toolName)
+                .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("transfer");
         assertThat(decided)
-                .extracting(PendingToolCall::toolName, PendingToolCall::outcome, PendingToolCall::approvalRequiredReason)
+                .extracting(ToolCallWithStatus::toolName, ToolCallWithStatus::status, FrameworkToolLoopTest::approvalRequiredReasonOf)
                 .containsExactly(
-                        tuple("lookup", PendingToolCall.Outcome.APPROVAL_REQUIRED, "Only the owner looks up"),
-                        tuple("transfer", PendingToolCall.Outcome.APPROVED, null));
+                        tuple("lookup", ToolCallWithStatus.Status.APPROVAL_REQUIRED, "Only the owner looks up"),
+                        tuple("transfer", ToolCallWithStatus.Status.APPROVED, null));
         assertThat(route)
                 .containsExactly(
                         "escalated by POLICY (Only the owner looks up)",
@@ -755,12 +757,12 @@ class FrameworkToolLoopTest {
         }));
         ToolServiceContext context = context(false, false);
 
-        List<PendingToolCall> decided = decideRoute(async, toolService, context, TRANSFER_CALL);
+        List<ToolCallWithStatus> decided = decideRoute(async, toolService, context, TRANSFER_CALL);
 
         assertThat(approverRequests).isEmpty();
         assertThat(decided)
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.APPROVAL_REQUIRED);
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.APPROVAL_REQUIRED);
         assertThat(route).containsExactly("escalated by POLICY (null)");
     }
 
@@ -771,11 +773,11 @@ class FrameworkToolLoopTest {
         toolService.toolCallPolicy(ToolCallPolicy.requireApplicationApprovalFor("transfer"));
         ToolServiceContext context = context(false, false);
 
-        List<PendingToolCall> decided = decideRoute(async, toolService, context, LOOKUP_CALL, TRANSFER_CALL);
+        List<ToolCallWithStatus> decided = decideRoute(async, toolService, context, LOOKUP_CALL, TRANSFER_CALL);
 
         assertThat(decided)
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.ALLOWED, ToolCallWithStatus.Status.APPROVAL_REQUIRED);
         assertThat(route).containsExactly("decided ALLOWED by POLICY", "escalated by POLICY (null)");
     }
 
@@ -783,7 +785,7 @@ class FrameworkToolLoopTest {
      * Decides a round the blocking or the asynchronous way, with the effective policy of the context, and reports the
      * escalated and decided events of the calls in {@link #route}.
      */
-    private List<PendingToolCall> decideRoute(
+    private List<ToolCallWithStatus> decideRoute(
             boolean async, ToolService toolService, ToolServiceContext context, ToolExecutionRequest... calls) {
         ToolCallPolicy policy = toolService.toolCallPolicy(context).orElseThrow();
         ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
@@ -791,7 +793,7 @@ class FrameworkToolLoopTest {
             return toolService.decideRound(
                     round, policy, AiMessage.from(List.of(calls)), List.of(UserMessage.from("Pay")), context, INVOCATION, registrar);
         }
-        CompletableFuture<List<PendingToolCall>> decided = toolService.decideRoundAsync(
+        CompletableFuture<List<ToolCallWithStatus>> decided = toolService.decideRoundAsync(
                 round, policy, AiMessage.from(List.of(calls)), List.of(UserMessage.from("Pay")), context, INVOCATION, registrar);
         assertThat(decided).succeedsWithin(TIMEOUT);
         return decided.join();
@@ -825,12 +827,12 @@ class FrameworkToolLoopTest {
 
     private ToolApprovalRequest suspend(ToolService toolService, ToolServiceContext context) {
         ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
-        List<PendingToolCall> decided = decide(
+        List<ToolCallWithStatus> decided = decide(
                 toolService, round, toolService.toolCallPolicy(context).orElseThrow(), context, LOOKUP_CALL, TRANSFER_CALL);
         return ToolService.toolApprovalRequest(decided, context).orElseThrow();
     }
 
-    private static List<PendingToolCall> decide(
+    private static List<ToolCallWithStatus> decide(
             ToolService toolService,
             ToolExecutionRound round,
             ToolCallPolicy policy,
@@ -915,5 +917,13 @@ class FrameworkToolLoopTest {
                         ToolExecutionResult.builder().resultText(name + " done").build());
             }
         };
+    }
+
+    private static String toolResultTextOf(ToolCallWithStatus call) {
+        return call instanceof DecidedToolCall decided ? decided.toolResultText() : null;
+    }
+
+    private static String approvalRequiredReasonOf(ToolCallWithStatus call) {
+        return call instanceof PendingToolCall pending ? pending.approvalRequiredReason() : null;
     }
 }

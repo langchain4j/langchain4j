@@ -1,5 +1,6 @@
 package dev.langchain4j.service.tool.policy;
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -45,20 +46,28 @@ public final class PolicyThenApprover {
      * The calls of the request with what the policy decided, as the AI Service gives them to the approver when no
      * guardrail blocked a call.
      */
-    private static List<PendingToolCall> calls(ToolCallPolicyRequest request, ToolCallPolicyResult result) {
-        List<PendingToolCall> calls = new ArrayList<>();
+    private static List<ToolCallWithStatus> calls(ToolCallPolicyRequest request, ToolCallPolicyResult result) {
+        List<ToolCallWithStatus> calls = new ArrayList<>();
         for (int i = 0; i < result.decisions().size(); i++) {
             ToolCallPolicyDecision decision = result.decisions().get(i);
-            PendingToolCall.Builder call =
-                    PendingToolCall.builder().toolExecutionRequest(request.toolCalls().get(i).toolExecutionRequest());
+            ToolExecutionRequest toolExecutionRequest = request.toolCalls().get(i).toolExecutionRequest();
             if (decision.isApprovalRequired() || decision.isApplicationApprovalRequired()) {
-                call.outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED).approvalRequiredReason(decision.approvalRequiredReason());
+                calls.add(PendingToolCall.builder()
+                        .toolExecutionRequest(toolExecutionRequest)
+                        .approvalRequiredReason(decision.approvalRequiredReason())
+                        .build());
             } else if (decision.isDenied()) {
-                call.outcome(PendingToolCall.Outcome.DENIED).toolResultText(decision.toolResultText());
+                calls.add(DecidedToolCall.builder()
+                        .toolExecutionRequest(toolExecutionRequest)
+                        .status(ToolCallWithStatus.Status.DENIED)
+                        .toolResultText(decision.toolResultText())
+                        .build());
             } else {
-                call.outcome(PendingToolCall.Outcome.ALLOWED);
+                calls.add(DecidedToolCall.builder()
+                        .toolExecutionRequest(toolExecutionRequest)
+                        .status(ToolCallWithStatus.Status.ALLOWED)
+                        .build());
             }
-            calls.add(call.build());
         }
         return calls;
     }

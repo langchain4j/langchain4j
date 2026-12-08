@@ -138,13 +138,30 @@ Section [Policies or approvers?](#policies-or-approvers) explains when to use wh
 
 On a suspension, the result has:
 
-- `toolApprovalRequest()`: the request. `toolCalls()` lists every call of the LLM response, each with an
-  `outcome()`: `ALLOWED` (by the policy) or `APPROVED` (by the approver; both run on resume), `DENIED` (by the policy)
-  or `REJECTED` (by the approver; both do not run, `toolResultText()` says why), `BLOCKED_BY_GUARDRAIL`, or
-  `APPROVAL_REQUIRED` (with an optional `approvalRequiredReason()` to show to the user). `toolCallsRequiringApproval()` lists only the
-  calls that wait for an answer. Each call also has `toolName()`, `toolArguments()` (the arguments as a JSON string, the
-  ones the call will run with) and `toolArgumentsAsMap()` (the same arguments parsed into a read-only map; it throws a
-  `ToolArgumentsException` if the LLM wrote arguments that are not a JSON object).
+- `toolApprovalRequest()`: the request. `toolCalls()` lists every call of the LLM response, in the order of the LLM,
+  as a `ToolCallWithStatus`. Each call is one of two kinds:
+  - a `PendingToolCall`: the call waits for an answer. Its `status()` is `APPROVAL_REQUIRED`, and it has an optional
+    `approvalRequiredReason()` to show to the user. `toolCallsRequiringApproval()` lists only these calls.
+  - a `DecidedToolCall`: the call was already decided. Its `status()` is `ALLOWED` (by the policy) or `APPROVED` (by
+    the approver; both run on resume, they have not run yet), `DENIED` (by the policy), `REJECTED` (by the approver)
+    or `BLOCKED_BY_GUARDRAIL` (these three do not run; `toolResultText()` says why).
+
+  Each call also has `toolName()`, `toolArguments()` (the arguments as a JSON string, the ones the call will run with)
+  and `toolArgumentsAsMap()` (the same arguments parsed into a read-only map; it throws a `ToolArgumentsException` if
+  the LLM wrote arguments that are not a JSON object).
+
+  To show the whole plan, check the kind of each call:
+
+  ```java
+  for (ToolCallWithStatus call : request.toolCalls()) {
+      if (call instanceof PendingToolCall pending) {
+          System.out.println("Waits for you: " + pending.toolName() + " " + pending.toolArguments()
+                  + " (" + pending.approvalRequiredReason() + ")");
+      } else if (call instanceof DecidedToolCall decided) {
+          System.out.println(decided.status() + ": " + decided.toolName() + " " + decided.toolArguments());
+      }
+  }
+  ```
 - `content()` and `finalResponse()`: `null`, since there is no answer yet. `intermediateResponses()` ends with the
   LLM response that holds the calls.
 
@@ -441,13 +458,13 @@ LLM wrote arguments that are not a JSON object, and an approver that throws fail
 The call is a `PendingToolCall`, the same type your application gets in a `ToolApprovalRequest`, so the code that
 approves calls automatically and the code that shows them to a person read calls the same way. The second argument,
 a `ToolCallApproverRequest`, has the calls to decide about (`toolCallsRequiringApproval()`), every call of the LLM response
-with its outcome so far (`toolCalls()`: the same calls your application gets in a `ToolApprovalRequest`, also the
+with its status so far (`toolCalls()`: the same calls your application gets in a `ToolApprovalRequest`, also the
 calls a guardrail blocked, and the calls that only your application decides), the tools, the conversation and the context
 of the invocation.
 
 The `ToolCallDecidedEvent` of a call the approver approved or rejected says `DecidedBy.APPROVER`, with the attributes
 of the approver's decision. A call it rejected next to calls that wait for a person is in the `ToolApprovalRequest`
-with the outcome `REJECTED`.
+as a `DecidedToolCall` with the status `REJECTED`.
 
 ### Only the application decides
 
@@ -478,8 +495,8 @@ ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) ->
                 : ToolCallPolicyDecision.allow());
 ```
 
-The approver still sees such a call in `ToolCallApproverRequest.toolCalls()`, with the outcome `APPROVAL_REQUIRED` and
-the reason, so that it can take it into account when it decides about the other calls. But the call is not in
+The approver still sees such a call in `ToolCallApproverRequest.toolCalls()`, as a `PendingToolCall` with the reason,
+so that it can take it into account when it decides about the other calls. But the call is not in
 `toolCallsRequiringApproval()`, and the approver gives no decision for it: an approver that returns a decision for it
 returns too many decisions, and the invocation fails. When the AI Service has no approver, `requireApplicationApproval()`
 works like `requireApproval()`.
@@ -766,7 +783,7 @@ A policy and an approver answer different questions:
 |---|---|---|
 | Question | Does this call need approval? | Can I approve this call instead of a person? |
 | Decides about | Every call of the LLM response (except calls a guardrail blocked and the calls of a tool search's own search tool) | Only the calls that must be approved, except the calls a policy leaves to your application alone |
-| Sees | The calls it decides about, as `RequestedToolCall` | Every call of the LLM response with what was decided about it so far, as `PendingToolCall` |
+| Sees | The calls it decides about, as `RequestedToolCall` | Every call of the LLM response with what was decided about it so far, as `ToolCallWithStatus` (`PendingToolCall` or `DecidedToolCall`) |
 | Answers | `allow()`, `deny(toolResultText)`, `requireApproval(reason)`, `requireApplicationApproval(reason)` | `approve()`, `reject(toolResultText)`, `escalate(reason)` |
 | Can make a call run without a person | Only a call that needs no approval (not a call of a marked tool) | Yes: that is its purpose |
 | Can stop a call | Yes (`deny`) | Yes (`reject`), only a call that must be approved |
@@ -916,7 +933,7 @@ response, because such a response can come from instructions hidden in a documen
 ```java
 ToolCallApprover approver = ToolCallApprover.forEachToolCall((call, request) -> {
     boolean anotherCallWasBlocked = request.toolCalls().stream()
-            .anyMatch(other -> other.outcome() == PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL);
+            .anyMatch(other -> other.status() == ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL);
     if (anotherCallWasBlocked) {
         return ToolCallApproverDecision.escalate("A guardrail blocked another call of the same response");
     }
@@ -1232,8 +1249,8 @@ A client may read these fields, which keep their names, types and meaning in lat
   - `name`: the name of the tool.
   - `arguments`: the arguments of the call, as a JSON string (as the tool input guardrails left them); left out when
     the call has none.
-  - `outcome`: what happens to the call when the invocation resumes: `APPROVAL_REQUIRED` (the user decides),
-    `ALLOWED` (runs), `APPROVED` (the approver approved it on behalf of a person, runs), `DENIED` (the policy denied
+  - `outcome`: what happens to the call when the invocation resumes, the same value as `status()` in Java:
+    `APPROVAL_REQUIRED` (the user decides), `ALLOWED` (runs), `APPROVED` (the approver approved it on behalf of a person, runs), `DENIED` (the policy denied
     it, does not run), `REJECTED` (the approver rejected it on behalf of a person, does not run) or
     `BLOCKED_BY_GUARDRAIL` (a tool input guardrail blocked it, does not run). Show the user at least
     the calls with `APPROVAL_REQUIRED`.
@@ -1300,7 +1317,8 @@ by HTTP session, or use a lock. Otherwise, two instances can run the same approv
 Two events report what happens to the tool calls, so that an audit log gets the whole route of each call:
 
 - A `ToolCallEscalatedEvent` is fired when a call is not settled yet and goes on to the next to decide: the policy
-  requires approval for it (also for a tool marked with `@Tool(requiresApproval = true)`), or the approver escalates it.
+  requires approval for it (also for a tool marked with `@Tool(requiresApproval = true)`, even when the AI Service has
+  no tool call policy: that is reported as `POLICY` too), or the approver escalates it.
   `escalatedBy()` says who (`POLICY` or `APPROVER`), `approvalRequiredReason()` why (`null` when no reason was given), and
   `attributes()` holds the attributes of the decision that escalated the call.
 - A `ToolCallDecidedEvent` is fired when the call is settled, with an `outcome()`: `ALLOWED` and `DENIED` (by the

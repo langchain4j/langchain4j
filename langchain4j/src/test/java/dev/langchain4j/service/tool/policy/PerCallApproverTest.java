@@ -1,7 +1,7 @@
 package dev.langchain4j.service.tool.policy;
 
-import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.ALLOWED;
-import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.APPROVAL_REQUIRED;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.ALLOWED;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.APPROVAL_REQUIRED;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.INVOCATION_CONTEXT;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.call;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -10,7 +10,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.service.tool.policy.PendingToolCall.Outcome;
+import dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -19,25 +19,24 @@ import org.junit.jupiter.api.Test;
 
 class PerCallApproverTest {
 
-    private static PendingToolCall pending(ToolExecutionRequest request, Outcome outcome) {
-        return PendingToolCall.builder()
-                .toolExecutionRequest(request)
-                .outcome(outcome)
-                .build();
+    private static ToolCallWithStatus pending(ToolExecutionRequest request, Status status) {
+        return status == APPROVAL_REQUIRED
+                ? PendingToolCall.builder().toolExecutionRequest(request).build()
+                : DecidedToolCall.builder().toolExecutionRequest(request).status(status).build();
     }
 
-    private static ToolCallApproverRequest request(PendingToolCall... calls) {
+    private static ToolCallApproverRequest request(ToolCallWithStatus... calls) {
         return ToolCallApproverRequest.builder()
                 .toolCalls(List.of(calls))
                 .aiMessage(AiMessage.from(
-                        List.of(calls).stream().map(PendingToolCall::toolExecutionRequest).toList()))
+                        List.of(calls).stream().map(ToolCallWithStatus::toolExecutionRequest).toList()))
                 .invocationContext(INVOCATION_CONTEXT)
                 .build();
     }
 
     @Test
     void decides_only_the_calls_to_approve_in_order_and_sees_the_whole_request() {
-        List<PendingToolCall> seen = new CopyOnWriteArrayList<>();
+        List<ToolCallWithStatus> seen = new CopyOnWriteArrayList<>();
         ToolCallApproverRequest request = request(
                 pending(call("1", "getBalance"), ALLOWED),
                 pending(call("2", "transferMoney"), APPROVAL_REQUIRED),

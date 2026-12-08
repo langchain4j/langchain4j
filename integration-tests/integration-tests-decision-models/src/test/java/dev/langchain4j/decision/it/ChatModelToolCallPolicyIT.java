@@ -16,6 +16,7 @@ import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
 import dev.langchain4j.service.tool.policy.chat.ChatModelToolCallPolicy;
 import dev.langchain4j.test.mock.MockChatModel;
 import java.util.List;
@@ -140,8 +141,8 @@ class ChatModelToolCallPolicyIT {
                 .chat("Tell Anna from our team and Anna from the partner company that the meeting moves to 3 pm.");
 
         assertThat(result.toolApprovalRequest().toolCalls())
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.ALLOWED, ToolCallWithStatus.Status.APPROVAL_REQUIRED);
         assertThat(result.toolApprovalRequest().toolCallsRequiringApproval())
                 .extracting(PendingToolCall::toolArguments)
                 .singleElement()

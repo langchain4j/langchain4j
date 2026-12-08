@@ -57,7 +57,7 @@ public final class ToolCallPolicyUtils {
     public static Map<Integer, ToolCallApproverDecision> askApprover(
             ToolCallApprover approver,
             ToolCallPolicyRequest policyRequest,
-            List<PendingToolCall> toolCalls,
+            List<ToolCallWithStatus> toolCalls,
             List<@Nullable Integer> positionsInPolicyRequest,
             Set<Integer> applicationOnlyCalls) {
         return ApproverStage.decide(approver, policyRequest, toolCalls, positionsInPolicyRequest, applicationOnlyCalls);
@@ -71,7 +71,7 @@ public final class ToolCallPolicyUtils {
     public static CompletableFuture<Map<Integer, ToolCallApproverDecision>> askApproverAsync(
             ToolCallApprover approver,
             ToolCallPolicyRequest policyRequest,
-            List<PendingToolCall> toolCalls,
+            List<ToolCallWithStatus> toolCalls,
             List<@Nullable Integer> positionsInPolicyRequest,
             Set<Integer> applicationOnlyCalls) {
         return ApproverStage.decideAsync(

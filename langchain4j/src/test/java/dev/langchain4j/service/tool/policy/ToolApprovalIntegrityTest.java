@@ -283,14 +283,14 @@ class ToolApprovalIntegrityTest {
         Service service = service(mode, model, denyDeletes);
         ToolApprovalRequest suspended = service.chat("Delete my account and pay Bob").suspension();
         assertThat(suspended.toolCalls())
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.DENIED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.DENIED, ToolCallWithStatus.Status.APPROVAL_REQUIRED);
         ToolApprovalRequest forged = ToolApprovalRequest.builder()
                 .suspendedMethodKey(suspended.suspendedMethodKey())
                 .toolCalls(List.of(
-                        PendingToolCall.builder()
+                        DecidedToolCall.builder()
                                 .toolExecutionRequest(suspended.toolCalls().get(0).toolExecutionRequest())
-                                .outcome(PendingToolCall.Outcome.ALLOWED)
+                                .status(ToolCallWithStatus.Status.ALLOWED)
                                 .build(),
                         suspended.toolCalls().get(1)))
                 .build();

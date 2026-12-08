@@ -84,8 +84,9 @@ public interface ToolCallEscalatedEvent extends AiServiceEvent {
     enum EscalatedBy {
 
         /**
-         * The tool call policy of the AI Service required approval for the call. Also the case for a tool marked with
-         * {@code @Tool(requiresApproval = true)}: the AI Service adds its requirement to the policy.
+         * The tool call policy of the AI Service required approval for the call. A call of a tool marked with
+         * {@code @Tool(requiresApproval = true)} is also reported as {@code POLICY}, even when the AI Service has no tool
+         * call policy configured: the AI Service adds the requirement of such a tool to its policy.
          */
         POLICY,
 

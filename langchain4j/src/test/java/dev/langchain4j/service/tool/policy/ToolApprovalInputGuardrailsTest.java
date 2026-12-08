@@ -218,9 +218,9 @@ class ToolApprovalInputGuardrailsTest {
 
         assertThat(policy.askedCalls()).extracting(ToolExecutionRequest::name).containsExactly("transfer");
         assertThat(suspended.toolCalls())
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL, PendingToolCall.Outcome.APPROVAL_REQUIRED);
-        assertThat(suspended.toolCalls().get(0).toolResultText()).isEqualTo("Deleting accounts is not possible here.");
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL, ToolCallWithStatus.Status.APPROVAL_REQUIRED);
+        assertThat(ToolCallPolicyTestData.toolResultTextOf(suspended.toolCalls().get(0))).isEqualTo("Deleting accounts is not possible here.");
 
         End resumed = service.resume(suspended.approveAll());
 
@@ -257,20 +257,20 @@ class ToolApprovalInputGuardrailsTest {
         assertThat(approverRequests).hasSize(1);
         ToolCallApproverRequest approverRequest = approverRequests.get(0);
         assertThat(approverRequest.toolCalls())
-                .extracting(PendingToolCall::toolName, PendingToolCall::outcome, PendingToolCall::toolResultText)
+                .extracting(ToolCallWithStatus::toolName, ToolCallWithStatus::status, ToolCallPolicyTestData::toolResultTextOf)
                 .containsExactly(
                         tuple(
                                 "deleteAccount",
-                                PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL,
+                                ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL,
                                 "Deleting accounts is not possible here."),
-                        tuple("transfer", PendingToolCall.Outcome.APPROVAL_REQUIRED, null));
+                        tuple("transfer", ToolCallWithStatus.Status.APPROVAL_REQUIRED, null));
         assertThat(approverRequest.toolCallsRequiringApproval())
-                .extracting(PendingToolCall::toolName)
+                .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("transfer");
         assertThat(approverRequest.toolCalls())
-                .extracting(PendingToolCall::toolExecutionRequest, PendingToolCall::outcome)
+                .extracting(ToolCallWithStatus::toolExecutionRequest, ToolCallWithStatus::status)
                 .containsExactlyElementsOf(suspended.toolCalls().stream()
-                        .map(call -> tuple(call.toolExecutionRequest(), call.outcome()))
+                        .map(call -> tuple(call.toolExecutionRequest(), call.status()))
                         .toList());
         assertThat(toolCalls()).isEmpty();
     }
@@ -342,8 +342,8 @@ class ToolApprovalInputGuardrailsTest {
                 .singleElement()
                 .satisfies(call -> assertThat(call.arguments()).contains("\"to\":\"Bob\""));
         assertThat(suspended.toolCalls())
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL, PendingToolCall.Outcome.APPROVAL_REQUIRED);
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL, ToolCallWithStatus.Status.APPROVAL_REQUIRED);
 
         assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Bob is paid.");
 

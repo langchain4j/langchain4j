@@ -19,7 +19,8 @@ import org.jspecify.annotations.Nullable;
  * <p>
  * The LLM does not run the tool itself: it asks for the call in its response, and the AI Service runs it, if the policy
  * lets it. After the policy decided, a {@link ToolCallApprover} and your application see the call as a
- * {@link PendingToolCall}, with what was decided about it.
+ * {@link ToolCallWithStatus}: a {@link PendingToolCall} when it waits for a decision, a {@link DecidedToolCall}
+ * otherwise.
  *
  * @since 1.25.0
  */

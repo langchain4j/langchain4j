@@ -110,10 +110,10 @@ class ToolApprovalApplicationOnlyTest {
 
         assertThat(approverRequests).isEmpty();
         assertThat(suspended.toolCalls())
-                .extracting(PendingToolCall::toolName, PendingToolCall::outcome)
-                .containsExactly(tuple("deleteAccount", PendingToolCall.Outcome.APPROVAL_REQUIRED));
+                .extracting(ToolCallWithStatus::toolName, ToolCallWithStatus::status)
+                .containsExactly(tuple("deleteAccount", ToolCallWithStatus.Status.APPROVAL_REQUIRED));
         assertThat(suspended.toolCallsRequiringApproval())
-                .extracting(PendingToolCall::toolName)
+                .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("deleteAccount");
         assertThat(bank.calls).isEmpty();
         assertThat(decided).isEmpty();
@@ -145,19 +145,19 @@ class ToolApprovalApplicationOnlyTest {
         assertThat(approverRequests).isNotEmpty();
         ToolCallApproverRequest request = approverRequests.get(0);
         assertThat(request.toolCalls())
-                .extracting(PendingToolCall::toolName, PendingToolCall::outcome, PendingToolCall::approvalRequiredReason)
+                .extracting(ToolCallWithStatus::toolName, ToolCallWithStatus::status, ToolCallPolicyTestData::approvalRequiredReasonOf)
                 .containsExactly(
-                        tuple("transferMoney", PendingToolCall.Outcome.APPROVAL_REQUIRED, null),
+                        tuple("transferMoney", ToolCallWithStatus.Status.APPROVAL_REQUIRED, null),
                         tuple(
                                 "deleteAccount",
-                                PendingToolCall.Outcome.APPROVAL_REQUIRED,
+                                ToolCallWithStatus.Status.APPROVAL_REQUIRED,
                                 "Only the owner may delete"),
-                        tuple("balance", PendingToolCall.Outcome.ALLOWED, null));
+                        tuple("balance", ToolCallWithStatus.Status.ALLOWED, null));
         assertThat(request.toolCallsRequiringApproval())
-                .extracting(PendingToolCall::toolName)
+                .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("transferMoney");
         assertThat(suspended.toolCallsRequiringApproval())
-                .extracting(PendingToolCall::toolName, PendingToolCall::approvalRequiredReason)
+                .extracting(ToolCallWithStatus::toolName, ToolCallPolicyTestData::approvalRequiredReasonOf)
                 .containsExactly(tuple("deleteAccount", "Only the owner may delete"));
     }
 
@@ -170,13 +170,13 @@ class ToolApprovalApplicationOnlyTest {
         ToolApprovalRequest suspended = service.chat("Pay Ann and delete my account").suspension();
 
         assertThat(suspended.toolCalls())
-                .extracting(PendingToolCall::toolName, PendingToolCall::outcome)
+                .extracting(ToolCallWithStatus::toolName, ToolCallWithStatus::status)
                 .containsExactly(
-                        tuple("transferMoney", PendingToolCall.Outcome.APPROVED),
-                        tuple("deleteAccount", PendingToolCall.Outcome.APPROVAL_REQUIRED),
-                        tuple("balance", PendingToolCall.Outcome.ALLOWED));
+                        tuple("transferMoney", ToolCallWithStatus.Status.APPROVED),
+                        tuple("deleteAccount", ToolCallWithStatus.Status.APPROVAL_REQUIRED),
+                        tuple("balance", ToolCallWithStatus.Status.ALLOWED));
         assertThat(suspended.toolCallsRequiringApproval())
-                .extracting(PendingToolCall::toolName)
+                .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("deleteAccount");
         assertThat(bank.calls).isEmpty();
         assertThat(escalated)
@@ -204,7 +204,7 @@ class ToolApprovalApplicationOnlyTest {
             @Override
             public ToolCallApproverResult decide(ToolCallApproverRequest request) {
                 return ToolCallApproverResult.from(request.toolCalls().stream()
-                        .filter(call -> call.outcome() == PendingToolCall.Outcome.APPROVAL_REQUIRED)
+                        .filter(call -> call.status() == ToolCallWithStatus.Status.APPROVAL_REQUIRED)
                         .map(call -> ToolCallApproverDecision.approve())
                         .toList());
             }
@@ -233,13 +233,13 @@ class ToolApprovalApplicationOnlyTest {
         ToolApprovalRequest suspended = service.chat("Pay Ann and delete my account").suspension();
 
         assertThat(suspended.toolCalls())
-                .extracting(PendingToolCall::toolName, PendingToolCall::outcome)
+                .extracting(ToolCallWithStatus::toolName, ToolCallWithStatus::status)
                 .containsExactly(
-                        tuple("transferMoney", PendingToolCall.Outcome.APPROVAL_REQUIRED),
-                        tuple("deleteAccount", PendingToolCall.Outcome.APPROVAL_REQUIRED),
-                        tuple("balance", PendingToolCall.Outcome.ALLOWED));
+                        tuple("transferMoney", ToolCallWithStatus.Status.APPROVAL_REQUIRED),
+                        tuple("deleteAccount", ToolCallWithStatus.Status.APPROVAL_REQUIRED),
+                        tuple("balance", ToolCallWithStatus.Status.ALLOWED));
         assertThat(suspended.toolCallsRequiringApproval())
-                .extracting(PendingToolCall::toolName)
+                .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("transferMoney", "deleteAccount");
         assertThat(escalated)
                 .extracting(event -> event.request().name(), ToolCallEscalatedEvent::escalatedBy)
@@ -263,7 +263,7 @@ class ToolApprovalApplicationOnlyTest {
         ToolApprovalRequest suspended = service.chat("Delete my account").suspension();
 
         assertThat(suspended.toolCallsRequiringApproval())
-                .extracting(PendingToolCall::approvalRequiredReason)
+                .extracting(ToolCallPolicyTestData::approvalRequiredReasonOf)
                 .containsExactly("Only the owner may delete");
         assertThat(escalated)
                 .extracting(ToolCallEscalatedEvent::approvalRequiredReason)
@@ -284,13 +284,13 @@ class ToolApprovalApplicationOnlyTest {
         // the approver may decide about the call of the tool that requires approval, not about the other call
         assertThat(approverRequests).isNotEmpty();
         assertThat(approverRequests.get(0).toolCallsRequiringApproval())
-                .extracting(PendingToolCall::toolName)
+                .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("closeAccount");
         assertThat(suspended.toolCalls())
-                .extracting(PendingToolCall::toolName, PendingToolCall::outcome)
+                .extracting(ToolCallWithStatus::toolName, ToolCallWithStatus::status)
                 .containsExactly(
-                        tuple("closeAccount", PendingToolCall.Outcome.APPROVED),
-                        tuple("deleteAccount", PendingToolCall.Outcome.APPROVAL_REQUIRED));
+                        tuple("closeAccount", ToolCallWithStatus.Status.APPROVED),
+                        tuple("deleteAccount", ToolCallWithStatus.Status.APPROVAL_REQUIRED));
     }
 
     @ParameterizedTest
@@ -303,7 +303,7 @@ class ToolApprovalApplicationOnlyTest {
 
         assertThat(approverRequests).isEmpty();
         assertThat(suspended.toolCallsRequiringApproval())
-                .extracting(PendingToolCall::toolName)
+                .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("closeAccount");
     }
 

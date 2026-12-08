@@ -632,7 +632,6 @@ class ChatModelToolCallApproverTest {
     static PendingToolCall toApprove(ToolExecutionRequest call) {
         return PendingToolCall.builder()
                 .toolExecutionRequest(call)
-                .outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED)
                 .build();
     }
 

@@ -42,7 +42,7 @@ public final class ToolApprovalRequest {
 
     private final String suspendedMethodKey;
     private final String suspensionId;
-    private final List<PendingToolCall> toolCalls;
+    private final List<ToolCallWithStatus> toolCalls;
     private final List<PendingToolCall> toolCallsRequiringApproval;
 
     private ToolApprovalRequest(Builder builder) {
@@ -56,11 +56,11 @@ public final class ToolApprovalRequest {
         }
         this.toolCalls = List.copyOf(builder.toolCalls);
         this.toolCallsRequiringApproval = toolCalls.stream()
-                .filter(call -> call.outcome() == PendingToolCall.Outcome.APPROVAL_REQUIRED)
+                .filter(PendingToolCall.class::isInstance)
+                .map(PendingToolCall.class::cast)
                 .toList();
         if (toolCallsRequiringApproval.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "toolCalls must contain at least one call whose outcome is APPROVAL_REQUIRED");
+            throw new IllegalArgumentException("toolCalls must contain at least one PendingToolCall");
         }
     }
 
@@ -74,17 +74,18 @@ public final class ToolApprovalRequest {
 
     /**
      * Returns every tool call of the suspended LLM response, in the order the LLM made them, each with what will happen
-     * to it when the invocation resumes.
+     * to it when the invocation resumes: a {@link PendingToolCall} for a call that waits for a decision, a
+     * {@link DecidedToolCall} for a call that was already decided.
      *
      * @return the calls; the list cannot be modified.
      */
-    public List<PendingToolCall> toolCalls() {
+    public List<ToolCallWithStatus> toolCalls() {
         return toolCalls;
     }
 
     /**
-     * Returns the tool calls that wait for your application's decision: the calls of {@link #toolCalls()} whose outcome
-     * is {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}, in the same order.
+     * Returns the tool calls that wait for your application's decision: the {@link PendingToolCall}s of
+     * {@link #toolCalls()}, in the same order.
      *
      * @return the calls, never empty; the list cannot be modified.
      */
@@ -146,7 +147,7 @@ public final class ToolApprovalRequest {
      * {@code version} (a number), and {@code toolCalls}, an array with every tool call of the LLM response in the
      * order of the LLM, each with {@code id} (left out when the LLM gave none), {@code name}, {@code arguments} (the
      * arguments as a JSON string, as the tool input guardrails left them; left out when there are none),
-     * {@code outcome} (a {@link PendingToolCall.Outcome} name) and {@code approvalReason} (left out when there is
+     * {@code outcome} (a {@link ToolCallWithStatus.Status} name) and {@code approvalReason} (left out when there is
      * none). The other fields are for LangChain4j only and can change in a later version. A later version of
      * LangChain4j reads a request written by an earlier one ({@link #fromJson(String)}).
      * <p>
@@ -222,7 +223,7 @@ public final class ToolApprovalRequest {
 
         private String suspendedMethodKey;
         private String suspensionId;
-        private List<PendingToolCall> toolCalls;
+        private List<? extends ToolCallWithStatus> toolCalls;
 
         private Builder() {}
 
@@ -244,9 +245,9 @@ public final class ToolApprovalRequest {
 
         /**
          * Sets every tool call of the suspended LLM response, in the order the LLM made them. Required; at least one
-         * call must have the outcome {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}.
+         * call must be a {@link PendingToolCall}.
          */
-        public Builder toolCalls(List<PendingToolCall> toolCalls) {
+        public Builder toolCalls(List<? extends ToolCallWithStatus> toolCalls) {
             this.toolCalls = toolCalls;
             return this;
         }

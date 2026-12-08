@@ -145,7 +145,7 @@ public final class ToolApprovalMarker {
         }
         AiMessage reply = (AiMessage) messages.get(messages.size() - 1);
         List<ToolExecutionRequest> calls = reply.toolExecutionRequests();
-        List<PendingToolCall> pendingCalls = suspended.toolCalls();
+        List<ToolCallWithStatus> pendingCalls = suspended.toolCalls();
         boolean matches = calls.size() == pendingCalls.size();
         for (int i = 0; matches && i < calls.size(); i++) {
             ToolExecutionRequest pending = pendingCalls.get(i).toolExecutionRequest();
@@ -203,10 +203,19 @@ public final class ToolApprovalMarker {
     }
 
     /**
+     * Sets the identity of the source of the call's tool (see {@link #toolSourceId(ToolSource)} and {@link #NO_TOOL}).
+     */
+    public static DecidedToolCall.Builder toolSource(DecidedToolCall.Builder builder, @Nullable String toolSourceId) {
+        return builder.toolSource(toolSourceId);
+    }
+
+    /**
      * The identity of the source of the call's tool when the invocation was suspended, or {@code null} when not known.
      */
-    public static @Nullable String toolSourceOf(PendingToolCall call) {
-        return call.toolSource();
+    public static @Nullable String toolSourceOf(ToolCallWithStatus call) {
+        return call instanceof PendingToolCall pending
+                ? pending.toolSource()
+                : ((DecidedToolCall) call).toolSource();
     }
 
     private static final String NOT_COMPLETED_RESULT_TEXT =

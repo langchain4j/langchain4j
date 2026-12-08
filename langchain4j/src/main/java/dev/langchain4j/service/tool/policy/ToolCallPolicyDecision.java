@@ -120,8 +120,8 @@ public final class ToolCallPolicyDecision {
      * as it does for a call that the approver escalates. Use it for calls that only your application, or a person it
      * asks, may decide, even when an approver reviews the other calls.
      * <p>
-     * The approver still sees the call in {@link ToolCallApproverRequest#toolCalls()}, with the outcome
-     * {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}, but the call is not in
+     * The approver still sees the call in {@link ToolCallApproverRequest#toolCalls()}, as a {@link PendingToolCall},
+     * but the call is not in
      * {@link ToolCallApproverRequest#toolCallsRequiringApproval()}, so the approver gives no decision for it.
      * <p>
      * An AI Service without a tool call approver treats it like {@link #requireApproval()}.

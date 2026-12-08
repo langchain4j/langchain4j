@@ -16,6 +16,7 @@ import dev.langchain4j.model.decision.request.MessagesInput;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.policy.DecidedToolCall;
 import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.PolicyThenApprover;
@@ -27,6 +28,7 @@ import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
+import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
 import dev.langchain4j.test.mock.MockDecisionModel;
 import java.time.Duration;
 import java.util.List;
@@ -213,7 +215,6 @@ class DecisionModelToolCallApproverTest {
         ToolCallApproverRequest request = ToolCallApproverRequest.builder()
                 .toolCalls(List.of(PendingToolCall.builder()
                         .toolExecutionRequest(call("1", "transferMoney", "{}"))
-                        .outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED)
                         .build()))
                 .tools(TOOLS)
                 .aiMessage(AiMessage.from(call("1", "transferMoney", "{}")))
@@ -321,13 +322,12 @@ class DecisionModelToolCallApproverTest {
         ToolExecutionRequest transfer = call("2", "transferMoney", "{}");
         ToolCallApproverRequest request = ToolCallApproverRequest.builder()
                 .toolCalls(List.of(
-                        PendingToolCall.builder()
+                        DecidedToolCall.builder()
                                 .toolExecutionRequest(balance)
-                                .outcome(PendingToolCall.Outcome.ALLOWED)
+                                .status(ToolCallWithStatus.Status.ALLOWED)
                                 .build(),
                         PendingToolCall.builder()
                                 .toolExecutionRequest(transfer)
-                                .outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED)
                                 .build()))
                 .tools(TOOLS)
                 .aiMessage(AiMessage.from(balance, transfer))

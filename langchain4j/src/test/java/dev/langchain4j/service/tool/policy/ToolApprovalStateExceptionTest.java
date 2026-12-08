@@ -27,7 +27,6 @@ class ToolApprovalStateExceptionTest {
                                 .name("transfer")
                                 .arguments("{}")
                                 .build())
-                        .outcome(PendingToolCall.Outcome.APPROVAL_REQUIRED)
                         .build()))
                 .build();
 

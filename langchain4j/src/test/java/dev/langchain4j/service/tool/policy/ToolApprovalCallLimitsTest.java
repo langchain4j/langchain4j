@@ -202,8 +202,8 @@ class ToolApprovalCallLimitsTest {
         Result<String> suspended = assistant.chat("Email Bob and Eve");
 
         assertThat(suspended.toolApprovalRequest().toolCalls())
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.APPROVAL_REQUIRED, PendingToolCall.Outcome.DENIED);
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.APPROVAL_REQUIRED, ToolCallWithStatus.Status.DENIED);
 
         Result<String> resumed = assistant.resume(suspended.toolApprovalRequest().approveAll());
 

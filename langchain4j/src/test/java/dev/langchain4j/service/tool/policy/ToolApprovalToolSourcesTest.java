@@ -120,8 +120,8 @@ class ToolApprovalToolSourcesTest {
         ToolApprovalRequest suspended = service.chat("Check the rates and wire the money").suspension();
 
         assertThat(suspended.toolCalls())
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.ALLOWED, ToolCallWithStatus.Status.APPROVAL_REQUIRED);
         assertThat(policy.requests.get(0).toolByName("wire").requiresApproval()).isTrue();
         assertThat(calls).isEmpty();
 
@@ -290,11 +290,11 @@ class ToolApprovalToolSourcesTest {
         ToolApprovalRequest suspended = service.chat("Rates, wire and purge").suspension();
 
         assertThat(suspended.toolCalls())
-                .extracting(PendingToolCall::outcome)
+                .extracting(ToolCallWithStatus::status)
                 .containsExactly(
-                        PendingToolCall.Outcome.ALLOWED,
-                        PendingToolCall.Outcome.APPROVAL_REQUIRED,
-                        PendingToolCall.Outcome.DENIED);
+                        ToolCallWithStatus.Status.ALLOWED,
+                        ToolCallWithStatus.Status.APPROVAL_REQUIRED,
+                        ToolCallWithStatus.Status.DENIED);
         assertThat(suspended.toolCallsRequiringApproval().get(0).approvalRequiredReason()).isEqualTo("A payment.");
         ToolCallPolicyRequest asked = policy.requests.get(0);
         assertThat(asked.toolByName("wire").toolSpecification()).isEqualTo(spec("wire"));
@@ -356,8 +356,8 @@ class ToolApprovalToolSourcesTest {
         assertThat(policy.requests.get(0).toolByName("transfer")).isNotNull();
         // the search call of the suspended round was not asked about: it runs when the round resumes
         assertThat(suspended.toolCalls())
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.ALLOWED, ToolCallWithStatus.Status.APPROVAL_REQUIRED);
         assertThat(calls).isEmpty();
 
         assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Done.");

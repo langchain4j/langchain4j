@@ -6,6 +6,7 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.service.tool.AiServiceTool;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 final class ToolCallPolicyTestData {
 
@@ -37,5 +38,13 @@ final class ToolCallPolicyTestData {
                 .aiMessage(AiMessage.from(List.of(calls)))
                 .invocationContext(INVOCATION_CONTEXT)
                 .build();
+    }
+
+    static @Nullable String toolResultTextOf(ToolCallWithStatus call) {
+        return call instanceof DecidedToolCall decided ? decided.toolResultText() : null;
+    }
+
+    static @Nullable String approvalRequiredReasonOf(ToolCallWithStatus call) {
+        return call instanceof PendingToolCall pending ? pending.approvalRequiredReason() : null;
     }
 }

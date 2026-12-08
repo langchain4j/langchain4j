@@ -29,7 +29,7 @@ import org.jspecify.annotations.Nullable;
 public final class ToolCallApproverRequest {
 
     private final ToolCallPolicyRequest policyRequest;
-    private final List<PendingToolCall> toolCalls;
+    private final List<ToolCallWithStatus> toolCalls;
     private final List<PendingToolCall> toolCallsRequiringApproval;
     private final List<Integer> positionsToApprove;
 
@@ -41,7 +41,7 @@ public final class ToolCallApproverRequest {
      */
     private ToolCallApproverRequest(
             ToolCallPolicyRequest policyRequest,
-            List<PendingToolCall> toolCalls,
+            List<? extends ToolCallWithStatus> toolCalls,
             List<@Nullable Integer> positionsInPolicyRequest,
             Set<Integer> applicationOnlyCalls) {
         this.policyRequest = policyRequest;
@@ -49,15 +49,13 @@ public final class ToolCallApproverRequest {
         List<PendingToolCall> toApprove = new ArrayList<>();
         List<Integer> positions = new ArrayList<>();
         for (int i = 0; i < this.toolCalls.size(); i++) {
-            if (this.toolCalls.get(i).outcome() == PendingToolCall.Outcome.APPROVAL_REQUIRED
-                    && !applicationOnlyCalls.contains(i)) {
-                toApprove.add(this.toolCalls.get(i));
+            if (this.toolCalls.get(i) instanceof PendingToolCall pending && !applicationOnlyCalls.contains(i)) {
+                toApprove.add(pending);
                 positions.add(ensureNotNull(positionsInPolicyRequest.get(i), "positionsInPolicyRequest[%s]", i));
             }
         }
         if (toApprove.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "toolCalls must contain at least one call whose outcome is APPROVAL_REQUIRED");
+            throw new IllegalArgumentException("toolCalls must contain at least one PendingToolCall");
         }
         this.toolCallsRequiringApproval = List.copyOf(toApprove);
         this.positionsToApprove = List.copyOf(positions);
@@ -71,7 +69,7 @@ public final class ToolCallApproverRequest {
      */
     static ToolCallApproverRequest from(
             ToolCallPolicyRequest policyRequest,
-            List<PendingToolCall> toolCalls,
+            List<? extends ToolCallWithStatus> toolCalls,
             List<@Nullable Integer> positionsInPolicyRequest,
             Set<Integer> applicationOnlyCalls) {
         return new ToolCallApproverRequest(policyRequest, toolCalls, positionsInPolicyRequest, applicationOnlyCalls);
@@ -93,25 +91,24 @@ public final class ToolCallApproverRequest {
 
     /**
      * Returns every call of the LLM response, in the order of the LLM, each with what was decided about it so far: a
-     * tool input guardrail blocked it ({@link PendingToolCall.Outcome#BLOCKED_BY_GUARDRAIL}), or the tool call policy
-     * allowed it, denied it or requires approval for it. These are the same calls, in the same order, as the ones of
-     * the {@link ToolApprovalRequest} your application gets when the AI Service suspends. A call of a tool search tool
-     * is {@link PendingToolCall.Outcome#ALLOWED}: it only searches for tools.
+     * tool input guardrail blocked it ({@link ToolCallWithStatus.Status#BLOCKED_BY_GUARDRAIL}), or the tool call policy
+     * allowed it, denied it or requires approval for it. A call that requires approval is a {@link PendingToolCall};
+     * every other call is a {@link DecidedToolCall}. These are the same calls, in the same order, as the ones of the
+     * {@link ToolApprovalRequest} your application gets when the AI Service suspends. A call of a tool search tool is
+     * {@link ToolCallWithStatus.Status#ALLOWED}: it only searches for tools.
      * <p>
      * A call that only your application may decide ({@link ToolCallPolicyDecision#requireApplicationApproval()}) is
-     * here with the outcome {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}, but it is not in
-     * {@link #toolCallsRequiringApproval()}.
+     * here as a {@link PendingToolCall}, but it is not in {@link #toolCallsRequiringApproval()}.
      *
      * @return the calls; the list cannot be modified.
      */
-    public List<PendingToolCall> toolCalls() {
+    public List<ToolCallWithStatus> toolCalls() {
         return toolCalls;
     }
 
     /**
-     * Returns the calls to decide about: the calls of {@link #toolCalls()} whose outcome is
-     * {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}, in the same order, except the calls that only your application
-     * may decide ({@link ToolCallPolicyDecision#requireApplicationApproval()}). The approver gives one decision for each
+     * Returns the calls to decide about: the {@link PendingToolCall}s of {@link #toolCalls()}, in the same order, except
+     * the calls that only your application may decide ({@link ToolCallPolicyDecision#requireApplicationApproval()}). The approver gives one decision for each
      * call of this list, and none for the other calls.
      *
      * @return the calls, never empty; the list cannot be modified.
@@ -123,7 +120,7 @@ public final class ToolCallApproverRequest {
     /**
      * Returns the tool with the given name, for example to read its {@link AiServiceTool#toolSpecification()}.
      *
-     * @param toolName the name of the tool, usually {@link PendingToolCall#toolName()} of a call.
+     * @param toolName the name of the tool, usually {@link ToolCallWithStatus#toolName()} of a call.
      * @return the tool, or {@code null} if the AI Service has no tool with this name.
      */
     public @Nullable AiServiceTool toolByName(String toolName) {
@@ -174,16 +171,16 @@ public final class ToolCallApproverRequest {
     @Experimental
     public static final class Builder {
 
-        private List<PendingToolCall> toolCalls;
+        private List<? extends ToolCallWithStatus> toolCalls;
         private final ToolCallPolicyRequest.Builder policyRequest = ToolCallPolicyRequest.builder();
 
         private Builder() {}
 
         /**
          * Sets every call of the LLM response, in the order of the LLM, each with what was decided about it. Required; at
-         * least one call must have the outcome {@link PendingToolCall.Outcome#APPROVAL_REQUIRED}.
+         * least one call must be a {@link PendingToolCall}.
          */
-        public Builder toolCalls(List<PendingToolCall> toolCalls) {
+        public Builder toolCalls(List<? extends ToolCallWithStatus> toolCalls) {
             this.toolCalls = toolCalls;
             return this;
         }
@@ -230,9 +227,9 @@ public final class ToolCallApproverRequest {
             List<ToolExecutionRequest> calls = new ArrayList<>(toolCalls.size());
             List<@Nullable Integer> positions = new ArrayList<>(toolCalls.size());
             for (int i = 0; i < toolCalls.size(); i++) {
-                PendingToolCall call = ensureNotNull(toolCalls.get(i), "toolCalls[%s] cannot be null", i);
+                ToolCallWithStatus call = ensureNotNull(toolCalls.get(i), "toolCalls[%s] cannot be null", i);
                 // as in an AI Service, the policy is not asked about a call that a guardrail blocked
-                if (call.outcome() == PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL) {
+                if (call.status() == ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL) {
                     positions.add(null);
                 } else {
                     positions.add(calls.size());
@@ -240,8 +237,7 @@ public final class ToolCallApproverRequest {
                 }
             }
             if (calls.isEmpty()) {
-                throw new IllegalArgumentException(
-                        "toolCalls must contain at least one call whose outcome is APPROVAL_REQUIRED");
+                throw new IllegalArgumentException("toolCalls must contain at least one PendingToolCall");
             }
             return new ToolCallApproverRequest(
                     policyRequest.toolExecutionRequests(calls).build(), toolCalls, positions, Set.of());

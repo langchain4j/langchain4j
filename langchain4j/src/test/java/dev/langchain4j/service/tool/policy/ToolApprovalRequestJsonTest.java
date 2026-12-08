@@ -1,9 +1,9 @@
 package dev.langchain4j.service.tool.policy;
 
-import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.ALLOWED;
-import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.APPROVAL_REQUIRED;
-import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL;
-import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.DENIED;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.ALLOWED;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.APPROVAL_REQUIRED;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.DENIED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -23,13 +23,13 @@ class ToolApprovalRequestJsonTest {
             .suspendedMethodKey(METHOD_KEY)
             .suspensionId("suspension-1")
             .toolCalls(List.of(
-                    PendingToolCall.builder()
+                    DecidedToolCall.builder()
                             .toolExecutionRequest(ToolExecutionRequest.builder()
                                     .id("call_1")
                                     .name("balance")
                                     .arguments("{}")
                                     .build())
-                            .outcome(ALLOWED)
+                            .status(ALLOWED)
                             .build(),
                     PendingToolCall.builder()
                             .toolExecutionRequest(ToolExecutionRequest.builder()
@@ -37,23 +37,22 @@ class ToolApprovalRequestJsonTest {
                                     .name("transferMoney")
                                     .arguments("{\"toAccount\":\"Bob\",\"amount\":500}")
                                     .build())
-                            .outcome(APPROVAL_REQUIRED)
                             .approvalRequiredReason("Moves money.")
                             .build(),
-                    PendingToolCall.builder()
+                    DecidedToolCall.builder()
                             .toolExecutionRequest(ToolExecutionRequest.builder()
                                     .id("call_3")
                                     .name("deleteAccount")
                                     .arguments("{}")
                                     .build())
-                            .outcome(DENIED)
+                            .status(DENIED)
                             .toolResultText("Deleting accounts is not allowed.")
                             .build(),
-                    PendingToolCall.builder()
+                    DecidedToolCall.builder()
                             .toolExecutionRequest(ToolExecutionRequest.builder()
                                     .name("readFile")
                                     .build())
-                            .outcome(BLOCKED_BY_GUARDRAIL)
+                            .status(BLOCKED_BY_GUARDRAIL)
                             .toolResultText("Path not allowed.")
                             .build(),
                     PendingToolCall.builder()
@@ -62,7 +61,6 @@ class ToolApprovalRequestJsonTest {
                                     .name("closeCard")
                                     .arguments("{\"card\":\"1234\"}")
                                     .build())
-                            .outcome(APPROVAL_REQUIRED)
                             .build()))
             .build();
 
@@ -146,7 +144,7 @@ class ToolApprovalRequestJsonTest {
 
         ToolApprovalRequest request = ToolApprovalRequest.fromJson(json);
 
-        assertThat(request.toolCalls()).extracting(PendingToolCall::outcome).containsExactly(ALLOWED, APPROVAL_REQUIRED);
+        assertThat(request.toolCalls()).extracting(ToolCallWithStatus::status).containsExactly(ALLOWED, APPROVAL_REQUIRED);
         assertThat(request.toolCallsRequiringApproval()).singleElement().satisfies(call -> {
             assertThat(call.toolExecutionRequest().id()).isEqualTo("call_2");
             assertThat(call.toolExecutionRequest().name()).isEqualTo("transferMoney");
@@ -190,7 +188,6 @@ class ToolApprovalRequestJsonTest {
                                         .name("transferMoney")
                                         .arguments("{}")
                                         .build())
-                                .outcome(APPROVAL_REQUIRED)
                                 .build()))
                         .build());
     }
@@ -265,10 +262,10 @@ class ToolApprovalRequestJsonTest {
                         + "|\"name\" in toolCalls[0] must be a string, but was a boolean",
                 "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','outcome':'APPROVAL_REQUIRED'},"
                         + "{'name':'t','outcome':'DENIED'}]}"
-                        + "|toolCalls[1]: toolResultText cannot be null or blank when outcome is DENIED",
+                        + "|toolCalls[1]: toolResultText cannot be null or blank when status is DENIED",
                 "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','outcome':'ALLOWED',"
                         + "'approvalReason':'r'}]}"
-                        + "|toolCalls[0]: approvalRequiredReason must be null when outcome is ALLOWED",
+                        + "|toolCalls[0]: approvalReason must be left out when outcome is ALLOWED",
             })
     void rejects_an_invalid_request(String json, String reason) {
         assertThatThrownBy(() -> ToolApprovalRequest.fromJson(json.replace('\'', '"')))

@@ -21,7 +21,7 @@ final class ApproverStage {
     static Map<Integer, ToolCallApproverDecision> decide(
             ToolCallApprover approver,
             ToolCallPolicyRequest policyRequest,
-            List<PendingToolCall> toolCalls,
+            List<ToolCallWithStatus> toolCalls,
             List<@Nullable Integer> positionsInPolicyRequest,
             Set<Integer> applicationOnlyCalls) {
         ToolCallApproverRequest approverRequest =
@@ -43,7 +43,7 @@ final class ApproverStage {
     static CompletableFuture<Map<Integer, ToolCallApproverDecision>> decideAsync(
             ToolCallApprover approver,
             ToolCallPolicyRequest policyRequest,
-            List<PendingToolCall> toolCalls,
+            List<ToolCallWithStatus> toolCalls,
             List<@Nullable Integer> positionsInPolicyRequest,
             Set<Integer> applicationOnlyCalls) {
         return failOnThrow(() -> {
@@ -64,7 +64,7 @@ final class ApproverStage {
 
     private static @Nullable ToolCallApproverRequest approverRequest(
             ToolCallPolicyRequest policyRequest,
-            List<PendingToolCall> toolCalls,
+            List<ToolCallWithStatus> toolCalls,
             List<@Nullable Integer> positionsInPolicyRequest,
             Set<Integer> applicationOnlyCalls) {
         boolean anyToApprove = false;
@@ -78,8 +78,8 @@ final class ApproverStage {
     }
 
     private static boolean isDecidedByApprover(
-            List<PendingToolCall> toolCalls, int position, Set<Integer> applicationOnlyCalls) {
-        return toolCalls.get(position).outcome() == PendingToolCall.Outcome.APPROVAL_REQUIRED
+            List<ToolCallWithStatus> toolCalls, int position, Set<Integer> applicationOnlyCalls) {
+        return toolCalls.get(position) instanceof PendingToolCall
                 && !applicationOnlyCalls.contains(position);
     }
 
@@ -89,7 +89,7 @@ final class ApproverStage {
     private static Map<Integer, ToolCallApproverDecision> byPosition(
             ToolCallApprover approver,
             ToolCallApproverRequest approverRequest,
-            List<PendingToolCall> toolCalls,
+            List<ToolCallWithStatus> toolCalls,
             Set<Integer> applicationOnlyCalls,
             @Nullable ToolCallApproverResult approved,
             String method) {

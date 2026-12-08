@@ -5,13 +5,13 @@ import static dev.langchain4j.internal.Exceptions.runtime;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
 
+import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
 import java.util.Optional;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
-import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
@@ -470,7 +470,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             if (policy.isPresent()) {
                 // decided before the LLM response is stored, so that a suspended LLM response is stored with its mark;
                 // without blocking, as in every non-blocking mode
-                CompletableFuture<List<PendingToolCall>> decision = context.toolService.decideRoundAsync(
+                CompletableFuture<List<ToolCallWithStatus>> decision = context.toolService.decideRoundAsync(
                         toolRound,
                         policy.get(),
                         aiMessage,
@@ -482,7 +482,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 if (terminated.get()) {
                     decision.cancel(true); // cancelled before the decision started
                 }
-                BiConsumer<List<PendingToolCall>, Throwable> continuation = (decidedCalls, error) -> {
+                BiConsumer<List<ToolCallWithStatus>, Throwable> continuation = (decidedCalls, error) -> {
                     try {
                         continueAfterDecision(chatResponse, aiMessage, decidedCalls, error);
                     } catch (Throwable t) {
@@ -513,7 +513,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
      * After the policy decided about the calls of the response: suspends, fails the round, or runs the calls.
      */
     private void continueAfterDecision(
-            ChatResponse chatResponse, AiMessage aiMessage, List<PendingToolCall> decidedCalls, Throwable error) {
+            ChatResponse chatResponse, AiMessage aiMessage, List<ToolCallWithStatus> decidedCalls, Throwable error) {
         if (terminated.get()) {
             // only a cancel ends the invocation while the policy decides: nothing may wait for approval, and the
             // tools of the earlier rounds are rolled back, as after a cancel at any other point (each one once)

@@ -94,11 +94,11 @@ class ToolApprovalCompensationTest {
         Service service = service(mode, model, denyLargeCredits());
         ToolApprovalRequest suspended = service.chat("Credit, transfer, withdraw").suspension();
         assertThat(suspended.toolCalls())
-                .extracting(PendingToolCall::outcome)
+                .extracting(ToolCallWithStatus::status)
                 .containsExactly(
-                        PendingToolCall.Outcome.ALLOWED,
-                        PendingToolCall.Outcome.DENIED,
-                        PendingToolCall.Outcome.APPROVAL_REQUIRED);
+                        ToolCallWithStatus.Status.ALLOWED,
+                        ToolCallWithStatus.Status.DENIED,
+                        ToolCallWithStatus.Status.APPROVAL_REQUIRED);
 
         assertThat(service.resume(suspended.rejectAll("No transfer.")).answer()).isEqualTo("Something failed.");
 

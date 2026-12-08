@@ -1,9 +1,9 @@
 package dev.langchain4j.service.tool.policy;
 
-import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.ALLOWED;
-import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.APPROVAL_REQUIRED;
-import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.BLOCKED_BY_GUARDRAIL;
-import static dev.langchain4j.service.tool.policy.PendingToolCall.Outcome.DENIED;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.ALLOWED;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.APPROVAL_REQUIRED;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.DENIED;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.INVOCATION_CONTEXT;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.aiServiceTool;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.call;
@@ -15,7 +15,7 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.service.tool.AiServiceTool;
-import dev.langchain4j.service.tool.policy.PendingToolCall.Outcome;
+import dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -29,20 +29,24 @@ class ToolCallApproverRequestTest {
     private static final ToolExecutionRequest PAY = call("4", "payInvoice");
     private static final AiMessage AI_MESSAGE = AiMessage.from(BALANCE, TRANSFER, DELETE, PAY);
 
-    private static final PendingToolCall ALLOWED_CALL = pending(BALANCE, ALLOWED);
-    private static final PendingToolCall APPROVAL_CALL_1 = pending(TRANSFER, APPROVAL_REQUIRED);
-    private static final PendingToolCall DENIED_CALL = pending(DELETE, DENIED);
-    private static final PendingToolCall APPROVAL_CALL_2 = pending(PAY, APPROVAL_REQUIRED);
+    private static final ToolCallWithStatus ALLOWED_CALL = pending(BALANCE, ALLOWED);
+    private static final PendingToolCall APPROVAL_CALL_1 =
+            PendingToolCall.builder().toolExecutionRequest(TRANSFER).build();
+    private static final ToolCallWithStatus DENIED_CALL = pending(DELETE, DENIED);
+    private static final PendingToolCall APPROVAL_CALL_2 =
+            PendingToolCall.builder().toolExecutionRequest(PAY).build();
 
-    private static PendingToolCall pending(ToolExecutionRequest request, Outcome outcome) {
-        return PendingToolCall.builder()
-                .toolExecutionRequest(request)
-                .outcome(outcome)
-                .toolResultText(outcome == DENIED ? "Not allowed." : null)
-                .build();
+    private static ToolCallWithStatus pending(ToolExecutionRequest request, Status status) {
+        return status == APPROVAL_REQUIRED
+                ? PendingToolCall.builder().toolExecutionRequest(request).build()
+                : DecidedToolCall.builder()
+                        .toolExecutionRequest(request)
+                        .status(status)
+                        .toolResultText(status == DENIED ? "Not allowed." : null)
+                        .build();
     }
 
-    private static ToolCallApproverRequest.Builder builder(List<PendingToolCall> calls) {
+    private static ToolCallApproverRequest.Builder builder(List<ToolCallWithStatus> calls) {
         return ToolCallApproverRequest.builder()
                 .toolCalls(calls)
                 .aiMessage(AI_MESSAGE)
@@ -78,9 +82,9 @@ class ToolCallApproverRequestTest {
 
     @Test
     void a_call_a_guardrail_blocked_is_seen_but_not_part_of_the_policy_request() {
-        PendingToolCall blocked = PendingToolCall.builder()
+        DecidedToolCall blocked = DecidedToolCall.builder()
                 .toolExecutionRequest(BALANCE)
-                .outcome(BLOCKED_BY_GUARDRAIL)
+                .status(BLOCKED_BY_GUARDRAIL)
                 .toolResultText("Balances are not shown here.")
                 .build();
 
@@ -97,15 +101,15 @@ class ToolCallApproverRequestTest {
 
     @Test
     void fails_when_every_call_was_blocked_by_a_guardrail() {
-        PendingToolCall blocked = PendingToolCall.builder()
+        DecidedToolCall blocked = DecidedToolCall.builder()
                 .toolExecutionRequest(BALANCE)
-                .outcome(BLOCKED_BY_GUARDRAIL)
+                .status(BLOCKED_BY_GUARDRAIL)
                 .toolResultText("Balances are not shown here.")
                 .build();
 
         assertThatThrownBy(() -> builder(List.of(blocked)).build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("toolCalls must contain at least one call whose outcome is APPROVAL_REQUIRED");
+                .hasMessage("toolCalls must contain at least one PendingToolCall");
     }
 
     @Test
@@ -120,7 +124,7 @@ class ToolCallApproverRequestTest {
     void fails_when_no_call_needs_approval() {
         assertThatThrownBy(() -> builder(List.of(ALLOWED_CALL, DENIED_CALL)).build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("toolCalls must contain at least one call whose outcome is APPROVAL_REQUIRED");
+                .hasMessage("toolCalls must contain at least one PendingToolCall");
     }
 
     @Test
@@ -181,7 +185,7 @@ class ToolCallApproverRequestTest {
 
     @Test
     void copies_the_lists_and_they_cannot_be_modified() {
-        List<PendingToolCall> calls = new ArrayList<>(List.of(ALLOWED_CALL, APPROVAL_CALL_1));
+        List<ToolCallWithStatus> calls = new ArrayList<>(List.of(ALLOWED_CALL, APPROVAL_CALL_1));
         List<ChatMessage> messages = new ArrayList<>(List.of(UserMessage.from("hi")));
 
         ToolCallApproverRequest request = builder(calls).messages(messages).build();

@@ -10,12 +10,12 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
 import static dev.langchain4j.service.tool.ToolService.shouldReturnImmediately;
 
+import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
 import java.util.Optional;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
-import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.AiServiceStreamingEvent.ToolApprovalRequestedEvent;
 import dev.langchain4j.Internal;
@@ -547,7 +547,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
             getMemory()
                     .messagesAsync()
                     .thenCompose(history -> {
-                        CompletableFuture<List<PendingToolCall>> decision = context.toolService.decideRoundAsync(
+                        CompletableFuture<List<ToolCallWithStatus>> decision = context.toolService.decideRoundAsync(
                                 startedRound.round(),
                                 policy,
                                 aiMessage,
@@ -574,7 +574,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 ChatRequestParameters parameters,
                 ChatResponse chatResponse,
                 StartedRound startedRound,
-                List<PendingToolCall> decidedCalls,
+                List<ToolCallWithStatus> decidedCalls,
                 Throwable decisionError) {
             AiMessage aiMessage = chatResponse.aiMessage();
             if (tube.cancelled()) {

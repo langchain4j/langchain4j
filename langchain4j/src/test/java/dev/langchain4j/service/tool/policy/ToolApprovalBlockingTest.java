@@ -99,8 +99,8 @@ class ToolApprovalBlockingTest {
         assertThat(request.suspendedMethodKey())
                 .isEqualTo(Assistant.class.getName() + "#chat(java.lang.String)");
         assertThat(request.toolCalls())
-                .extracting(PendingToolCall::outcome)
-                .containsExactly(PendingToolCall.Outcome.ALLOWED, PendingToolCall.Outcome.APPROVAL_REQUIRED);
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.ALLOWED, ToolCallWithStatus.Status.APPROVAL_REQUIRED);
         assertThat(request.toolCallsRequiringApproval())
                 .extracting(call -> call.toolExecutionRequest().name())
                 .containsExactly("transfer");
