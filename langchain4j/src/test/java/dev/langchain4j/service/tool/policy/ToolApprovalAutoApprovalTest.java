@@ -137,7 +137,7 @@ class ToolApprovalAutoApprovalTest {
 
         Result<String> result = assistant.chat("Pay Bob 5 EUR");
 
-        assertThat(result.toolApprovalRequest().toolCallsRequiringApproval())
+        assertThat(result.toolApprovalRequest().pendingToolCalls())
                 .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("transfer");
         assertThat(bank.calls).isEmpty();
@@ -178,7 +178,7 @@ class ToolApprovalAutoApprovalTest {
         assertThat(suspended.toolApprovalRequest().toolCalls())
                 .extracting(ToolCallWithStatus::status)
                 .containsExactly(ToolCallWithStatus.Status.APPROVED, ToolCallWithStatus.Status.APPROVAL_REQUIRED);
-        assertThat(suspended.toolApprovalRequest().toolCallsRequiringApproval())
+        assertThat(suspended.toolApprovalRequest().pendingToolCalls())
                 .extracting(ToolCallPolicyTestData::approvalRequiredReasonOf)
                 .containsExactly("More than 50 EUR");
 
@@ -235,7 +235,7 @@ class ToolApprovalAutoApprovalTest {
 
         assertThat(approverRequests).hasSize(1);
         ToolCallApproverRequest request = approverRequests.get(0);
-        assertThat(request.toolCallsRequiringApproval()).extracting(ToolCallWithStatus::toolName).containsExactly("transfer");
+        assertThat(request.pendingToolCalls()).extracting(ToolCallWithStatus::toolName).containsExactly("transfer");
         assertThat(request.toolCalls())
                 .extracting(ToolCallWithStatus::toolName, ToolCallWithStatus::status)
                 .containsExactly(
@@ -265,7 +265,7 @@ class ToolApprovalAutoApprovalTest {
     void an_approver_without_decide_async_fails_an_asynchronous_ai_service_through_the_future() {
         MockChatModel model = transferThen("unused");
         ToolCallApprover blocking =
-                request -> ToolCallApproverResult.from(request.toolCallsRequiringApproval().stream()
+                request -> ToolCallApproverResult.from(request.pendingToolCalls().stream()
                         .map(call -> ToolCallApproverDecision.approve())
                         .toList());
         AsyncAssistant assistant = AiServices.builder(AsyncAssistant.class)

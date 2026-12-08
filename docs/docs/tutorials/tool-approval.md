@@ -141,10 +141,11 @@ On a suspension, the result has:
 - `toolApprovalRequest()`: the request. `toolCalls()` lists every call of the LLM response, in the order of the LLM,
   as a `ToolCallWithStatus`. Each call is one of two kinds:
   - a `PendingToolCall`: the call waits for an answer. Its `status()` is `APPROVAL_REQUIRED`, and it has an optional
-    `approvalRequiredReason()` to show to the user. `toolCallsRequiringApproval()` lists only these calls.
+    `approvalRequiredReason()` to show to the user. `pendingToolCalls()` lists only these calls.
   - a `DecidedToolCall`: the call was already decided. Its `status()` is `ALLOWED` (by the policy) or `APPROVED` (by
     the approver; both run on resume, they have not run yet), `DENIED` (by the policy), `REJECTED` (by the approver)
-    or `BLOCKED_BY_GUARDRAIL` (these three do not run; `toolResultText()` says why).
+    or `BLOCKED_BY_GUARDRAIL` (these three do not run; `toolResultText()` says why). `decidedToolCalls()` lists only
+    these calls.
 
   Each call also has `toolName()`, `toolArguments()` (the arguments as a JSON string, the ones the call will run with)
   and `toolArgumentsAsMap()` (the same arguments parsed into a read-only map; it throws a `ToolArgumentsException` if
@@ -457,10 +458,10 @@ LLM wrote arguments that are not a JSON object, and an approver that throws fail
 
 The call is a `PendingToolCall`, the same type your application gets in a `ToolApprovalRequest`, so the code that
 approves calls automatically and the code that shows them to a person read calls the same way. The second argument,
-a `ToolCallApproverRequest`, has the calls to decide about (`toolCallsRequiringApproval()`), every call of the LLM response
-with its status so far (`toolCalls()`: the same calls your application gets in a `ToolApprovalRequest`, also the
-calls a guardrail blocked, and the calls that only your application decides), the tools, the conversation and the context
-of the invocation.
+a `ToolCallApproverRequest`, has the calls to decide about (`pendingToolCalls()`), the calls that were already
+decided (`decidedToolCalls()`, also the calls a guardrail blocked), every call of the LLM response with its status so
+far (`toolCalls()`: the same calls your application gets in a `ToolApprovalRequest`, also the calls that only your
+application decides), the tools, the conversation and the context of the invocation.
 
 The `ToolCallDecidedEvent` of a call the approver approved or rejected says `DecidedBy.APPROVER`, with the attributes
 of the approver's decision. A call it rejected next to calls that wait for a person is in the `ToolApprovalRequest`
@@ -496,8 +497,8 @@ ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) ->
 ```
 
 The approver still sees such a call in `ToolCallApproverRequest.toolCalls()`, as a `PendingToolCall` with the reason,
-so that it can take it into account when it decides about the other calls. But the call is not in
-`toolCallsRequiringApproval()`, and the approver gives no decision for it: an approver that returns a decision for it
+so that it can take it into account when it decides about the other calls. But the call is neither in
+`pendingToolCalls()` nor in `decidedToolCalls()`, and the approver gives no decision for it: an approver that returns a decision for it
 returns too many decisions, and the invocation fails. When the AI Service has no approver, `requireApplicationApproval()`
 works like `requireApproval()`.
 
@@ -1226,14 +1227,14 @@ approve looks like this (formatted here; `toJson()` writes it on one line):
       "id": "call_1",
       "name": "getBalance",
       "arguments": "{}",
-      "outcome": "ALLOWED",
+      "status": "ALLOWED",
       "toolSource": "local:com.example.BankTools#getBalance()"
     },
     {
       "id": "call_2",
       "name": "transferMoney",
       "arguments": "{\"recipient\":\"Bob\",\"amount\":50}",
-      "outcome": "APPROVAL_REQUIRED",
+      "status": "APPROVAL_REQUIRED",
       "approvalReason": "Moves money to another account.",
       "toolSource": "local:com.example.BankTools#transferMoney(java.lang.String,int)"
     }
@@ -1249,7 +1250,7 @@ A client may read these fields, which keep their names, types and meaning in lat
   - `name`: the name of the tool.
   - `arguments`: the arguments of the call, as a JSON string (as the tool input guardrails left them); left out when
     the call has none.
-  - `outcome`: what happens to the call when the invocation resumes, the same value as `status()` in Java:
+  - `status`: what happens to the call when the invocation resumes, the same value as `status()` in Java:
     `APPROVAL_REQUIRED` (the user decides), `ALLOWED` (runs), `APPROVED` (the approver approved it on behalf of a person, runs), `DENIED` (the policy denied
     it, does not run), `REJECTED` (the approver rejected it on behalf of a person, does not run) or
     `BLOCKED_BY_GUARDRAIL` (a tool input guardrail blocked it, does not run). Show the user at least
@@ -1415,7 +1416,7 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .build();
 
 Result<String> suspended = assistant.chat("Send 50 EUR to Bob");
-assertThat(suspended.toolApprovalRequest().toolCallsRequiringApproval()).hasSize(1);
+assertThat(suspended.toolApprovalRequest().pendingToolCalls()).hasSize(1);
 
 Result<String> resumed = assistant.resume(suspended.toolApprovalRequest().approveAll());
 assertThat(resumed.content()).isEqualTo("Sent 50 EUR to Bob.");

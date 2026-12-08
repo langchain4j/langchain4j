@@ -27,14 +27,14 @@ final class ToolApprovalRequestJson {
     private static final String ID = "id";
     private static final String NAME = "name";
     private static final String ARGUMENTS = "arguments";
-    private static final String OUTCOME = "outcome";
+    private static final String STATUS = "status";
     private static final String RESULT_TEXT = "resultText";
     private static final String APPROVAL_REASON = "approvalReason";
     private static final String TOOL_SOURCE = "toolSource";
 
     private static final Set<String> REQUEST_FIELDS = Set.of(VERSION_FIELD, SUSPENDED_METHOD_KEY, SUSPENSION_ID, TOOL_CALLS);
     private static final Set<String> TOOL_CALL_FIELDS =
-            Set.of(ID, NAME, ARGUMENTS, OUTCOME, RESULT_TEXT, APPROVAL_REASON, TOOL_SOURCE);
+            Set.of(ID, NAME, ARGUMENTS, STATUS, RESULT_TEXT, APPROVAL_REASON, TOOL_SOURCE);
 
     private ToolApprovalRequestJson() {}
 
@@ -57,7 +57,7 @@ final class ToolApprovalRequestJson {
         putIfNotNull(map, ID, toolExecutionRequest.id());
         putIfNotNull(map, NAME, toolExecutionRequest.name());
         putIfNotNull(map, ARGUMENTS, toolExecutionRequest.arguments());
-        map.put(OUTCOME, toolCall.status().name());
+        map.put(STATUS, toolCall.status().name());
         if (toolCall instanceof DecidedToolCall decided) {
             putIfNotNull(map, RESULT_TEXT, decided.toolResultText());
         } else if (toolCall instanceof PendingToolCall pending) {
@@ -93,7 +93,7 @@ final class ToolApprovalRequestJson {
             toolCalls.add(toolCall(toolCallsJson.get(i), "toolCalls[" + i + "]"));
         }
         if (!toolCalls.isEmpty() && toolCalls.stream().noneMatch(PendingToolCall.class::isInstance)) {
-            throw invalid("toolCalls must contain at least one call whose outcome is APPROVAL_REQUIRED");
+            throw invalid("toolCalls must contain at least one call whose status is APPROVAL_REQUIRED");
         }
         try {
             return ToolApprovalRequest.builder()
@@ -130,14 +130,14 @@ final class ToolApprovalRequestJson {
                 .name(optionalString(map, NAME, where))
                 .arguments(optionalString(map, ARGUMENTS, where))
                 .build();
-        ToolCallWithStatus.Status status = status(requiredString(map, OUTCOME, where), where);
+        ToolCallWithStatus.Status status = status(requiredString(map, STATUS, where), where);
         String toolResultText = optionalString(map, RESULT_TEXT, where);
         String approvalRequiredReason = optionalString(map, APPROVAL_REASON, where);
         String toolSource = optionalString(map, TOOL_SOURCE, where);
         try {
             if (status == ToolCallWithStatus.Status.APPROVAL_REQUIRED) {
                 if (toolResultText != null) {
-                    throw new IllegalArgumentException("resultText must be left out when outcome is " + status);
+                    throw new IllegalArgumentException("resultText must be left out when status is " + status);
                 }
                 return PendingToolCall.builder()
                         .toolExecutionRequest(toolExecutionRequest)
@@ -146,7 +146,7 @@ final class ToolApprovalRequestJson {
                         .build();
             }
             if (approvalRequiredReason != null) {
-                throw new IllegalArgumentException("approvalReason must be left out when outcome is " + status);
+                throw new IllegalArgumentException("approvalReason must be left out when status is " + status);
             }
             return DecidedToolCall.builder()
                     .toolExecutionRequest(toolExecutionRequest)
@@ -165,7 +165,7 @@ final class ToolApprovalRequestJson {
                 return status;
             }
         }
-        throw invalid("\"outcome\" in " + where + " must be one of "
+        throw invalid("\"status\" in " + where + " must be one of "
                 + Arrays.toString(ToolCallWithStatus.Status.values()) + ", but was: " + value);
     }
 

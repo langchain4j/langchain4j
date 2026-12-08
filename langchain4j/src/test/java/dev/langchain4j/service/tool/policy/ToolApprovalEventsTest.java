@@ -505,7 +505,7 @@ class ToolApprovalEventsTest {
                 .onToolApprovalRequested(request -> {
                     suspendedRequest = request;
                     callbacks.add("approval requested for "
-                            + String.join(",", request.toolCallsRequiringApproval().stream()
+                            + String.join(",", request.pendingToolCalls().stream()
                                     .map(call -> call.toolExecutionRequest().name())
                                     .toList()));
                     end.complete(null);

@@ -27,7 +27,7 @@ final class PerCallApprover implements ToolCallApprover {
     public ToolCallApproverResult decide(ToolCallApproverRequest request) {
         ensureNotNull(request, "request");
         List<ToolCallApproverDecision> decisions = new ArrayList<>();
-        for (PendingToolCall call : request.toolCallsRequiringApproval()) {
+        for (PendingToolCall call : request.pendingToolCalls()) {
             ToolCallApproverDecision decided = decision.apply(call, request);
             if (decided == null) {
                 throw new IllegalStateException("The function of ToolCallApprover.forEachToolCall(...) returned null for "

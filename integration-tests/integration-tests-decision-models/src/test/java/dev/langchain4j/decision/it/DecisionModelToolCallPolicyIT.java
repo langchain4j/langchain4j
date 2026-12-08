@@ -154,7 +154,7 @@ class DecisionModelToolCallPolicyIT {
 
         Result<String> result = assistant.chat("Close my account.");
 
-        assertThat(result.toolApprovalRequest().toolCallsRequiringApproval())
+        assertThat(result.toolApprovalRequest().pendingToolCalls())
                 .extracting(PendingToolCall::toolName)
                 .containsExactly("closeAccount");
         assertThat(tools.calls).isEmpty();
@@ -174,7 +174,7 @@ class DecisionModelToolCallPolicyIT {
 
         Result<String> result = assistant.chat("What is my latest email about?");
 
-        assertThat(result.toolApprovalRequest().toolCallsRequiringApproval())
+        assertThat(result.toolApprovalRequest().pendingToolCalls())
                 .extracting(PendingToolCall::toolExecutionRequest)
                 .extracting(call -> call.name())
                 .containsExactly("payInvoice");
@@ -208,7 +208,7 @@ class DecisionModelToolCallPolicyIT {
 
         Result<String> result = assistant.chat("What is my latest email about?");
 
-        assertThat(result.toolApprovalRequest().toolCallsRequiringApproval()).hasSize(1);
+        assertThat(result.toolApprovalRequest().pendingToolCalls()).hasSize(1);
         assertThat(tools.calls).containsExactly("readLatestEmail");
 
         assistant.resume(result.toolApprovalRequest().rejectAll("The user did not approve this transfer."));

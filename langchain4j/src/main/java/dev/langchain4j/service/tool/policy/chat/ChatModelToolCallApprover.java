@@ -261,7 +261,7 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
                 decision = ToolCallApproverDecision.reject(
                         rejectToolResultTemplate.apply(Map.of("reason", reason)).text());
             } else {
-                decision = escalate(request.toolCallsRequiringApproval().get(i), reason);
+                decision = escalate(request.pendingToolCalls().get(i), reason);
             }
             decisions.add(decision.withAttributes(Map.of(REVIEWER_REASON_ATTRIBUTE, reason)));
         }
@@ -278,7 +278,7 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
     }
 
     private static ToolCallApproverResult escalateAll(ToolCallApproverRequest request) {
-        return ToolCallApproverResult.from(request.toolCallsRequiringApproval().stream()
+        return ToolCallApproverResult.from(request.pendingToolCalls().stream()
                 .map(call -> ToolCallApproverDecision.escalate())
                 .toList());
     }

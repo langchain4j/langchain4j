@@ -138,7 +138,7 @@ class ToolApprovalDecisionModelTest {
         Result<String> suspended = assistant.chat("Close my account");
 
         assertThat(bank.calls).isEmpty();
-        assertThat(suspended.toolApprovalRequest().toolCallsRequiringApproval())
+        assertThat(suspended.toolApprovalRequest().pendingToolCalls())
                 .extracting(call -> call.toolExecutionRequest().name())
                 .containsExactly("closeAccount");
 
@@ -156,7 +156,7 @@ class ToolApprovalDecisionModelTest {
 
         Result<String> suspended = assistant.chat("Pay Bob 5 EUR");
 
-        assertThat(suspended.toolApprovalRequest().toolCallsRequiringApproval())
+        assertThat(suspended.toolApprovalRequest().pendingToolCalls())
                 .extracting(call -> call.toolExecutionRequest().name())
                 .containsExactly("transfer");
         assertThat(bank.calls).isEmpty();
@@ -217,7 +217,7 @@ class ToolApprovalDecisionModelTest {
 
         Result<String> suspended = assistant.chat("Pay Bob 5 EUR and close my account");
 
-        assertThat(suspended.toolApprovalRequest().toolCallsRequiringApproval())
+        assertThat(suspended.toolApprovalRequest().pendingToolCalls())
                 .extracting(call -> call.toolExecutionRequest().name())
                 .containsExactly("closeAccount");
         assertThat(bank.calls).isEmpty();

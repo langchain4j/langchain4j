@@ -61,7 +61,7 @@ public interface ToolCallApprover {
      * Decides about the calls of one LLM response that must be approved.
      *
      * @param request the calls to decide about, the other calls of the LLM response, the tools and the conversation.
-     * @return one decision per call, in the same order as {@link ToolCallApproverRequest#toolCallsRequiringApproval()}. If
+     * @return one decision per call, in the same order as {@link ToolCallApproverRequest#pendingToolCalls()}. If
      * this method throws, returns {@code null} or returns a different number of decisions, no call of the LLM response
      * runs and the AI Service invocation fails.
      */
@@ -77,7 +77,7 @@ public interface ToolCallApprover {
      *
      * @param request the calls to decide about, the other calls of the LLM response, the tools and the conversation.
      * @return a future that completes with one decision per call, in the same order as
-     * {@link ToolCallApproverRequest#toolCallsRequiringApproval()}.
+     * {@link ToolCallApproverRequest#pendingToolCalls()}.
      */
     default CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
         return AsyncNotSupported.failedFuture(getClass().getName()

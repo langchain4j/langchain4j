@@ -174,7 +174,7 @@ class ToolApprovalInputGuardrailsTest {
         assertThat(asked.aiMessage().toolExecutionRequests())
                 .singleElement()
                 .satisfies(call -> assertThat(call.arguments()).contains("5000"));
-        assertThat(suspended.toolCallsRequiringApproval())
+        assertThat(suspended.pendingToolCalls())
                 .singleElement()
                 .satisfies(call -> assertThat(call.toolExecutionRequest().arguments())
                         .contains("\"amount\":50")
@@ -264,7 +264,7 @@ class ToolApprovalInputGuardrailsTest {
                                 ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL,
                                 "Deleting accounts is not possible here."),
                         tuple("transfer", ToolCallWithStatus.Status.APPROVAL_REQUIRED, null));
-        assertThat(approverRequest.toolCallsRequiringApproval())
+        assertThat(approverRequest.pendingToolCalls())
                 .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("transfer");
         assertThat(approverRequest.toolCalls())
@@ -464,7 +464,7 @@ class ToolApprovalInputGuardrailsTest {
 
         ToolApprovalRequest suspended = service.chat("Pay Bob 5 EUR").suspension();
 
-        assertThat(suspended.toolCallsRequiringApproval())
+        assertThat(suspended.pendingToolCalls())
                 .singleElement()
                 .satisfies(call -> assertThat(call.toolExecutionRequest().arguments()).contains("tok_9f"));
         assertThat(approverModel.requests()).isEmpty();

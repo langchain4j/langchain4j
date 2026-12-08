@@ -30,7 +30,8 @@ public final class ToolCallApproverRequest {
 
     private final ToolCallPolicyRequest policyRequest;
     private final List<ToolCallWithStatus> toolCalls;
-    private final List<PendingToolCall> toolCallsRequiringApproval;
+    private final List<PendingToolCall> pendingToolCalls;
+    private final List<DecidedToolCall> decidedToolCalls;
     private final List<Integer> positionsToApprove;
 
     /**
@@ -57,7 +58,11 @@ public final class ToolCallApproverRequest {
         if (toApprove.isEmpty()) {
             throw new IllegalArgumentException("toolCalls must contain at least one PendingToolCall");
         }
-        this.toolCallsRequiringApproval = List.copyOf(toApprove);
+        this.pendingToolCalls = List.copyOf(toApprove);
+        this.decidedToolCalls = this.toolCalls.stream()
+                .filter(DecidedToolCall.class::isInstance)
+                .map(DecidedToolCall.class::cast)
+                .toList();
         this.positionsToApprove = List.copyOf(positions);
     }
 
@@ -83,7 +88,7 @@ public final class ToolCallApproverRequest {
     }
 
     /**
-     * The positions of {@link #toolCallsRequiringApproval()} in the calls of the policy request.
+     * The positions of {@link #pendingToolCalls()} in the calls of the policy request.
      */
     List<Integer> positionsToApprove() {
         return positionsToApprove;
@@ -98,7 +103,8 @@ public final class ToolCallApproverRequest {
      * {@link ToolCallWithStatus.Status#ALLOWED}: it only searches for tools.
      * <p>
      * A call that only your application may decide ({@link ToolCallPolicyDecision#requireApplicationApproval()}) is
-     * here as a {@link PendingToolCall}, but it is not in {@link #toolCallsRequiringApproval()}.
+     * here as a {@link PendingToolCall}, but it is neither in {@link #pendingToolCalls()} nor in
+     * {@link #decidedToolCalls()}.
      *
      * @return the calls; the list cannot be modified.
      */
@@ -107,14 +113,29 @@ public final class ToolCallApproverRequest {
     }
 
     /**
-     * Returns the calls to decide about: the {@link PendingToolCall}s of {@link #toolCalls()}, in the same order, except
-     * the calls that only your application may decide ({@link ToolCallPolicyDecision#requireApplicationApproval()}). The approver gives one decision for each
-     * call of this list, and none for the other calls.
+     * Returns the calls this approver decides about: the {@link PendingToolCall}s of {@link #toolCalls()}, in the same
+     * order. The approver gives one decision for each call of this list, and none for any other call.
+     * <p>
+     * A call that only your application may decide is pending too, but it is left out of this list: a policy sent it
+     * to the application with {@link ToolCallPolicyDecision#requireApplicationApproval()} (for example
+     * {@link ToolCallPolicy#requireApplicationApprovalFor(String...)}). It is in {@link #toolCalls()}, so the approver
+     * sees it, but it must not decide about it.
      *
      * @return the calls, never empty; the list cannot be modified.
      */
-    public List<PendingToolCall> toolCallsRequiringApproval() {
-        return toolCallsRequiringApproval;
+    public List<PendingToolCall> pendingToolCalls() {
+        return pendingToolCalls;
+    }
+
+    /**
+     * Returns the calls that were already decided: the {@link DecidedToolCall}s of {@link #toolCalls()}, in the same
+     * order (for example calls the policy allowed or denied, or a tool input guardrail blocked). None of them has run
+     * yet. A call that only your application may decide is not in this list, and not in {@link #pendingToolCalls()}.
+     *
+     * @return the calls, possibly empty; the list cannot be modified.
+     */
+    public List<DecidedToolCall> decidedToolCalls() {
+        return decidedToolCalls;
     }
 
     /**

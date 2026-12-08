@@ -52,7 +52,7 @@ class PerCallApproverTest {
         assertThat(approver.decide(request).decisions())
                 .containsExactly(
                         ToolCallApproverDecision.approve(), ToolCallApproverDecision.escalate("Needs a person."));
-        assertThat(seen).containsExactlyElementsOf(request.toolCallsRequiringApproval());
+        assertThat(seen).containsExactlyElementsOf(request.pendingToolCalls());
         assertThat(seen)
                 .extracting(call -> call.toolExecutionRequest().id())
                 .containsExactly("2", "3");

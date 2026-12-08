@@ -239,7 +239,7 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
     }
 
     private static ToolCallApproverResult escalateAll(ToolCallApproverRequest request) {
-        return ToolCallApproverResult.from(request.toolCallsRequiringApproval().stream()
+        return ToolCallApproverResult.from(request.pendingToolCalls().stream()
                 .map(call -> ToolCallApproverDecision.escalate())
                 .toList());
     }

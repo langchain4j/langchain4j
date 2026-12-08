@@ -23,8 +23,9 @@ import java.util.function.Function;
  *         ? ToolApprovalDecision.approve()
  *         : ToolApprovalDecision.reject("The user declined this call."));
  * }</pre>
- * {@link #toolCalls()} lists every call of the suspended LLM response, so you can show the whole plan, and
- * {@link #toolCallsRequiringApproval()} lists only the calls that wait for a decision.
+ * {@link #toolCalls()} lists every call of the suspended LLM response, so you can show the whole plan,
+ * {@link #pendingToolCalls()} lists only the calls that wait for a decision, and {@link #decidedToolCalls()} lists the
+ * calls that were already decided.
  * <p>
  * The decisions can come much later, for example after a restart. Store the request as a string with {@link #toJson()},
  * and read it back with {@link #fromJson(String)}:
@@ -43,7 +44,8 @@ public final class ToolApprovalRequest {
     private final String suspendedMethodKey;
     private final String suspensionId;
     private final List<ToolCallWithStatus> toolCalls;
-    private final List<PendingToolCall> toolCallsRequiringApproval;
+    private final List<PendingToolCall> pendingToolCalls;
+    private final List<DecidedToolCall> decidedToolCalls;
 
     private ToolApprovalRequest(Builder builder) {
         this.suspendedMethodKey = ensureNotBlank(builder.suspendedMethodKey, "suspendedMethodKey");
@@ -55,13 +57,17 @@ public final class ToolApprovalRequest {
             ensureNotNull(builder.toolCalls.get(i), "toolCalls[%s] cannot be null", i);
         }
         this.toolCalls = List.copyOf(builder.toolCalls);
-        this.toolCallsRequiringApproval = toolCalls.stream()
+        this.pendingToolCalls = toolCalls.stream()
                 .filter(PendingToolCall.class::isInstance)
                 .map(PendingToolCall.class::cast)
                 .toList();
-        if (toolCallsRequiringApproval.isEmpty()) {
+        if (pendingToolCalls.isEmpty()) {
             throw new IllegalArgumentException("toolCalls must contain at least one PendingToolCall");
         }
+        this.decidedToolCalls = toolCalls.stream()
+                .filter(DecidedToolCall.class::isInstance)
+                .map(DecidedToolCall.class::cast)
+                .toList();
     }
 
     /**
@@ -89,14 +95,24 @@ public final class ToolApprovalRequest {
      *
      * @return the calls, never empty; the list cannot be modified.
      */
-    public List<PendingToolCall> toolCallsRequiringApproval() {
-        return toolCallsRequiringApproval;
+    public List<PendingToolCall> pendingToolCalls() {
+        return pendingToolCalls;
+    }
+
+    /**
+     * Returns the tool calls that were already decided: the {@link DecidedToolCall}s of {@link #toolCalls()}, in the same
+     * order. None of them has run yet: an allowed or approved call runs when the invocation resumes.
+     *
+     * @return the calls, possibly empty; the list cannot be modified.
+     */
+    public List<DecidedToolCall> decidedToolCalls() {
+        return decidedToolCalls;
     }
 
     /**
      * Decides about every call that waits for a decision.
      *
-     * @param decider called once for each call of {@link #toolCallsRequiringApproval()}, in that order; returns
+     * @param decider called once for each call of {@link #pendingToolCalls()}, in that order; returns
      *                {@link ToolApprovalDecision#approve()} or {@link ToolApprovalDecision#reject(String)}.
      * @return the decisions, to resume the invocation with.
      * @throws IllegalArgumentException if {@code decider} is {@code null}.
@@ -104,8 +120,8 @@ public final class ToolApprovalRequest {
      */
     public ToolApprovalResponse decide(Function<? super PendingToolCall, ? extends ToolApprovalDecision> decider) {
         ensureNotNull(decider, "decider");
-        List<ToolApprovalDecision> decisions = new ArrayList<>(toolCallsRequiringApproval.size());
-        for (PendingToolCall call : toolCallsRequiringApproval) {
+        List<ToolApprovalDecision> decisions = new ArrayList<>(pendingToolCalls.size());
+        for (PendingToolCall call : pendingToolCalls) {
             ToolApprovalDecision decision = decider.apply(call);
             if (decision == null) {
                 throw new IllegalStateException("The decider returned null for the call of the tool '"

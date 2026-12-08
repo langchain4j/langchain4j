@@ -51,7 +51,15 @@ class ToolApprovalRequestTest {
 
         assertThat(request.suspendedMethodKey()).isEqualTo(METHOD_KEY);
         assertThat(request.toolCalls()).containsExactly(ALLOWED_CALL, TRANSFER, DENIED_CALL, CLOSE);
-        assertThat(request.toolCallsRequiringApproval()).containsExactly(TRANSFER, CLOSE);
+        assertThat(request.pendingToolCalls()).containsExactly(TRANSFER, CLOSE);
+        assertThat(request.decidedToolCalls()).containsExactly(ALLOWED_CALL, DENIED_CALL);
+    }
+
+    @Test
+    void decided_tool_calls_are_empty_when_every_call_waits_for_a_decision() {
+        ToolApprovalRequest request = request(TRANSFER, CLOSE);
+
+        assertThat(request.decidedToolCalls()).isEmpty();
     }
 
     @Test
@@ -66,7 +74,9 @@ class ToolApprovalRequestTest {
 
         assertThat(request.toolCalls()).containsExactly(ALLOWED_CALL, TRANSFER);
         assertThatThrownBy(() -> request.toolCalls().clear()).isInstanceOf(UnsupportedOperationException.class);
-        assertThatThrownBy(() -> request.toolCallsRequiringApproval().clear())
+        assertThatThrownBy(() -> request.pendingToolCalls().clear())
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> request.decidedToolCalls().clear())
                 .isInstanceOf(UnsupportedOperationException.class);
     }
 

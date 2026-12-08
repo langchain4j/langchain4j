@@ -101,7 +101,7 @@ class ToolApprovalBlockingTest {
         assertThat(request.toolCalls())
                 .extracting(ToolCallWithStatus::status)
                 .containsExactly(ToolCallWithStatus.Status.ALLOWED, ToolCallWithStatus.Status.APPROVAL_REQUIRED);
-        assertThat(request.toolCallsRequiringApproval())
+        assertThat(request.pendingToolCalls())
                 .extracting(call -> call.toolExecutionRequest().name())
                 .containsExactly("transfer");
         assertThat(bank.calls).isEmpty();

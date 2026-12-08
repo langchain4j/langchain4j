@@ -29,10 +29,10 @@ class ToolCallApproverRequestTest {
     private static final ToolExecutionRequest PAY = call("4", "payInvoice");
     private static final AiMessage AI_MESSAGE = AiMessage.from(BALANCE, TRANSFER, DELETE, PAY);
 
-    private static final ToolCallWithStatus ALLOWED_CALL = pending(BALANCE, ALLOWED);
+    private static final DecidedToolCall ALLOWED_CALL = (DecidedToolCall) pending(BALANCE, ALLOWED);
     private static final PendingToolCall APPROVAL_CALL_1 =
             PendingToolCall.builder().toolExecutionRequest(TRANSFER).build();
-    private static final ToolCallWithStatus DENIED_CALL = pending(DELETE, DENIED);
+    private static final DecidedToolCall DENIED_CALL = (DecidedToolCall) pending(DELETE, DENIED);
     private static final PendingToolCall APPROVAL_CALL_2 =
             PendingToolCall.builder().toolExecutionRequest(PAY).build();
 
@@ -76,7 +76,8 @@ class ToolCallApproverRequestTest {
                 .build();
 
         assertThat(request.toolCalls()).containsExactly(ALLOWED_CALL, APPROVAL_CALL_1, DENIED_CALL, APPROVAL_CALL_2);
-        assertThat(request.toolCallsRequiringApproval()).containsExactly(APPROVAL_CALL_1, APPROVAL_CALL_2);
+        assertThat(request.pendingToolCalls()).containsExactly(APPROVAL_CALL_1, APPROVAL_CALL_2);
+        assertThat(request.decidedToolCalls()).containsExactly(ALLOWED_CALL, DENIED_CALL);
         assertThat(request.positionsToApprove()).containsExactly(1, 3);
     }
 
@@ -92,7 +93,8 @@ class ToolCallApproverRequestTest {
                 .build();
 
         assertThat(request.toolCalls()).containsExactly(blocked, APPROVAL_CALL_1, DENIED_CALL);
-        assertThat(request.toolCallsRequiringApproval()).containsExactly(APPROVAL_CALL_1);
+        assertThat(request.pendingToolCalls()).containsExactly(APPROVAL_CALL_1);
+        assertThat(request.decidedToolCalls()).containsExactly(blocked, DENIED_CALL);
         assertThat(ToolCallPolicyUtils.policyRequestOf(request).toolCalls())
                 .extracting(RequestedToolCall::toolExecutionRequest)
                 .containsExactly(TRANSFER, DELETE);
@@ -116,7 +118,8 @@ class ToolCallApproverRequestTest {
     void all_calls_can_need_approval() {
         ToolCallApproverRequest request = builder(List.of(APPROVAL_CALL_1, APPROVAL_CALL_2)).build();
 
-        assertThat(request.toolCallsRequiringApproval()).containsExactly(APPROVAL_CALL_1, APPROVAL_CALL_2);
+        assertThat(request.pendingToolCalls()).containsExactly(APPROVAL_CALL_1, APPROVAL_CALL_2);
+        assertThat(request.decidedToolCalls()).isEmpty();
         assertThat(request.positionsToApprove()).containsExactly(0, 1);
     }
 
@@ -193,11 +196,13 @@ class ToolCallApproverRequestTest {
         messages.add(UserMessage.from("again"));
 
         assertThat(request.toolCalls()).containsExactly(ALLOWED_CALL, APPROVAL_CALL_1);
-        assertThat(request.toolCallsRequiringApproval()).containsExactly(APPROVAL_CALL_1);
+        assertThat(request.pendingToolCalls()).containsExactly(APPROVAL_CALL_1);
         assertThat(request.messages()).hasSize(1);
         assertThatThrownBy(() -> request.toolCalls().add(APPROVAL_CALL_2))
                 .isInstanceOf(UnsupportedOperationException.class);
-        assertThatThrownBy(() -> request.toolCallsRequiringApproval().add(APPROVAL_CALL_2))
+        assertThatThrownBy(() -> request.pendingToolCalls().add(APPROVAL_CALL_2))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> request.decidedToolCalls().clear())
                 .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> request.positionsToApprove().add(0))
                 .isInstanceOf(UnsupportedOperationException.class);

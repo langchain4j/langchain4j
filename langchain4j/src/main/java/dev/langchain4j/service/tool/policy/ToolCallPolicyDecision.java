@@ -122,7 +122,7 @@ public final class ToolCallPolicyDecision {
      * <p>
      * The approver still sees the call in {@link ToolCallApproverRequest#toolCalls()}, as a {@link PendingToolCall},
      * but the call is not in
-     * {@link ToolCallApproverRequest#toolCallsRequiringApproval()}, so the approver gives no decision for it.
+     * {@link ToolCallApproverRequest#pendingToolCalls()}, so the approver gives no decision for it.
      * <p>
      * An AI Service without a tool call approver treats it like {@link #requireApproval()}.
      * <p>

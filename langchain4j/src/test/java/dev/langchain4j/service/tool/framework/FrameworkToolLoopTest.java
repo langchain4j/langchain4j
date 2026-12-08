@@ -171,7 +171,7 @@ class FrameworkToolLoopTest {
                 .containsExactly(
                         tuple("lookup", ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL, "Lookups are not possible here."),
                         tuple("transfer", ToolCallWithStatus.Status.APPROVAL_REQUIRED, null));
-        assertThat(approverRequests.get(0).toolCallsRequiringApproval())
+        assertThat(approverRequests.get(0).pendingToolCalls())
                 .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("transfer");
         assertThat(decided)
@@ -317,7 +317,7 @@ class FrameworkToolLoopTest {
 
             @Override
             public CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
-                return CompletableFuture.completedFuture(ToolCallApproverResult.from(request.toolCallsRequiringApproval().stream()
+                return CompletableFuture.completedFuture(ToolCallApproverResult.from(request.pendingToolCalls().stream()
                         .map(call -> ToolCallApproverDecision.reject("The approver said no."))
                         .toList()));
             }
@@ -710,7 +710,7 @@ class FrameworkToolLoopTest {
             @Override
             public ToolCallApproverResult decide(ToolCallApproverRequest request) {
                 approverRequests.add(request);
-                return ToolCallApproverResult.from(request.toolCallsRequiringApproval().stream()
+                return ToolCallApproverResult.from(request.pendingToolCalls().stream()
                         .map(call -> ToolCallApproverDecision.approve())
                         .toList());
             }
@@ -730,7 +730,7 @@ class FrameworkToolLoopTest {
                 .containsExactly(
                         tuple("lookup", ToolCallWithStatus.Status.APPROVAL_REQUIRED, "Only the owner looks up"),
                         tuple("transfer", ToolCallWithStatus.Status.APPROVAL_REQUIRED, null));
-        assertThat(approverRequests.get(0).toolCallsRequiringApproval())
+        assertThat(approverRequests.get(0).pendingToolCalls())
                 .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("transfer");
         assertThat(decided)

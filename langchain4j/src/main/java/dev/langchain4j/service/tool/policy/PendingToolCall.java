@@ -11,8 +11,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * A tool call of an LLM response that suspended an AI Service invocation and that waits for a decision: its status is
  * always {@link Status#APPROVAL_REQUIRED}. Your application approves or rejects it when it resumes the invocation (see
- * {@link ToolApprovalRequest#toolCallsRequiringApproval()}), and a {@link ToolCallApprover} may decide about it before
- * that (see {@link ToolCallApproverRequest#toolCallsRequiringApproval()}). {@link #approvalRequiredReason()} may say
+ * {@link ToolApprovalRequest#pendingToolCalls()}), and a {@link ToolCallApprover} may decide about it before
+ * that (see {@link ToolCallApproverRequest#pendingToolCalls()}). {@link #approvalRequiredReason()} may say
  * why the call must be approved.
  * <p>
  * The other calls of the same LLM response are {@link DecidedToolCall}s. Both kinds are {@link ToolCallWithStatus}.

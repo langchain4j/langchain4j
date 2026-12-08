@@ -93,13 +93,15 @@ final class ApproverStage {
             Set<Integer> applicationOnlyCalls,
             @Nullable ToolCallApproverResult approved,
             String method) {
-        int expected = approverRequest.toolCallsRequiringApproval().size();
+        int expected = approverRequest.pendingToolCalls().size();
         if (approved == null) {
             throw new IllegalStateException(approver.getClass().getName() + "." + method
                     + "(ToolCallApproverRequest) returned a null result");
         }
         if (approved.decisions().size() != expected) {
-            throw new IllegalStateException("%s.%s(ToolCallApproverRequest) returned %s decisions for %s tool calls"
+            throw new IllegalStateException(("%s.%s(ToolCallApproverRequest) returned %s decisions for %s tool calls: return"
+                            + " one decision for each call of ToolCallApproverRequest.pendingToolCalls(), in that order,"
+                            + " and none for any other call")
                     .formatted(approver.getClass().getName(), method, approved.decisions().size(), expected));
         }
         Map<Integer, ToolCallApproverDecision> decisions = new LinkedHashMap<>();

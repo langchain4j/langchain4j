@@ -583,7 +583,7 @@ class ChatModelToolCallApproverTest {
 
         Result<String> suspended = assistant.chat("Pay Bob");
 
-        assertThat(suspended.toolApprovalRequest().toolCallsRequiringApproval())
+        assertThat(suspended.toolApprovalRequest().pendingToolCalls())
                 .extracting(PendingToolCall::approvalRequiredReason)
                 .containsExactly("The user asked to pay Bob, but did not say how much.");
         assistant.resume(suspended.toolApprovalRequest().approveAll());

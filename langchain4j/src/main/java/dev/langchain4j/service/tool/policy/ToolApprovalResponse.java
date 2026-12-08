@@ -32,7 +32,7 @@ public final class ToolApprovalResponse {
     }
 
     /**
-     * Returns the decisions, one per call of {@link ToolApprovalRequest#toolCallsRequiringApproval()}, in the same order.
+     * Returns the decisions, one per call of {@link ToolApprovalRequest#pendingToolCalls()}, in the same order.
      *
      * @return the decisions; the list cannot be modified.
      */

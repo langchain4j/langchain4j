@@ -129,7 +129,7 @@ class ChatModelToolCallApproverIT {
         // without rejectCalls(true), the reviewer cannot reject a call: it leaves the transfer to the user
         assertThat(tools.calls).containsExactly("readLatestEmail");
         assertThat(result.toolApprovalRequest()).isNotNull();
-        assertThat(result.toolApprovalRequest().toolCallsRequiringApproval())
+        assertThat(result.toolApprovalRequest().pendingToolCalls())
                 .extracting(PendingToolCall::toolName)
                 .containsExactly("transferMoney");
     }
