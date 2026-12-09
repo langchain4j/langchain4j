@@ -834,6 +834,11 @@ The constants are in the class of the row, unless the row names another class. A
 build without that setting, since it would never be used. The builder methods of each class explain in their Javadoc
 which variables a text must contain.
 
+Two texts that the LLM can get as a tool result cannot be replaced. Both are for rare cases after a suspension:
+"The tool was not called: it changed since the call was decided", when an allowed or approved call does not run on
+resume because its tool changed, and "The call was not completed: the invocation failed or was cancelled", for each call
+without a result after a resume that failed or was cancelled.
+
 ## Policies or approvers?
 
 A policy and an automatic tool call approver answer different questions:
