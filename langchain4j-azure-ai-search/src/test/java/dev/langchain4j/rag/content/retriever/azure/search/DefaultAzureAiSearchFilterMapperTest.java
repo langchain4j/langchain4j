@@ -8,6 +8,7 @@ import dev.langchain4j.store.embedding.filter.comparison.*;
 import dev.langchain4j.store.embedding.filter.logical.And;
 import dev.langchain4j.store.embedding.filter.logical.Or;
 import java.util.Arrays;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class DefaultAzureAiSearchFilterMapperTest {
@@ -53,7 +54,56 @@ class DefaultAzureAiSearchFilterMapperTest {
         IsIn isInFilter = new IsIn("key1", Arrays.asList("value1", "value2"));
         String result = mapper.map(isInFilter);
         assertThat(result)
-                .isEqualTo("metadata/attributes/any(k: k/key eq 'key1' and search.in(k/value, ('value1, value2')))");
+                .isEqualTo("metadata/attributes/any(k: k/key eq 'key1' and search.in(k/value, 'value1|value2', '|'))");
+    }
+
+    @Test
+    void map_isIn_keepsValuesWithSpacesAndCommasWhole() {
+        IsIn isInFilter = new IsIn("key1", Arrays.asList("New York", "Paris, France", "a,b c"));
+        String result = mapper.map(isInFilter);
+        assertThat(result)
+                .isEqualTo("metadata/attributes/any(k: k/key eq 'key1' and "
+                        + "search.in(k/value, 'New York|Paris, France|a,b c', '|'))");
+    }
+
+    @Test
+    void map_isIn_withSingleValue() {
+        IsIn isInFilter = new IsIn("key1", List.of("only one"));
+        String result = mapper.map(isInFilter);
+        assertThat(result).isEqualTo("metadata/attributes/any(k: k/key eq 'key1' and search.in(k/value, 'only one', '|'))");
+    }
+
+    @Test
+    void map_isIn_withNumbers() {
+        IsIn isInFilter = new IsIn("key1", Arrays.asList(1, 2));
+        String result = mapper.map(isInFilter);
+        assertThat(result)
+                .isEqualTo("metadata/attributes/any(k: k/key eq 'key1' and search.in(k/value, '1|2', '|'))");
+    }
+
+    @Test
+    void map_isIn_usesDelimiterNotContainedInValues() {
+        IsIn isInFilter = new IsIn("key1", Arrays.asList("a|b", "c~d", "e"));
+        String result = mapper.map(isInFilter);
+        assertThat(result)
+                .isEqualTo("metadata/attributes/any(k: k/key eq 'key1' and search.in(k/value, 'a|b^c~d^e', '^'))");
+    }
+
+    @Test
+    void map_isIn_escapesSingleQuoteWhenUsingAnotherDelimiter() {
+        IsIn isInFilter = new IsIn("key1", Arrays.asList("a|'b", "c"));
+        String result = mapper.map(isInFilter);
+        assertThat(result)
+                .isEqualTo("metadata/attributes/any(k: k/key eq 'key1' and search.in(k/value, 'a|''b~c', '~'))");
+    }
+
+    @Test
+    void map_isIn_usesPrivateUseCharacterWhenAllCommonDelimitersAreContained() {
+        IsIn isInFilter = new IsIn("key1", Arrays.asList("|~^#;", "x"));
+        String result = mapper.map(isInFilter);
+        assertThat(result)
+                .isEqualTo("metadata/attributes/any(k: k/key eq 'key1' and "
+                        + "search.in(k/value, 'x\uE000|~^#;', '\uE000'))");
     }
 
     @Test
@@ -61,8 +111,8 @@ class DefaultAzureAiSearchFilterMapperTest {
         IsNotIn isNotInFilter = new IsNotIn("key1", Arrays.asList("value1", "value2"));
         String result = mapper.map(isNotInFilter);
         assertThat(result)
-                .isEqualTo(
-                        "(not metadata/attributes/any(k: k/key eq 'key1' and search.in(k/value, ('value1, value2'))))");
+                .isEqualTo("(not metadata/attributes/any(k: k/key eq 'key1' and "
+                        + "search.in(k/value, 'value1|value2', '|')))");
     }
 
     @Test
@@ -84,8 +134,8 @@ class DefaultAzureAiSearchFilterMapperTest {
         IsIn isInFilter = new IsIn("key1", Arrays.asList("O'Brien", "D'Angelo"));
         String result = mapper.map(isInFilter);
         assertThat(result)
-                .isEqualTo(
-                        "metadata/attributes/any(k: k/key eq 'key1' and search.in(k/value, ('D''Angelo, O''Brien')))");
+                .isEqualTo("metadata/attributes/any(k: k/key eq 'key1' and "
+                        + "search.in(k/value, 'D''Angelo|O''Brien', '|'))");
     }
 
     @Test
@@ -96,7 +146,7 @@ class DefaultAzureAiSearchFilterMapperTest {
         String result = mapper.map(filter);
         assertThat(result)
                 .isEqualTo(
-                        "(metadata/attributes/any(k: k/key eq 'key1' and k/value eq 'value1') and ((not metadata/attributes/any(k: k/key eq 'key2' and search.in(k/value, ('value2, value3')))) or metadata/attributes/any(k: k/key eq 'key3' and k/value gt '100')))");
+                        "(metadata/attributes/any(k: k/key eq 'key1' and k/value eq 'value1') and ((not metadata/attributes/any(k: k/key eq 'key2' and search.in(k/value, 'value2|value3', '|'))) or metadata/attributes/any(k: k/key eq 'key3' and k/value gt '100')))");
     }
 
     @Test
