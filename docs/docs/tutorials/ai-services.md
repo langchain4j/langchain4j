@@ -748,12 +748,20 @@ so the response that is being streamed delivers no further partial responses.
 Work that is already under way still reports through its callbacks:
 - a tool call that is already running calls `onToolExecuted` when it finishes;
 - a response that had fully arrived and is being processed when you cancel is processed to the end:
-  `onIntermediateResponse`, `beforeToolExecution` and `onToolExecuted` for its tool calls,
+  `onIntermediateResponse`, `beforeToolExecution` and `onToolExecuted` for the tool calls that started,
   `onCompleteResponse` when it is the final answer,
   and `onError` when one of its tool calls fails with an error that ends the call.
 
-If the AI Service is built with `.compensateOnToolErrors(true)`, such a response is the last one:
-no further request is sent to the LLM, and cancelling also rolls back the tool calls that already succeeded
+A tool call that has not started when you cancel does not start, for example one that is still waiting for a
+thread of the tool executor of `executeToolsConcurrently(..)`: its tool does not run, and it calls neither
+`beforeToolExecution` nor `onToolExecuted`.
+Tool calls that are executed one after the other (the default, without `executeToolsConcurrently(..)`) never wait
+for a thread of an executor, so the remaining tool calls of a response that is being processed when you cancel
+still run.
+
+A response that arrives after the cancellation is not processed: no further request is sent to the LLM, and
+nothing more is delivered. If the AI Service is built with `.compensateOnToolErrors(true)`, cancelling also
+rolls back the tool calls that already succeeded
 (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)).
 
 ### Flux

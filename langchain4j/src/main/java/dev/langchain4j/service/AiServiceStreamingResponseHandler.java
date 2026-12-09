@@ -4,6 +4,7 @@ import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Exceptions.runtime;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
+import static java.util.Comparator.comparingInt;
 
 import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
 import java.util.Optional;
@@ -50,6 +51,7 @@ import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolService.CompensableToolExecution;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Queue;
 import java.util.Set;
@@ -127,12 +129,17 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     private final ToolExecutionRound toolRound;
     private final @Nullable List<CompensableToolExecution> compensableExecutions;
 
-    // Only used when compensation on tool errors is enabled, and written under the monitor of compensableExecutions.
+    // Written under the monitor of cancellationLock, which also serializes the handoff of startedTools.
     // A cancellation rolls back the tools of this round itself, unless the response of the round was claimed first by
-    // its processing, which then runs them to the end, saves their results and rolls them back, or delivers the
-    // final answer.
+    // its processing, which then runs the tools that started to the end, saves their results and rolls them back, or
+    // delivers the final answer.
+    private final Object cancellationLock = new Object();
     private volatile boolean cancelled;
     private boolean responseClaimed;
+
+    // Canceled, never completed, when the invocation is cancelled: the round then starts no tool any more, so a call
+    // still waiting for a thread of the tool executor does not run.
+    private final CompletableFuture<Void> cancellation = new CompletableFuture<>();
 
     private final List<String> responseBuffer = new ArrayList<>();
     private final boolean hasOutputGuardrails;
@@ -200,8 +207,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         this.commonGuardrailParams = commonGuardrailParams;
 
         this.toolServiceContext = toolServiceContext;
-        this.toolRound =
-                context.toolService.startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar);
+        this.toolRound = context.toolService.startRound(
+                toolServiceContext, invocationContext, context.eventListenerRegistrar, cancellation);
         this.decidesToolCalls = (toolServiceContext != null)
                 && context.toolService.toolCallPolicy(toolServiceContext).isPresent();
         this.toolArgumentsErrorHandler = ensureNotNull(toolArgumentsErrorHandler, "toolArgumentsErrorHandler");
@@ -296,24 +303,34 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         if (!announcedPositions.add(index)) {
             return; // a position announced twice is started once
         }
-        if (compensableExecutions == null) {
-            startedTools.add(new StartedTool(index, toolRequest, startTool(index, toolRequest)));
-        } else {
-            // registered before it starts, so that a cancellation waits for it, also when the executor runs it
-            // inline
-            CompletableFuture<Void> start = new CompletableFuture<>();
-            StartedTool startedTool =
-                    new StartedTool(index, toolRequest, start.thenCompose(ignored -> startTool(index, toolRequest)));
-            boolean registered;
-            synchronized (compensableExecutions) {
-                registered = !cancelled;
-                if (registered) {
-                    startedTools.add(startedTool);
-                }
+        // registered before it starts, so that a cancellation waits for it, also when the executor runs it inline
+        CompletableFuture<Void> start = new CompletableFuture<>();
+        CompletableFuture<GuardedToolExecution> execution = new CompletableFuture<>();
+        // relayed by hand instead of composed, so that the call keeps the exception it failed with, which a dependent
+        // stage would wrap in a CompletionException
+        start.thenRun(() -> {
+            try {
+                startTool(index, toolRequest).whenComplete((result, error) -> {
+                    if (error != null) {
+                        execution.completeExceptionally(error);
+                    } else {
+                        execution.complete(result);
+                    }
+                });
+            } catch (Throwable failure) {
+                execution.completeExceptionally(failure);
             }
+        });
+        StartedTool startedTool = new StartedTool(index, toolRequest, execution);
+        boolean registered;
+        synchronized (cancellationLock) {
+            registered = !cancelled;
             if (registered) {
-                start.complete(null);
+                startedTools.add(startedTool);
             }
+        }
+        if (registered) {
+            start.complete(null);
         }
     }
 
@@ -350,10 +367,12 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         public void cancel() {
             delegate.cancel();
             if (terminated.compareAndSet(false, true)) {
+                // before the listeners, so that no tool call starts while they run
+                List<StartedTool> toRollBack = stopStartingTools();
                 try {
                     TerminalEvents.fireCancelled(context.eventListenerRegistrar, invocationContext);
                 } finally {
-                    compensateOnCancellation();
+                    rollBackOnCancellation(toRollBack);
                     CompletableFuture<?> decision = pendingDecision;
                     if (decision != null) {
                         decision.cancel(true);
@@ -453,13 +472,11 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     }
 
     private void processCompleteResponse(ChatResponse chatResponse) {
-        if (compensableExecutions != null) {
-            synchronized (compensableExecutions) {
-                if (cancelled) {
-                    return; // the cancellation rolls back the tools that had already run, nothing is delivered
-                }
-                responseClaimed = true;
+        synchronized (cancellationLock) {
+            if (cancelled) {
+                return; // the cancellation settled this round, nothing is delivered
             }
+            responseClaimed = true;
         }
 
         if (!resumed) {
@@ -627,21 +644,26 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             // the order of the calls, is rethrown; the others are not attached to it.
             Throwable firstError = startCallsNotAnnounced(calls).orElse(null);
             for (StartedTool startedTool : startedTools) {
+                Throwable failure;
                 try {
                     // the failure as the call threw it: get() would unwrap a CompletionException the tool threw
-                    Throwable failure = startedTool
+                    failure = startedTool
                             .execution()
                             .handle((ignored, error) -> error)
                             .get();
                     if (failure instanceof VirtualMachineError vmError) {
                         throw vmError;
                     }
-                    firstError = (firstError != null) ? firstError : failure;
                 } catch (ExecutionException e) {
-                    firstError = (firstError != null) ? firstError : e.getCause();
+                    failure = e.getCause();
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new RuntimeException(e);
+                }
+                // asked once the call has ended, so that a cancellation that skips it while this waits is seen; a
+                // skipped call ran nothing and reported nothing, so it is not a call of the round
+                if (!toolRound.skippedOnCancellation().contains(startedTool.index())) {
+                    firstError = (firstError != null) ? firstError : failure;
                 }
             }
             if (firstError != null) {
@@ -670,12 +692,28 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 context, round, new ArrayList<>(), invocationContext, toolServiceContext);
 
         if (cancelled) {
-            // saved first, so that no tool call in the chat memory is left without a result
+            // saved first, so that no tool call in the chat memory is left without a result, including the calls that
+            // the cancellation kept from starting
             int saved = 0;
             try {
                 ChatMemory memory = getMemory();
-                for (ToolExecutionResultMessage resultMessage : outcome.resultMessages()) {
-                    memory.add(resultMessage);
+                Set<Integer> skippedPositions = toolRound.skippedOnCancellation();
+                // in the order of the LLM: some providers match the results to the tool calls by position
+                Iterator<ToolExecutionResultMessage> results = outcome.resultMessages().iterator();
+                List<StartedTool> inOrder = startedTools.stream()
+                        .sorted(comparingInt(StartedTool::index))
+                        .toList();
+                for (StartedTool startedTool : inOrder) {
+                    if (skippedPositions.contains(startedTool.index())) {
+                        memory.add(ToolService.cancelledResultMessage(startedTool.request()));
+                    } else {
+                        memory.add(results.next());
+                        saved++;
+                    }
+                }
+                // the calls executed one after the other, which are not in startedTools
+                while (results.hasNext()) {
+                    memory.add(results.next());
                     saved++;
                 }
             } finally {
@@ -857,35 +895,46 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     }
 
     /**
-     * Rolls back the compensable tools on cancellation, the way the non-blocking modes do: the tools of this round
-     * that had already started are drained first, and then every compensable tool that succeeded, in this round and in
-     * the earlier ones, is rolled back. The thread that cancels does not wait for the running tools: the rollback runs
-     * on the {@code completeResponseProcessingExecutor} when it is set, otherwise on the thread that cancels (when no
-     * tool is running) or on the one that finishes the last running tool. A failure is logged, as the invocation was
-     * cancelled and there is nobody to report it to. Nothing to do when the processing of the response claimed it
-     * first: it runs the tools of the round to the end, saves their results and then rolls back, or delivers the final
-     * answer.
+     * Marks this round as cancelled, the way the non-blocking modes do: a tool call that has not started does not
+     * start any more, whether it was announced after the cancellation or is still waiting for a thread of the tool
+     * executor. A tool that has started is never interrupted.
+     *
+     * @return the tools of this round that had already started, to roll back once they have ended, or {@code null}
+     * when there is nothing to roll back here: compensation is disabled, or the processing of the response claimed it
+     * first, and then it runs the tools that started to the end, saves their results and then rolls back, or delivers
+     * the final answer
      */
-    private void compensateOnCancellation() {
-        if (compensableExecutions != null) {
-            List<StartedTool> drained = List.of();
-            boolean isResponseClaimed;
-            synchronized (compensableExecutions) {
-                cancelled = true;
-                isResponseClaimed = responseClaimed;
-                if (!isResponseClaimed) {
-                    drained = new ArrayList<>(startedTools);
-                }
-            }
-            if (!isResponseClaimed) {
-                CompletableFuture.allOf(
-                                drained.stream().map(StartedTool::execution).toArray(CompletableFuture<?>[]::new))
-                        .handle((ignored, ignoredError) -> null)
-                        .thenCompose(ignored -> toolRound.completeAsync())
-                        .whenComplete((round, error) -> runRollback(
-                                () -> compensateOnCancellation(round, (round != null) ? round.requests() : null)));
+    private @Nullable List<StartedTool> stopStartingTools() {
+        List<StartedTool> drained = null;
+        synchronized (cancellationLock) {
+            cancelled = true;
+            if (!responseClaimed && (compensableExecutions != null)) {
+                drained = new ArrayList<>(startedTools);
             }
         }
+        // after the flag, so that a call announced concurrently is either registered or skipped, never both
+        cancellation.cancel(false);
+        return drained;
+    }
+
+    /**
+     * Rolls back the compensable tools on cancellation: once the {@code drained} tools of this round have ended, every
+     * compensable tool that succeeded, in this round and in the earlier ones, is rolled back. The thread that cancels
+     * does not wait for the running tools: the rollback runs on the {@code completeResponseProcessingExecutor} when it
+     * is set, otherwise on the thread that cancels (when no tool is running) or on the one that finishes the last
+     * running tool. A failure is logged, as the invocation was cancelled and there is nobody to report it to.
+     *
+     * @param drained what {@link #stopStartingTools()} returned
+     */
+    private void rollBackOnCancellation(@Nullable List<StartedTool> drained) {
+        if (drained == null) {
+            return;
+        }
+        CompletableFuture.allOf(drained.stream().map(StartedTool::execution).toArray(CompletableFuture<?>[]::new))
+                .handle((ignored, ignoredError) -> null)
+                .thenCompose(ignored -> toolRound.completeAsync())
+                .whenComplete((round, error) -> runRollback(
+                        () -> compensateOnCancellation(round, (round != null) ? round.requests() : null)));
     }
 
     /**

@@ -165,6 +165,26 @@ class ToolExecutionRoundExecutorHopCancellationTest {
     }
 
     @Test
+    void canceling_the_round_ends_a_blocking_call_waiting_in_the_queue_of_an_executor_that_never_runs_it() {
+        var cancellation = new CompletableFuture<Void>();
+        var round = round(cancellation);
+        var call = round.executeToolAsync(0, CALL, null, null, executor);
+        assertThat(executor.tasks).hasSize(1);
+
+        // the executor never runs the queued task, as one that is shut down drops its queue
+        cancellation.cancel(true);
+
+        assertThat(call).isCancelled();
+        assertThat(round.skippedOnCancellation()).containsExactly(0);
+
+        // a task that runs late does not run the call either
+        executor.tasks.get(0).run();
+        assertThat(round.skippedOnCancellation()).containsExactly(0);
+        // it ran nothing, so the round does not report it
+        assertThat(round.complete().requests()).isEmpty();
+    }
+
+    @Test
     void the_result_of_a_tool_started_on_the_executor_is_the_result_of_the_call() {
         var toolFuture = new CompletableFuture<ToolExecutionResult>();
         var call = startCallAndQueueItsTool(round(null), toolFuture);

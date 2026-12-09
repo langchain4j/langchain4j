@@ -5,6 +5,7 @@ import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import static java.util.stream.Collectors.toUnmodifiableSet;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -28,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -55,8 +57,10 @@ import java.util.stream.Stream;
  * way in and out of executing its calls:
  * <ul>
  *     <li><b>in:</b> {@link #executeTool(int, ToolExecutionRequest, Consumer, Consumer)} (blocking, on the calling
- *     thread or on an executor) or {@link #startTool(int, ToolExecutionRequest, Consumer, Consumer, Executor)}
- *     (non-blocking) executes a call, through the tool guardrails of its tool if it has any;</li>
+ *     thread), {@link #executeToolAsync(int, ToolExecutionRequest, Consumer, Consumer, Executor)} (blocking a thread
+ *     of an executor) or {@link #startTool(int, ToolExecutionRequest, Consumer, Consumer, Executor)} (non-blocking)
+ *     executes a call, through the tool guardrails of its tool if it has any; the two that take an executor do not
+ *     start a call that is still waiting for one of its threads when the round is canceled;</li>
  *     <li><b>out:</b> once every call has run, {@link #complete()} or {@link #completeAsync()} (also for a
  *     canceled round) reports the round: the calls as they were executed and their results
  *     ({@link #failBeforeRethrow(Throwable, List, ChatMemory, List)} for a blocking round that fails with an
@@ -121,6 +125,8 @@ public final class ToolExecutionRound {
         private volatile boolean notRun;
         /** Whether the call was claimed for its execution. */
         private final AtomicBoolean claimed = new AtomicBoolean();
+        /** Set when the call did not start because the round was canceled: it ran nothing and reported nothing. */
+        private volatile boolean skipped;
 
         private Call(int index, ToolExecutionRequest request) {
             this.index = index;
@@ -164,10 +170,15 @@ public final class ToolExecutionRound {
     }
 
     /**
-     * The calls of the round, in the order of the LLM.
+     * The calls of the round, in the order of the LLM, without the calls that did not start because the round was
+     * canceled ({@link #skippedOnCancellation()}).
      */
     List<Call> calls() {
-        return callsByIndex.keySet().stream().sorted().map(callsByIndex::get).toList();
+        return callsByIndex.keySet().stream()
+                .sorted()
+                .map(callsByIndex::get)
+                .filter(call -> !call.skipped)
+                .toList();
     }
 
     private ToolExecutionRound(
@@ -231,6 +242,12 @@ public final class ToolExecutionRound {
      * {@code executor} rejects the call, the call fails with the rejection, so the round reports it like a call that
      * threw.
      *
+     * <p>
+     * Once the round is canceled, a call that has not started - it may have waited in the queue of {@code executor} -
+     * does not start: neither its tool nor its callbacks run, the round fails it with a {@link CancellationException}
+     * and records its position among {@link #skippedOnCancellation()}. A call whose tool has started is never
+     * interrupted.
+     *
      * @return the future of the request the call was executed with, and its result
      */
     public CompletableFuture<GuardedToolExecution> executeToolAsync(
@@ -242,21 +259,50 @@ public final class ToolExecutionRound {
         return failOnThrow(() -> {
             var claimed = claim(index, call);
             var execution = new CompletableFuture<GuardedToolExecution>();
+            // taken by the task when it starts the tool, or by a cancellation while the task waits in the queue
+            var taken = new AtomicBoolean();
+            Runnable skipIfQueued = () -> {
+                if (taken.compareAndSet(false, true)) {
+                    var canceled = new CancellationException();
+                    // recorded before the future settles, so that whoever waits for the call sees it as skipped
+                    claimed.skipped = true;
+                    claimed.error = canceled;
+                    execution.completeExceptionally(canceled);
+                }
+            };
+            if (isCancelled()) {
+                // a call announced after the cancellation never reaches the executor
+                skipIfQueued.run();
+                return execution;
+            }
             try {
                 executor.execute(() -> {
+                    if (isCancelled() || !taken.compareAndSet(false, true)) {
+                        skipIfQueued.run();
+                        return;
+                    }
                     try {
                         execution.complete(execute(claimed, beforeToolExecution, afterToolExecution));
                     } catch (Throwable failure) {
                         execution.completeExceptionally(failure);
                     }
                 });
-                return execution;
             } catch (VirtualMachineError e) {
                 throw e;
             } catch (RuntimeException | Error rejected) {
                 claimed.error = rejected;
                 throw rejected;
             }
+            if (cancellation != null) {
+                // an executor may never run a queued task (one that is shut down, for example), and what waits for
+                // the call must not wait for that
+                cancellation.whenComplete((ignored, error) -> {
+                    if (cancellation.isCancelled()) {
+                        skipIfQueued.run();
+                    }
+                });
+            }
+            return execution;
         });
     }
 
@@ -889,6 +935,20 @@ public final class ToolExecutionRound {
 
     boolean isCancelled() {
         return (cancellation != null) && cancellation.isCancelled();
+    }
+
+    /**
+     * The positions of the calls of {@link #executeToolAsync(int, ToolExecutionRequest, Consumer, Consumer, Executor)}
+     * that did not start because the round was canceled, for a caller that executes the calls itself and has to tell
+     * them apart from the calls that ran and failed: a call at one of these positions ran nothing, fired no event and
+     * called no callback, the round failed it with a {@link CancellationException}, and the round does not report it.
+     * A call of {@link #startTool(int, ToolExecutionRequest, Consumer, Consumer, Executor)} is never in here.
+     */
+    public Set<Integer> skippedOnCancellation() {
+        return callsByIndex.values().stream()
+                .filter(call -> call.skipped)
+                .map(Call::index)
+                .collect(toUnmodifiableSet());
     }
 
     /**

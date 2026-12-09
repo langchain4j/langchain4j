@@ -39,6 +39,7 @@ import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.exception.ToolExecutionException;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -48,6 +49,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -400,6 +403,41 @@ class AiServiceToolCompensationTest {
         String credit(String name, double amount) {
             calls.add("credit:" + name);
             streamingHandle.cancel();
+            calls.add("credit finished");
+            return "credited";
+        }
+
+        @CompensateFor("credit")
+        void uncredit(String name, double amount) {
+            calls.add("uncredit:" + name);
+        }
+
+        @Tool
+        String withdraw(String name, double amount) {
+            calls.add("withdraw:" + name);
+            return "withdrawn";
+        }
+    }
+
+    /**
+     * A bank whose credit tool waits until {@link #release} is released, so that the withdraw of the same round
+     * stays in the queue of a tool executor with a single thread.
+     */
+    static class QueueingBank {
+
+        final List<String> calls = new CopyOnWriteArrayList<>();
+        final CountDownLatch started = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+
+        @Tool
+        String credit(String name, double amount) {
+            calls.add("credit:" + name);
+            started.countDown();
+            try {
+                release.await(10, SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
             calls.add("credit finished");
             return "credited";
         }
@@ -2124,6 +2162,8 @@ class AiServiceToolCompensationTest {
         streamingThread.start();
 
         assertThat(responseReceived.await(10, SECONDS)).isTrue();
+        // claiming the response does not mean that a thread of the executor has started credit yet
+        assertThat(bank.started.await(10, SECONDS)).isTrue();
         streamingHandle.get().cancel();
         bank.release.countDown();
         streamingThread.join(10_000);
@@ -2135,6 +2175,120 @@ class AiServiceToolCompensationTest {
         assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLED_BACK_ON_CANCELLATION);
         assertThat(model.requests()).hasSize(1);
         assertThat(completed).isNotDone();
+    }
+
+    @Test
+    void token_stream_should_not_start_a_queued_tool_call_of_a_response_that_is_being_processed_when_cancelled()
+            throws Exception {
+
+        QueueingBank bank = new QueueingBank();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+        List<ToolExecutedEvent> executedEvents = new CopyOnWriteArrayList<>();
+        List<String> callbacks = new CopyOnWriteArrayList<>();
+        CountDownLatch responseReceived = new CountDownLatch(1);
+        ExecutorService toolExecutor = Executors.newSingleThreadExecutor();
+        // withdraw waits for the only thread of the executor, which credit holds
+        MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
+                AiMessage.from("Paying", List.of(CREDIT, WITHDRAW)), AiMessage.from("done"));
+
+        TokenStreamAssistant assistant = AiServices.builder(TokenStreamAssistant.class)
+                .streamingChatModel(StreamingTestModels.streamingOnCallingThread(model))
+                .chatMemory(memory)
+                .tools(bank)
+                .executeToolsConcurrently(toolExecutor)
+                .compensateOnToolErrors(true)
+                .beforeToolExecution(
+                        before -> callbacks.add("before " + before.request().name()))
+                .afterToolExecution(
+                        after -> callbacks.add("after " + after.request().name()))
+                .registerListener((ToolExecutedEventListener) executedEvents::add)
+                .registerListener((ToolCompensatedEventListener) compensatedEvents::add)
+                // fired once the processing of the response has claimed it, before it waits for the running tool
+                .registerListener((AiServiceResponseReceivedListener) event -> responseReceived.countDown())
+                .build();
+
+        AtomicReference<StreamingHandle> streamingHandle = new AtomicReference<>();
+        CompletableFuture<Object> completed = new CompletableFuture<>();
+        Thread streamingThread = new Thread(() -> assistant
+                .chat("transfer")
+                .onPartialResponseWithContext(
+                        (partialResponse, context) -> streamingHandle.set(context.streamingHandle()))
+                .onCompleteResponse(completed::complete)
+                .onError(completed::completeExceptionally)
+                .start());
+        streamingThread.start();
+
+        try {
+            // the processing of the response has claimed it, so this is the claimed-response path
+            assertThat(responseReceived.await(10, SECONDS)).isTrue();
+            // and the only thread of the executor is inside credit, so withdraw is waiting in its queue
+            assertThat(bank.started.await(10, SECONDS)).isTrue();
+            streamingHandle.get().cancel();
+            bank.release.countDown();
+            streamingThread.join(10_000);
+        } finally {
+            toolExecutor.shutdownNow();
+        }
+
+        // the queued withdraw did not start, and the credit that was running was rolled back
+        assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "uncredit:Mario");
+        assertThat(callbacks).containsExactly("before credit", "after credit");
+        assertThat(executedEvents)
+                .singleElement()
+                .returns("credit", event -> event.request().name());
+        assertThat(compensatedEvents).singleElement().satisfies(event -> {
+            assertThat(event.request().name()).isEqualTo("credit");
+            assertThat(event.reason()).isEqualTo(CompensationReason.INVOCATION_CANCELLED);
+        });
+        // no tool call of the round is left in the chat memory without a result
+        assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLED_BACK_ON_CANCELLATION);
+        assertThat(toolResultTexts(memory, "withdraw"))
+                .containsExactly("The invocation was cancelled before this tool was executed");
+        // in the order of the tool calls, each answering its own call, both as errors
+        assertThat(memory.messages())
+                .filteredOn(ToolExecutionResultMessage.class::isInstance)
+                .map(ToolExecutionResultMessage.class::cast)
+                .extracting(
+                        ToolExecutionResultMessage::id,
+                        ToolExecutionResultMessage::toolName,
+                        ToolExecutionResultMessage::isError)
+                .containsExactly(tuple("1", "credit", true), tuple("2", "withdraw", true));
+        assertThat(model.requests()).hasSize(1);
+        assertThat(completed).isNotDone();
+    }
+
+    @Test
+    void token_stream_should_save_a_skipped_call_before_a_later_call_that_ran() {
+        var bank = new CancellingBank();
+        var memory = MessageWindowChatMemory.withMaxMessages(20);
+        var queuedTools = new ArrayDeque<Runnable>();
+        var model = MockStreamingChatModel.thatResponds(AiMessage.from("Paying", List.of(WITHDRAW, CREDIT)));
+        var assistant = AiServices.builder(TokenStreamAssistant.class)
+                .streamingChatModel(StreamingTestModels.streamingOnCallingThread(model))
+                .chatMemory(memory)
+                .tools(bank)
+                .executeToolsConcurrently(queuedTools::addLast)
+                .build();
+
+        assistant
+                .chat("transfer")
+                .onPartialResponseWithContext((text, context) -> bank.streamingHandle = context.streamingHandle())
+                // Run credit after the response is claimed. It cancels while withdraw is still queued.
+                .onIntermediateResponse(response -> queuedTools.removeLast().run())
+                .onError(error -> {
+                    throw new AssertionError(error);
+                })
+                .start();
+
+        assertThat(bank.calls).containsExactly("credit:Mario", "credit finished");
+        assertThat(memory.messages())
+                .filteredOn(ToolExecutionResultMessage.class::isInstance)
+                .map(ToolExecutionResultMessage.class::cast)
+                .extracting(ToolExecutionResultMessage::id, ToolExecutionResultMessage::text)
+                .containsExactly(
+                        tuple(WITHDRAW.id(), "The invocation was cancelled before this tool was executed"),
+                        tuple(CREDIT.id(), "credited"));
     }
 
     @Test
@@ -2171,6 +2325,38 @@ class AiServiceToolCompensationTest {
             assertThat(event.reason()).isEqualTo(CompensationReason.INVOCATION_CANCELLED);
         });
         assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLED_BACK_ON_CANCELLATION);
+        assertThat(toolResultTexts(memory, "withdraw")).containsExactly("withdrawn");
+        assertThat(model.requests()).hasSize(1);
+        assertThat(completed).isNotDone();
+    }
+
+    @Test
+    void token_stream_should_send_no_further_request_when_cancelled_during_sequential_tools_without_compensation() {
+
+        CancellingBank bank = new CancellingBank();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
+                AiMessage.from("Paying", List.of(CREDIT, WITHDRAW)), AiMessage.from("done"));
+
+        TokenStreamAssistant assistant = AiServices.builder(TokenStreamAssistant.class)
+                .streamingChatModel(StreamingTestModels.streamingOnCallingThread(model))
+                .chatMemory(memory)
+                .tools(bank)
+                .compensateOnToolErrors(false)
+                .build();
+
+        CompletableFuture<Object> completed = new CompletableFuture<>();
+        assistant
+                .chat("transfer")
+                .onPartialResponseWithContext(
+                        (partialResponse, context) -> bank.streamingHandle = context.streamingHandle())
+                .onCompleteResponse(completed::complete)
+                .onError(completed::completeExceptionally)
+                .start();
+
+        // credit cancels the invocation: the round ends and its results are saved, but nothing more is sent
+        assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "withdraw:Mario");
+        assertThat(toolResultTexts(memory, "credit")).containsExactly("credited");
         assertThat(toolResultTexts(memory, "withdraw")).containsExactly("withdrawn");
         assertThat(model.requests()).hasSize(1);
         assertThat(completed).isNotDone();

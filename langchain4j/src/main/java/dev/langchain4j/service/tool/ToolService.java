@@ -4322,6 +4322,22 @@ public class ToolService {
                 .build();
     }
 
+    /**
+     * The result of a call that did not start because the invocation was cancelled, for a mode that writes the
+     * results of a cancelled round to the chat memory, so that no tool call there is left without a result.
+     *
+     * @since 1.25.0
+     */
+    @Internal
+    public static ToolExecutionResultMessage cancelledResultMessage(ToolExecutionRequest call) {
+        return toResultMessage(
+                call,
+                ToolExecutionResult.builder()
+                        .isError(true)
+                        .resultText("The invocation was cancelled before this tool was executed")
+                        .build());
+    }
+
     static ToolExecutionResultMessage toResultMessage(ToolExecutionRequest request, ToolExecutionResult result) {
         return ToolExecutionResultMessage.builder()
                 .id(request.id())
