@@ -57,6 +57,20 @@ class ToolApprovalEqualCallsTest {
                 .build();
     }
 
+    /**
+     * A model that sends tool calls without ids, as some providers do, so that two calls of the same tool with the
+     * same arguments reach the AI Service as equal calls.
+     */
+    static Model modelWithoutToolCallIds(Mode mode, AiMessage... steps) {
+        Model model = model(mode, steps);
+        if (model.chatModel() != null) {
+            model.chatModel().withToolCallIdsAsGiven();
+        } else {
+            model.streamingChatModel().withToolCallIdsAsGiven();
+        }
+        return model;
+    }
+
     static List<String> toolResults(List<ChatMessage> memory) {
         return memory.stream()
                 .filter(ToolExecutionResultMessage.class::isInstance)
@@ -87,7 +101,7 @@ class ToolApprovalEqualCallsTest {
     @ParameterizedTest
     @EnumSource(Mode.class)
     void without_approval_both_equal_calls_run_and_each_keeps_its_own_result(Mode mode) {
-        Model model = model(mode, AiMessage.from(reminderToBob(), reminderToBob()), AiMessage.from("Done."));
+        Model model = modelWithoutToolCallIds(mode, AiMessage.from(reminderToBob(), reminderToBob()), AiMessage.from("Done."));
         ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
 
         End end =
@@ -129,7 +143,7 @@ class ToolApprovalEqualCallsTest {
     @EnumSource(Mode.class)
     void the_same_call_object_twice_is_two_calls(Mode mode) {
         ToolExecutionRequest call = reminderToBob();
-        Model model = model(mode, AiMessage.from(call, call), AiMessage.from("Done."));
+        Model model = modelWithoutToolCallIds(mode, AiMessage.from(call, call), AiMessage.from("Done."));
         AtomicInteger asked = new AtomicInteger();
         Service service = service(mode, model, services -> services.tools(reminders)
                 .toolCallPolicy(ToolCallPolicy.forEachToolCall((toolCall, request) -> asked.getAndIncrement() == 0
@@ -145,7 +159,7 @@ class ToolApprovalEqualCallsTest {
     @ParameterizedTest
     @EnumSource(Mode.class)
     void the_policy_decides_about_each_equal_call(Mode mode) {
-        Model model = model(mode, AiMessage.from(reminderToBob(), reminderToBob()), AiMessage.from("Done."));
+        Model model = modelWithoutToolCallIds(mode, AiMessage.from(reminderToBob(), reminderToBob()), AiMessage.from("Done."));
         AtomicInteger asked = new AtomicInteger();
         Service service = service(mode, model, services -> services.tools(reminders)
                 .toolCallPolicy(ToolCallPolicy.forEachToolCall((toolCall, request) -> asked.getAndIncrement() == 0
@@ -161,7 +175,7 @@ class ToolApprovalEqualCallsTest {
     @ParameterizedTest
     @EnumSource(Mode.class)
     void the_approver_decides_about_each_equal_call(Mode mode) {
-        Model model = model(mode, AiMessage.from(reminderToBob(), reminderToBob()), AiMessage.from("Done."));
+        Model model = modelWithoutToolCallIds(mode, AiMessage.from(reminderToBob(), reminderToBob()), AiMessage.from("Done."));
         AtomicInteger asked = new AtomicInteger();
         Service service = service(mode, model, services -> services.tools(reminders)
                 .toolCallPolicy(ToolCallPolicy.requireApprovalFor("sendReminder"))
@@ -178,7 +192,7 @@ class ToolApprovalEqualCallsTest {
     @ParameterizedTest
     @EnumSource(Mode.class)
     void the_application_approves_one_equal_call_and_rejects_the_other(Mode mode) {
-        Model model = model(mode, AiMessage.from(reminderToBob(), reminderToBob()), AiMessage.from("Done."));
+        Model model = modelWithoutToolCallIds(mode, AiMessage.from(reminderToBob(), reminderToBob()), AiMessage.from("Done."));
         Service service = service(mode, model, services -> services.tools(reminders)
                 .toolCallPolicy(ToolCallPolicy.requireApprovalFor("sendReminder")));
         ToolApprovalRequest suspended = service.chat("Remind Bob twice").suspension();
