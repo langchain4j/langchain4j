@@ -141,9 +141,11 @@ public class AiServiceTool {
 
     /**
      * Whether every call of this tool must be approved before it runs, as with
-     * {@link Tool#requiresApproval()}: the AI Service suspends the invocation instead of running the tool, and runs it
-     * only after the application approved the call. An automatic {@link ToolCallApprover} can approve such a call on
-     * behalf of a person; when a {@link ToolCallPolicy} allows it, the call still must be approved.
+     * {@link Tool#requiresApproval()}: the AI Service runs the tool only after the call was approved. The automatic
+     * tool call approver ({@link ToolCallApprover}), if the AI Service has one, can approve or reject the call on behalf
+     * of a person, without suspending; otherwise, or when it escalates the call, the AI Service suspends the invocation
+     * and your application approves or rejects it. When a {@link ToolCallPolicy} allows the call, it still must be
+     * approved.
      *
      * @return {@code true} if every call of this tool must be approved before it runs.
      * @since 1.25.0

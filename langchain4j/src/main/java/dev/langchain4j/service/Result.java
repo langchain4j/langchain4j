@@ -14,6 +14,7 @@ import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -151,9 +152,10 @@ public class Result<T> {
     /**
      * Returns the tool calls that wait for approval when the invocation was suspended.
      * <p>
-     * When the LLM calls a tool that requires approval (see {@link Tool#requiresApproval()} and
-     * {@link AiServices#toolCallPolicy(ToolCallPolicy)}), the AI Service does not run the calls of that LLM response.
-     * It ends the invocation with this result instead: {@link #content()} and {@link #finalResponse()} are
+     * When a tool call the LLM made must be approved (see {@link Tool#requiresApproval()} and
+     * {@link AiServices#toolCallPolicy(ToolCallPolicy)}), and no automatic tool call approver approved or rejected it
+     * (see {@link AiServices#toolCallApprover(ToolCallApprover)}), the AI Service does not run the calls of that LLM
+     * response. It ends the invocation with this result instead: {@link #content()} and {@link #finalResponse()} are
      * {@code null}, {@link #finishReason()} is {@link FinishReason#TOOL_EXECUTION}, the response with the tool calls is
      * the last of the {@link #intermediateResponses()}, and this method returns the pending calls. Let
      * your application approve or reject them, then continue the conversation with the resume method of the AI

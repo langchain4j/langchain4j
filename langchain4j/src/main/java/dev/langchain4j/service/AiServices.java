@@ -928,11 +928,12 @@ public abstract class AiServices<T> {
      * must be approved first, for example by a person.
      * <p>
      * The policy decides about all calls of one LLM response at once, after the tool input guardrails ran and before
-     * any of the calls runs. When a call must be approved, no call of that response runs: the invocation suspends and
-     * ends with a {@link Result} whose {@link Result#toolApprovalRequest()} holds the pending calls. Your application
-     * approves or rejects them and continues the conversation with a resume method of the AI Service: a method with a
-     * {@link ToolApprovalResponse} parameter. A denied or rejected call does not run, and the LLM gets its result text
-     * as the result of the call.
+     * any of the calls runs. A call that must be approved goes first to the automatic tool call approver, if the AI
+     * Service has one (see {@link #toolCallApprover(ToolCallApprover)}). When a call still waits for approval by your
+     * application, no call of that response runs: the invocation suspends and ends with a {@link Result} whose
+     * {@link Result#toolApprovalRequest()} holds the pending calls. Your application approves or rejects them and
+     * continues the conversation with a resume method of the AI Service: a method with a {@link ToolApprovalResponse}
+     * parameter. A denied or rejected call does not run, and the LLM gets the reason as the tool result.
      * <p>
      * Tools annotated with {@code @Tool(requiresApproval = true)} always require approval: the policy can deny their
      * calls, but allowing them is not enough. To approve calls on behalf of a person, without suspending, configure a

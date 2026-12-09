@@ -29,8 +29,9 @@ import org.slf4j.LoggerFactory;
 
 /**
  * A {@link ToolCallPolicy} that asks a {@link DecisionModel}, for each tool call, whether a person should confirm the
- * call before it runs. Calls that need a confirmation wait for approval: the AI Service suspends and hands them to your
- * application. The other calls run.
+ * call before it runs. Calls that need a confirmation wait for approval: the automatic tool call approver, if the AI
+ * Service has one, decides about them first, and the AI Service suspends and hands the rest to your application. The
+ * other calls run.
  * <pre>{@code
  * Assistant assistant = AiServices.builder(Assistant.class)
  *         .chatModel(chatModel)

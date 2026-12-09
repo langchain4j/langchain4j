@@ -1169,7 +1169,8 @@ instead of a `FinalResponseEvent`; its `toolApprovalRequest()` holds the request
 In a web application, the user talks to the AI Service through HTTP requests, and an approval can take minutes or
 days. Tool approval fits this, with any web framework:
 
-- **Nothing holds the HTTP request.** When a call must be approved, the invocation ends at once and its result has a
+- **Nothing holds the HTTP request.** When a call must be approved by your application, the invocation ends at once
+  and its result has a
   `toolApprovalRequest()`. Answer the HTTP request right away, for example with the status "approval required" and the
   calls to approve, or the whole request as `toolApprovalRequest().toJson()`. The suspension is kept in the
   [chat memory](#the-suspended-state-is-kept-in-the-chat-memory), not in a thread or in the HTTP session.
@@ -1326,7 +1327,8 @@ by HTTP session, or use a lock. Otherwise, two instances can run the same approv
 - [Compensation](/tutorials/tools#compensating-tool-actions) (`compensateOnToolErrors`) rolls back the calls of the
   invocation that fails; calls that ran in an earlier invocation, before the suspension, are not rolled back.
 - When an [output guardrail](/tutorials/guardrails) reprompts the LLM and the LLM calls a tool that must be approved,
-  the invocation fails with an `UnsupportedFeatureException`: a reprompt cannot suspend.
+  and no automatic tool call approver approves or rejects the call, the invocation fails with an
+  `UnsupportedFeatureException`: a reprompt cannot suspend.
 - Tools from a [tool provider](/tutorials/tools#specifying-tools-dynamically) can be marked too, with
   `AiServiceTool.builder().requiresApproval(true)`. Such tools are only known when the AI Service runs, so the AI
   Service checks the requirements above when it is built only if it can suspend already: it has a tool call policy that
