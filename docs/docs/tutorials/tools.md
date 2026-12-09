@@ -2233,7 +2233,7 @@ class CreditToolExecutor implements ToolExecutor {
 
     @Override
     public ToolCompensatingAction compensatingAction() {
-        return (toolExecution, invocationContext) -> {
+        return toolExecution -> {
             String transactionId = toolExecution.result(); // "TX-42"
             try {
                 reverseTransaction(transactionId); // application method
@@ -2246,8 +2246,8 @@ class CreditToolExecutor implements ToolExecutor {
 }
 ```
 
-The action gets the `ToolExecution` to undo, with the request and the result of the tool, and the
-`InvocationContext` of the call to the AI Service. It returns a `CompletableFuture`:
+The action gets the `ToolExecution` to undo, with the request and the result of the tool and the
+`InvocationContext` of the call to the AI Service (`toolExecution.invocationContext()`). It returns a `CompletableFuture`:
 the rollback waits until it completes before it runs the next compensating action.
 Report a failure by returning a failed future; a thrown exception is treated the same way
 (see the notes below).

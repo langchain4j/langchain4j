@@ -343,7 +343,7 @@ public class CrossAgentCompensationTest {
 
             @Override
             public ToolCompensatingAction compensatingAction() {
-                return (toolExecution, invocationContext) -> {
+                return toolExecution -> {
                     compensationLog.add("uncredit:" + toolExecution.result());
                     return CompletableFuture.completedFuture(null);
                 };

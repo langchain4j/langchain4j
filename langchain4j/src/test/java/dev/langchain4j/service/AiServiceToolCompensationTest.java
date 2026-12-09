@@ -525,9 +525,9 @@ class AiServiceToolCompensationTest {
 
             @Override
             public ToolCompensatingAction compensatingAction() {
-                return (toolExecution, invocationContext) -> {
+                return toolExecution -> {
                     calls.add("uncredit:" + toolExecution.result());
-                    uncreditContext = invocationContext;
+                    uncreditContext = toolExecution.invocationContext();
                     if (uncreditFailure != null) {
                         throw uncreditFailure;
                     }
@@ -1894,7 +1894,7 @@ class AiServiceToolCompensationTest {
         CountDownLatch started = new CountDownLatch(1);
         List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
         IllegalStateException failure = new IllegalStateException("cannot release reservation");
-        ToolExecutor reserve = executor("reserved", () -> (execution, invocationContext) -> {
+        ToolExecutor reserve = executor("reserved", () -> execution -> {
             bank.calls.add("unreserve");
             started.countDown();
             return pending;

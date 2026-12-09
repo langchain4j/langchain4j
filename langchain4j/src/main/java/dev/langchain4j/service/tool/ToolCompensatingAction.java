@@ -1,7 +1,6 @@
 package dev.langchain4j.service.tool;
 
 import dev.langchain4j.Experimental;
-import dev.langchain4j.invocation.InvocationContext;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -22,10 +21,10 @@ public interface ToolCompensatingAction {
      * never {@code null}. A thrown exception is treated the same way: the compensating action fails,
      * but the other compensating actions still run.
      *
-     * @param toolExecution     the execution to undo, with the request the tool was executed with and the result it
-     *                          returned
-     * @param invocationContext the context of the AI Service invocation that executed the tool
+     * @param toolExecution the execution to undo, with the request the tool was executed with, the result it
+     *                      returned and the InvocationContext of the AI Service invocation that executed the tool
+     *                      (via {@link ToolExecution#invocationContext()})
      * @return a {@link CompletableFuture} that completes once the execution is undone, never {@code null}
      */
-    CompletableFuture<Void> compensate(ToolExecution toolExecution, InvocationContext invocationContext);
+    CompletableFuture<Void> compensate(ToolExecution toolExecution);
 }

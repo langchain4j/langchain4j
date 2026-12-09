@@ -109,7 +109,7 @@ class ToolApprovalCompensationTest {
 
             @Override
             public ToolCompensatingAction compensatingAction() {
-                return (execution, context) -> {
+                return execution -> {
                     bank.log.add("uncredit " + execution.request().arguments());
                     return CompletableFuture.completedFuture(null);
                 };

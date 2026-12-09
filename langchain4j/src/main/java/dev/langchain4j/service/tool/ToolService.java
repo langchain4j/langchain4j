@@ -2444,8 +2444,8 @@ public class ToolService {
         }
         return (toolExecution, ctx) -> failOnThrow(
                 ofExecutor,
-                "compensate(ToolExecution, InvocationContext)",
-                () -> CurrentInvocation.callWith(ctx, () -> ofExecutor.compensate(toolExecution, ctx)));
+                "compensate(ToolExecution)",
+                () -> CurrentInvocation.callWith(ctx, () -> ofExecutor.compensate(toolExecution)));
     }
 
     private List<ToolExecutionRoundCall> unguardedCalls(

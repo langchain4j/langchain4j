@@ -387,7 +387,7 @@ class ToolServiceTest {
 
             @Override
             public ToolCompensatingAction compensatingAction() {
-                return (toolExecution, invocationContext) -> {
+                return toolExecution -> {
                     calls.add("uncredit:" + toolExecution.result());
                     return CompletableFuture.completedFuture(null);
                 };
@@ -441,7 +441,7 @@ class ToolServiceTest {
 
             @Override
             public ToolCompensatingAction compensatingAction() {
-                return (execution, context) -> {
+                return execution -> {
                     if (throwsError) {
                         throw failure;
                     }
@@ -457,7 +457,7 @@ class ToolServiceTest {
 
             @Override
             public ToolCompensatingAction compensatingAction() {
-                return (execution, context) -> {
+                return execution -> {
                     calls.add("compensated");
                     return CompletableFuture.completedFuture(null);
                 };
