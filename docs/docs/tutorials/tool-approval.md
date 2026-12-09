@@ -119,6 +119,121 @@ suspend again, if the LLM calls another tool that must be approved, hence the lo
 
 To try this without a real model, see [Testing](#testing): it has a runnable example with a `MockChatModel`.
 
+<details>
+<summary>Complete example: a console application</summary>
+
+This console application asks the user about each call that waits for approval:
+
+- It shows the arguments of the call one by one, read with `toolArgumentsAsMap()`, and the reason, if the policy gave
+  one.
+- It accepts `y` or `n`, and asks again after any other answer. When the input ends (for example with Ctrl+D), the
+  call is rejected.
+- When the LLM wrote arguments that are not a JSON object, `toolArgumentsAsMap()` throws a `ToolArgumentsException`.
+  Nobody can judge such a call, so it is rejected without asking the user.
+
+To run it without an API key, it uses a `MockChatModel` of the `langchain4j-test` module (see [Testing](#testing)),
+which plays the LLM: it calls `transferMoney` twice, the second time with arguments that are cut off. Replace it with
+your chat model.
+
+```java
+import dev.langchain4j.agent.tool.P;
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.exception.ToolArgumentsException;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.Result;
+import dev.langchain4j.service.tool.policy.PendingToolCall;
+import dev.langchain4j.service.tool.policy.ToolApprovalDecision;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.test.mock.MockChatModel;
+import java.util.Map;
+import java.util.Scanner;
+
+public class ConsoleApprovalExample {
+
+    interface Assistant {
+
+        Result<String> chat(String userMessage);
+
+        Result<String> resume(ToolApprovalResponse response);
+    }
+
+    static class BankTools {
+
+        @Tool("Returns the balance of the account")
+        String getBalance() {
+            return "1,250 EUR";
+        }
+
+        @Tool(description = "Transfers money to another account", requiresApproval = true)
+        String transferMoney(@P(name = "recipient", value = "the recipient") String recipient,
+                             @P(name = "amount", value = "the amount in EUR") int amount) {
+            return "Transferred " + amount + " EUR to " + recipient;
+        }
+    }
+
+    // Asks the user about one call: y or n. Any other answer is asked again; the end of the input counts as a no.
+    static ToolApprovalDecision askTheUser(PendingToolCall call, Scanner input) {
+        Map<String, Object> arguments;
+        try {
+            arguments = call.toolArgumentsAsMap();
+        } catch (ToolArgumentsException e) {
+            // the LLM wrote arguments that are not a JSON object: nobody can judge them, so the call does not run
+            return ToolApprovalDecision.reject("The arguments of the call could not be read. Call the tool again.");
+        }
+        System.out.println("The assistant wants to call " + call.toolName() + ":");
+        arguments.forEach((name, value) -> System.out.println("  " + name + ": " + value));
+        if (call.approvalRequiredReason() != null) {
+            System.out.println("  Why you are asked: " + call.approvalRequiredReason());
+        }
+        while (true) {
+            System.out.print("Run it? [y/n] ");
+            if (!input.hasNextLine()) {
+                System.out.println();
+                return ToolApprovalDecision.reject("The user did not answer.");
+            }
+            String answer = input.nextLine().strip().toLowerCase();
+            if (answer.equals("y") || answer.equals("yes")) {
+                return ToolApprovalDecision.approve();
+            }
+            if (answer.equals("n") || answer.equals("no")) {
+                return ToolApprovalDecision.reject("The user did not approve this call.");
+            }
+            System.out.println("Please answer y or n.");
+        }
+    }
+
+    public static void main(String[] args) {
+        // plays the LLM, so that the example runs without an API key: use your own chat model instead
+        ChatModel chatModel = MockChatModel.thatResponds(AiMessage.from(
+                        MockChatModel.toolCall("transferMoney", Map.of("recipient", "Bob", "amount", 50)),
+                        MockChatModel.toolCall("transferMoney", "{\"recipient\": \"Eve\", \"amount\": ")))
+                .thenResponds("I sent 50 EUR to Bob. The second transfer did not run.");
+
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(chatModel)
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
+                .tools(new BankTools())
+                .build();
+
+        Scanner input = new Scanner(System.in);
+        Result<String> result = assistant.chat("Send 50 EUR to Bob and 70 EUR to Eve");
+        while (result.toolApprovalRequest() != null) {
+            ToolApprovalRequest request = result.toolApprovalRequest();
+            result = assistant.resume(request.decide(call -> askTheUser(call, input)));
+        }
+        System.out.println(result.content());
+    }
+}
+```
+
+With the answer `y`, the first transfer runs, and the second one is rejected without a question.
+
+</details>
+
 ## How a suspension works
 
 ![Tool approval in an AI Service. The tool calls of an LLM response go through the tool input guardrails (pass or block), the tool call policy (allow, deny, require approval, or require approval by the application, which skips the automatic tool call approver) and the automatic tool call approver (approve, reject or escalate, without a person and without suspending). Blocked, denied and rejected calls do not run: the LLM gets the reason as the tool result. Allowed and approved calls can run, but only when no call of the LLM response waits for a person. If a call waits for a person, the invocation suspends and no call runs yet; your application asks a person, who approves or rejects. Then the calls run, and the next request to the LLM has the output of each call that ran and the reason for each call that did not. The LLM answers, or calls more tools.](/img/tool-approval.svg)
@@ -250,15 +365,15 @@ If the AI Service no longer has the method that suspended (for example after a d
 takes its place: its return type, response format and output guardrails apply.
 
 While calls wait for approval, the conversation cannot go on: a new user message to the same chat memory fails with a
-`ToolApprovalStateException`. Its `toolApprovalRequest()` holds the suspended calls, so you can still answer them, for
-example to drop the suspension when the user moved on:
+`ToolApprovalStateException` whose `kind()` is `CALLS_WAIT_FOR_APPROVAL`. Its `toolApprovalRequest()` holds the
+suspended calls, so you can still answer them, for example to drop the suspension when the user moved on:
 
 ```java
 Result<String> result;
 try {
     result = assistant.chat(userMessage);
 } catch (ToolApprovalStateException e) {
-    if (e.toolApprovalRequest() == null) {
+    if (e.kind() != ToolApprovalStateException.Kind.CALLS_WAIT_FOR_APPROVAL) {
         throw e;
     }
     result = assistant.resume(e.toolApprovalRequest().rejectAll("The user sent a new message instead."));
@@ -271,17 +386,23 @@ try {
 The LLM gets the rejection as the result of the calls that wait for approval; the calls of the suspended round that need
 no approval still run. Then the user's new message is sent.
 
-When `toolApprovalRequest()` of the exception is `null`, there are no suspended calls that you can answer. The message
-of the exception tells which of these cases it is:
+The `kind()` of a `ToolApprovalStateException` tells what does not fit, so that your application can react to each
+case:
 
-- Nothing waits for approval in the conversation, for example because a resume was sent twice, or because the resume
-  uses another memory id than the suspended invocation.
-- Another resume of the same suspension is running.
-- The suspended calls cannot be resumed at all, for example because the chat memory was changed, or because another
-  version of LangChain4j wrote them.
+| `kind()` | What happened | `toolApprovalRequest()` | What to do |
+|---|---|---|---|
+| `CALLS_WAIT_FOR_APPROVAL` | A new message was sent while calls wait for approval. | the suspended calls | Resume first, for example with `rejectAll(...)` as above. |
+| `NOTHING_TO_RESUME` | A resume found nothing that waits for approval, for example because it was sent twice, or because it uses another memory id than the suspended invocation. | `null` | Nothing: the calls were answered already. |
+| `RESPONSE_DOES_NOT_MATCH` | The `ToolApprovalResponse` does not answer the calls that wait for approval, for example because it was made from the request of an earlier suspension. | the suspended calls | Resume with the request of the suspended invocation, unchanged. |
+| `RESUME_IN_PROGRESS` | Another resume of the same suspension is running, for example after a double click. | `null` | Wait for the other resume: its result answers the user. |
+| `TOOL_SOURCE_CHANGED` | An approved call would run another tool than when the invocation was suspended (see above). | the suspended calls | Reject the call, for example with `rejectAll(...)`. |
+| `CHAT_MEMORY_CHANGED` | The calls that wait for approval are not the calls of the suspended LLM response any more: the chat memory was changed. | `null` | Remove the suspended LLM response, see below. |
+| `SUSPENSION_UNREADABLE` | The suspended calls cannot be read, for example because another version of LangChain4j wrote them. | `null` | Remove the suspended LLM response, see below. |
 
-Only in the last case, remove the suspended LLM response from the chat memory to go on with the conversation, for
-example through [`ChatMemoryAccess`](/tutorials/ai-services#chat-memory). Remove the last message only when it is the
+More kinds may be added in later versions, so give a `switch` over `kind()` a `default` branch.
+
+Only for `CHAT_MEMORY_CHANGED` and `SUSPENSION_UNREADABLE`, remove the suspended LLM response from the chat memory to go
+on with the conversation, for example through [`ChatMemoryAccess`](/tutorials/ai-services#chat-memory). Remove the last message only when it is the
 LLM response with the tool calls, and no answer follows it:
 
 ```java
@@ -366,7 +487,7 @@ checked either.
 | `ToolCallPolicy.requireApprovalForAll()` | Every call must be approved. |
 | `ToolCallPolicy.limitCalls("searchWeb", 3)` | The LLM can call `searchWeb` at most 3 times per user message; calls over the limit are denied with a text that names the limit (or your own text: `limitCalls(name, max, toolResultText)`). It also counts the calls that a small memory window no longer holds, except calls the window dropped before a suspension, which a resume no longer knows. A call limit never requires approval, so an AI Service whose only policy is a call limit needs no resume method. |
 | `ToolCallPolicy.forEachToolCall((call, request) -> ...)` | Your own decision for each call (see [below](#your-own-policy)). |
-| `ToolCallPolicy.strictest(p1, p2, ...)` | Combines policies: for each call, the strictest decision wins (deny, then require approval by the application only, then require approval, then allow). |
+| `ToolCallPolicy.strictest(p1, p2, ...)` | Combines policies: for each call, the strictest decision wins (deny, then require approval by the application only, then require approval, then allow). When several policies give the strictest decision for a call, the decision of the first of them (in the order given) is used, with its tool result text or approval reason and its attributes. |
 | `McpToolCallPolicy.requireApprovalForSideEffects()` | For [MCP](/tutorials/mcp#approving-mcp-tool-calls) tools: calls must be approved unless the MCP server marks the tool as read-only, or as a tool that only adds data and does not interact with external entities (so sending an email must be approved, while a read-only tool such as a web search runs). The hints come from the server, so the policy relies on them only for servers whose client trusts them (`DefaultMcpClient.builder().trustToolHints(true)`): every call of a tool of another server must be approved. Only tools with an MCP tool source, such as the tools of an `McpToolProvider`, count as MCP tools: other tools, also MCP tools given with `tools(Map)`, are allowed. |
 
 For example, to ask before transfers and allow at most 5 web searches per question:
@@ -785,8 +906,14 @@ probability of the
 answer (`DecisionModelToolCallPolicy.REQUIRE_APPROVAL_PROBABILITY_ATTRIBUTE` and, with a `denyThreshold(...)`,
 `DecisionModelToolCallPolicy.DENY_PROBABILITY_ATTRIBUTE`; `DecisionModelToolCallApprover.APPROVE_PROBABILITY_ATTRIBUTE`
 and, with a `rejectThreshold(...)`, `DecisionModelToolCallApprover.REJECT_PROBABILITY_ATTRIBUTE`) or the reason the chat model gave
-(`ChatModelToolCallPolicy.MODEL_REASON_ATTRIBUTE`, `ChatModelToolCallApprover.MODEL_REASON_ATTRIBUTE`). The
-`ToolCallDecidedEvent` of an allowed, denied, approved or rejected call reports them, and the `ToolCallEscalatedEvent` of a call the policy requires approval for or the approver escalates.
+(`ChatModelToolCallPolicy.MODEL_REASON_ATTRIBUTE`, `ChatModelToolCallApprover.MODEL_REASON_ATTRIBUTE`). When the
+check with the model failed and the policy or approver fell back, its decisions carry the class name of the failure
+instead (`MODEL_FAILURE_ATTRIBUTE` of each of the four classes, for example
+`"dev.langchain4j.exception.TimeoutException"`), so that an audit can tell these calls from the others. A call that
+waits for approval because the check of a policy failed gets the approval reason "The call could not be checked
+automatically: the check with the model failed."; a call that an approver escalates because its check failed keeps the
+approval reason of the policy. The `ToolCallDecidedEvent` of an allowed, denied, approved or rejected call reports the
+attributes, and the `ToolCallEscalatedEvent` of a call the policy requires approval for or the approver escalates.
 
 All four work with every kind of AI Service; asynchronous, streaming (`TokenStream`) and reactive AI Services call
 the model without blocking, which the model must support (see the providers in
@@ -1220,12 +1347,146 @@ stream(streamingAssistant.resume(request.approveAll()));
 
 `showToTheUser(...)` stands for your own user interface. Do not wait for the user inside the callback: hand the
 request over, and resume when the answer comes. The same `stream(...)` method handles every suspension, also one of a
-resumed invocation. A resumed stream runs the approved calls when it starts: `start()` returns only once they ran and
-their results were stored, also with a tool executor, which only runs them on its threads. Call `start()` of a resumed
-stream from a thread that may block, or resume with a reactive method.
+resumed invocation.
+
+The suspension is stored in the chat memory before `onToolApprovalRequested(...)` is called. If the callback throws an
+exception, the exception goes to `onError(...)` (with `ignoreErrors()`, it is logged), and `onCompleteResponse(...)`
+is not called. No call of that LLM response ran, and the suspension stays: the invocation can still be resumed.
+
+A resumed stream runs the approved and allowed calls when it starts, on the thread that calls `start()`: `start()`
+returns only once they ran and their results were stored in the chat memory. So call `start()` of a resumed stream
+from a thread that may block. With `executeToolsConcurrently(...)`, the calls run on the threads of the executor, and
+`start()` does not wait for them. For code that must not block, resume with a reactive method (see below).
 
 **Reactive** (`Flow.Publisher<AiServiceStreamingEvent>`): a suspended stream ends with a `ToolApprovalRequestedEvent`
-instead of a `FinalResponseEvent`; its `toolApprovalRequest()` holds the request.
+instead of a `FinalResponseEvent`; its `toolApprovalRequest()` holds the request. Then the publisher completes
+(`onComplete()`). A resume method that returns a publisher runs the approved calls without blocking the thread that
+subscribes.
+
+<details>
+<summary>Complete example: a reactive application</summary>
+
+This application streams the answer, and resumes after each suspension, without blocking a thread:
+
+- `stream(...)` subscribes to the events of one invocation. Its future completes when the publisher completes: with
+  the request of the `ToolApprovalRequestedEvent` when the invocation suspended, or with `null` when the LLM answered.
+- `converse(...)` resumes the invocation with the answers of the user, as long as it suspends.
+- `askTheUser(...)` stands for your user interface. It returns a future, which completes when the user answered.
+
+To run it without an API key, it uses a `MockStreamingChatModel` of the `langchain4j-test` module (see
+[Testing](#testing)), which plays the LLM. Replace it with your streaming chat model.
+
+```java
+import dev.langchain4j.agent.tool.P;
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.service.AiServiceStreamingEvent;
+import dev.langchain4j.service.AiServiceStreamingEvent.PartialResponseEvent;
+import dev.langchain4j.service.AiServiceStreamingEvent.ToolApprovalRequestedEvent;
+import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.tool.policy.PendingToolCall;
+import dev.langchain4j.service.tool.policy.ToolApprovalDecision;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Flow;
+
+public class ReactiveApprovalExample {
+
+    interface Assistant {
+
+        Flow.Publisher<AiServiceStreamingEvent> chat(String userMessage);
+
+        Flow.Publisher<AiServiceStreamingEvent> resume(ToolApprovalResponse response);
+    }
+
+    static class BankTools {
+
+        @Tool("Returns the balance of the account")
+        String getBalance() {
+            return "1,250 EUR";
+        }
+
+        @Tool(description = "Transfers money to another account", requiresApproval = true)
+        String transferMoney(@P(name = "recipient", value = "the recipient") String recipient,
+                             @P(name = "amount", value = "the amount in EUR") int amount) {
+            return "Transferred " + amount + " EUR to " + recipient;
+        }
+    }
+
+    // Prints the answer as it streams. The future completes when the stream completes: with the request when the
+    // invocation suspended, or with null when the LLM answered.
+    static CompletableFuture<ToolApprovalRequest> stream(Flow.Publisher<AiServiceStreamingEvent> events) {
+        CompletableFuture<ToolApprovalRequest> ended = new CompletableFuture<>();
+        events.subscribe(new Flow.Subscriber<>() {
+
+            private ToolApprovalRequest approvalRequest;
+
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                subscription.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(AiServiceStreamingEvent event) {
+                if (event instanceof PartialResponseEvent partial) {
+                    System.out.print(partial.partialResponse().text());
+                } else if (event instanceof ToolApprovalRequestedEvent suspended) {
+                    // the last event of a suspended stream, instead of a FinalResponseEvent
+                    approvalRequest = suspended.toolApprovalRequest();
+                }
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                ended.completeExceptionally(error);
+            }
+
+            @Override
+            public void onComplete() {
+                ended.complete(approvalRequest);
+            }
+        });
+        return ended;
+    }
+
+    // Streams the invocation, and resumes it after each suspension, without blocking a thread
+    static CompletableFuture<Void> converse(Assistant assistant, Flow.Publisher<AiServiceStreamingEvent> events) {
+        return stream(events).thenCompose(request -> request == null
+                ? CompletableFuture.completedFuture(null)
+                : askTheUser(request).thenCompose(response -> converse(assistant, assistant.resume(response))));
+    }
+
+    // stands for your user interface: it completes when the user answered, which can take a while
+    static CompletableFuture<ToolApprovalResponse> askTheUser(ToolApprovalRequest request) {
+        for (PendingToolCall call : request.pendingToolCalls()) {
+            System.out.println("Approve " + call.toolName() + " " + call.toolArguments() + "? yes");
+        }
+        return CompletableFuture.completedFuture(request.decide(call -> ToolApprovalDecision.approve()));
+    }
+
+    public static void main(String[] args) {
+        // plays the LLM, so that the example runs without an API key: use your own streaming chat model instead
+        StreamingChatModel streamingChatModel = MockStreamingChatModel.thatCallsTool(
+                        "transferMoney", Map.of("recipient", "Bob", "amount", 50))
+                .thenResponds("Done: 50 EUR went to Bob.");
+
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(streamingChatModel)
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
+                .tools(new BankTools())
+                .build();
+
+        converse(assistant, assistant.chat("Send 50 EUR to Bob")).join(); // join() only to end this demo
+        System.out.println();
+    }
+}
+```
+
+</details>
 
 ## Tool approval in a web application
 
@@ -1366,9 +1627,18 @@ fields of a call have the names of its Java accessors (`toolExecutionRequest().n
   - `approvalRequiredReason`: why the call needs approval, when the policy gave a reason; left out otherwise.
 
 The other fields are for LangChain4j only and can change in a later version: do not read them. Send the string back
-exactly as you got it. Do not serialize a `ToolApprovalRequest` with your own JSON mapper (such as the Jackson
-`ObjectMapper` of your web framework): use `toJson()` and `ToolApprovalRequest.fromJson(String)`. A later version of LangChain4j reads requests written by an earlier one, so a request survives an
-upgrade.
+exactly as you got it, with every field: also `suspendedMethodKey`, `suspensionId`, `toolSource`,
+`approvalRequiredReason`, and the `id`, `name` and `arguments` of each call. A request with a changed field fails:
+`ToolApprovalRequest.fromJson(...)` throws an `IllegalArgumentException`, or the resume throws a
+`ToolApprovalStateException`. A later version of LangChain4j reads requests written by an earlier one, so a request
+survives an upgrade.
+
+:::caution
+Put the request into your HTTP response as the string that `toJson()` returns, and read it with
+`ToolApprovalRequest.fromJson(String)`. Do not return the `ToolApprovalRequest` object itself, and do not serialize it
+with your own JSON mapper (such as the Jackson `ObjectMapper` of your web framework): the mapper finds no properties to
+write, and the client gets `{}`.
+:::
 
 `ToolApprovalRequest.fromJson(...)` throws an `IllegalArgumentException` when the string is not a valid request, for
 example when it was cut or edited: answer such an HTTP request with a client error, such as 400 (Bad Request).
@@ -1379,6 +1649,228 @@ request, check that the caller may access the conversation, and may approve its 
 application, use a [persistent chat memory store](/tutorials/chat-memory#persistence), so that any instance can
 resume. Make sure that the resumes of one conversation go to one instance at a time: route them by conversation id, not
 by HTTP session, or use a lock. Otherwise, two instances can run the same approved call twice.
+
+<details>
+<summary>Complete example: a web application</summary>
+
+This example shows the server side of a chat with tool approval. The methods of `ChatController` stand for the
+handlers of two HTTP requests, which your web framework calls; `HttpResponse` stands for its HTTP response:
+
+- `POST /messages` sends a message of the user. The response has the answer, or the status "approval required" with
+  the calls to approve (`callsToApprove`, to show to the user) and the request to send back (`approvalRequest`, the
+  string of `toJson()`).
+- `POST /approvals` sends back the approval request unchanged, with one decision for each call to approve, in the
+  same order. The response has the answer, or the next calls to approve.
+
+Each user has their own chat memory: the AI Service methods take the user id as `@MemoryId`, and a
+`chatMemoryProvider(...)` creates one chat memory per user, kept in a `ChatMemoryStore`. The user id comes from the
+login session, never from the request body, so that a user can only answer the calls of their own conversation.
+
+The handlers turn failures into HTTP status codes:
+
+- An approval request that `ToolApprovalRequest.fromJson(...)` cannot read gets 400 (Bad Request).
+- A resume that fails with a `ToolApprovalStateException` gets 409 (Conflict): the request was already answered (for
+  example after a double click), was changed, or belongs to another user.
+- A new message while calls wait for approval fails with a `ToolApprovalStateException` too, of the kind
+  `CALLS_WAIT_FOR_APPROVAL`. The response shows the waiting calls (`toolApprovalRequest()`) again, so that the user
+  answers them first.
+
+The `main` method plays the client. Between the two requests, it creates a new AI Service, as after a restart of the
+application: the suspension is in the chat memory store, so the new AI Service resumes it. `JsonChatMemoryStore`
+stands for your [persistent chat memory store](/tutorials/chat-memory#persistence): it keeps the messages as JSON, as
+a store in a database does. To run the example without an API key, it uses a `MockChatModel` of the
+`langchain4j-test` module (see [Testing](#testing)), which plays the LLM. Replace it with your chat model.
+
+```java
+import dev.langchain4j.agent.tool.P;
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ChatMessageDeserializer;
+import dev.langchain4j.data.message.ChatMessageSerializer;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.Result;
+import dev.langchain4j.service.UserMessage;
+import dev.langchain4j.service.tool.policy.PendingToolCall;
+import dev.langchain4j.service.tool.policy.ToolApprovalDecision;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
+import dev.langchain4j.store.memory.chat.ChatMemoryStore;
+import dev.langchain4j.test.mock.MockChatModel;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+public class WebApprovalExample {
+
+    interface Assistant {
+
+        Result<String> chat(@MemoryId String userId, @UserMessage String message);
+
+        Result<String> resume(@MemoryId String userId, ToolApprovalResponse response);
+    }
+
+    static class BankTools {
+
+        @Tool("Returns the balance of the account")
+        String getBalance() {
+            return "1,250 EUR";
+        }
+
+        @Tool(description = "Transfers money to another account", requiresApproval = true)
+        String transferMoney(@P(name = "recipient", value = "the recipient") String recipient,
+                             @P(name = "amount", value = "the amount in EUR") int amount) {
+            return "Transferred " + amount + " EUR to " + recipient;
+        }
+    }
+
+    // stands for your database: it keeps each chat memory as JSON, as a persistent store does
+    static class JsonChatMemoryStore implements ChatMemoryStore {
+
+        private final Map<Object, String> rows = new ConcurrentHashMap<>();
+
+        @Override
+        public List<ChatMessage> getMessages(Object memoryId) {
+            String json = rows.get(memoryId);
+            return json == null ? List.of() : ChatMessageDeserializer.messagesFromJson(json);
+        }
+
+        @Override
+        public void updateMessages(Object memoryId, List<ChatMessage> messages) {
+            rows.put(memoryId, ChatMessageSerializer.messagesToJson(messages));
+        }
+
+        @Override
+        public void deleteMessages(Object memoryId) {
+            rows.remove(memoryId);
+        }
+    }
+
+    // the body of an HTTP response, which your web framework writes as JSON
+    record ChatReply(String status, String answer, List<CallToApprove> callsToApprove, String approvalRequest) {}
+
+    record CallToApprove(String tool, String arguments, String reason) {}
+
+    record HttpResponse(int status, ChatReply body) {}
+
+    static class ChatController {
+
+        private final Assistant assistant;
+
+        ChatController(Assistant assistant) {
+            this.assistant = assistant;
+        }
+
+        // POST /messages, with the message in the body.
+        // The user id comes from the login session, never from the request body.
+        HttpResponse postMessage(String userId, String message) {
+            try {
+                return reply(assistant.chat(userId, message));
+            } catch (ToolApprovalStateException e) {
+                if (e.kind() != ToolApprovalStateException.Kind.CALLS_WAIT_FOR_APPROVAL) {
+                    return error(409, "The conversation cannot go on now. Try again later.");
+                }
+                // calls of this user still wait for approval: show them again
+                return new HttpResponse(409, approvalRequired(e.toolApprovalRequest()));
+            }
+        }
+
+        // POST /approvals, with the approval request as the client got it, and one decision for each call to approve
+        HttpResponse postApproval(String userId, String approvalRequest, List<Boolean> decisions) {
+            ToolApprovalRequest request;
+            try {
+                request = ToolApprovalRequest.fromJson(approvalRequest);
+            } catch (IllegalArgumentException e) {
+                return error(400, "The approval request is not valid.");
+            }
+            if (decisions.size() != request.pendingToolCalls().size()) {
+                return error(400, "Send one decision for each call to approve.");
+            }
+            Iterator<Boolean> approved = decisions.iterator();
+            ToolApprovalResponse response = request.decide(call -> approved.next()
+                    ? ToolApprovalDecision.approve()
+                    : ToolApprovalDecision.reject("The user did not approve this call."));
+            try {
+                return reply(assistant.resume(userId, response));
+            } catch (ToolApprovalStateException e) {
+                // already answered (for example a double click), changed, or not a request of this user
+                return error(409, "This approval is no longer valid. Reload the conversation.");
+            }
+        }
+
+        private static HttpResponse reply(Result<String> result) {
+            ToolApprovalRequest request = result.toolApprovalRequest();
+            return request == null
+                    ? new HttpResponse(200, new ChatReply("answered", result.content(), List.of(), null))
+                    : new HttpResponse(200, approvalRequired(request));
+        }
+
+        private static ChatReply approvalRequired(ToolApprovalRequest request) {
+            List<CallToApprove> calls = request.pendingToolCalls().stream()
+                    .map(WebApprovalExample::toCallToApprove)
+                    .toList();
+            return new ChatReply("approval required", null, calls, request.toJson());
+        }
+
+        private static HttpResponse error(int status, String message) {
+            return new HttpResponse(status, new ChatReply("error", message, List.of(), null));
+        }
+    }
+
+    static CallToApprove toCallToApprove(PendingToolCall call) {
+        return new CallToApprove(call.toolName(), call.toolArguments(), call.approvalRequiredReason());
+    }
+
+    static Assistant createAssistant(ChatModel chatModel, ChatMemoryStore chatMemoryStore) {
+        return AiServices.builder(Assistant.class)
+                .chatModel(chatModel)
+                .chatMemoryProvider(userId -> MessageWindowChatMemory.builder()
+                        .id(userId)
+                        .maxMessages(20)
+                        .chatMemoryStore(chatMemoryStore)
+                        .build())
+                .tools(new BankTools())
+                .build();
+    }
+
+    public static void main(String[] args) {
+        // plays the LLM, so that the example runs without an API key: use your own chat model instead
+        ChatModel chatModel = MockChatModel.thatCallsTool("transferMoney", Map.of("recipient", "Bob", "amount", 50))
+                .thenResponds("Done: 50 EUR went to Bob.");
+        ChatMemoryStore chatMemoryStore = new JsonChatMemoryStore();
+
+        // HTTP request 1: the user asks for a transfer
+        ChatController controller = new ChatController(createAssistant(chatModel, chatMemoryStore));
+        HttpResponse first = controller.postMessage("alice", "Send 50 EUR to Bob");
+        System.out.println(first);
+
+        // a new message while the transfer waits for approval: 409, with the calls to approve again
+        System.out.println(controller.postMessage("alice", "What is my balance?"));
+
+        // the application restarts: a new AI Service, the same chat memory store
+
+        // HTTP request 2: the user approved; the client sends back the approval request unchanged
+        ChatController restarted = new ChatController(createAssistant(chatModel, chatMemoryStore));
+        // another user who got hold of the request cannot answer it: 409
+        System.out.println(restarted.postApproval("mallory", first.body().approvalRequest(), List.of(true)));
+        HttpResponse second = restarted.postApproval("alice", first.body().approvalRequest(), List.of(true));
+        System.out.println(second);
+
+        // the same approval again, for example after a double click: 409
+        HttpResponse again = restarted.postApproval("alice", first.body().approvalRequest(), List.of(true));
+        System.out.println(again);
+    }
+}
+```
+
+It prints the five HTTP responses: "approval required" (200), the same calls again for the new message (409), a
+conflict for the other user (409), the answer (200), and a conflict for the second approval (409).
+
+</details>
 
 ## Requirements and limitations
 
@@ -1418,12 +1910,29 @@ by HTTP session, or use a lock. Otherwise, two instances can run the same approv
   and no automatic tool call approver approves or rejects the call, the invocation fails with an
   `UnsupportedFeatureException`: a reprompt cannot suspend.
 - Tools from a [tool provider](/tutorials/tools#specifying-tools-dynamically) can be marked too, with
-  `AiServiceTool.builder().requiresApproval(true)`. Such tools are only known when the AI Service runs, so the AI
-  Service checks the requirements above when it is built only if it can suspend already: it has a tool call policy that
-  can require approval (for example `ToolCallPolicy.requireApprovalFor("<tool name>")`), a tool call approver, or a tool
-  of its own that requires approval. An AI Service with a tool provider and none of these builds without these checks,
-  and its invocation fails with an `IllegalConfigurationException` as soon as the provider gives a tool that requires
-  approval.
+  `AiServiceTool.builder().requiresApproval(true)`. Such tools are known only when the AI Service runs, so building
+  the AI Service does not see them. The AI Service is built for suspended invocations, and checks the requirements
+  above when it is built, only when at least one of these is true:
+  - it has a tool call policy that can require approval: its `canRequireApproval()` returns `true`, as for
+    `forEachToolCall(...)` and every built-in policy except `limitCalls(...)` (`strictest(...)` can when one of its
+    policies can);
+  - it has an automatic tool call approver;
+  - one of its own tools (not from a tool provider) requires approval.
+
+  Without any of these, the AI Service builds, but an invocation fails with an `IllegalConfigurationException` as soon
+  as the tool provider gives a tool that requires approval, before the LLM is called: "The tool '...' requires
+  approval, but the AI Service has no tool call policy that can require approval...". So set a policy. When you know
+  the names of the tools, name them: `ToolCallPolicy.requireApprovalFor("sendEmail")` (with a tool provider, the names
+  are not checked when the AI Service is built). When the names are known only at run time, set a policy that allows
+  every call:
+
+  ```java
+  .toolProvider(toolProvider)
+  .toolCallPolicy(ToolCallPolicy.forEachToolCall((call, request) -> ToolCallPolicyDecision.allow()))
+  ```
+
+  It can require approval, so the AI Service is built for suspended invocations. It allows every call, but a call of
+  a tool marked with `requiresApproval(true)` still must be approved: an allow of the policy does not remove the mark.
 - Agents built with `langchain4j-agentic` do not support tool approval: an agent with a `@Tool` method that requires
   approval fails when it is built, and an agent whose tool provider gives a tool that requires approval fails when it
   is invoked, with an `IllegalConfigurationException`.
@@ -1463,10 +1972,10 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
         .tools(new BankTools())
         .registerListeners(
-                (ToolCallEscalatedEventListener) event -> System.out.println(
+                (ToolCallEscalatedListener) event -> System.out.println(
                         event.toolExecutionRequest().name() + ": escalated by " + event.escalatedBy() + " because "
                                 + event.approvalRequiredReason() + " " + event.attributes()),
-                (ToolCallDecidedEventListener) event -> System.out.println(
+                (ToolCallDecidedListener) event -> System.out.println(
                         event.toolExecutionRequest().name() + ": " + event.outcome() + " by " + event.decidedBy() + " "
                                 + event.attributes()))
         .build();
@@ -1598,3 +2107,52 @@ assertThat(result.content()).isEqualTo("Sent 50 EUR to Bob.");
 ```
 
 With `question -> 0.1`, the approver is not sure, and the invocation suspends for a person, as in the first example.
+
+To test a `ChatModelToolCallApprover`, script the answer of the reviewer with a `MockChatModel`. The reviewer answers
+with JSON, in the format that the default user message asks for (`DEFAULT_USER_MESSAGE_TEMPLATE`): one review per
+call, with the number of the call, a reason and a verdict (`APPROVE`, `DENY` or `ESCALATE`). The number of a call is
+its position in the LLM response, from 1, also when the reviewer gets only some of the calls:
+
+```java
+MockChatModel reviewerModel = MockChatModel.thatResponds(
+        "{\"reviews\": [{\"call\": 1, \"reason\": \"The user asked for this transfer.\", \"verdict\": \"APPROVE\"}]}");
+
+MockChatModel chatModel = MockChatModel.thatCallsTool("transferMoney", Map.of("recipient", "Bob", "amount", 50))
+        .thenResponds("Sent 50 EUR to Bob.");
+
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
+        .tools(new BankTools())
+        .toolCallApprover(new ChatModelToolCallApprover(reviewerModel))
+        .build();
+
+Result<String> result = assistant.chat("Send 50 EUR to Bob");
+assertThat(result.toolApprovalRequest()).isNull();
+assertThat(result.content()).isEqualTo("Sent 50 EUR to Bob.");
+```
+
+With the verdict `ESCALATE`, the invocation suspends, and the reason of the reviewer is the `approvalRequiredReason()`
+of the call. A `ChatModelToolCallPolicy` is tested the same way, with its own verdicts: `ALLOW`, `REQUIRE_APPROVAL` or
+`DENY`. For example, a policy that requires approval for the call:
+
+```java
+MockChatModel checkingModel = MockChatModel.thatResponds(
+        "{\"reviews\": [{\"call\": 1, \"reason\": \"Moves money.\", \"verdict\": \"REQUIRE_APPROVAL\"}]}");
+
+MockChatModel chatModel = MockChatModel.thatCallsTool("transferMoney", Map.of("recipient", "Bob", "amount", 50))
+        .thenResponds("Sent 50 EUR to Bob.");
+
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
+        .tools(new BankTools())
+        .toolCallPolicy(new ChatModelToolCallPolicy(checkingModel))
+        .build();
+
+Result<String> suspended = assistant.chat("Send 50 EUR to Bob");
+assertThat(suspended.toolApprovalRequest().pendingToolCalls().get(0).approvalRequiredReason())
+        .isEqualTo("Moves money.");
+```
+
+To check what the reviewer got, read the request that the mock received: `reviewerModel.lastRequest()`.

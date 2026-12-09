@@ -20,6 +20,7 @@ import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import java.util.List;
+import java.util.concurrent.Flow;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -233,6 +234,13 @@ public interface TokenStream {
      * It must be set when an invocation can suspend: when the AI Service has a tool call policy that can require approval
      * (see {@link ToolCallPolicy#canRequireApproval()}) or a tool that requires approval. {@link #start()} throws an
      * {@link IllegalConfigurationException} otherwise.
+     * <p>
+     * The suspension is stored in the chat memory before this consumer is invoked. If this consumer throws an
+     * exception, the exception is passed to {@link #onError(Consumer)} (with {@link #ignoreErrors()}, it is logged),
+     * and {@link #onCompleteResponse(Consumer)} is not invoked. The suspension stays as it is: no tool call of that LLM
+     * response ran, and the invocation can still be resumed with the {@link ToolApprovalRequest}. If the request was
+     * lost, a new message to the same chat memory fails with a {@link ToolApprovalStateException} whose
+     * {@link ToolApprovalStateException#toolApprovalRequest()} holds it.
      *
      * @implSpec The default implementation throws an {@link UnsupportedOperationException}: a {@link TokenStream} that
      * supports tool approval overrides this method.
@@ -291,6 +299,14 @@ public interface TokenStream {
      * Each call is a separate AI Service invocation with its own invocation id. A second call reuses the retrieved
      * contents, the result of the input guardrails and the messages prepared when the AI Service method was called:
      * only the model call, the tools and the output guardrails run again.
+     * <p>
+     * When this token stream resumes a suspended invocation (it was returned by a resume method of the AI Service, see
+     * {@link #onToolApprovalRequested(Consumer)}), this method first runs the approved and allowed tool calls of the
+     * suspended LLM response on the calling thread, and returns only after they ran and their results were stored in
+     * the chat memory. So it blocks as long as these tools run. When the AI Service executes tools concurrently
+     * ({@link AiServices#executeToolsConcurrently()}), the calls run on the threads of its executor, and this method
+     * does not wait for them. For code that must not block, use a resume method that returns a {@link Flow.Publisher}
+     * of {@link AiServiceStreamingEvent}s instead.
      */
     void start();
 }
