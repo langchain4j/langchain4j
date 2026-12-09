@@ -1039,7 +1039,7 @@ This creates one span for each chat model call, named `chat <model name>`, insid
 application, if there is one.
 
 Example:
-![Example trace: a span named chat gpt-4o-mini inside a span of the application, with its attributes](/img/observation-trace.svg)
+![Example trace: a span named chat gpt-6-luna inside a span of the application, with its attributes](/img/observation-trace.svg)
 
 The chat span has these attributes:
 
@@ -1047,8 +1047,8 @@ The chat span has these attributes:
 |---|---|---|
 | `gen_ai.operation.name` | `chat` | The kind of operation |
 | `gen_ai.provider.name` | `OPEN_AI` | The provider of the model |
-| `gen_ai.request.model` | `gpt-4o-mini` | The model name in the request |
-| `gen_ai.response.model` | `gpt-4o-mini-2024-07-18` | The model that answered, as reported by the provider |
+| `gen_ai.request.model` | `gpt-6-luna` | The model name in the request |
+| `gen_ai.response.model` | `gpt-6-luna` | The model that answered, as reported by the provider |
 | `outcome` | `SUCCESS` | `SUCCESS` or `ERROR` |
 | `input_tokens` | `273` | The number of tokens in the request |
 | `output_tokens` | `26` | The number of tokens in the response |
@@ -1062,28 +1062,28 @@ Example:
 ```log
 # HELP gen_ai_client_operation_duration_active_seconds  
 # TYPE gen_ai_client_operation_duration_active_seconds summary
-gen_ai_client_operation_duration_active_seconds_count{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="unknown",outcome="SUCCESS"} 0
-gen_ai_client_operation_duration_active_seconds_sum{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="unknown",outcome="SUCCESS"} 0.0
+gen_ai_client_operation_duration_active_seconds_count{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="unknown",outcome="SUCCESS"} 0
+gen_ai_client_operation_duration_active_seconds_sum{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="unknown",outcome="SUCCESS"} 0.0
 # HELP gen_ai_client_operation_duration_active_seconds_max  
 # TYPE gen_ai_client_operation_duration_active_seconds_max gauge
-gen_ai_client_operation_duration_active_seconds_max{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="unknown",outcome="SUCCESS"} 0.0
+gen_ai_client_operation_duration_active_seconds_max{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="unknown",outcome="SUCCESS"} 0.0
 # HELP gen_ai_client_operation_duration_seconds  
 # TYPE gen_ai_client_operation_duration_seconds summary
-gen_ai_client_operation_duration_seconds_count{error="none",gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",outcome="SUCCESS"} 2
-gen_ai_client_operation_duration_seconds_sum{error="none",gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",outcome="SUCCESS"} 3.384050045
+gen_ai_client_operation_duration_seconds_count{error="none",gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",outcome="SUCCESS"} 2
+gen_ai_client_operation_duration_seconds_sum{error="none",gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",outcome="SUCCESS"} 3.384050045
 # HELP gen_ai_client_operation_duration_seconds_max  
 # TYPE gen_ai_client_operation_duration_seconds_max gauge
-gen_ai_client_operation_duration_seconds_max{error="none",gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",outcome="SUCCESS"} 2.115592691
+gen_ai_client_operation_duration_seconds_max{error="none",gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",outcome="SUCCESS"} 2.115592691
 # HELP gen_ai_client_token_usage_tokens Measures the quantity of used tokens
 # TYPE gen_ai_client_token_usage_tokens summary
-gen_ai_client_token_usage_tokens_count{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",gen_ai_token_type="input"} 2
-gen_ai_client_token_usage_tokens_sum{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",gen_ai_token_type="input"} 508.0
-gen_ai_client_token_usage_tokens_count{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",gen_ai_token_type="output"} 2
-gen_ai_client_token_usage_tokens_sum{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",gen_ai_token_type="output"} 53.0
+gen_ai_client_token_usage_tokens_count{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",gen_ai_token_type="input"} 2
+gen_ai_client_token_usage_tokens_sum{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",gen_ai_token_type="input"} 508.0
+gen_ai_client_token_usage_tokens_count{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",gen_ai_token_type="output"} 2
+gen_ai_client_token_usage_tokens_sum{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",gen_ai_token_type="output"} 53.0
 # HELP gen_ai_client_token_usage_tokens_max Measures the quantity of used tokens
 # TYPE gen_ai_client_token_usage_tokens_max gauge
-gen_ai_client_token_usage_tokens_max{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",gen_ai_token_type="input"} 273.0
-gen_ai_client_token_usage_tokens_max{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",gen_ai_token_type="output"} 27.0
+gen_ai_client_token_usage_tokens_max{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",gen_ai_token_type="input"} 273.0
+gen_ai_client_token_usage_tokens_max{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",gen_ai_token_type="output"} 27.0
 ```
 
 :::note
@@ -1141,7 +1141,7 @@ otel:
   langchain4j:
     enabled: true
     system: openai
-    default-model: gpt-4o
+    default-model: gpt-6-luna
     capture-prompts: true
     capture-completions: true
     cost:
