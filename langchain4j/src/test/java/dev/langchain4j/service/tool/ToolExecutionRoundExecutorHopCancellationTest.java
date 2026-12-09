@@ -174,11 +174,7 @@ class ToolExecutionRoundExecutorHopCancellationTest {
         // the executor never runs the queued task, as one that is shut down drops its queue
         cancellation.cancel(true);
 
-        assertThat(call)
-                .failsWithin(Duration.ofSeconds(5))
-                .withThrowableThat()
-                .havingRootCause()
-                .isInstanceOf(CancellationException.class);
+        assertThat(call).isCancelled();
         assertThat(round.skippedOnCancellation()).containsExactly(CALL);
 
         // a task that runs late does not run the call either
