@@ -115,7 +115,7 @@ To try this without a real model, see [Testing](#testing): it has a runnable exa
 
 ## How a suspension works
 
-![Tool approval in an AI Service: the tool calls of an LLM response go through the tool input guardrails, the tool call policy (allow, deny or require approval) and the tool call approver (approve, reject or escalate). If a call waits for a person, the invocation suspends and no call runs; the chat memory keeps the suspension. Your application asks a person and resumes with a ToolApprovalResponse. Then the allowed and approved calls run, blocked, denied and rejected calls get a result text, and everything goes back to the LLM](/img/tool-approval.svg)
+![Tool approval in an AI Service. The tool calls of an LLM response go through the tool input guardrails (pass or block), the tool call policy (allow, deny, require approval, or require approval by the application, which skips the approver) and the tool call approver (approve, reject or escalate). Blocked, denied and rejected calls do not run: the LLM gets the reason as the tool result. Allowed and approved calls can run, but only when no call of the LLM response waits for a person. If a call waits for a person, the invocation suspends and no call runs yet; your application asks a person, who approves or rejects. Then the calls run, and the next request to the LLM has the output of each call that ran and the reason for each call that did not. The LLM answers, or calls more tools](/img/tool-approval.svg)
 
 When the LLM responds with tool calls, the AI Service decides about **all calls of that response at once**, before
 any of them runs:
