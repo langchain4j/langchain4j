@@ -20,12 +20,14 @@ import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.guardrail.ToolOutputGuardrail;
 import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.RawStreamingEvent;
@@ -1773,6 +1775,100 @@ class AiServiceStreamingPublisherTest {
 
         assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
         assertThat(error.get()).isExactlyInstanceOf(UnsupportedFeatureException.class);
+    }
+
+    @Test
+    void calls_the_streaming_model_of_its_parameters_for_every_request() throws Exception {
+        MockStreamingChatModel modelOfTheService = MockStreamingChatModel.thatResponds("not expected");
+        MockStreamingChatModel modelOfTheInvocation = MockStreamingChatModel.thatResponds(
+                AiMessage.from(temperatureRequest()), AiMessage.from("It is 42 degrees"));
+        AiServiceContext context = contextWithTools(modelOfTheService);
+
+        Collected<AiServiceStreamingEvent> collected =
+                collect(eventPublisher(parametersWithTools(context).streamingChatModel(modelOfTheInvocation)));
+
+        assertThat(collected.error).isNull();
+        assertThat(finalText(collected)).isEqualTo("It is 42 degrees");
+        assertThat(modelOfTheInvocation.requests()).hasSize(2); // the first one, and the one after the tool ran
+        assertThat(modelOfTheService.requests()).isEmpty();
+    }
+
+    @Test
+    void calls_the_streaming_model_of_its_parameters_when_an_output_guardrail_reprompts() throws Exception {
+        MockStreamingChatModel modelOfTheService = MockStreamingChatModel.thatResponds("not expected");
+        // the answer the guardrail rejects, the answer to its reprompt, and the answer after the tool ran
+        MockStreamingChatModel modelOfTheInvocation = MockStreamingChatModel.thatResponds(
+                AiMessage.from("a bad answer"), AiMessage.from(temperatureRequest()), AiMessage.from("It is 42 degrees"));
+        AiServiceContext context = contextWithTools(modelOfTheService);
+        context.guardrailServiceBuilder.outputGuardrails(
+                List.of(new AiServiceStreamingPublisherGuardrailTest.RepromptOnBadOutputGuardrail()));
+
+        Collected<AiServiceStreamingEvent> collected =
+                collect(eventPublisher(parametersWithTools(context).streamingChatModel(modelOfTheInvocation)));
+
+        assertThat(collected.error).isNull();
+        assertThat(finalText(collected)).isEqualTo("It is 42 degrees");
+        assertThat(modelOfTheInvocation.requests()).hasSize(3);
+        assertThat(modelOfTheService.requests()).isEmpty();
+    }
+
+    @Test
+    void calls_the_streaming_model_of_its_parameters_when_the_ai_service_has_none() throws Exception {
+        MockStreamingChatModel modelOfTheInvocation = MockStreamingChatModel.thatResponds(AiMessage.from("Hello"));
+        AiServiceContext context = contextWithTools(null);
+
+        Collected<AiServiceStreamingEvent> collected =
+                collect(eventPublisher(parametersWithTools(context).streamingChatModel(modelOfTheInvocation)));
+
+        assertThat(collected.error).isNull();
+        assertThat(finalText(collected)).isEqualTo("Hello");
+    }
+
+    @Test
+    void fails_when_neither_its_parameters_nor_the_ai_service_have_a_streaming_model() throws Exception {
+        AiServiceTokenStreamParameters.Builder parameters = parametersWithTools(contextWithTools(null));
+
+        assertThatThrownBy(() -> eventPublisher(parameters))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("streamingChatModel cannot be null");
+    }
+
+    private static AiServiceContext contextWithTools(StreamingChatModel modelOfTheService) {
+        AiServiceContext context = AiServiceContext.create(EventStreamer.class);
+        context.streamingChatModel = modelOfTheService;
+        context.toolService.tools(List.of(new Tools()));
+        return context;
+    }
+
+    // the publisher as an integration builds it, without AiServices
+    private static AiServiceTokenStreamParameters.Builder parametersWithTools(AiServiceContext context)
+            throws NoSuchMethodException {
+        dev.langchain4j.data.message.UserMessage userMessage =
+                dev.langchain4j.data.message.UserMessage.from("What is the temperature in Berlin?");
+        List<ChatMessage> messages = List.of(userMessage);
+        InvocationContext invocationContext = InvocationContext.builder()
+                .interfaceName(EventStreamer.class.getName())
+                .methodName("chat")
+                .chatMemoryId("default")
+                .userMessage(userMessage)
+                .build();
+        return AiServiceTokenStreamParameters.builder()
+                .messages(messages)
+                .toolServiceContext(context.toolService.createContext(invocationContext, userMessage, messages))
+                .context(context)
+                .invocationContext(invocationContext)
+                .commonGuardrailParams(GuardrailRequestParams.builder()
+                        .userMessageTemplate("")
+                        .variables(Map.of())
+                        .invocationContext(invocationContext)
+                        .build())
+                .methodKey(EventStreamer.class.getMethod("chat", String.class));
+    }
+
+    private static Flow.Publisher<AiServiceStreamingEvent> eventPublisher(
+            AiServiceTokenStreamParameters.Builder parameters) {
+        return new AiServiceStreamingEventPublisher(
+                parameters.build(), AiServiceStreamingEventPublisher.DEFAULT_BUFFER_SIZE);
     }
 
     private static <T> Collected<T> collect(Flow.Publisher<T> publisher) throws InterruptedException {

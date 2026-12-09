@@ -438,7 +438,8 @@ public class AiServiceTokenStreamParameters {
         }
 
         /**
-         * Sets the {@link StreamingChatModel} of this invocation. {@link AiServiceTokenStream} sends every request of the invocation to it: the first one, the ones
+         * Sets the {@link StreamingChatModel} of this invocation. {@link AiServiceTokenStream} and
+         * {@link AiServiceStreamingEventPublisher} send every request of the invocation to it: the first one, the ones
          * that follow the execution of the tools, and the ones the output guardrails issue when they retry or reprompt.
          * <p>
          * If not set (or {@code null}), the {@code streamingChatModel} of the {@link #context(AiServiceContext)} is
