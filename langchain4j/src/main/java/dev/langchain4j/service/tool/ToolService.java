@@ -2171,7 +2171,7 @@ public class ToolService {
             ToolExecutionResult result = call.result();
             // a tool is compensable if it ran successfully, whatever its output guardrails made of the result: its
             // compensating action gets the result it ran with, and its compensation events the guarded result
-            if (call.hasRunSuccessfully() && compensatingExecutors.containsKey(request.name())) {
+            if (isCompensable(call)) {
                 ToolExecution toolExecution = ToolExecution.builder()
                         .request(request)
                         .result(call.ranResult())
@@ -2187,6 +2187,10 @@ public class ToolService {
                         toolExecution, guardedExecution, resultMessages.get(i), call::resultContentsForLlm));
             }
         }
+    }
+
+    private boolean isCompensable(ToolExecutionRoundCall call) {
+        return call.hasRunSuccessfully() && compensatingExecutors.containsKey(call.request().name());
     }
 
     private static CompletableFuture<Void> toVoidFuture(@Nullable Object result, Type declaredType) {
@@ -2210,10 +2214,12 @@ public class ToolService {
     /**
      * Replaces, in this round's {@code resultMessages}, the results of the tools of this round that were rolled back,
      * and returns the other rolled-back tools: those of the earlier rounds, whose results are in the chat memory. The
-     * results of this round are not in the chat memory yet. A call is matched by position: the request it was executed
-     * with, by identity, at the first position not matched yet, so that two calls with equal requests keep their own
-     * results. A result that is already an error, the message of the tool guardrail that rejected the result of a tool
-     * that ran, is kept as it is (with the note after an input rewrite) instead of the rolled-back text.
+     * results of this round are not in the chat memory yet. The tools of this round were collected last, in the order
+     * of their positions, so a rolled-back tool is matched, from the last one, to the last compensable call not matched
+     * yet that was executed with the same request, by identity: two calls with equal requests, or with the same request
+     * instance, keep their own results. A result that is already an error, the message of the tool guardrail that
+     * rejected the result of a tool that ran, is kept as it is (with the note after an input rewrite) instead of the
+     * rolled-back text.
      */
     private List<RolledBackTool> rewriteCurrentResults(
             List<ToolExecutionRoundCall> calls,
@@ -2223,8 +2229,9 @@ public class ToolService {
             @Nullable String failedToolName) {
         List<RolledBackTool> ofEarlierRounds = new ArrayList<>();
         boolean[] matched = new boolean[calls.size()];
-        for (RolledBackTool tool : rolledBack) {
-            int index = indexOfUnmatched(
+        for (int i = rolledBack.size() - 1; i >= 0; i--) {
+            RolledBackTool tool = rolledBack.get(i);
+            int index = lastIndexOfUnmatchedCompensable(
                     calls, matched, tool.compensable().toolExecution().request());
             if (index >= 0) {
                 matched[index] = true;
@@ -2233,17 +2240,18 @@ public class ToolService {
                             index, rolledBackResultMessage(resultMessages.get(index), tool, reason, failedToolName));
                 }
             } else {
-                ofEarlierRounds.add(tool);
+                ofEarlierRounds.add(0, tool);
             }
         }
         return ofEarlierRounds;
     }
 
     // by identity: the same tool call can be requested again, with the same id or without an id
-    private static int indexOfUnmatched(
+    private int lastIndexOfUnmatchedCompensable(
             List<ToolExecutionRoundCall> calls, boolean[] matched, ToolExecutionRequest request) {
-        for (int i = 0; i < calls.size(); i++) {
-            if (!matched[i] && (calls.get(i).request() == request)) {
+        for (int i = calls.size() - 1; i >= 0; i--) {
+            ToolExecutionRoundCall call = calls.get(i);
+            if (!matched[i] && (call.request() == request) && isCompensable(call)) {
                 return i;
             }
         }

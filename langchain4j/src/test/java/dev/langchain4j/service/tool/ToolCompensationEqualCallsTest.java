@@ -20,7 +20,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Compensation of a round whose calls are equal, as a model that sends no tool call ids makes them: each call is
@@ -169,5 +172,82 @@ class ToolCompensationEqualCallsTest {
         assertThat(loop.bank.compensatedResults).isEmpty();
         assertThat(loop.compensatedEvents).isEmpty();
         assertThat(loop.resultTextsOfNextRequest()).containsExactlyInAnyOrder("transferred 1", "transferred 2");
+    }
+
+    /** A compensable tool whose first call fails, and that succeeds afterwards. */
+    public static class BankWithFirstTransferFailing {
+
+        final AtomicInteger attempts = new AtomicInteger();
+        final List<String> compensatedResults = new CopyOnWriteArrayList<>();
+
+        @Tool
+        String transfer(String name) {
+            if (attempts.incrementAndGet() == 1) {
+                throw new IllegalStateException("first transfer failed");
+            }
+            return "transferred";
+        }
+
+        @CompensateFor("transfer")
+        void untransfer(ToolExecution execution) {
+            compensatedResults.add(execution.result());
+        }
+    }
+
+    @ParameterizedTest(name = "async = {0}")
+    @ValueSource(booleans = {false, true})
+    void a_call_that_repeats_the_request_instance_of_a_failed_call_is_rolled_back_at_its_own_position(boolean async) {
+        // the same request instance twice: the first call fails, the second one runs and is rolled back
+        var transfer = Loop.call("transfer");
+        var response =
+                ChatResponse.builder().aiMessage(AiMessage.from(transfer, transfer)).build();
+        var bank = new BankWithFirstTransferFailing();
+        var model = MockChatModel.thatResponds("done");
+        var context = AiServiceContext.create(Assistant.class);
+        context.chatModel = model;
+        context.toolService.tools(List.<Object>of(bank));
+        context.toolService.compensateOnToolErrors(true);
+        context.toolService.executionErrorHandler(
+                (error, errorContext) -> ToolErrorHandlerResult.text(error.getMessage()));
+        var invocationContext = InvocationContext.builder().build();
+        List<ChatMessage> messages =
+                new ArrayList<>(List.of(dev.langchain4j.data.message.UserMessage.from("hello")));
+        var toolServiceContext = context.toolService.createContext(invocationContext, null, messages);
+
+        if (async) {
+            context.toolService
+                    .executeInferenceAndToolsLoopAsync(
+                            context,
+                            null,
+                            response,
+                            ChatRequestParameters.builder().build(),
+                            messages,
+                            null,
+                            invocationContext,
+                            toolServiceContext,
+                            new CompletableFuture<>())
+                    .join();
+        } else {
+            context.toolService.executeInferenceAndToolsLoop(
+                    context,
+                    null,
+                    response,
+                    ChatRequestParameters.builder().build(),
+                    messages,
+                    null,
+                    invocationContext,
+                    toolServiceContext,
+                    false);
+        }
+
+        assertThat(bank.attempts).hasValue(2);
+        assertThat(bank.compensatedResults).containsExactly("transferred");
+        assertThat(model.requests().get(0).messages().stream()
+                        .filter(ToolExecutionResultMessage.class::isInstance)
+                        .map(message -> ((ToolExecutionResultMessage) message).text()))
+                // the calls may run concurrently, so either one can be the one that fails
+                .containsExactlyInAnyOrder(
+                        "first transfer failed",
+                        "Tool 'transfer' was executed successfully but was rolled back because tool 'transfer' failed");
     }
 }
