@@ -39,6 +39,12 @@ https://weaviate.io/
 | `metadataFieldName` | The name of the field where `Metadata` entries are stored. If set to an empty string (`""`), `Metadata` entries will be stored in the root object. It is recommended to use `metadataKeys` if using root object. | Optional (default: `_metadata`) |
 |   `metadataKeys`    | Metadata keys that should be persisted.                                                                                                                                                                          | Optional                        |
 
+## Filtering by Metadata
+
+`WeaviateEmbeddingStore` does not support filtering search results by metadata.
+Passing a filter in `EmbeddingSearchRequest` throws `UnsupportedFeatureException`.
+Removing embeddings by a filter with `removeAll(Filter)` is supported.
+
 ## Weaviate 1.39 and Newer
 
 Starting from version 1.39, Weaviate stores the embedding of an object in a *named vector*
