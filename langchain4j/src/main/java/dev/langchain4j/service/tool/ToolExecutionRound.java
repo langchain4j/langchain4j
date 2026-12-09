@@ -711,8 +711,8 @@ public final class ToolExecutionRound {
      * its position, which the history keeps, with the arguments it was executed with when an input guardrail rewrote
      * them.
      *
-     * @param aiMessageCalls the calls of the {@link AiMessage}, in its order; the round must hold a call at each of
-     *                       their positions
+     * @param aiMessageCalls the calls of the {@link AiMessage}, in its order; the round must hold as many calls, which
+     *                       are matched to them in the order of their positions
      */
     public CompletableFuture<Outcome> completeAsync(List<ToolExecutionRequest> aiMessageCalls) {
         return failOnThrow(() -> {

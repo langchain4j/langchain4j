@@ -56,6 +56,7 @@ import dev.langchain4j.service.tool.ToolServiceContext;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -403,7 +404,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                         ToolExecutionRequest toolRequest = completeToolCall.toolExecutionRequest();
                         int index = completeToolCall.index();
                         // registered before it starts, so that a cancellation waits for it, also when the
-                        // executor runs it inline
+                        // executor runs it inline; a position announced twice is started once
                         CompletableFuture<Void> start = new CompletableFuture<>();
                         CompletableFuture<ToolExecutionResult> startedTool =
                                 start.thenCompose(ignored -> startedRound
@@ -417,10 +418,9 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                         boolean registered = underAccumulatorLock(() -> {
                             boolean isCurrentRound =
                                     !tube.cancelled() && (startedRoundTools.get() == startedRound);
-                            if (isCurrentRound) {
-                                startedTools.put(index, new StartedCall(index, toolRequest, startedTool));
-                            }
-                            return isCurrentRound;
+                            return isCurrentRound
+                                    && startedTools.putIfAbsent(index, new StartedCall(index, toolRequest, startedTool))
+                                            == null;
                         });
                         if (registered) {
                             start.complete(null);
@@ -612,8 +612,11 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         /**
          * Completes the round of {@code aiMessage} once the tools that were already started eagerly (on their
          * CompleteToolCall) have ended, reporting them in request order, with the requests of {@code aiMessage}, which
-         * the chat memory keeps. Any requested tool that was not started eagerly (e.g. a provider emitted no matching
-         * CompleteToolCall) is started now, at its own position, so the round is always complete.
+         * the chat memory keeps. When every call was announced, the calls are matched to {@code aiMessage} in the
+         * order of their announced positions, which then do not need to start from 0. Otherwise, any requested tool
+         * that was not started eagerly (e.g. a provider emitted no matching CompleteToolCall) is started now, at its own
+         * position, so the round is always complete; the round then fails, once the started tools have ended, when a
+         * call was announced at a position that {@code aiMessage} does not have.
          * <p>
          * A tool call is handled by its position in the response, never by its request: the same call is not always
          * {@link Object#equals(Object) equal} on both sides (some providers rebuild the request for the final
@@ -625,6 +628,20 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
 
             List<ToolExecutionRequest> toolRequests = aiMessage.toolExecutionRequests();
             Map<Integer, StartedCall> startedTools = startedRound.tools();
+            if (startedTools.size() == toolRequests.size()) {
+                return startedRound.round().completeAsync(toolRequests);
+            }
+            Optional<Integer> unknownPosition = startedTools.keySet().stream()
+                    .filter(index -> index < 0 || index >= toolRequests.size())
+                    .findFirst();
+            if (unknownPosition.isPresent()) {
+                IllegalStateException failure = AiServiceStreamingResponseHandler.unknownToolCallPosition(
+                        unknownPosition.get(), toolRequests.size(), startedTools.size());
+                return startedRound
+                        .round()
+                        .completeAsync()
+                        .thenCompose(ignored -> CompletableFuture.failedFuture(failure));
+            }
             for (int i = 0; i < toolRequests.size(); i++) {
                 if (!startedTools.containsKey(i)) {
                     startedRound

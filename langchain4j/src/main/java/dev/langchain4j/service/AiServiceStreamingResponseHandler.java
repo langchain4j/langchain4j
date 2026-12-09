@@ -43,8 +43,11 @@ import dev.langchain4j.service.tool.ToolService.CompensableToolExecution;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
@@ -96,6 +99,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     private final Executor toolExecutor;
     private final Executor completeResponseProcessingExecutor;
     private final Queue<StartedTool> startedTools = new ConcurrentLinkedQueue<>();
+    private final Set<Integer> announcedPositions = ConcurrentHashMap.newKeySet();
     private final ToolExecutionRound toolRound;
     private final @Nullable List<CompensableToolExecution> compensableExecutions;
 
@@ -254,6 +258,9 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         if (toolExecutor != null) {
             ToolExecutionRequest toolRequest = completeToolCall.toolExecutionRequest();
             int index = completeToolCall.index();
+            if (!announcedPositions.add(index)) {
+                return; // a position announced twice is started once
+            }
             if (compensableExecutions == null) {
                 startedTools.add(new StartedTool(index, toolRequest, startTool(index, toolRequest)));
             } else {
@@ -405,7 +412,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 // The round records the failure of every call (ToolExecutionRound#executeToolAsync), and reports each
                 // one with its own ToolExecutedEvent (ToolExecutionRound#failBeforeRethrow). Only the first failure, in
                 // the order of the calls, is rethrown; the others are not attached to it.
-                Throwable firstError = null;
+                Throwable firstError = startCallsNotAnnounced(calls).orElse(null);
                 for (StartedTool startedTool : startedTools) {
                     try {
                         // the failure as the call threw it: get() would unwrap a CompletionException the tool threw
@@ -705,6 +712,39 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         } catch (RuntimeException e) {
             LOG.warn("Failed to roll back the tools after the invocation was cancelled", e);
         }
+    }
+
+    /**
+     * Starts the calls of the response whose CompleteToolCall did not arrive, each at its position, so that the round
+     * is complete. When every call was announced, nothing is started: the calls are then matched to the response in
+     * the order of their announced positions, which do not need to start from 0.
+     *
+     * @return the failure of the round when a call was announced at a position that the response does not have
+     */
+    private Optional<IllegalStateException> startCallsNotAnnounced(List<ToolExecutionRequest> calls) {
+        if (startedTools.size() == calls.size()) {
+            return Optional.empty();
+        }
+        Optional<Integer> unknownPosition = startedTools.stream()
+                .map(StartedTool::index)
+                .filter(index -> index < 0 || index >= calls.size())
+                .findFirst();
+        if (unknownPosition.isPresent()) {
+            return Optional.of(unknownToolCallPosition(unknownPosition.get(), calls.size(), startedTools.size()));
+        }
+        for (int i = 0; i < calls.size(); i++) {
+            if (announcedPositions.add(i)) {
+                startedTools.add(new StartedTool(i, calls.get(i), startTool(i, calls.get(i))));
+            }
+        }
+        return Optional.empty();
+    }
+
+    static IllegalStateException unknownToolCallPosition(int position, int calls, int announced) {
+        return new IllegalStateException(("The streaming model announced a tool call at position %s, but its response "
+                        + "has %s tool calls, of which %s were announced. The position of a CompleteToolCall is the "
+                        + "position of the tool call in the response, starting from 0.")
+                .formatted(position, calls, announced));
     }
 
     private void failRoundBeforeRethrow(Throwable errorToRethrow) {

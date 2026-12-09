@@ -113,7 +113,6 @@ class OpenAiResponsesClient {
     private static final String FIELD_ID = "id";
     private static final String FIELD_CALL_ID = "call_id";
     private static final String FIELD_ITEM_ID = "item_id";
-    private static final String FIELD_OUTPUT_INDEX = "output_index";
     private static final String FIELD_RESPONSE = "response";
     private static final String FIELD_ERROR = "error";
     private static final String FIELD_MESSAGE = "message";
@@ -1075,8 +1074,12 @@ class OpenAiResponsesClient {
             return streamingHandle != null && streamingHandle.isCancelled();
         }
 
-        private void assignIndexIfAbsent(String itemId, int index) {
-            toolCallIndices.putIfAbsent(itemId, index);
+        private void assignIndexIfAbsent(String itemId) {
+            // the position among the tool calls of the response, not the output index, which also counts the other
+            // output items, such as reasoning and messages
+            if (!toolCallIndices.containsKey(itemId)) {
+                toolCallIndices.put(itemId, toolCallIndices.size());
+            }
         }
 
         @Override
@@ -1146,14 +1149,13 @@ class OpenAiResponsesClient {
                     var item = at(node, FIELD_ITEM);
                     if (TYPE_FUNCTION_CALL.equals(str(at(item, FIELD_TYPE)))) {
                         var itemId = str(at(item, FIELD_ID));
-                        int outputIndex = intOf(at(node, FIELD_OUTPUT_INDEX));
                         toolCallBuilders.put(
                                 itemId,
                                 ToolExecutionRequest.builder()
                                         .id(str(at(item, FIELD_CALL_ID)))
                                         .name(str(at(item, FIELD_NAME)))
                                         .arguments(""));
-                        assignIndexIfAbsent(itemId, outputIndex);
+                        assignIndexIfAbsent(itemId);
                     }
                 } else if (EVENT_FUNCTION_CALL_ARGUMENTS_DELTA.equals(type)) {
                     var itemId = str(at(node, FIELD_ITEM_ID));
@@ -1198,9 +1200,8 @@ class OpenAiResponsesClient {
                 return false;
             }
             var itemId = str(at(item, FIELD_ID));
-            int outputIndex = intOf(at(node, FIELD_OUTPUT_INDEX));
             var builder = toolCallBuilders.computeIfAbsent(itemId, ignored -> ToolExecutionRequest.builder());
-            assignIndexIfAbsent(itemId, outputIndex);
+            assignIndexIfAbsent(itemId);
 
             var callIdNode = at(item, FIELD_CALL_ID);
             if (callIdNode != null) {
@@ -1306,7 +1307,7 @@ class OpenAiResponsesClient {
             completedToolCalls.add(toolExecutionRequest);
             completedToolCallItemIds.add(itemId);
             toolCallBuilders.remove(itemId);
-            Integer index = toolCallIndices.remove(itemId);
+            Integer index = toolCallIndices.get(itemId);
             int safeIndex = index != null ? index : completedToolCalls.size() - 1;
             if (isCancelled()) {
                 return false;
