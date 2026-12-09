@@ -1,5 +1,7 @@
 package dev.langchain4j.mcp.resourcesastools;
 
+import static dev.langchain4j.mcp.client.McpToolMetadataKeys.READ_ONLY_HINT;
+
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.internal.Utils;
 import dev.langchain4j.mcp.client.McpClient;
@@ -95,6 +97,7 @@ public class DefaultMcpResourcesAsToolsPresenter implements McpResourcesAsToolsP
                 .name(nameOfListResourcesTool)
                 .description(descriptionOfListResourcesTool)
                 .parameters(JsonObjectSchema.builder().build())
+                .addMetadata(READ_ONLY_HINT, true)
                 .build();
     }
 
@@ -112,6 +115,7 @@ public class DefaultMcpResourcesAsToolsPresenter implements McpResourcesAsToolsP
                         .addStringProperty("mcpServer", descriptionOfMcpServerParameterOfGetResourceTool)
                         .addStringProperty("uri", descriptionOfUriParameterOfGetResourceTool)
                         .build())
+                .addMetadata(READ_ONLY_HINT, true)
                 .build();
     }
 

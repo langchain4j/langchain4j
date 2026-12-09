@@ -4,8 +4,10 @@ import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
+import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
+import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.exception.HttpException;
@@ -62,6 +64,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
@@ -84,6 +87,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import dev.langchain4j.agent.tool.ToolSource;
+import dev.langchain4j.mcp.McpToolCallPolicy;
 import dev.langchain4j.mcp.McpToolProvider;
 
 public class DefaultMcpClient implements McpClient {
@@ -104,6 +108,8 @@ public class DefaultMcpClient implements McpClient {
     private final AtomicLong idGenerator = new AtomicLong(0);
     private final McpTransport transport;
     private final String key;
+    private final boolean hasExplicitKey;
+    private final boolean trustToolHints;
     private final String clientName;
     private final String clientVersion;
     private final String protocolVersion;
@@ -150,6 +156,7 @@ public class DefaultMcpClient implements McpClient {
 
     private volatile @Nullable McpInitializeResult initializeResult;
     private final int multiRoundTripMaxRetries;
+    private final int maxToolSchemaSize;
     private final boolean subscribeToToolListChanges;
     private final boolean subscribeToPromptListChanges;
     private final boolean subscribeToResourceListChanges;
@@ -163,8 +170,13 @@ public class DefaultMcpClient implements McpClient {
 
     public DefaultMcpClient(Builder builder) {
         transport = ensureNotNull(builder.transport, "transport");
+        maxToolSchemaSize = ensureGreaterThanZero(
+                getOrDefault(builder.maxToolSchemaSize, ToolSpecificationHelper.DEFAULT_MAX_TOOL_SCHEMA_SIZE),
+                "maxToolSchemaSize");
         try {
             key = getOrDefault(builder.key, () -> UUID.randomUUID().toString());
+            hasExplicitKey = builder.key != null;
+            trustToolHints = getOrDefault(builder.trustToolHints, false);
             clientName = getOrDefault(builder.clientName, "langchain4j");
             clientVersion = getOrDefault(builder.clientVersion, "1.0");
             protocolVersion = builder.protocolVersion;
@@ -879,6 +891,16 @@ public class DefaultMcpClient implements McpClient {
     @Override
     public String key() {
         return key;
+    }
+
+    @Override
+    public boolean hasExplicitKey() {
+        return hasExplicitKey;
+    }
+
+    @Override
+    public boolean trustsToolHints() {
+        return trustToolHints;
     }
 
     @Override
@@ -1630,15 +1652,22 @@ public class DefaultMcpClient implements McpClient {
                         T result = retriever.apply(invocationContext);
                         newUpdate.complete(result);
                         return result;
-                    } catch (RuntimeException e) {
-                        newUpdate.completeExceptionally(e);
-                        throw e;
+                    } catch (Throwable t) {
+                        newUpdate.completeExceptionally(t);
+                        throw t;
                     } finally {
                         updateInProgressReference.set(null);
                     }
                 } else {
                     // if an update is already in progress, wait for it to finish and return its result
-                    return updateInProgress.join();
+                    try {
+                        return updateInProgress.join();
+                    } catch (CompletionException e) {
+                        if (e.getCause() instanceof Error error) {
+                            throw error;
+                        }
+                        throw e;
+                    }
                 }
             }
         } else {
@@ -1668,7 +1697,8 @@ public class DefaultMcpClient implements McpClient {
                             throw new IllegalResponseException("Result does not contain 'tools' element");
                         }
                         return new McpPage<>(
-                                ToolSpecificationHelper.toolSpecificationListFromMcpResponse(parsed.getTools()),
+                                ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
+                                        parsed.getTools(), maxToolSchemaSize),
                                 parsed.getNextCursor());
                     });
             toolListRefs.set(list);
@@ -2025,6 +2055,7 @@ public class DefaultMcpClient implements McpClient {
         private String toolExecutionTimeoutErrorMessage;
         private McpTransport transport;
         private String key;
+        private Boolean trustToolHints;
         private String clientName;
         private String clientVersion;
         private String protocolVersion;
@@ -2050,6 +2081,7 @@ public class DefaultMcpClient implements McpClient {
         private McpToolResultConverter toolResultConverter;
 
         private Integer multiRoundTripMaxRetries;
+        private Integer maxToolSchemaSize;
         private Boolean subscribeToToolListChanges;
         private Boolean subscribeToPromptListChanges;
         private Boolean subscribeToResourceListChanges;
@@ -2074,13 +2106,36 @@ public class DefaultMcpClient implements McpClient {
          * UUID will be automatically generated.
          * <p>
          * {@link McpToolProvider} uses this key for the
-         * {@link ToolSource} of tools obtained from this client, so set an
-         * explicit key if tool guardrails need to identify the server via
-         * {@link ToolSource.Mcp#serverKeys()} or
-         * {@link ToolSource.Mcp#involves(String)}.
+         * {@link ToolSource} of tools obtained from this client, but only
+         * when it was set here: a generated key changes at every start. So
+         * set an explicit key if tool guardrails need to identify the server
+         * via {@link ToolSource.Mcp#serverKeys()} or
+         * {@link ToolSource.Mcp#involves(String)}, or so that a tool approval
+         * that waits across a restart can tell this server from others.
          */
         public Builder key(String key) {
             this.key = key;
+            return this;
+        }
+
+        /**
+         * Sets whether the hints that the MCP server gives about its tools (the tool annotations of the MCP
+         * specification, such as {@code readOnlyHint}) can be trusted. The MCP specification says: "clients MUST
+         * consider tool annotations to be untrusted unless they come from trusted servers". Set it to {@code true}
+         * only for a server you control or trust.
+         * <p>
+         * {@link McpToolCallPolicy#requireApprovalForSideEffects()} relaxes approval only for the tools of a client
+         * that trusts the hints of its server; the hints are in the {@link ToolSpecification#metadata() metadata} of
+         * each tool in both cases. The default is {@code false}.
+         *
+         * @param trustToolHints whether the hints of the MCP server can be trusted
+         * @return this builder
+         * @see McpClient#trustsToolHints()
+         * @since 1.25.0
+         */
+        @Experimental
+        public Builder trustToolHints(boolean trustToolHints) {
+            this.trustToolHints = trustToolHints;
             return this;
         }
 
@@ -2418,6 +2473,34 @@ public class DefaultMcpClient implements McpClient {
          */
         public Builder multiRoundTripMaxRetries(int multiRoundTripMaxRetries) {
             this.multiRoundTripMaxRetries = multiRoundTripMaxRetries;
+            return this;
+        }
+
+        /**
+         * The maximum size, in characters, that the client adds to the tool input schemas of one tools/list
+         * response (one page of the tool list) when it inlines the {@code $ref} definitions inside {@code allOf}.
+         * Inlining copies the referenced definition each time it is used, so a small schema can expand into
+         * millions of schema nodes, use up memory and CPU, and make every request to the model very large.
+         * The size is an estimate of the JSON text of the copies: each schema node, its description, property
+         * names, required names and enum values.
+         * The tools of one response share this limit, in the order the server lists them.
+         * When the limit is reached, the tool that goes over it, and every later tool in the same response
+         * that inlines {@code $ref} definitions, is left out of the tool list with a warning in the log.
+         * Schemas without such {@code $ref} definitions are not counted.
+         * Defaults to 10,000,000.
+         * <p>
+         * Independently of this limit, a tool is also left out when its input schema nests more than 64
+         * {@code $ref} definitions inside {@code allOf}, or is nested more than 500 levels deep while
+         * definitions are inlined. Raising this limit does not help in these cases.
+         *
+         * @param maxToolSchemaSize the maximum size in characters, must be greater than zero;
+         *                          {@code null} means the default. {@link #build()} throws an
+         *                          {@link IllegalArgumentException} for zero or a negative value.
+         * @return this builder
+         * @since 1.25.0
+         */
+        public Builder maxToolSchemaSize(Integer maxToolSchemaSize) {
+            this.maxToolSchemaSize = maxToolSchemaSize;
             return this;
         }
 

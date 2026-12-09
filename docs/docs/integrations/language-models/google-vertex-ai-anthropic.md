@@ -100,7 +100,7 @@ public class VertexAiAnthropicExample {
 
     private static final String PROJECT_ID = "YOUR-PROJECT-ID";
     private static final String LOCATION = "us-central1";
-    private static final String MODEL_NAME = "claude-3-5-sonnet-v2@20241022";
+    private static final String MODEL_NAME = "claude-sonnet-5-5";
 
     public static void main(String[] args) {
         ChatModel model = VertexAiAnthropicChatModel.builder()
@@ -241,7 +241,7 @@ import dev.langchain4j.data.message.UserMessage;
 ChatModel model = VertexAiAnthropicChatModel.builder()
     .project(PROJECT_ID)
     .location(LOCATION)
-    .modelName("claude-3-5-sonnet-v2@20241022")
+    .modelName("claude-sonnet-5-5")
     .build();
 
 Image image = Image.builder()
@@ -271,7 +271,7 @@ import dev.langchain4j.model.output.structured.JsonObjectSchema;
 ChatModel model = VertexAiAnthropicChatModel.builder()
         .project(PROJECT_ID)
         .location(LOCATION)
-        .modelName("claude-3-5-sonnet-v2@20241022")
+        .modelName("claude-sonnet-5-5")
         .build();
 
 ToolSpecification weatherToolSpec = ToolSpecification.builder()
@@ -345,7 +345,7 @@ import dev.langchain4j.data.message.SystemMessage;
 ChatModel model = VertexAiAnthropicChatModel.builder()
     .project(PROJECT_ID)
     .location(LOCATION)
-    .modelName("claude-3-5-sonnet-v2@20241022")
+    .modelName("claude-sonnet-5-5")
     .enablePromptCaching(true)
     .build();
 
@@ -379,10 +379,10 @@ import java.io.FileInputStream;
 GoogleCredentials credentials = GoogleCredentials.fromStream(
     new FileInputStream("path/to/service-account-key.json"));
 
-ChatModel model = VertexAiAthropicChatModel.builder()
+ChatModel model = VertexAiAnthropicChatModel.builder()
     .project(PROJECT_ID)
     .location(LOCATION)
-    .modelName("claude-3-5-sonnet-v2@20241022")
+    .modelName("claude-sonnet-5-5")
     .credentials(credentials)
     .build();
 ```

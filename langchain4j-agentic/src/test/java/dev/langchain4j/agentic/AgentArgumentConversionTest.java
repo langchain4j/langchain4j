@@ -10,7 +10,10 @@ import dev.langchain4j.service.V;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -52,6 +55,70 @@ class AgentArgumentConversionTest {
     interface CountingAgent {
         @Agent("counts something")
         String count(@V("doc") BigInteger count);
+    }
+
+    interface TaggingAgent {
+        @Agent("tags something")
+        String tag(@V("doc") String[] tags);
+    }
+
+    interface ScoringAgent {
+        @Agent("scores something")
+        String score(@V("doc") int[] scores);
+    }
+
+    interface LabelingAgent {
+        @Agent("labels something")
+        String label(@V("doc") Set<String> labels);
+    }
+
+    interface ListingAgent {
+        @Agent("lists something")
+        String list(@V("doc") List<String> items);
+    }
+
+    @Test
+    void a_list_from_the_planner_is_converted_to_an_array_argument() {
+        assertThat(arguments(TaggingAgent.class, List.of("urgent", "legal")))
+                .isEqualTo(new String[] {"urgent", "legal"});
+        assertThat(arguments(ScoringAgent.class, List.of(1, 2, 3))).isEqualTo(new int[] {1, 2, 3});
+    }
+
+    @Test
+    void a_list_from_the_planner_is_converted_to_a_set_argument() {
+        assertThat(arguments(LabelingAgent.class, List.of("urgent", "legal")))
+                .isInstanceOf(Set.class)
+                .isEqualTo(Set.of("urgent", "legal"));
+    }
+
+    @Test
+    void a_list_argument_is_passed_unchanged() {
+        List<String> items = List.of("urgent", "legal");
+        assertThat(arguments(ListingAgent.class, items)).isSameAs(items);
+    }
+
+    @Test
+    void a_list_that_cannot_be_read_as_the_array_names_the_argument() {
+        assertThatThrownBy(() -> arguments(ScoringAgent.class, List.of(Map.of("score", 1))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc'");
+    }
+
+    public static class Tagger {
+        @Agent(description = "tags a request", outputKey = "tagged")
+        public String tag(@V("tags") String[] tags) {
+            return "tagged " + Arrays.toString(tags);
+        }
+    }
+
+    @Test
+    void an_agent_with_an_array_argument_can_be_invoked_with_a_list() {
+        UntypedAgent agent = AgenticServices.sequenceBuilder()
+                .subAgents(new Tagger())
+                .outputKey("tagged")
+                .build();
+
+        assertThat(agent.invoke(Map.of("tags", List.of("urgent", "legal")))).isEqualTo("tagged [urgent, legal]");
     }
 
     @Test

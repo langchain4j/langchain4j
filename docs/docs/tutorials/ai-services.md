@@ -404,6 +404,7 @@ the LLM (e.g., because tools were executed), it will sum token usages of all cal
 - `FinishReason` of the final chat response
 - All intermediate `ChatResponse`s
 - The final `ChatResponse`
+- The tool calls that wait for approval, when the invocation was suspended for [tool approval](/tutorials/tool-approval)
 
 An example:
 ```java
@@ -555,7 +556,7 @@ but now we have the JSON mode feature, which is more suitable for this purpose.
 Here is how to enable JSON mode:
 
 - For OpenAI:
-  - For newer models that support [Structured Outputs](https://openai.com/index/introducing-structured-outputs-in-the-api/) (e.g., `gpt-4o-mini`, `gpt-4o-2024-08-06`):
+  - For newer models that support [Structured Outputs](https://openai.com/index/introducing-structured-outputs-in-the-api/) (e.g., `gpt-6-luna`):
     ```java
     OpenAiChatModel.builder()
         ...
@@ -564,7 +565,7 @@ Here is how to enable JSON mode:
         .build();
     ```
     See more details [here](/integrations/language-models/open-ai#structured-outputs).
-  - For older models (e.g. gpt-3.5-turbo, gpt-4):
+  - For older models without Structured Outputs support:
     ```java
     OpenAiChatModel.builder()
         ...
@@ -712,9 +713,15 @@ for example if neither or both of `onError(...)` and `ignoreErrors()` are called
 or if your `onRetrieved` callback or the chat request transformer of the AI Service throws.
 If your `onError` callback throws an exception, it is logged and not thrown from `start()`,
 but an `Error` that it throws on the calling thread before `start()` returns comes out of `start()`.
-If you call `ignoreErrors()` instead of `onError(...)`, failures are only logged,
+If you call `ignoreErrors()` instead of `onError(...)`, failures are only logged
+(except a [tool approval](/tutorials/tool-approval) `ToolApprovalStateException`, for example for a new message while
+tool calls wait for approval, which `start()` throws),
 and after a failure of the model call no other callback is called,
 so code that waits for `onCompleteResponse` (like the `futureResponse.join()` above) would wait forever.
+
+When tool calls can wait for [tool approval](/tutorials/tool-approval), also register `onToolApprovalRequested(...)`:
+it is called instead of `onCompleteResponse(...)` when the invocation suspends. See
+[Streaming and asynchronous AI Services](/tutorials/tool-approval#streaming-and-asynchronous-ai-services).
 
 ### Streaming Cancellation
 

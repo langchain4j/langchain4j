@@ -1,5 +1,7 @@
 package dev.langchain4j.service;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.runtime;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.copy;
@@ -8,6 +10,14 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
 import static dev.langchain4j.service.tool.ToolService.shouldReturnImmediately;
 
+import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
+import java.util.Optional;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
+import dev.langchain4j.service.AiServiceStreamingEvent.ToolApprovalRequestedEvent;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -54,13 +64,15 @@ import dev.langchain4j.service.tool.ToolExecutionRound;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import org.jspecify.annotations.Nullable;
 import java.util.concurrent.Flow;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import mutiny.zero.BackpressureStrategy;
 import mutiny.zero.Tube;
@@ -143,6 +155,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
     private final InvocationContext invocationContext;
     private final GuardrailRequestParams commonGuardrailParams;
     private final Object methodKey;
+    private final ToolApprovalResponse toolApprovalResponse;
 
     private final Flow.Publisher<AiServiceStreamingEvent> delegate;
 
@@ -156,6 +169,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         this.invocationContext = parameters.invocationContext();
         this.commonGuardrailParams = parameters.commonGuardrailParams();
         this.methodKey = parameters.methodKey();
+        this.toolApprovalResponse = parameters.toolApprovalResponse();
 
         TubeConfiguration config = new TubeConfiguration()
                 .withBackpressureStrategy(BackpressureStrategy.BUFFER)
@@ -258,6 +272,11 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         private final CompletableFuture<Void> cancellation = new CompletableFuture<>();
         private final AtomicReference<CompletableFuture<?>> guardrailsFuture = new AtomicReference<>();
         private final AtomicReference<CompletableFuture<?>> toolResultsPersistence = new AtomicReference<>();
+
+        // the suspended LLM response whose round this invocation resumes, once its suspension is off: a failure or a
+        // cancellation stores the results of its calls that have none, once
+        private volatile @Nullable AiMessage resumedReply;
+        private final AtomicBoolean missingResultsStored = new AtomicBoolean();
         // the requests of the round whose tools are collected for compensation but whose results are not saved yet
         private volatile @Nullable List<ToolExecutionRequest> unsavedRoundRequests;
         private final List<ToolService.CompensableToolExecution> compensableExecutions =
@@ -295,23 +314,27 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 InflightRound round = (InflightRound) claimed[0];
                 StartedRound startedRound = (StartedRound) claimed[1];
                 if (round != null) {
-                    round.outcome().whenComplete((outcome, error) -> compensateCanceledRound(outcome));
+                    round.outcome()
+                            .whenComplete((outcome, error) -> compensateCanceledRound(outcome)
+                                    .whenComplete((ignored, compensationError) -> storeMissingResultsAfterCancel()));
                 } else if (startedRound != null && !startedRound.tools().isEmpty()) {
                     // the tools registered for the round may not have started in the round yet, so they are waited
                     // for before the round is settled
-                    CompletableFuture.allOf(startedRound.tools().values().toArray(CompletableFuture[]::new))
+                    CompletableFuture.allOf(startedRound.tools().values().stream()
+                                    .map(StartedCall::future)
+                                    .toArray(CompletableFuture[]::new))
                             .handle((ignored, ignoredError) -> null)
-                            .thenCompose(ignored -> startedRound
-                                    .round()
-                                    .completeAsync(
-                                            new ArrayList<>(startedRound.tools().keySet())))
-                            .whenComplete((outcome, error) -> compensateCanceledRound(outcome));
+                            .thenCompose(ignored -> startedRound.round().completeAsync())
+                            .whenComplete((outcome, error) -> compensateCanceledRound(outcome)
+                                    .whenComplete((ignored, compensationError) -> storeMissingResultsAfterCancel()));
                 } else {
                     CompletableFuture<?> persistence = toolResultsPersistence.get();
                     if (persistence != null) {
-                        persistence.whenComplete((ignored, error) -> doCancellationCompensation(null));
+                        persistence.whenComplete((ignored, error) -> doCancellationCompensation(null)
+                                .whenComplete((done, compensationError) -> storeMissingResultsAfterCancel()));
                     } else {
-                        doCancellationCompensation(null);
+                        doCancellationCompensation(null)
+                                .whenComplete((done, compensationError) -> storeMissingResultsAfterCancel());
                     }
                 }
             });
@@ -340,6 +363,12 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                         .eventListenerRegistrar(context.eventListenerRegistrar)
                         .build();
 
+                if (toolApprovalResponse != null) {
+                    // a resumed invocation starts with the suspended tool calls, not with a model call
+                    resume(chatRequest, toolServiceContext, parameters);
+                    return;
+                }
+
                 fireRequestIssuedEvent(chatRequest);
 
                 startRound(chatRequest, toolServiceContext, parameters);
@@ -355,7 +384,10 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 return;
             }
 
-            Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> startedTools = new LinkedHashMap<>();
+            Map<Integer, StartedCall> startedTools = new ConcurrentHashMap<>();
+            // a tool call policy decides about all calls of the response at once: no tool starts before it is complete
+            boolean decidesToolCalls = (currentToolContext != null)
+                    && context.toolService.toolCallPolicy(currentToolContext).isPresent();
             StartedRound startedRound = new StartedRound(
                     context.toolService.startRound(
                             currentToolContext, invocationContext, context.eventListenerRegistrar, cancellation),
@@ -401,14 +433,19 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                         tube.send(new PartialToolCallEvent(partialToolCall, invocationContext));
                     } else if (event instanceof CompleteToolCall completeToolCall) {
                         tube.send(new CompleteToolCallEvent(completeToolCall, invocationContext));
+                        if (decidesToolCalls) {
+                            return;
+                        }
                         ToolExecutionRequest toolRequest = completeToolCall.toolExecutionRequest();
+                        int index = completeToolCall.index();
                         // registered before it starts, so that a cancellation waits for it, also when the
-                        // executor runs it inline
+                        // executor runs it inline; a position announced twice is started once
                         CompletableFuture<Void> start = new CompletableFuture<>();
                         CompletableFuture<ToolExecutionResult> startedTool =
                                 start.thenCompose(ignored -> startedRound
                                         .round()
                                         .startTool(
+                                                index,
                                                 toolRequest,
                                                 Loop.this::emitBeforeToolExecution,
                                                 Loop.this::emitAfterToolExecution,
@@ -416,10 +453,9 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                         boolean registered = underAccumulatorLock(() -> {
                             boolean isCurrentRound =
                                     !tube.cancelled() && (startedRoundTools.get() == startedRound);
-                            if (isCurrentRound) {
-                                startedTools.put(toolRequest, startedTool);
-                            }
-                            return isCurrentRound;
+                            return isCurrentRound
+                                    && startedTools.putIfAbsent(index, new StartedCall(index, toolRequest, startedTool))
+                                            == null;
                         });
                         if (registered) {
                             start.complete(null);
@@ -469,6 +505,14 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                         context.toolService.maxToolCallingRoundTrips());
             }
 
+            Optional<ToolCallPolicy> policy = aiMessage.hasToolExecutionRequests()
+                    ? context.toolService.toolCallPolicy(currentToolContext)
+                    : Optional.empty();
+            if (policy.isPresent()) {
+                decideThenContinue(chatRequest, currentToolContext, parameters, chatResponse, startedRound, policy.get());
+                return;
+            }
+
             getMemory().addAsync(List.of(aiMessage)).whenComplete((ignored, error) -> {
                 if (error != null) {
                     fail(error);
@@ -485,6 +529,185 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
             });
         }
 
+        /**
+         * Decides about the calls of a response with a tool call policy before the response is stored, so that a
+         * suspended response is stored with its mark: then the stream ends with a {@link ToolApprovalRequestedEvent};
+         * otherwise the round runs as decided. A failure fails the stream without storing the response, since its
+         * calls would have no results.
+         */
+        private void decideThenContinue(
+                ChatRequest chatRequest,
+                ToolServiceContext currentToolContext,
+                ChatRequestParameters parameters,
+                ChatResponse chatResponse,
+                StartedRound startedRound,
+                ToolCallPolicy policy) {
+            AiMessage aiMessage = chatResponse.aiMessage();
+            // the policy gets the conversation of the chat memory, as in the other modes
+            getMemory()
+                    .messagesAsync()
+                    .thenCompose(history -> {
+                        CompletableFuture<List<ToolCallWithStatus>> decision = context.toolService.decideRoundAsync(
+                                startedRound.round(),
+                                policy,
+                                aiMessage,
+                                history,
+                                currentToolContext,
+                                invocationContext,
+                                context.eventListenerRegistrar);
+                        propagateCancellation(cancellation, decision);
+                        return decision;
+                    })
+                    .whenComplete((decidedCalls, decisionError) -> {
+                        try {
+                            continueAfterDecision(
+                                    currentToolContext, parameters, chatResponse, startedRound, decidedCalls,
+                                    decisionError);
+                        } catch (Throwable t) {
+                            fail(t);
+                        }
+                    });
+        }
+
+        private void continueAfterDecision(
+                ToolServiceContext currentToolContext,
+                ChatRequestParameters parameters,
+                ChatResponse chatResponse,
+                StartedRound startedRound,
+                List<ToolCallWithStatus> decidedCalls,
+                Throwable decisionError) {
+            AiMessage aiMessage = chatResponse.aiMessage();
+            if (tube.cancelled()) {
+                return;
+            }
+            if (decisionError != null) {
+                ToolService.fireEventsOfFailedRound(
+                        invocationContext, startedRound.round(), context.eventListenerRegistrar);
+                // no call of the round ran; the compensable tools of the earlier rounds are rolled back, as in the
+                // other modes
+                Throwable cause = unwrapCompletionException(decisionError);
+                context.toolService
+                        .startRound(currentToolContext, invocationContext, context.eventListenerRegistrar, cancellation)
+                        .completeAsync()
+                        .thenCompose(noCalls -> context.toolService.compensateCollectedRoundAsync(
+                                noCalls,
+                                List.of(),
+                                compensableExecutions,
+                                true,
+                                getMemory(),
+                                messages,
+                                invocationContext,
+                                context.eventListenerRegistrar,
+                                tube::send,
+                                cause))
+                        .whenComplete((ignored, compensationError) -> {
+                            if (compensationError != null) {
+                                cause.addSuppressed(unwrapCompletionException(compensationError));
+                            }
+                            fail(cause);
+                        });
+                return;
+            }
+            Optional<ToolApprovalRequest> suspension =
+                    ToolService.toolApprovalRequest(decidedCalls, currentToolContext);
+            AiMessage stored =
+                    suspension.map(suspended -> ToolApprovalMarker.mark(aiMessage, suspended)).orElse(aiMessage);
+            getMemory().addAsync(List.of(stored)).whenComplete((ignored, storeError) -> {
+                if (storeError != null) {
+                    fail(storeError);
+                    return;
+                }
+                if (tube.cancelled()) {
+                    if (suspension.isPresent()) {
+                        // cancelled while the suspension was stored: nobody gets its request, so the calls get a
+                        // result that says so, and nothing waits for approval
+                        ToolApprovalMarker.storeMissingResultsAsync(getMemory(), stored)
+                                .whenComplete((ignoredResults, resultsError) -> {
+                                    if (resultsError != null) {
+                                        LOG.warn(
+                                                "Failed to store the results of the calls of a cancelled invocation",
+                                                unwrapCompletionException(resultsError));
+                                    }
+                                });
+                    }
+                    return;
+                }
+                try {
+                    if (suspension.isPresent()) {
+                        tube.send(new IntermediateResponseEvent(chatResponse, invocationContext));
+                        completeWithToolApprovalRequested(
+                                buildFinalResponse(chatResponse, stored), suspension.get());
+                    } else {
+                        afterAiMessageAdded(
+                                currentToolContext, parameters, chatResponse, aiMessage, startedRound);
+                    }
+                } catch (Throwable t) {
+                    fail(t);
+                }
+            });
+        }
+
+        /**
+         * Resumes a suspended invocation: checks that the conversation still ends with the round the response answers,
+         * then runs it as decided and approved, and continues as after a response of the model.
+         */
+        private void resume(
+                ChatRequest chatRequest, ToolServiceContext currentToolContext, ChatRequestParameters parameters) {
+            context.toolService
+                    .startResumeAsync(toolApprovalResponse, invocationContext.chatMemoryId(), getMemory(), history -> {
+                        if (tube.cancelled()) {
+                            // the suspension stays: nothing ran, it can still be resumed
+                            throw new CancellationException();
+                        }
+                        return currentToolContext;
+                    })
+                    .whenComplete((start, error) -> {
+                        if (error != null) {
+                            fail(error); // nothing is reported when the stream was cancelled
+                            return;
+                        }
+                        AiMessage suspendedAiMessage = start.suspendedAiMessage();
+                        resumedReply = suspendedAiMessage;
+                        if (tube.cancelled()) {
+                            storeMissingResultsAfterCancel();
+                            return;
+                        }
+                        try {
+                            StartedRound startedRound = new StartedRound(
+                                    context.toolService.startRound(
+                                            currentToolContext,
+                                            invocationContext,
+                                            context.eventListenerRegistrar,
+                                            cancellation),
+                                    Map.of());
+                            underAccumulatorLock(() -> {
+                                startedRoundTools.set(startedRound);
+                                return null;
+                            });
+                            context.toolService.applyApprovals(
+                                    startedRound.round(),
+                                    suspendedAiMessage.toolExecutionRequests(),
+                                    toolApprovalResponse,
+                                    invocationContext,
+                                    context.eventListenerRegistrar);
+                            lastChatRequest = chatRequest;
+                            roundTripsLeft--;
+                            resumingSuspendedResponse = true;
+                            afterAiMessageAdded(
+                                    currentToolContext,
+                                    parameters,
+                                    ChatResponse.builder().aiMessage(suspendedAiMessage).build(),
+                                    suspendedAiMessage,
+                                    startedRound);
+                        } catch (Throwable t) {
+                            fail(t);
+                        }
+                    });
+        }
+
+        // the suspended response that is resumed was reported by the suspended invocation: no IntermediateResponseEvent
+        private volatile boolean resumingSuspendedResponse;
+
         private void afterAiMessageAdded(
                 ToolServiceContext currentToolContext,
                 ChatRequestParameters parameters,
@@ -492,15 +715,25 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 AiMessage aiMessage,
                 StartedRound startedRound) {
 
-            if (!aiMessage.hasToolExecutionRequests()) {
+            if (!aiMessage.hasToolExecutionRequests() && startedRound.tools().isEmpty()) {
                 emitFinalResponse(chatResponse, aiMessage, currentToolContext, parameters);
                 return;
             }
 
-            tube.send(new IntermediateResponseEvent(chatResponse, invocationContext));
+            if (resumingSuspendedResponse) {
+                resumingSuspendedResponse = false;
+            } else if (aiMessage.hasToolExecutionRequests()) {
+                tube.send(new IntermediateResponseEvent(chatResponse, invocationContext));
+            }
 
-            CompletableFuture<ToolExecutionRound.Outcome> toolResultsFuture =
-                    completeStartedRound(aiMessage, startedRound);
+            var toolRequests = aiMessage.toolExecutionRequests();
+            var positionError = AiServiceStreamingResponseHandler.unknownToolCallPosition(
+                            startedRound.tools().keySet(), toolRequests.size())
+                    .orElse(null);
+
+            // the round is registered before the calls that were not started yet start, so that a cancel from now on
+            // waits for them and rolls them back
+            CompletableFuture<ToolExecutionRound.Outcome> toolResultsFuture = new CompletableFuture<>();
             InflightRound round = new InflightRound(toolResultsFuture);
             boolean promoted = underAccumulatorLock(() -> {
                 if (tube.cancelled()) {
@@ -511,8 +744,18 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 return true;
             });
             if (!promoted) {
-                return;
+                return; // cancelled before these calls started: the cancel settles the calls that had started
             }
+            failOnThrow(() -> (positionError != null)
+                            ? startedRound.round().completeAsync()
+                            : completeStartedRound(toolRequests, startedRound))
+                    .whenComplete((outcome, error) -> {
+                if (error != null) {
+                    toolResultsFuture.completeExceptionally(error);
+                } else {
+                    toolResultsFuture.complete(outcome);
+                }
+            });
 
             toolResultsFuture.whenComplete((outcome, error) -> {
                 // anything that throws here (collecting the round for compensation included) must end the stream:
@@ -540,7 +783,10 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                         doCancellationCompensation(null); // this round is already collected above
                         return;
                     }
-                    afterToolsExecuted(chatResponse, aiMessage, currentToolContext, parameters, outcome);
+                    Throwable firstError = (positionError != null)
+                            ? positionError
+                            : outcome.firstError().orElse(null);
+                    afterToolsExecuted(chatResponse, aiMessage, currentToolContext, parameters, outcome, firstError);
                 } catch (Throwable t) {
                     fail(t);
                 }
@@ -573,8 +819,8 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
          * {@code ToolCompensatedEvent} fires here. A failure is logged, as the invocation was cancelled and there is
          * nobody to report it to.
          */
-        private void doCancellationCompensation(ToolExecutionRound.@Nullable Outcome currentRound) {
-            context.toolService
+        private CompletableFuture<Void> doCancellationCompensation(ToolExecutionRound.@Nullable Outcome currentRound) {
+            return context.toolService
                     .compensateOnCancellationAsync(
                             currentRound,
                             (currentRound != null) ? currentRound.requests() : unsavedRoundRequests,
@@ -592,60 +838,75 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                     });
         }
 
-        private void compensateCanceledRound(ToolExecutionRound.Outcome outcome) {
-            doCancellationCompensation(outcome);
+        private CompletableFuture<Void> compensateCanceledRound(ToolExecutionRound.Outcome outcome) {
+            return doCancellationCompensation(outcome);
+        }
+
+        /**
+         * Once nothing of a cancelled resume runs any more: stores the results of the calls of the resumed LLM response
+         * that have none. A failure is logged, as the invocation was cancelled and there is nobody to report it to.
+         */
+        private void storeMissingResultsAfterCancel() {
+            AiMessage resumedAiMessage = resumedReply;
+            if (resumedAiMessage == null || !missingResultsStored.compareAndSet(false, true)) {
+                return;
+            }
+            ToolApprovalMarker.storeMissingResultsAsync(getMemory(), resumedAiMessage)
+                    .whenComplete((ignored, error) -> {
+                        if (error != null) {
+                            LOG.warn(
+                                    "Failed to store the results of the tool calls that the cancelled resume did not"
+                                            + " complete",
+                                    unwrapCompletionException(error));
+                        }
+                    });
         }
 
         private record InflightRound(CompletableFuture<ToolExecutionRound.Outcome> outcome) {}
 
         /**
-         * The round of a model response, and the tools started for it as their {@code CompleteToolCall} arrived, in
-         * the order they were announced.
+         * The round of a model response, and the tools started for it as their {@code CompleteToolCall} arrived, by
+         * the position of their tool call in the response.
          */
-        private record StartedRound(
-                ToolExecutionRound round, Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tools) {}
+        private record StartedRound(ToolExecutionRound round, Map<Integer, StartedCall> tools) {}
+
+        /** A tool started for the call announced at {@code index}, which is the position the round executes it at. */
+        private record StartedCall(
+                int index, ToolExecutionRequest request, CompletableFuture<ToolExecutionResult> future) {}
 
         /**
-         * Completes the round of {@code aiMessage} once the tools that were already started eagerly (on their
-         * CompleteToolCall) have ended, reporting them in request order, with the requests of {@code aiMessage}, which
-         * the chat memory keeps. Any requested tool that was not started
-         * eagerly (e.g. a provider emitted no matching CompleteToolCall) is started now, so the round is always
-         * complete.
+         * Completes the round of {@code toolRequests} once the tools that were already started eagerly (on their
+         * CompleteToolCall) have ended, reporting them in request order, with the requests of the final response, which
+         * the chat memory keeps. When every call was announced, the calls are matched to the final response in the
+         * order of their announced positions, which then do not need to start from 0. Otherwise, any requested tool
+         * that was not started eagerly (e.g. a provider emitted no matching CompleteToolCall, or a tool call policy
+         * decided about the calls first) is started now, at its own position. The caller has already checked the
+         * announced positions.
          * <p>
-         * A tool call is matched to what was started for it by position, because the same call is not always
-         * {@link Object#equals(Object) equal} on both sides: some providers rebuild the request for the final
-         * response, re-serializing the arguments JSON with a different key order or spacing. Tool calls are
-         * announced in the order they appear in the response, so positions line up whenever every call was
-         * announced; otherwise each request is looked up on its own and the missing ones are started here.
+         * A tool call is handled by its position in the response, never by its request: the same call is not always
+         * {@link Object#equals(Object) equal} on both sides (some providers rebuild the request for the final
+         * response, re-serializing the arguments JSON with a different key order or spacing), and a model that sends
+         * no tool call ids can make the same call twice, which is two calls.
          */
         private CompletableFuture<ToolExecutionRound.Outcome> completeStartedRound(
-                AiMessage aiMessage, StartedRound startedRound) {
-
-            List<ToolExecutionRequest> toolRequests = aiMessage.toolExecutionRequests();
-            Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> startedTools = startedRound.tools();
-            List<ToolExecutionRequest> startedInAnnouncedOrder = new ArrayList<>(startedTools.keySet());
-            boolean everyToolCallWasAnnounced = startedInAnnouncedOrder.size() == toolRequests.size();
-
-            // each call as it was started, in request order
-            List<ToolExecutionRequest> calls = new ArrayList<>();
+                List<ToolExecutionRequest> toolRequests, StartedRound startedRound) {
+            Map<Integer, StartedCall> startedTools = startedRound.tools();
+            if (startedTools.size() == toolRequests.size()) {
+                return startedRound.round().completeAsync(toolRequests);
+            }
             for (int i = 0; i < toolRequests.size(); i++) {
-                ToolExecutionRequest toolRequest = toolRequests.get(i);
-                if (everyToolCallWasAnnounced) {
-                    calls.add(startedInAnnouncedOrder.get(i));
-                } else {
-                    if (!startedTools.containsKey(toolRequest)) {
-                        startedRound
-                                .round()
-                                .startTool(
-                                        toolRequest,
-                                        this::emitBeforeToolExecution,
-                                        this::emitAfterToolExecution,
-                                        toolExecutor);
-                    }
-                    calls.add(toolRequest);
+                if (!startedTools.containsKey(i)) {
+                    startedRound
+                            .round()
+                            .startTool(
+                                    i,
+                                    toolRequests.get(i),
+                                    this::emitBeforeToolExecution,
+                                    this::emitAfterToolExecution,
+                                    toolExecutor);
                 }
             }
-            return startedRound.round().completeAsync(calls, toolRequests);
+            return startedRound.round().completeAsync(toolRequests);
         }
 
         private void afterToolsExecuted(
@@ -653,9 +914,9 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 AiMessage aiMessage,
                 ToolServiceContext currentToolContext,
                 ChatRequestParameters parameters,
-                ToolExecutionRound.Outcome round) {
+                ToolExecutionRound.Outcome round,
+                @Nullable Throwable firstError) {
 
-            Throwable firstError = round.firstError().orElse(null);
             ToolService.ToolResultsOutcome outcome = context.toolService.processToolResults(
                     context, round, new ArrayList<>(), invocationContext, currentToolContext);
 
@@ -663,7 +924,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                     round,
                     outcome.resultMessages(),
                     compensableExecutions,
-                    outcome.anyToolErrored(),
+                    (firstError != null) || outcome.anyToolErrored(),
                     getMemory(),
                     messages,
                     invocationContext,
@@ -733,7 +994,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                                     nextMessages,
                                     invocationContext,
                                     currentToolContext,
-                                    round.results(),
+                                    ToolService.resultsOf(round),
                                     parameters);
 
                             startRound(next.chatRequest(), next.toolServiceContext(), next.parameters());
@@ -803,6 +1064,16 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                     .build();
         }
 
+        /**
+         * Ends a suspended stream. Listeners get the suspended response, with its mark and the token usage of the whole
+         * invocation, as the result of the invocation.
+         */
+        private void completeWithToolApprovalRequested(ChatResponse suspendedResponse, ToolApprovalRequest request) {
+            fireInvocationComplete(suspendedResponse);
+            tube.send(new ToolApprovalRequestedEvent(request, invocationContext));
+            tube.complete();
+        }
+
         private void completeWithFinalResponse(ChatResponse finalChatResponse) {
             fireInvocationComplete(finalChatResponse);
             tube.send(new FinalResponseEvent(finalChatResponse, invocationContext));
@@ -814,8 +1085,26 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 return;
             }
             Throwable cause = unwrapCompletionException(error);
-            fireErrorReceived(cause);
-            tube.fail(cause);
+            AiMessage resumedAiMessage = resumedReply;
+            if (resumedAiMessage == null || !missingResultsStored.compareAndSet(false, true)) {
+                fireErrorReceived(cause);
+                tube.fail(cause);
+                return;
+            }
+            // the suspension is off: no call of the resumed LLM response may stay without a result
+            CompletableFuture<Void> stored;
+            try {
+                stored = ToolApprovalMarker.storeMissingResultsAsync(getMemory(), resumedAiMessage);
+            } catch (RuntimeException e) {
+                stored = CompletableFuture.failedFuture(e);
+            }
+            stored.whenComplete((ignored, storeError) -> {
+                if (storeError != null) {
+                    cause.addSuppressed(unwrapCompletionException(storeError));
+                }
+                fireErrorReceived(cause);
+                tube.fail(cause);
+            });
         }
 
         private ChatMemory initTemporaryMemory() {

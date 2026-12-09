@@ -140,6 +140,20 @@ public abstract class AbstractDecisionModelIT {
     }
 
     @Test
+    void should_follow_request_instructions() {
+
+        // without the instructions, an outage is a support ticket: the model can only answer "billing" by following them
+        DecisionResponse response = model().decide(DecisionRequest.builder()
+                .instructions("ZX-9 is the name of our invoicing system. "
+                        + "Every ticket about ZX-9 goes to the billing team, whatever the problem is.")
+                .input("ZX-9 is down again, please fix it today.")
+                .question("team", TEAM)
+                .build());
+
+        assertThat(response.choice("team").value()).isEqualTo("billing");
+    }
+
+    @Test
     void should_decide_asynchronously() {
 
         assumeTrue(supportsAsync());

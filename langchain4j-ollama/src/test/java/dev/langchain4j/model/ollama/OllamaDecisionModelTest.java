@@ -653,6 +653,106 @@ class OllamaDecisionModelTest {
     }
 
     @Test
+    void should_add_request_instructions_in_front_of_each_question_and_keep_the_input() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(answers(
+                "\"refund\": {\"type\": \"noul\", \"noul\": 0.9}",
+                "\"team\": {\"type\": \"choice\", \"choice\": \"billing\"}",
+                "\"severity\": {\"type\": \"score\", \"score\": 0.2}")));
+        DecisionRequest request = DecisionRequest.builder()
+                .instructions("Any message that asks for money back is a refund request, also a partial refund.")
+                .input("I want 20 euros back.")
+                .question(
+                        "refund",
+                        YesNoQuestion.builder()
+                                .text("Is this a refund request?")
+                                .yesWhen("They ask for money back")
+                                .build())
+                .question(
+                        "team",
+                        ChoiceQuestion.builder()
+                                .text("Which team should handle this?")
+                                .option("billing", "Payments and refunds")
+                                .option("support", "Problems using the product")
+                                .build())
+                .question(
+                        "severity",
+                        ScaleQuestion.builder()
+                                .text("How severe is it?")
+                                .level("Minor")
+                                .level("Major")
+                                .build())
+                .build();
+
+        // when
+        model(httpClient).decide(request);
+
+        // then
+        Map<?, ?> body = Json.fromJson(httpClient.request().body(), Map.class);
+        assertThat(body.get("state")).isEqualTo("I want 20 euros back.");
+        Map<?, ?> questions = (Map<?, ?>) body.get("questions");
+        assertThat(((Map<?, ?>) questions.get("refund")).get("instructions"))
+                .isEqualTo("Any message that asks for money back is a refund request, also a partial refund.\n\nIs this a refund request?\nAnswer yes when: They ask for money back");
+        assertThat(((Map<?, ?>) questions.get("team")).get("instructions"))
+                .isEqualTo("Any message that asks for money back is a refund request, also a partial refund.\n\nWhich team should handle this?");
+        assertThat(((Map<?, ?>) questions.get("severity")).get("instructions"))
+                .isEqualTo("Any message that asks for money back is a refund request, also a partial refund.\n\nHow severe is it?");
+    }
+
+
+    @Test
+    void should_reject_instructions_together_with_custom_questions_without_calling_the_api() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+        DecisionRequest request = REQUEST.toBuilder()
+                .instructions("Any message that asks for money back is a refund request.")
+                .parameters(OllamaDecisionRequestParameters.builder()
+                        .customParameters(Map.of("questions", Map.of()))
+                        .build())
+                .build();
+
+        // when-then
+        assertThatThrownBy(() -> model(httpClient).decide(request))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("custom parameter 'questions'");
+        assertThat(model(httpClient).decideAsync(request))
+                .failsWithin(Duration.ZERO)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(IllegalArgumentException.class);
+        assertThat(httpClient.requests()).isEmpty();
+    }
+
+    @Test
+    void should_add_no_when_criterion_after_request_instructions() {
+
+        // given
+        MockHttpClient httpClient =
+                MockHttpClient.thatAlwaysResponds(ok(answers("\"refund\": {\"type\": \"noul\", \"noul\": 0.1}")));
+
+        // when
+        model(httpClient)
+                .decide(DecisionRequest.builder()
+                        .instructions("Any message that asks for money back is a refund request.")
+                        .input("Where is my parcel?")
+                        .question(
+                                "refund",
+                                YesNoQuestion.builder()
+                                        .text("Is this a refund request?")
+                                        .noWhen("They only ask about a delivery")
+                                        .build())
+                        .build());
+
+        // then
+        Map<?, ?> body = Json.fromJson(httpClient.request().body(), Map.class);
+        Map<?, ?> refund = (Map<?, ?>) ((Map<?, ?>) body.get("questions")).get("refund");
+        assertThat(refund.get("instructions"))
+                .isEqualTo("Any message that asks for money back is a refund request.\n\n"
+                        + "Is this a refund request?\nAnswer no when: They only ask about a delivery");
+        assertThat(refund.get("criteria")).isNull();
+    }
+    @Test
     void should_send_levels_without_descriptions_as_their_labels() {
 
         // given

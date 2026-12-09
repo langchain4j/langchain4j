@@ -47,10 +47,12 @@ import dev.langchain4j.service.AiServiceStreamingEvent.IntermediateResponseEvent
 import dev.langchain4j.service.AiServiceStreamingEvent.PartialResponseEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.RawEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.RetrievedContentsEvent;
+import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -1219,6 +1221,71 @@ class AiServiceStreamingPublisherTest {
             assertThat(event.request().name()).isEqualTo("credit");
             assertThat(event.reason()).isEqualTo(CompensationReason.INVOCATION_CANCELLED);
         });
+    }
+
+    @Test
+    void cancelling_rolls_back_each_of_two_equal_started_tool_calls() throws Exception {
+
+        List<String> calls = new CopyOnWriteArrayList<>();
+
+        class CompensatingTool {
+
+            @Tool
+            String credit(String city) {
+                calls.add("credit");
+                return "credited";
+            }
+
+            @CompensateFor("credit")
+            void uncredit(String city) {
+                calls.add("uncredit");
+            }
+        }
+
+        // two equal calls, as a provider without tool call ids sends them
+        ToolExecutionRequest credit = MockChatModel.toolCall("credit", Map.of("city", "Berlin"));
+        MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
+                        AiMessage.from(credit, credit), AiMessage.from("unreachable"))
+                .withToolCallIdsAsGiven();
+        GatedAsyncMemory memory = new GatedAsyncMemory();
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+        EventStreamer assistant = AiServices.builder(EventStreamer.class)
+                .streamingChatModel(model)
+                .chatMemory(memory)
+                .tools(new CompensatingTool())
+                .compensateOnToolErrors(true)
+                .registerListener((ToolCompensatedEventListener) compensatedEvents::add)
+                .build();
+
+        AtomicReference<Flow.Subscription> subscription = new AtomicReference<>();
+        assistant.chat("transfer").subscribe(new Flow.Subscriber<>() {
+            @Override
+            public void onSubscribe(Flow.Subscription s) {
+                subscription.set(s);
+                s.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(AiServiceStreamingEvent event) {}
+
+            @Override
+            public void onError(Throwable throwable) {}
+
+            @Override
+            public void onComplete() {}
+        });
+
+        // both calls were started eagerly, and the round is not assembled yet (parked in the memory add)
+        assertThat(memory.addAsyncEntered.await(5, TimeUnit.SECONDS)).isTrue();
+        await().atMost(Duration.ofSeconds(5)).until(() -> calls.size() == 2);
+        subscription.get().cancel();
+        memory.releaseAddAsync.countDown();
+
+        await().atMost(Duration.ofSeconds(5)).until(() -> compensatedEvents.size() == 2);
+        assertThat(calls).containsExactly("credit", "credit", "uncredit", "uncredit");
+        assertThat(compensatedEvents)
+                .extracting(ToolCompensatedEvent::reason)
+                .containsOnly(CompensationReason.INVOCATION_CANCELLED);
     }
 
     /**

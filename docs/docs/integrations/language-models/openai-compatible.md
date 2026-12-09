@@ -115,7 +115,7 @@ You can find available model names on the [OrcaRouter models page](https://www.o
 ChatModel model = OpenAiChatModel.builder()
         .baseUrl("https://api.tuningengines.com/v1")
         .apiKey(System.getenv("TUNING_ENGINES_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```
 

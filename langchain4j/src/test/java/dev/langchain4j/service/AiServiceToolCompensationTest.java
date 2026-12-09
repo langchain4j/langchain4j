@@ -22,11 +22,13 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.CompleteResponse;
 import dev.langchain4j.model.chat.response.StreamingHandle;
 import dev.langchain4j.observability.api.event.CompensationReason;
 import dev.langchain4j.observability.api.event.ToolCompensatedEvent;
 import dev.langchain4j.observability.api.event.ToolExecutedEvent;
 import dev.langchain4j.observability.api.listener.AiServiceCancelledListener;
+import dev.langchain4j.observability.api.listener.AiServiceErrorListener;
 import dev.langchain4j.observability.api.listener.AiServiceResponseReceivedListener;
 import dev.langchain4j.observability.api.listener.ToolCompensatedEventListener;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
@@ -39,6 +41,7 @@ import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.exception.ToolExecutionException;
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -2078,6 +2081,52 @@ class AiServiceToolCompensationTest {
         assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "uncredit:Mario");
         assertThat(compensatedEvents).hasSize(1);
         assertThat(model.requests()).hasSize(1);
+    }
+
+    static Stream<Arguments> inconsistentStreamingResponses() {
+        return Stream.of(
+                Arguments.of(Mode.REACTIVE, 2), Arguments.of(Mode.REACTIVE, 0), Arguments.of(Mode.TOKEN_STREAM, 0));
+    }
+
+    @ParameterizedTest
+    @MethodSource("inconsistentStreamingResponses")
+    void should_wait_for_and_compensate_announced_tool_before_failing(Mode mode, int reportedCalls) throws Exception {
+        var bank = new SlowBank();
+        var responseReceived = new CountDownLatch(1);
+        var textOnly = new CompleteResponse(
+                ChatResponse.builder().aiMessage(AiMessage.from("done")).build());
+        var model = (reportedCalls == 0)
+                ? StreamingTestModels.mappingEvents(
+                        MockStreamingChatModel.thatResponds(AiMessage.from(CREDIT)),
+                        event -> (event instanceof CompleteResponse) ? textOnly : event)
+                : StreamingTestModels.announcingToolCallsAt(
+                        MockStreamingChatModel.thatResponds(AiMessage.from(CREDIT, WITHDRAW)), Map.of(0, 2));
+
+        Consumer<AiServices<?>> configure = builder -> builder.streamingChatModel(model)
+                .tools(bank)
+                .executeToolsConcurrently()
+                .compensateOnToolErrors(true)
+                .registerListener((AiServiceResponseReceivedListener) event -> responseReceived.countDown())
+                .registerListener((AiServiceErrorListener) event -> bank.calls.add("error"));
+        var answer = CompletableFuture.supplyAsync(() -> chat(mode, List.of(AiMessage.from("done")), configure))
+                .thenCompose(future -> future);
+
+        try {
+            assertThat(bank.started.await(5, SECONDS)).isTrue();
+            assertThat(responseReceived.await(5, SECONDS)).isTrue();
+            assertThat(answer).isNotDone();
+        } finally {
+            bank.release.countDown();
+        }
+
+        assertThat(answer)
+                .failsWithin(5, SECONDS)
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isInstanceOf(IllegalStateException.class)
+                .withMessageContaining("announced a tool call at position")
+                .withMessageContaining("its response has %s tool calls".formatted(reportedCalls));
+        assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "uncredit:Mario", "error");
     }
 
     @Test

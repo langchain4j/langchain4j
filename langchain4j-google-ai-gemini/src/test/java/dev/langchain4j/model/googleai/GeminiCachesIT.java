@@ -30,7 +30,7 @@ class GeminiCachesIT {
 
         GeminiCachedContent created;
         try {
-            created = caches.createCache("gemini-2.5-flash", messages, Duration.ofMinutes(5));
+            created = caches.createCache("gemini-3.8-flash", messages, Duration.ofMinutes(5));
         } catch (HttpException e) {
             // explicit context caching is not offered on the free tier (storage limit = 0); skip there
             if (e.getMessage() != null && e.getMessage().contains("FreeTier")) {
@@ -49,7 +49,7 @@ class GeminiCachesIT {
 
             GoogleAiGeminiChatModel model = GoogleAiGeminiChatModel.builder()
                     .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                    .modelName("gemini-2.5-flash")
+                    .modelName("gemini-3.8-flash")
                     .cachedContentName(name)
                     .build();
             assertThat(model.chat("Summarize the cached document in one sentence."))
