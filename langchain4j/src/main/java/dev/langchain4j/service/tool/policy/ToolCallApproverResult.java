@@ -1,7 +1,7 @@
 package dev.langchain4j.service.tool.policy;
 
+import static dev.langchain4j.internal.ValidationUtils.ensureNoNullElements;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
-import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
 import java.util.Arrays;
@@ -31,9 +31,7 @@ public final class ToolCallApproverResult {
      */
     public static ToolCallApproverResult from(List<ToolCallApproverDecision> decisions) {
         ensureNotEmpty(decisions, "decisions");
-        for (int i = 0; i < decisions.size(); i++) {
-            ensureNotNull(decisions.get(i), "decisions[%s] cannot be null", i);
-        }
+        ensureNoNullElements(decisions, "decisions");
         return new ToolCallApproverResult(List.copyOf(decisions));
     }
 

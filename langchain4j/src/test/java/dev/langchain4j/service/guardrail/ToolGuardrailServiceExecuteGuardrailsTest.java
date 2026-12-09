@@ -627,6 +627,60 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
                 .withMessage("The key of the tool 'search' was given for a call of the tool 'other'");
     }
 
+    @Test
+    void the_key_of_another_tool_than_the_called_one_is_rejected_by_each_step_before_the_tool_runs() {
+        var service = ToolGuardrailService.builder(Assistant.class).build();
+        var key = service.bind(toolWithInputGuardrail(INPUT_PASS));
+        var callOfAnotherTool = CALL.toBuilder().name("other").build();
+        String expected = "The key of the tool 'search' was given for a call of the tool 'other'";
+        List<ToolExecutionRequest> ranWith = new ArrayList<>();
+
+        assertThatThrownBy(() -> service.guardInput(key, callOfAnotherTool, PARAMS))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(expected);
+        assertThat(service.guardInputAsync(key, callOfAnotherTool, PARAMS))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .havingRootCause()
+                .isInstanceOf(IllegalArgumentException.class)
+                .withMessage(expected);
+        assertThatThrownBy(() -> service.executeToolAndOutputGuardrails(
+                        key, callOfAnotherTool, callOfAnotherTool, PARAMS, request -> {
+                            ranWith.add(request);
+                            return toolResult(false);
+                        }))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(expected);
+        assertThat(service.executeToolAndOutputGuardrailsAsync(
+                        key, callOfAnotherTool, callOfAnotherTool, PARAMS, request -> {
+                            ranWith.add(request);
+                            return CompletableFuture.completedFuture(toolResult(false));
+                        }))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .havingRootCause()
+                .isInstanceOf(IllegalArgumentException.class)
+                .withMessage(expected);
+        assertThat(ranWith).isEmpty();
+    }
+
+    @Test
+    void a_null_parameter_fails_the_future_of_an_asynchronous_step() {
+        var service = ToolGuardrailService.builder(Assistant.class).build();
+        var key = service.bind(toolWithInputGuardrail(INPUT_PASS));
+
+        assertThat(service.guardInputAsync(key, CALL, null))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .havingRootCause()
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(service.executeToolAndOutputGuardrailsAsync(key, CALL, CALL, PARAMS, null))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .havingRootCause()
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     private static ToolInputGuardrail rejecting() {
         return request -> INPUT.failure("rejected");
     }

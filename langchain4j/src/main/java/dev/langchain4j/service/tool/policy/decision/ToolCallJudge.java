@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -101,23 +102,42 @@ final class ToolCallJudge {
     }
 
     /**
-     * Like {@link #judge(ToolCallPolicyRequest, List)}, without blocking: the batches are sent at once.
+     * Like {@link #judge(ToolCallPolicyRequest, List)}, without blocking: the batches are sent at once. When one batch
+     * fails, the others are cancelled and the returned future fails with the failure of that batch.
      */
     CompletableFuture<List<Answer>> judgeAsync(ToolCallPolicyRequest request, List<Integer> positions) {
         List<ChatMessage> input = input(request);
         List<List<Integer>> batches = batches(positions);
         List<CompletableFuture<DecisionResponse>> responses = new ArrayList<>();
-        for (List<Integer> batch : batches) {
-            responses.add(decisionModel.decideAsync(decisionRequest(request, input, batch)));
+        try {
+            for (List<Integer> batch : batches) {
+                responses.add(decisionModel.decideAsync(decisionRequest(request, input, batch)));
+            }
+        } catch (RuntimeException | Error e) {
+            responses.forEach(response -> response.cancel(true));
+            throw e;
         }
-        CompletableFuture<List<Answer>> answered = CompletableFuture.allOf(responses.toArray(CompletableFuture[]::new))
-                .thenApply(ignored -> {
-                    List<Answer> answers = new ArrayList<>();
-                    for (int i = 0; i < batches.size(); i++) {
-                        answers.addAll(answers(responses.get(i).join(), batches.get(i)));
+        CompletableFuture<List<Answer>> answered = new CompletableFuture<>();
+        AtomicInteger pending = new AtomicInteger(responses.size());
+        for (CompletableFuture<DecisionResponse> response : responses) {
+            response.whenComplete((ignored, error) -> {
+                if (error != null) {
+                    if (answered.completeExceptionally(error)) {
+                        responses.forEach(other -> other.cancel(true));
                     }
-                    return answers;
-                });
+                } else if (pending.decrementAndGet() == 0) {
+                    try {
+                        List<Answer> answers = new ArrayList<>();
+                        for (int i = 0; i < batches.size(); i++) {
+                            answers.addAll(answers(responses.get(i).join(), batches.get(i)));
+                        }
+                        answered.complete(answers);
+                    } catch (Throwable t) {
+                        answered.completeExceptionally(t);
+                    }
+                }
+            });
+        }
         responses.forEach(response -> propagateCancellation(answered, response));
         return answered;
     }

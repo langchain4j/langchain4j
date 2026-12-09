@@ -1,5 +1,6 @@
 package dev.langchain4j.service.tool.policy.decision;
 
+import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.NOT_CHECKED_APPROVAL_REASON;
 import static dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallPolicy.DEFAULT_DENY_TOOL_RESULT_TEXT;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -15,6 +16,8 @@ import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.exception.ContentFilteredException;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.model.decision.listener.DecisionModelListener;
+import dev.langchain4j.model.decision.listener.DecisionModelRequestContext;
 import dev.langchain4j.model.decision.request.DecisionRequest;
 import dev.langchain4j.model.decision.request.MessagesInput;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
@@ -32,6 +35,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
@@ -378,6 +384,18 @@ class DecisionModelToolCallPolicyTest {
     }
 
     @Test
+    void a_retrieved_content_template_is_rejected_when_the_retrieved_content_is_not_marked() {
+        assertThatThrownBy(() -> DecisionModelToolCallPolicy.builder()
+                        .decisionModel(byTool(0.9, 0.1))
+                        .markRetrievedContent(false)
+                        .retrievedContentTemplate(PromptTemplate.from("{{userMessage}} {{documents}}"))
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("retrievedContentTemplate is only used when the retrieved content is marked: remove it, or"
+                        + " set markRetrievedContent(true)");
+    }
+
+    @Test
     void validates_the_settings() {
         MockDecisionModel model = byTool(0.9, 0.1);
         assertThatThrownBy(() -> DecisionModelToolCallPolicy.builder().build())
@@ -466,8 +484,8 @@ class DecisionModelToolCallPolicyTest {
         assertThat(policy.decide(request(CONVERSATION, call("1", "getBalance", "{}"), call("2", "transferMoney", "{}")))
                         .decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
                 .containsExactly(
-                        ToolCallPolicyDecision.requireApproval(DecisionModelToolCallPolicy.FALLBACK_APPROVAL_REASON),
-                        ToolCallPolicyDecision.requireApproval(DecisionModelToolCallPolicy.FALLBACK_APPROVAL_REASON));
+                        ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON),
+                        ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON));
     }
 
     @Test
@@ -478,7 +496,7 @@ class DecisionModelToolCallPolicyTest {
                         .decide(request(CONVERSATION, call("1", "getBalance", "{}"), call("2", "transferMoney", "{}")))
                         .decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
                 .containsOnly(
-                        ToolCallPolicyDecision.requireApproval(DecisionModelToolCallPolicy.FALLBACK_APPROVAL_REASON));
+                        ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON));
     }
 
     @Test
@@ -537,6 +555,66 @@ class DecisionModelToolCallPolicyTest {
     }
 
     @Test
+    void asynchronously_a_failed_request_does_not_wait_for_the_other_requests() throws Exception {
+        RuntimeException failure = new RuntimeException("down");
+        CountDownLatch release = new CountDownLatch(1);
+        MockDecisionModel model = MockDecisionModel.thatFails(failure).thenAnswersYesNoQuestions(question -> {
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return 0.1;
+        });
+        DecisionModelToolCallPolicy policy = DecisionModelToolCallPolicy.builder()
+                .decisionModel(model)
+                .maxToolCallsPerDecisionRequest(1)
+                .fallbackStrategy(FallbackStrategy.FAIL)
+                .build();
+        try {
+            assertThat(policy.decideAsync(request(
+                            CONVERSATION, call("1", "transferMoney", "{}"), call("2", "getBalance", "{}"))))
+                    .failsWithin(Duration.ofSeconds(5))
+                    .withThrowableOfType(ExecutionException.class)
+                    .havingRootCause()
+                    .isSameAs(failure);
+            assertThat(model.requests()).hasSize(2);
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    void asynchronously_the_listeners_of_the_decision_model_see_the_invocation_of_the_request() throws Exception {
+        List<UUID> seenInvocationIds = new CopyOnWriteArrayList<>();
+        MockDecisionModel model = byTool(0.9, 0.1).withListeners(new DecisionModelListener() {
+
+            @Override
+            public void onRequest(DecisionModelRequestContext requestContext) {
+                seenInvocationIds.add(requestContext.invocationId());
+            }
+        });
+        DecisionModelToolCallPolicy policy = new DecisionModelToolCallPolicy(model);
+        UUID invocationId = UUID.randomUUID();
+        ToolExecutionRequest call = call("1", "transferMoney", "{}");
+        ToolCallPolicyRequest request = ToolCallPolicyRequest.builder()
+                .toolExecutionRequests(List.of(call))
+                .tools(TOOLS)
+                .aiMessage(AiMessage.from(call))
+                .messages(CONVERSATION)
+                .invocationContext(InvocationContext.builder()
+                        .invocationId(invocationId)
+                        .interfaceName("Assistant")
+                        .methodName("chat")
+                        .build())
+                .build();
+
+        policy.decideAsync(request).get(5, SECONDS);
+
+        assertThat(seenInvocationIds).containsExactly(invocationId);
+    }
+
+    @Test
     void asynchronously_a_failure_of_the_decision_model_makes_every_call_wait_for_approval() throws Exception {
         DecisionModelToolCallPolicy policy =
                 new DecisionModelToolCallPolicy(MockDecisionModel.thatFails(new RuntimeException("down")));
@@ -545,7 +623,7 @@ class DecisionModelToolCallPolicyTest {
                         .get(5, SECONDS)
                         .decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
                 .containsExactly(
-                        ToolCallPolicyDecision.requireApproval(DecisionModelToolCallPolicy.FALLBACK_APPROVAL_REASON));
+                        ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON));
     }
 
     @Test
@@ -646,7 +724,7 @@ class DecisionModelToolCallPolicyTest {
         assertThat(result.decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
                 .containsExactly(
                         ToolCallPolicyDecision.allow(),
-                        ToolCallPolicyDecision.requireApproval(DecisionModelToolCallPolicy.FALLBACK_APPROVAL_REASON));
+                        ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON));
         assertThat(model.request().questions()).containsOnlyKeys("call0");
         assertThat(model.request().toString()).doesNotContain("tok_9f").doesNotContain("DE00");
     }
@@ -662,12 +740,12 @@ class DecisionModelToolCallPolicyTest {
                         .join()
                         .decisions())
                 .containsExactly(
-                        ToolCallPolicyDecision.requireApproval(DecisionModelToolCallPolicy.FALLBACK_APPROVAL_REASON));
+                        ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON));
         assertThat(new DecisionModelToolCallPolicy(model)
                         .decide(request(CONVERSATION, List.of(sent), List.of(guarded)))
                         .decisions())
                 .containsExactly(
-                        ToolCallPolicyDecision.requireApproval(DecisionModelToolCallPolicy.FALLBACK_APPROVAL_REASON));
+                        ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON));
         assertThat(model.requests()).isEmpty();
     }
 

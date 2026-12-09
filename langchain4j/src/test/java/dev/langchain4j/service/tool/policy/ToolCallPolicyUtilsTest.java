@@ -371,7 +371,10 @@ class ToolCallPolicyUtilsTest {
         assertThat(ToolCallPolicyUtils.retrievedContentTemplate(true, null)).isSameAs(DEFAULT_TEMPLATE);
         assertThat(ToolCallPolicyUtils.retrievedContentTemplate(true, custom)).isSameAs(custom);
         assertThat(ToolCallPolicyUtils.retrievedContentTemplate(false, null)).isNull();
-        assertThat(ToolCallPolicyUtils.retrievedContentTemplate(false, custom)).isNull();
+        // a template that would not be used is a mistake in the settings
+        assertThatThrownBy(() -> ToolCallPolicyUtils.retrievedContentTemplate(false, custom))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("retrievedContentTemplate is only used when the retrieved content is marked");
     }
 
     @Test

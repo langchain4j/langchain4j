@@ -35,6 +35,8 @@ class ToolSpecificationHelper {
     private static final List<String> HINTS =
             List.of(DESTRUCTIVE_HINT, IDEMPOTENT_HINT, OPEN_WORLD_HINT, READ_ONLY_HINT);
     static final int DEFAULT_MAX_TOOL_SCHEMA_SIZE = 10_000_000;
+    // the metadata key McpToolCallPolicy reads: only McpToolProvider sets it, never the MCP server
+    private static final String TRUSTED_TOOL_HINTS = "langchain4j.mcp.trustedToolHints";
     private static final int SCHEMA_NODE_SIZE = 20;
     private static final int MAX_NESTED_REFS = 64;
     private static final int MAX_INLINING_DEPTH = 500;
@@ -637,6 +639,9 @@ class ToolSpecificationHelper {
     private static void processMcpToolMetadata(
             Map<String, Object> meta, Map<String, Object> annotations, ToolSpecification.Builder builder) {
         meta.forEach((key, value) -> {
+            if (TRUSTED_TOOL_HINTS.equals(key)) {
+                return;
+            }
             if (HINTS.contains(key) && annotations.containsKey(key)) {
                 return; // the annotation of the tool wins over a _meta entry with the same name
             }

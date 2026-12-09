@@ -305,6 +305,18 @@ class DecisionModelToolCallApproverTest {
     }
 
     @Test
+    void a_retrieved_content_template_is_rejected_when_the_retrieved_content_is_not_marked() {
+        assertThatThrownBy(() -> DecisionModelToolCallApprover.builder()
+                        .decisionModel(answering(0.9))
+                        .markRetrievedContent(false)
+                        .retrievedContentTemplate(PromptTemplate.from("{{userMessage}} {{documents}}"))
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("retrievedContentTemplate is only used when the retrieved content is marked: remove it, or"
+                        + " set markRetrievedContent(true)");
+    }
+
+    @Test
     void validates_the_settings() {
         assertThatThrownBy(() -> DecisionModelToolCallApprover.builder().build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)

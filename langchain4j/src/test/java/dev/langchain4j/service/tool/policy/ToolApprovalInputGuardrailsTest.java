@@ -7,6 +7,7 @@ import static dev.langchain4j.service.tool.policy.ToolApprovalHarness.model;
 import static dev.langchain4j.service.tool.policy.ToolApprovalHarness.policy;
 import static dev.langchain4j.service.tool.policy.ToolApprovalHarness.service;
 import static dev.langchain4j.test.mock.MockChatModel.toolCall;
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
@@ -18,21 +19,35 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.guardrail.ToolInputGuardrail;
 import dev.langchain4j.guardrail.ToolInputGuardrailException;
+import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolInputGuardrailResult;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
 import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
+import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.Result;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
+import dev.langchain4j.service.tool.ToolErrorHandlerResult;
+import dev.langchain4j.service.tool.policy.ToolApprovalHarness.AsyncAssistant;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.End;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Mode;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Model;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.RecordingPolicy;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Service;
 import dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallApprover;
+import dev.langchain4j.invocation.InvocationParameters;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockDecisionModel;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -493,5 +508,54 @@ class ToolApprovalInputGuardrailsTest {
         assertThat(approverModel.requests()).hasSize(1);
         assertThat(approverModel.request().toString()).doesNotContain("u-42");
         assertThat(toolCalls()).containsExactly("tool transfer Bob 5");
+    }
+
+    @Test
+    void the_arguments_error_handler_runs_on_the_tool_executor_when_an_async_input_guardrail_fails_on_its_own_thread() {
+        ExecutorService guardrailExecutor = Executors.newSingleThreadExecutor(task -> new Thread(task, "guardrail"));
+        ExecutorService toolExecutor = Executors.newSingleThreadExecutor(task -> new Thread(task, "tool"));
+        try {
+            ToolInputGuardrail parsingOnItsOwnThread = new ToolInputGuardrail() {
+
+                @Override
+                public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
+                    throw new UnsupportedOperationException("validates without blocking only");
+                }
+
+                @Override
+                public CompletableFuture<ToolInputGuardrailResult> validateAsync(ToolInputGuardrailRequest request) {
+                    // completes after the round started waiting for it, on a thread of the guardrail
+                    return CompletableFuture.supplyAsync(
+                            () -> {
+                                request.argumentsAsMap();
+                                return success();
+                            },
+                            CompletableFuture.delayedExecutor(200, MILLISECONDS, guardrailExecutor));
+                }
+            };
+            AtomicReference<String> handlerThread = new AtomicReference<>();
+            AsyncAssistant assistant = AiServices.builder(AsyncAssistant.class)
+                    .chatModel(MockChatModel.thatResponds(calls(
+                            toolCall("transfer", "{\"to\": \"Eve\", "),
+                            toolCall("transfer", Map.of("to", "Bob", "amount", 5)))))
+                    .chatMemoryProvider(memoryId -> MessageWindowChatMemory.withMaxMessages(100))
+                    .tools(bank)
+                    .executeToolsConcurrently(toolExecutor)
+                    .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
+                    .toolInputGuardrails(parsingOnItsOwnThread)
+                    .toolArgumentsErrorHandler((error, context) -> {
+                        handlerThread.set(Thread.currentThread().getName());
+                        return ToolErrorHandlerResult.text(error.getMessage());
+                    })
+                    .build();
+
+            Result<String> result = assistant.chat("user", "Pay Eve and Bob", new InvocationParameters()).join();
+
+            assertThat(result.toolApprovalRequest()).isNotNull();
+            assertThat(handlerThread).hasValue("tool");
+        } finally {
+            guardrailExecutor.shutdownNow();
+            toolExecutor.shutdownNow();
+        }
     }
 }

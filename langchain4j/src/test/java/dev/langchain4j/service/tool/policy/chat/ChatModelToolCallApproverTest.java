@@ -500,6 +500,18 @@ class ChatModelToolCallApproverTest {
     }
 
     @Test
+    void a_retrieved_content_template_is_rejected_when_the_retrieved_content_is_not_marked() {
+        assertThatThrownBy(() -> ChatModelToolCallApprover.builder()
+                        .chatModel(MockChatModel.thatResponds("unused"))
+                        .markRetrievedContent(false)
+                        .retrievedContentTemplate(PromptTemplate.from("{{userMessage}} {{documents}}"))
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("retrievedContentTemplate is only used when the retrieved content is marked: remove it, or"
+                        + " set markRetrievedContent(true)");
+    }
+
+    @Test
     void validates_the_settings() {
         assertThatThrownBy(() -> ChatModelToolCallApprover.builder().build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)

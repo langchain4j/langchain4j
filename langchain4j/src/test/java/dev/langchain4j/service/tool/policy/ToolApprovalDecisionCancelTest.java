@@ -8,6 +8,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolInputGuardrailResult;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.response.StreamingHandle;
 import dev.langchain4j.service.AiServiceStreamingEvent;
@@ -210,6 +213,101 @@ class ToolApprovalDecisionCancelTest {
         // a cancel that comes while the decision is being asked for reaches it on the asking thread
         assertThat(policy.decision).failsWithin(TIMEOUT).withThrowableOfType(CancellationException.class);
         assertThat(policy.decision).isCancelled();
+        assertThat(bank.calls).isEmpty();
+    }
+
+    @Test
+    void cancelling_a_token_stream_cancels_the_pending_decision_of_the_approver() throws Exception {
+        PendingApprover approver = new PendingApprover();
+        StreamingAssistant assistant = builder(StreamingAssistant.class)
+                .streamingChatModel(MockStreamingChatModel.thatResponds(transferToBob()))
+                .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
+                .toolCallApprover(approver)
+                .build();
+        AtomicReference<StreamingHandle> handle = new AtomicReference<>();
+        assistant
+                .chat("Pay Bob")
+                .onPartialResponse(ignored -> {})
+                .onPartialToolCallWithContext((call, context) -> handle.set(context.streamingHandle()))
+                .onCompleteResponse(ignored -> {})
+                .onToolApprovalRequested(ignored -> {})
+                .onError(ignored -> {})
+                .start();
+        approver.asked.get(TIMEOUT.toMillis(), MILLISECONDS);
+
+        handle.get().cancel();
+
+        // a cancel that comes while the decision is being asked for reaches it on the asking thread
+        assertThat(approver.decision).failsWithin(TIMEOUT).withThrowableOfType(CancellationException.class);
+        assertThat(approver.decision).isCancelled();
+        assertThat(bank.calls).isEmpty();
+    }
+
+    @Test
+    void cancelling_a_reactive_invocation_cancels_the_pending_decision_of_the_approver() throws Exception {
+        PendingApprover approver = new PendingApprover();
+        ReactiveAssistant assistant = builder(ReactiveAssistant.class)
+                .streamingChatModel(MockStreamingChatModel.thatResponds(transferToBob()))
+                .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
+                .toolCallApprover(approver)
+                .build();
+        AtomicReference<Flow.Subscription> subscription = new AtomicReference<>();
+        assistant.chat("Pay Bob").subscribe(new Flow.Subscriber<>() {
+
+            @Override
+            public void onSubscribe(Flow.Subscription s) {
+                subscription.set(s);
+                s.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(AiServiceStreamingEvent item) {}
+
+            @Override
+            public void onError(Throwable throwable) {}
+
+            @Override
+            public void onComplete() {}
+        });
+        approver.asked.get(TIMEOUT.toMillis(), MILLISECONDS);
+
+        subscription.get().cancel();
+
+        // a cancel that comes while the decision is being asked for reaches it on the asking thread
+        assertThat(approver.decision).failsWithin(TIMEOUT).withThrowableOfType(CancellationException.class);
+        assertThat(approver.decision).isCancelled();
+        assertThat(bank.calls).isEmpty();
+    }
+
+    @Test
+    void cancelling_an_async_invocation_cancels_a_pending_input_guardrail_that_runs_before_the_policy() throws Exception {
+        CompletableFuture<ToolInputGuardrailRequest> guardrailAsked = new CompletableFuture<>();
+        CompletableFuture<ToolInputGuardrailResult> guardrailResult = new CompletableFuture<>();
+        ToolInputGuardrail pendingGuardrail = new ToolInputGuardrail() {
+
+            @Override
+            public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
+                throw new UnsupportedOperationException("validates without blocking only");
+            }
+
+            @Override
+            public CompletableFuture<ToolInputGuardrailResult> validateAsync(ToolInputGuardrailRequest request) {
+                guardrailAsked.complete(request);
+                return guardrailResult;
+            }
+        };
+        AsyncAssistant assistant = builder(AsyncAssistant.class)
+                .chatModel(MockChatModel.thatResponds(transferToBob()))
+                .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
+                .toolInputGuardrails(pendingGuardrail)
+                .build();
+        CompletableFuture<Result<String>> invocation = assistant.chat("Pay Bob");
+        guardrailAsked.get(TIMEOUT.toMillis(), MILLISECONDS);
+
+        invocation.cancel(true);
+
+        assertThat(guardrailResult).failsWithin(TIMEOUT).withThrowableOfType(CancellationException.class);
+        assertThat(guardrailResult).isCancelled();
         assertThat(bank.calls).isEmpty();
     }
 }

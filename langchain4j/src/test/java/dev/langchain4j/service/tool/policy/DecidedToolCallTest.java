@@ -169,6 +169,7 @@ class DecidedToolCallTest {
                 .isNotEqualTo(blocked)
                 .isNotEqualTo(approved);
         assertThat(denied)
-                .hasToString("DecidedToolCall{toolExecutionRequest=" + CALL + ", status=DENIED, toolResultText=\"no\"}");
+                .hasToString("DecidedToolCall{toolExecutionRequest=" + CALL
+                        + ", status=DENIED, toolResultText=\"no\", toolSource=null}");
     }
 }

@@ -218,8 +218,8 @@ class DefaultAiServices<T> extends AiServices<T> {
         }
         if (approverIsNeverAsked()) {
             throw illegalConfiguration(
-                    "The AI Service '%s' has a tool call approver, but no tool call can require approval, so the"
-                            + " approver is never asked: it only decides the calls that must be approved, except the"
+                    "The AI Service '%s' has a tool call approver, but no tool call can require approval that the"
+                            + " approver decides, so the approver is never asked: it only decides the calls that must be approved, except the"
                             + " calls that only the application decides (ToolCallPolicy.requireApplicationApprovalFor)."
                             + " Set a tool call policy that can require approval, for example"
                             + " ToolCallPolicy.requireApprovalForAll() to let the approver decide every call, or"
@@ -376,7 +376,7 @@ class DefaultAiServices<T> extends AiServices<T> {
         String toolsText = tools.isEmpty()
                 ? null
                 : "tools that require approval (" + String.join(", ", tools) + ")";
-        if (context.toolService.toolCallPolicy().filter(ToolCallPolicyUtils::canLeaveCallsToApprover).isPresent()) {
+        if (context.toolService.toolCallPolicy().filter(ToolCallPolicy::canRequireApproval).isPresent()) {
             return toolsText == null ? "a tool call policy" : "a tool call policy and " + toolsText;
         }
         if (context.toolService.toolCallApprover().isPresent()) {
@@ -386,15 +386,28 @@ class DefaultAiServices<T> extends AiServices<T> {
     }
 
     /**
-     * Whether the AI Service has a tool call approver that no call can ever reach: no tool call policy that can require
-     * approval, no tool that requires approval, and no tool provider that could bring one.
+     * Whether the AI Service has a tool call approver that no call can ever reach: neither its tool call policy nor its
+     * tools that require approval can leave a call to the approver (for example because
+     * {@link ToolCallPolicy#requireApplicationApprovalFor(String...)} names all these tools), and it has no tool
+     * provider that could bring such a tool.
      */
     private boolean approverIsNeverAsked() {
         ToolService toolService = context.toolService;
-        return toolService.toolCallApprover().isPresent()
-                && toolService.toolCallPolicy().filter(ToolCallPolicyUtils::canLeaveCallsToApprover).isEmpty()
-                && toolService.toolsRequiringApproval().isEmpty()
-                && toolService.toolProviders().isEmpty();
+        if (toolService.toolCallApprover().isEmpty() || !toolService.toolProviders().isEmpty()) {
+            return false;
+        }
+        List<String> toolsRequiringApproval = toolService.toolsRequiringApproval();
+        ToolCallPolicy required = toolsRequiringApproval.isEmpty()
+                ? null
+                : ToolCallPolicy.requireApprovalFor(toolsRequiringApproval.toArray(String[]::new));
+        ToolCallPolicy policy = toolService.toolCallPolicy().orElse(null);
+        ToolCallPolicy effective;
+        if (policy == null) {
+            effective = required;
+        } else {
+            effective = required == null ? policy : ToolCallPolicy.strictest(policy, required);
+        }
+        return effective == null || !ToolCallPolicyUtils.canLeaveCallsToApprover(effective);
     }
 
     /**
@@ -676,7 +689,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 && !reactiveStreaming
                                 && (chatMemory != null)
                                 && context.toolService.isToolApprovalEnabled()) {
-                            ensureNoSuspendedRound(chatMemory.messages(), memoryId);
+                            ToolApprovalMarker.ensureNoSuspendedRound(chatMemory.messages(), memoryId);
                         }
 
                         if (!reactiveStreaming) {
@@ -1429,7 +1442,9 @@ class DefaultAiServices<T> extends AiServices<T> {
                             return augmentAsyncIfNeeded(chatMemory, systemMessage, originalUserMessage, invocationContext);
                         }
                         CompletableFuture<AugmentationResult> result = new CompletableFuture<>();
-                        chatMemory.messagesAsync().whenComplete((history, readError) -> {
+                        CompletableFuture<List<ChatMessage>> read = failOnThrow(chatMemory::messagesAsync);
+                        propagateCancellation(result, read);
+                        read.whenComplete((history, readError) -> {
                             if (result.isDone()) {
                                 return; // cancelled
                             }
@@ -1438,7 +1453,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 if (readError != null) {
                                     throw unwrapCompletionException(readError);
                                 }
-                                ensureNoSuspendedRound(history, chatMemory.id());
+                                ToolApprovalMarker.ensureNoSuspendedRound(history, chatMemory.id());
                                 augmentation = augmentAsyncIfNeeded(
                                         chatMemory, systemMessage, originalUserMessage, invocationContext);
                             } catch (Throwable t) {
@@ -2022,7 +2037,8 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                     /**
                      * Resumes a suspended invocation as a publisher of {@link AiServiceStreamingEvent}s: nothing happens
-                     * before a subscriber subscribes, nothing blocks, and every failure goes to the subscriber.
+                     * before a subscriber subscribes, nothing blocks, and every failure goes to the subscriber. The
+                     * subscriber gets its subscription at once, so it can cancel while the chat memory is read.
                      */
                     private Flow.Publisher<AiServiceStreamingEvent> resumeReactive(
                             Method resumeMethod, Object[] args, InvocationContext invocationContext) {
@@ -2035,19 +2051,27 @@ class DefaultAiServices<T> extends AiServices<T> {
                                         + " only once"));
                                 return;
                             }
-                            CompletableFuture<List<ChatMessage>> messages;
+                            DeferredSubscription subscription = new DeferredSubscription();
+                            subscriber.onSubscribe(subscription);
+                            if (subscription.isCancelled()) {
+                                return;
+                            }
                             Method suspendedMethod;
                             ChatMemory chatMemory;
                             try {
                                 suspendedMethod = suspendedMethodOf(resumeMethod, args);
                                 chatMemory = context.chatMemoryService.getOrCreateInvocationChatMemory(
                                         invocationContext);
-                                messages = chatMemory.messagesAsync();
                             } catch (Throwable t) {
                                 failResumeBeforeStart(subscriber, invocationContext, t);
                                 return;
                             }
+                            CompletableFuture<List<ChatMessage>> messages = failOnThrow(chatMemory::messagesAsync);
+                            subscription.setCancelAction(() -> messages.cancel(true));
                             messages.whenComplete((history, readError) -> {
+                                if (subscription.isCancelled()) {
+                                    return;
+                                }
                                 AiServiceStreamingEventPublisher publisher;
                                 try {
                                     if (readError != null) {
@@ -2070,13 +2094,38 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     failResumeBeforeStart(subscriber, invocationContext, t);
                                     return;
                                 }
-                                publisher.subscribe(subscriber);
+                                if (subscription.isCancelled()) {
+                                    return;
+                                }
+                                publisher.subscribe(new Flow.Subscriber<>() {
+
+                                    @Override
+                                    public void onSubscribe(Flow.Subscription real) {
+                                        subscription.setSubscription(real);
+                                    }
+
+                                    @Override
+                                    public void onNext(AiServiceStreamingEvent item) {
+                                        subscriber.onNext(item);
+                                    }
+
+                                    @Override
+                                    public void onError(Throwable error) {
+                                        subscriber.onError(error);
+                                    }
+
+                                    @Override
+                                    public void onComplete() {
+                                        subscriber.onComplete();
+                                    }
+                                });
                             });
                         };
                     }
 
                     /**
-                     * Fails a reactive resume that could not start, and reports it like the other modes do.
+                     * Fails a reactive resume that could not start, once its subscriber got its subscription, and
+                     * reports it like the other modes do.
                      */
                     private void failResumeBeforeStart(
                             Flow.Subscriber<? super AiServiceStreamingEvent> subscriber,
@@ -2088,7 +2137,6 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     invocationContext,
                                     failure instanceof Exception exception ? exception : new RuntimeException(failure));
                         } finally {
-                            subscriber.onSubscribe(NOOP_SUBSCRIPTION);
                             subscriber.onError(failure);
                         }
                     }
@@ -2429,14 +2477,6 @@ class DefaultAiServices<T> extends AiServices<T> {
                     parameters,
                     chatRequest);
         }
-    }
-
-    /**
-     * Fails fast when the conversation ends with tool calls that wait for approval: a new message would leave them
-     * without results, which is most likely a bug of the application.
-     */
-    private static void ensureNoSuspendedRound(List<ChatMessage> messages, Object memoryId) {
-        ToolApprovalMarker.ensureNoSuspendedRound(messages, memoryId);
     }
 
     /**

@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
@@ -35,6 +36,12 @@ import org.jspecify.annotations.Nullable;
  */
 @Internal
 public final class ToolCallPolicyUtils {
+
+    /**
+     * The reason given with a call that waits for approval because a tool call policy that asks a model could not check
+     * it, for example because the model failed.
+     */
+    public static final String NOT_CHECKED_APPROVAL_REASON = "The call could not be checked automatically.";
 
     private ToolCallPolicyUtils() {}
 
@@ -91,16 +98,37 @@ public final class ToolCallPolicyUtils {
      * Whether {@code policy} can ever leave a call to the {@link ToolCallApprover}: it can require approval
      * ({@link ToolCallPolicy#canRequireApproval()}), and it is not only {@link
      * ToolCallPolicy#requireApplicationApprovalFor(String...)}, whose calls only the application decides, also inside
-     * {@link ToolCallPolicy#strictest(ToolCallPolicy...)}.
+     * {@link ToolCallPolicy#strictest(ToolCallPolicy...)}. Inside {@code strictest(...)}, a
+     * {@link ToolCallPolicy#requireApprovalFor(String...)} whose tools all require approval by the application alone
+     * cannot leave a call to the approver either, because the application-only decision is stricter.
      */
     public static boolean canLeaveCallsToApprover(ToolCallPolicy policy) {
+        return canLeaveCallsToApprover(policy, applicationOnlyTools(policy));
+    }
+
+    private static boolean canLeaveCallsToApprover(ToolCallPolicy policy, Set<String> applicationOnlyTools) {
         if (policy instanceof StrictestToolCallPolicy strictest) {
-            return strictest.policies().stream().anyMatch(ToolCallPolicyUtils::canLeaveCallsToApprover);
+            return strictest.policies().stream()
+                    .anyMatch(inner -> canLeaveCallsToApprover(inner, applicationOnlyTools));
         }
         if (policy instanceof RequireApprovalForToolsPolicy requireApprovalForTools) {
-            return !requireApprovalForTools.applicationOnly();
+            return !requireApprovalForTools.applicationOnly()
+                    && !applicationOnlyTools.containsAll(requireApprovalForTools.toolNames());
         }
         return policy.canRequireApproval();
+    }
+
+    private static Set<String> applicationOnlyTools(ToolCallPolicy policy) {
+        if (policy instanceof StrictestToolCallPolicy strictest) {
+            Set<String> names = new HashSet<>();
+            strictest.policies().forEach(inner -> names.addAll(applicationOnlyTools(inner)));
+            return names;
+        }
+        if (policy instanceof RequireApprovalForToolsPolicy requireApprovalForTools
+                && requireApprovalForTools.applicationOnly()) {
+            return requireApprovalForTools.toolNames();
+        }
+        return Set.of();
     }
 
     /**
@@ -287,11 +315,17 @@ public final class ToolCallPolicyUtils {
      *
      * @param markRetrievedContent whether the retrieved content is marked
      * @param template             the template given to the builder; {@code null} for the default one
-     * @throws IllegalArgumentException if the template does not use both of its variables, or uses others
+     * @throws IllegalArgumentException if the template does not use both of its variables, or uses others, or if a
+     *                                  template is given while the retrieved content is not marked
      */
     public static @Nullable PromptTemplate retrievedContentTemplate(
             boolean markRetrievedContent, @Nullable PromptTemplate template) {
         if (!markRetrievedContent) {
+            if (template != null) {
+                throw new IllegalArgumentException(
+                        "retrievedContentTemplate is only used when the retrieved content is marked: remove it, or"
+                                + " set markRetrievedContent(true)");
+            }
             return null;
         }
         return template == null ? DEFAULT_RETRIEVED_CONTENT_TEMPLATE : ensureValidRetrievedContentTemplate(template);

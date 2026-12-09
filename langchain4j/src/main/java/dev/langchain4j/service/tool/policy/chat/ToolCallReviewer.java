@@ -36,6 +36,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
@@ -57,6 +58,7 @@ final class ToolCallReviewer {
     static final int DEFAULT_MAX_MESSAGES = 30;
     static final int DEFAULT_MAX_MESSAGE_LENGTH = 2000;
 
+    private static final Pattern WHOLE_NUMBER = Pattern.compile("-?\\d{1,9}");
     private static final List<String> TOOL_CALL_VARIABLES = List.of("number", "name", "description", "arguments");
 
     record Review(String verdict, String reason) {}
@@ -255,7 +257,7 @@ final class ToolCallReviewer {
         double value;
         if (call instanceof Number number) {
             value = number.doubleValue();
-        } else if (call instanceof String text && text.strip().matches("-?\\d{1,9}")) {
+        } else if (call instanceof String text && WHOLE_NUMBER.matcher(text.strip()).matches()) {
             value = Integer.parseInt(text.strip());
         } else {
             return null;

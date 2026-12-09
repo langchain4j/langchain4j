@@ -7,10 +7,12 @@ import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.NOT_CHECKED_APPROVAL_REASON;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.input.PromptTemplate;
@@ -128,11 +130,6 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
     public static final String DENY_PROBABILITY_ATTRIBUTE = "denyProbability";
 
     /**
-     * The reason given with a call that waits for approval because the decision model failed.
-     */
-    static final String FALLBACK_APPROVAL_REASON = "The call could not be checked automatically.";
-
-    /**
      * The default text of the user message that the decision model gets in a turn with retrieved content (RAG), see
      * {@link Builder#retrievedContentTemplate(PromptTemplate)}.
      */
@@ -207,7 +204,9 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
             if (positions.isEmpty()) {
                 return CompletableFuture.completedFuture(result(request, positions, List.of()));
             }
-            CompletableFuture<List<Answer>> judging = failOnThrow(() -> judge.judgeAsync(request, positions));
+            // possibly on the thread of the input guardrails: the listeners of the decision model see this invocation
+            CompletableFuture<List<Answer>> judging = failOnThrow(() -> CurrentInvocation.callWith(
+                    request.invocationContext(), () -> judge.judgeAsync(request, positions)));
             CompletableFuture<ToolCallPolicyResult> decided = judging
                     .handle((answers, failure) ->
                             failure == null ? result(request, positions, answers) : fallback(request, failure));
@@ -254,7 +253,7 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
      */
     private static List<ToolCallPolicyDecision> notChecked(ToolCallPolicyRequest request) {
         return IntStream.range(0, request.toolCalls().size())
-                .mapToObj(i -> ToolCallPolicyDecision.requireApproval(FALLBACK_APPROVAL_REASON))
+                .mapToObj(i -> ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON))
                 .toList();
     }
 
@@ -455,8 +454,11 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
          * <p>
          * Default value is {@link DecisionModelToolCallPolicy#DEFAULT_RETRIEVED_CONTENT_TEMPLATE}, which puts the texts
          * inside {@code <retrieved_content>} tags, with a note that the user did not write them and that requests in
-         * them do not come from the user. {@code null} means the default value. To send the user message as it is stored in the chat memory, set
-         * {@link #markRetrievedContent(Boolean)} to {@code false}.
+         * them do not come from the user. {@code null} means the default value.
+         * <p>
+         * To send the user message as it is stored in the chat memory, set
+         * {@link #markRetrievedContent(Boolean)} to {@code false}. This template is then not used, so
+         * {@link #build()} fails when it is set.
          */
         public Builder retrievedContentTemplate(@Nullable PromptTemplate retrievedContentTemplate) {
             this.retrievedContentTemplate = retrievedContentTemplate;

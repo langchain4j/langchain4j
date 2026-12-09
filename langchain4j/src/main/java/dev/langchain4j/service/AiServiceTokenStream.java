@@ -5,6 +5,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
 
+import dev.langchain4j.Experimental;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
@@ -204,6 +205,7 @@ public class AiServiceTokenStream implements TokenStream {
     }
 
     @Override
+    @Experimental
     public TokenStream onToolApprovalRequested(Consumer<ToolApprovalRequest> toolApprovalRequestedHandler) {
         this.toolApprovalRequestedHandler = ensureNotNull(toolApprovalRequestedHandler, "toolApprovalRequestedHandler");
         this.onToolApprovalRequestedInvoked++;

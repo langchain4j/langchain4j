@@ -95,6 +95,7 @@ public final class PendingToolCall implements ToolCallWithStatus {
     public String toString() {
         return "PendingToolCall{toolExecutionRequest=" + toolExecutionRequest
                 + ", approvalRequiredReason=" + (approvalRequiredReason == null ? null : "\"" + approvalRequiredReason + "\"")
+                + ", toolSource=" + (toolSource == null ? null : "\"" + toolSource + "\"")
                 + "}";
     }
 

@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool.policy;
 
 import static dev.langchain4j.internal.Utils.copy;
+import static dev.langchain4j.internal.ValidationUtils.ensureNoNullElements;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
@@ -41,9 +42,7 @@ public final class ToolCallPolicyRequest {
 
     private ToolCallPolicyRequest(Builder builder) {
         ensureNotEmpty(builder.toolExecutionRequests, "toolExecutionRequests");
-        for (int i = 0; i < builder.toolExecutionRequests.size(); i++) {
-            ensureNotNull(builder.toolExecutionRequests.get(i), "toolExecutionRequests[%s] cannot be null", i);
-        }
+        ensureNoNullElements(builder.toolExecutionRequests, "toolExecutionRequests");
         this.toolExecutionRequests = List.copyOf(builder.toolExecutionRequests);
         this.tools = toMapByName(builder.tools);
         this.toolCalls = toolExecutionRequests.stream()

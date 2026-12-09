@@ -130,6 +130,9 @@ class PendingToolCallTest {
                 .isNotEqualTo(otherSource);
         assertThat(pending)
                 .hasToString("PendingToolCall{toolExecutionRequest=" + CALL
-                        + ", approvalRequiredReason=\"Moves money.\"}");
+                        + ", approvalRequiredReason=\"Moves money.\", toolSource=null}");
+        assertThat(otherSource)
+                .hasToString("PendingToolCall{toolExecutionRequest=" + CALL
+                        + ", approvalRequiredReason=\"Moves money.\", toolSource=\"programmatic\"}");
     }
 }

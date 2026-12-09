@@ -599,11 +599,19 @@ public final class ToolExecutionRound {
 
     /**
      * Non-blocking counterpart of {@link #guardInput(ToolExecutionRequest, Function)}. Nothing is thrown: every failure
-     * fails the returned future, and the round records it.
+     * fails the returned future, and the round records it. Cancelling the returned future cancels the input guardrails
+     * in flight.
+     *
+     * @param executor the executor of the tools: the handler of an arguments error is started on it when the input
+     *                 guardrails complete on another thread, so it never runs on a thread of a guardrail, as in
+     *                 {@link #executeAsync(ToolExecutionRequest, Function, Function, Executor)}
      */
     CompletableFuture<GuardedToolInput> guardInputAsync(
             ToolExecutionRequest call,
-            Function<ToolArgumentsException, CompletableFuture<ToolExecutionResult>> argumentsError) {
+            Function<ToolArgumentsException, CompletableFuture<ToolExecutionResult>> argumentsError,
+            Executor executor) {
+        Thread startingThread = Thread.currentThread();
+        AtomicBoolean starting = new AtomicBoolean(true);
         CompletableFuture<GuardedToolInput> outcome = failOnThrow(() -> binding(call.name())
                 .map(binding -> failOnThrow(
                         binding.service(),
@@ -611,17 +619,27 @@ public final class ToolExecutionRound {
                         () -> binding.service()
                                 .guardInputAsync(binding.key(), call, guardrailRequestParams())))
                 .orElseGet(() -> CompletableFuture.completedFuture(GuardedToolInput.passed(call))));
-        CompletableFuture<GuardedToolInput> handled = outcome.exceptionallyCompose(
-                error -> (unwrapCompletionException(error) instanceof ToolArgumentsException argumentsException)
-                        ? failOnThrow(() -> argumentsError.apply(argumentsException))
-                                .thenApply(result -> GuardedToolInput.rejected(unguarded(call, result)))
-                        : CompletableFuture.failedFuture(error));
+        CompletableFuture<GuardedToolInput> handled = outcome.exceptionallyCompose(error -> {
+            if (!(unwrapCompletionException(error) instanceof ToolArgumentsException argumentsException)) {
+                return CompletableFuture.failedFuture(error);
+            }
+            boolean onStartingThread = starting.get() && Thread.currentThread() == startingThread;
+            Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> handler =
+                    ignored -> argumentsError.apply(argumentsException);
+            var result = (onStartingThread || executor == null)
+                    ? failOnThrow(() -> handler.apply(call))
+                    : startOn(executor, handler, call, new AtomicReference<>());
+            return result.thenApply(value -> GuardedToolInput.rejected(unguarded(call, value)));
+        });
+        starting.set(false);
         propagateCancellation(handled, outcome);
-        return handled.whenComplete((ignored, error) -> {
+        CompletableFuture<GuardedToolInput> recorded = handled.whenComplete((ignored, error) -> {
             if (error != null) {
                 errors.put(call, unwrapCompletionException(error));
             }
         });
+        propagateCancellation(recorded, handled);
+        return recorded;
     }
 
     /**

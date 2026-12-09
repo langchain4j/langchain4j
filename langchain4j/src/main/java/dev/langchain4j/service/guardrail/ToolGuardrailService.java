@@ -227,9 +227,12 @@ public interface ToolGuardrailService {
      * non-fatal failure, the execution to report.
      * @throws ToolInputGuardrailException for a fatal failure
      * @throws ToolArgumentsException      thrown by an input guardrail, as is
+     * @throws IllegalArgumentException    if a parameter is {@code null}, or the key is not the key of the tool that
+     *                                     {@code request} calls
      */
     default GuardedToolInput guardInput(
             ToolKey key, ToolExecutionRequest request, GuardrailRequestParams requestParams) {
+        ensureStepArguments(key, request, requestParams);
         return ToolGuardrailSteps.guardInput(this, key, request, requestParams);
     }
 
@@ -240,10 +243,16 @@ public interface ToolGuardrailService {
      * @param key           The key {@link #bind(AiServiceTool)} returned for the tool. Must not be null.
      * @param request       The tool call of the LLM. Must not be null.
      * @param requestParams The parameters of the guardrail requests. Must not be null.
-     * @return A future of what the input guardrails decided.
+     * @return A future of what the input guardrails decided. It fails with an {@link IllegalArgumentException} if a
+     * parameter is {@code null}, or the key is not the key of the tool that {@code request} calls.
      */
     default CompletableFuture<GuardedToolInput> guardInputAsync(
             ToolKey key, ToolExecutionRequest request, GuardrailRequestParams requestParams) {
+        try {
+            ensureStepArguments(key, request, requestParams);
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.failedFuture(e);
+        }
         return ToolGuardrailSteps.guardInputAsync(this, key, request, requestParams);
     }
 
@@ -261,6 +270,8 @@ public interface ToolGuardrailService {
      * @param tool           Executes the tool for the request it is given and returns its result. Must not be null.
      * @return The request the tool ran with, and the result to send to the LLM.
      * @throws ToolOutputGuardrailException for a fatal failure; an exception thrown by {@code tool} propagates as is
+     * @throws IllegalArgumentException     if a parameter is {@code null}, or the key is not the key of the tool that
+     *                                      {@code request} calls; then {@code tool} does not run
      */
     default GuardedToolExecution executeToolAndOutputGuardrails(
             ToolKey key,
@@ -268,6 +279,9 @@ public interface ToolGuardrailService {
             ToolExecutionRequest guardedRequest,
             GuardrailRequestParams requestParams,
             Function<ToolExecutionRequest, ToolExecutionResult> tool) {
+        ensureStepArguments(key, request, requestParams);
+        ensureNotNull(guardedRequest, "guardedRequest");
+        ensureNotNull(tool, "tool");
         return ToolGuardrailSteps.executeToolAndOutputGuardrails(
                 this, key, request, guardedRequest, requestParams, tool);
     }
@@ -284,7 +298,9 @@ public interface ToolGuardrailService {
      * @param requestParams  The parameters of the guardrail requests. Must not be null.
      * @param tool           Starts the tool for the request it is given and returns the future of its result. Must
      *                       not be null.
-     * @return A future of the request the tool ran with and of the result to send to the LLM.
+     * @return A future of the request the tool ran with and of the result to send to the LLM. It fails with an
+     * {@link IllegalArgumentException}, without starting {@code tool}, if a parameter is {@code null}, or the key is
+     * not the key of the tool that {@code request} calls.
      */
     default CompletableFuture<GuardedToolExecution> executeToolAndOutputGuardrailsAsync(
             ToolKey key,
@@ -292,6 +308,13 @@ public interface ToolGuardrailService {
             ToolExecutionRequest guardedRequest,
             GuardrailRequestParams requestParams,
             Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tool) {
+        try {
+            ensureStepArguments(key, request, requestParams);
+            ensureNotNull(guardedRequest, "guardedRequest");
+            ensureNotNull(tool, "tool");
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.failedFuture(e);
+        }
         return ToolGuardrailSteps.executeToolAndOutputGuardrailsAsync(
                 this, key, request, guardedRequest, requestParams, tool);
     }
@@ -356,6 +379,14 @@ public interface ToolGuardrailService {
         ensureKeyOfTheCalledTool(key, request);
 
         return ToolGuardrailSteps.guard(this, key, request, requestParams, tool);
+    }
+
+    private static void ensureStepArguments(
+            ToolKey key, ToolExecutionRequest request, GuardrailRequestParams requestParams) {
+        ensureNotNull(key, "key");
+        ensureNotNull(request, "request");
+        ensureNotNull(requestParams, "requestParams");
+        ensureKeyOfTheCalledTool(key, request);
     }
 
     private static void ensureKeyOfTheCalledTool(ToolKey key, ToolExecutionRequest request) {

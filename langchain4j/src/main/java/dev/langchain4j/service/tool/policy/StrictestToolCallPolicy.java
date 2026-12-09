@@ -2,6 +2,7 @@ package dev.langchain4j.service.tool.policy;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
+import static dev.langchain4j.internal.ValidationUtils.ensureNoNullElements;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.ensureValid;
@@ -21,9 +22,7 @@ final class StrictestToolCallPolicy implements ToolCallPolicy, NamesTools {
 
     StrictestToolCallPolicy(ToolCallPolicy... policies) {
         ensureNotEmpty(policies, "policies");
-        for (int i = 0; i < policies.length; i++) {
-            ensureNotNull(policies[i], "policies[%s] cannot be null", i);
-        }
+        ensureNoNullElements(policies, "policies");
         this.policies = List.of(policies);
     }
 

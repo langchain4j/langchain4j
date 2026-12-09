@@ -1,5 +1,6 @@
 package dev.langchain4j.service.tool.policy;
 
+import static dev.langchain4j.internal.ValidationUtils.ensureNoNullElements;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
@@ -27,6 +28,10 @@ import java.util.function.Function;
  * {@link #pendingToolCalls()} lists only the calls that wait for a decision, and {@link #decidedToolCalls()} lists the
  * calls that were already decided.
  * <p>
+ * Calls with the same id, name and arguments in one LLM response cannot be told apart: the strictest decision about
+ * any of them (by the tool call policy, the tool call approver or your application) applies to all of them, so that a
+ * denied or rejected call never runs.
+ * <p>
  * The decisions can come much later, for example after a restart. Store the request as a string with {@link #toJson()},
  * and read it back with {@link #fromJson(String)}:
  * <pre>{@code
@@ -53,9 +58,7 @@ public final class ToolApprovalRequest {
         // same calls
         this.suspensionId = builder.suspensionId == null ? UUID.randomUUID().toString() : ensureNotBlank(builder.suspensionId, "suspensionId");
         ensureNotEmpty(builder.toolCalls, "toolCalls");
-        for (int i = 0; i < builder.toolCalls.size(); i++) {
-            ensureNotNull(builder.toolCalls.get(i), "toolCalls[%s] cannot be null", i);
-        }
+        ensureNoNullElements(builder.toolCalls, "toolCalls");
         this.toolCalls = List.copyOf(builder.toolCalls);
         this.pendingToolCalls = toolCalls.stream()
                 .filter(PendingToolCall.class::isInstance)
@@ -163,12 +166,16 @@ public final class ToolApprovalRequest {
      * {@code version} (a number), and {@code toolCalls}, an array with every tool call of the LLM response in the
      * order of the LLM, each with {@code id} (left out when the LLM gave none), {@code name}, {@code arguments} (the
      * arguments as a JSON string, as the tool input guardrails left them; left out when there are none),
-     * {@code outcome} (a {@link ToolCallWithStatus.Status} name) and {@code approvalReason} (left out when there is
+     * {@code status} (a {@link ToolCallWithStatus.Status} name) and {@code approvalReason} (left out when there is
      * none). The other fields are for LangChain4j only and can change in a later version. A later version of
      * LangChain4j reads a request written by an earlier one ({@link #fromJson(String)}).
      * <p>
      * The string contains the tool calls with their arguments. Pass values the LLM must not see (such as tokens) with
      * {@code InvocationParameters} instead of tool arguments, so they are not stored here.
+     * <p>
+     * Use this method to send the request to a client, not your own JSON mapper (such as the Jackson
+     * {@code ObjectMapper} of your web framework): this class has no bean getters, so a mapper does not write it
+     * correctly.
      *
      * @return the JSON string; read it back with {@link #fromJson(String)}.
      */

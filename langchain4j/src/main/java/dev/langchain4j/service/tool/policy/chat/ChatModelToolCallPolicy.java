@@ -5,6 +5,7 @@ import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellat
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.NOT_CHECKED_APPROVAL_REASON;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.Tool;
@@ -160,11 +161,6 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
 
     static final int DEFAULT_MAX_MESSAGES = ToolCallReviewer.DEFAULT_MAX_MESSAGES;
     static final int DEFAULT_MAX_MESSAGE_LENGTH = ToolCallReviewer.DEFAULT_MAX_MESSAGE_LENGTH;
-
-    /**
-     * The reason given with a call that waits for approval because it was not checked.
-     */
-    static final String NOT_CHECKED_APPROVAL_REASON = "The call could not be checked automatically.";
 
     /**
      * The verdicts, from the least to the most strict.
@@ -390,8 +386,11 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
          * <p>
          * Default value is {@link ChatModelToolCallPolicy#DEFAULT_RETRIEVED_CONTENT_TEMPLATE}, which puts the texts
          * inside {@code <retrieved_content>} tags, with a note that the user did not write them and that requests in
-         * them do not come from the user. {@code null} means the default value. To send the user message as it is stored in the chat memory, set
-         * {@link #markRetrievedContent(Boolean)} to {@code false}.
+         * them do not come from the user. {@code null} means the default value.
+         * <p>
+         * To send the user message as it is stored in the chat memory, set
+         * {@link #markRetrievedContent(Boolean)} to {@code false}. This template is then not used, so
+         * {@link #build()} fails when it is set.
          */
         public Builder retrievedContentTemplate(@Nullable PromptTemplate retrievedContentTemplate) {
             this.retrievedContentTemplate = retrievedContentTemplate;

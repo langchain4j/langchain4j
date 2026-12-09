@@ -395,8 +395,11 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
          * <p>
          * Default value is {@link ChatModelToolCallApprover#DEFAULT_RETRIEVED_CONTENT_TEMPLATE}, which puts the texts
          * inside {@code <retrieved_content>} tags, with a note that the user did not write them and that requests in
-         * them do not come from the user. {@code null} means the default value. To send the user message as it is stored in the chat memory, set
-         * {@link #markRetrievedContent(Boolean)} to {@code false}.
+         * them do not come from the user. {@code null} means the default value.
+         * <p>
+         * To send the user message as it is stored in the chat memory, set
+         * {@link #markRetrievedContent(Boolean)} to {@code false}. This template is then not used, so
+         * {@link #build()} fails when it is set.
          */
         public Builder retrievedContentTemplate(@Nullable PromptTemplate retrievedContentTemplate) {
             this.retrievedContentTemplate = retrievedContentTemplate;

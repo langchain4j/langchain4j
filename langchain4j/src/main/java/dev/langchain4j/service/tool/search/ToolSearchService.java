@@ -182,7 +182,7 @@ public class ToolSearchService {
      * @since 1.25.0
      */
     public boolean isToolSearchExecutor(@Nullable ToolExecutor toolExecutor) {
-        return toolExecutor instanceof ToolSearchExecutor;
+        return toolExecutor instanceof ToolSearchExecutor searchExecutor && searchExecutor.owner() == this;
     }
 
     private class ToolSearchExecutor implements ToolExecutor {
@@ -191,6 +191,10 @@ public class ToolSearchService {
 
         private ToolSearchExecutor(List<ToolSpecification> searchableTools) {
             this.searchableTools = copy(searchableTools);
+        }
+
+        private ToolSearchService owner() {
+            return ToolSearchService.this;
         }
 
         @Override

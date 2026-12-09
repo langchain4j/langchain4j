@@ -13,11 +13,14 @@ import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
 import dev.langchain4j.observability.api.event.ToolCallEscalatedEvent;
 import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
 import dev.langchain4j.observability.api.listener.ToolCallEscalatedEventListener;
+import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.IllegalConfigurationException;
+import dev.langchain4j.service.Result;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.End;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Mode;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Model;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Service;
+import dev.langchain4j.test.mock.MockChatModel;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -59,6 +62,21 @@ class ToolApprovalApplicationOnlyTest {
         String closeAccount() {
             calls.add("closeAccount");
             return "closed";
+        }
+    }
+
+    interface Assistant {
+
+        Result<String> chat(String message);
+
+        Result<String> resume(ToolApprovalResponse response);
+    }
+
+    static class Transfers {
+
+        @Tool
+        String transferMoney(@P(name = "to") String to) {
+            return "transferred";
         }
     }
 
@@ -307,7 +325,10 @@ class ToolApprovalApplicationOnlyTest {
     @EnumSource(Mode.class)
     void a_tool_that_requires_approval_is_left_to_the_application_by_a_policy_that_says_so(Mode mode) {
         Model model = model(mode, AiMessage.from(toolCall("closeAccount", Map.of())), AiMessage.from("Done."));
-        Service service = service(mode, model, ToolCallPolicy.requireApplicationApprovalFor("closeAccount"), approvingEverything);
+        ToolCallPolicy policy = ToolCallPolicy.strictest(
+                ToolCallPolicy.requireApprovalFor("transferMoney"),
+                ToolCallPolicy.requireApplicationApprovalFor("closeAccount"));
+        Service service = service(mode, model, policy, approvingEverything);
 
         ToolApprovalRequest suspended = service.chat("Close my account").suspension();
 
@@ -315,6 +336,46 @@ class ToolApprovalApplicationOnlyTest {
         assertThat(suspended.pendingToolCalls())
                 .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("closeAccount");
+    }
+
+    @Test
+    void an_approver_is_never_asked_when_every_tool_that_requires_approval_is_left_to_the_application() {
+        assertThatThrownBy(() -> ToolApprovalHarness.service(
+                        Mode.BLOCKING,
+                        deleteModel(Mode.BLOCKING),
+                        services -> services.tools(bank)
+                                .toolCallPolicy(ToolCallPolicy.requireApplicationApprovalFor("closeAccount"))
+                                .toolCallApprover(approvingEverything)))
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("no tool call can require approval that the approver decides");
+    }
+
+    @Test
+    void an_approver_is_never_asked_when_the_application_decides_every_tool_the_policy_requires_approval_for() {
+        assertThatThrownBy(() -> ToolApprovalHarness.service(
+                        Mode.BLOCKING,
+                        deleteModel(Mode.BLOCKING),
+                        services -> services.tools(new Transfers())
+                                .toolCallPolicy(ToolCallPolicy.strictest(
+                                        ToolCallPolicy.requireApprovalFor("transferMoney"),
+                                        ToolCallPolicy.requireApplicationApprovalFor("transferMoney")))
+                                .toolCallApprover(approvingEverything)))
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("no tool call can require approval that the approver decides");
+    }
+
+    @Test
+    void a_policy_that_only_leaves_calls_to_the_application_is_named_in_build_errors() {
+        assertThatThrownBy(() -> AiServices.builder(Assistant.class)
+                        .chatModel(MockChatModel.thatResponds("unused"))
+                        .tools(new Transfers())
+                        .toolCallPolicy(ToolCallPolicy.requireApplicationApprovalFor("transferMoney"))
+                        .build())
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("has a tool call policy, so an invocation can suspend")
+                .hasMessageContaining("configure a chat memory")
+                .message()
+                .doesNotContain("null");
     }
 
     @Test

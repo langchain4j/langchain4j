@@ -1,5 +1,6 @@
 package dev.langchain4j.service.tool.policy.chat;
 
+import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.NOT_CHECKED_APPROVAL_REASON;
 import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApproverTest.CONVERSATION;
 import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApproverTest.INVOCATION_CONTEXT;
 import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApproverTest.TOOLS;
@@ -8,7 +9,6 @@ import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApprover
 import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApproverTest.request;
 import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApproverTest.review;
 import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApproverTest.reviews;
-import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallPolicy.NOT_CHECKED_APPROVAL_REASON;
 import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallPolicy.REVIEWER_REASON_ATTRIBUTE;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -225,6 +225,18 @@ class ChatModelToolCallPolicyTest {
         assertThat(userMessage(chatModel))
                 .startsWith("Chat: [")
                 .endsWith("Calls: #1 transferMoney({\"to\":\"Bob\"}) - Transfers money to another account");
+    }
+
+    @Test
+    void a_retrieved_content_template_is_rejected_when_the_retrieved_content_is_not_marked() {
+        assertThatThrownBy(() -> ChatModelToolCallPolicy.builder()
+                        .chatModel(MockChatModel.thatResponds("unused"))
+                        .markRetrievedContent(false)
+                        .retrievedContentTemplate(PromptTemplate.from("{{userMessage}} {{documents}}"))
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("retrievedContentTemplate is only used when the retrieved content is marked: remove it, or"
+                        + " set markRetrievedContent(true)");
     }
 
     @Test

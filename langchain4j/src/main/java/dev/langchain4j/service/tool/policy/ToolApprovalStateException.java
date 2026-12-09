@@ -35,7 +35,7 @@ import org.jspecify.annotations.Nullable;
 @Experimental
 public class ToolApprovalStateException extends LangChain4jException {
 
-    private final @Nullable ToolApprovalRequest toolApprovalRequest;
+    private final transient @Nullable ToolApprovalRequest toolApprovalRequest;
 
     /**
      * @param message what does not fit, and what to do about it.

@@ -119,6 +119,7 @@ public final class DecidedToolCall implements ToolCallWithStatus {
         return "DecidedToolCall{toolExecutionRequest=" + toolExecutionRequest
                 + ", status=" + status
                 + ", toolResultText=" + (toolResultText == null ? null : "\"" + toolResultText + "\"")
+                + ", toolSource=" + (toolSource == null ? null : "\"" + toolSource + "\"")
                 + "}";
     }
 

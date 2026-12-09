@@ -205,26 +205,25 @@ public class ToolService {
     }
 
     public void tools(Map<ToolSpecification, ToolExecutor> tools) {
-        tools(tools, Set.of());
-    }
-
-    public void tools(Map<ToolSpecification, ToolExecutor> tools, Set<String> immediateReturnToolNames) {
-        Set<String> immediate = new HashSet<>(immediateReturnToolNames); // exact names, whatever the given set compares
         tools.forEach((toolSpecification, toolExecutor) -> {
             toolSpecifications.add(toolSpecification);
             toolExecutors.put(toolSpecification.name(), toolExecutor);
-            boolean returnsImmediately = immediate.contains(toolSpecification.name());
-            if (returnsImmediately) {
-                returnBehaviors.put(toolSpecification.name(), IMMEDIATE);
-            }
             registerGuardedTool(AiServiceTool.builder()
                     .toolSpecification(toolSpecification)
                     .toolExecutor(toolExecutor)
-                    .returnBehavior(returnsImmediately ? IMMEDIATE : ReturnBehavior.TO_LLM)
                     .build());
         });
-        // as before: a name without a tool in the map still returns immediately if a tool of that name is added
-        immediateReturnToolNames.forEach(name -> returnBehaviors.put(name, IMMEDIATE));
+    }
+
+    public void tools(Map<ToolSpecification, ToolExecutor> tools, Set<String> immediateReturnToolNames) {
+        this.tools(tools);
+        immediateReturnToolNames.forEach(name -> {
+            returnBehaviors.put(name, IMMEDIATE);
+            AiServiceTool guardedTool = guardedTools.get(name);
+            if (guardedTool != null && guardedTool.returnBehavior() != IMMEDIATE) {
+                guardedTools.put(name, guardedTool.toBuilder().returnBehavior(IMMEDIATE).build());
+            }
+        });
     }
 
     public void tools(Collection<Object> objectsWithTools) {
@@ -396,7 +395,6 @@ public class ToolService {
                         .toolExecutor(createToolExecutor(objectWithTools, toolMethod))
                         .toolSource(ToolSource.local(toolMethod))
                         .returnBehavior(toolMethod.getAnnotation(Tool.class).returnBehavior())
-                        .requiresApproval(toolMethod.getAnnotation(Tool.class).requiresApproval())
                         .build());
             }
         }
@@ -1043,8 +1041,9 @@ public class ToolService {
     }
 
     /**
-     * Removes the suspension from the chat memory, and can succeed only once per suspension (a second resume fails with
-     * a {@link ToolApprovalStateException}); no tool runs in this step. It is the non-blocking counterpart of
+     * Removes the suspension from the chat memory, and can succeed only once per suspension within one JVM (a second
+     * resume fails with a {@link ToolApprovalStateException}; with several instances of an application, resume one
+     * conversation on one instance at a time); no tool runs in this step. It is the non-blocking counterpart of
      * {@link #startResume(ToolApprovalResponse, Object, ChatMemory, Function)}, with the same guarantees: nothing is
      * thrown, every failure (also another resume of the suspension that is running) fails the returned future.
      *
@@ -1765,6 +1764,14 @@ public class ToolService {
         }
     }
 
+    /**
+     * Runs the tools the LLM called and calls the LLM again with their results, until the LLM gives a final response.
+     * <p>
+     * With tool approval on (a tool call policy or a tool that requires approval), the loop can also end with a
+     * suspension: then {@link ToolServiceResult#toolApprovalRequest()} is not {@code null}, no call of the last LLM
+     * response ran, and the caller must deliver the suspension to the application instead of a final response. A
+     * framework with its own invocation code must check it.
+     */
     public ToolServiceResult executeInferenceAndToolsLoop(
             AiServiceContext context,
             Object memoryId,
@@ -1787,6 +1794,11 @@ public class ToolService {
                 context.chatModel::chat);
     }
 
+    /**
+     * Like {@link #executeInferenceAndToolsLoop(AiServiceContext, Object, ChatResponse, ChatRequestParameters, List,
+     * ChatMemory, InvocationContext, ToolServiceContext, boolean)}, calling the LLM with {@code chatModelInvoker}. It can
+     * also end with a suspension: check {@link ToolServiceResult#toolApprovalRequest()}.
+     */
     public ToolServiceResult executeInferenceAndToolsLoop(
             AiServiceContext context,
             Object memoryId,
@@ -2142,6 +2154,7 @@ public class ToolService {
         return failOnThrow(() -> {
             CompletableFuture<List<ToolCallWithStatus>> decided = new CompletableFuture<>();
             List<ToolExecutionRequest> calls = aiMessage.toolExecutionRequests();
+            Executor toolExecutor = CapturedContextSupport.restoringIn(effectiveToolExecutor(), invocationContext);
             List<CompletableFuture<GuardedToolInput>> inputFutures = calls.stream()
                     .map(call -> round.guardInputAsync(
                             call,
@@ -2150,7 +2163,8 @@ public class ToolService {
                                     call,
                                     invocationContext,
                                     asyncArgumentsErrorHandler(),
-                                    asyncExecutionErrorHandler())))
+                                    asyncExecutionErrorHandler()),
+                            toolExecutor))
                     .toList();
             inputFutures.forEach(input -> propagateCancellation(decided, input));
             CompletableFuture.allOf(inputFutures.toArray(CompletableFuture[]::new))
