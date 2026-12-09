@@ -177,7 +177,7 @@ class ToolGuardrailBindFailureTest {
         var round = new ToolService()
                 .startRound(contextWithoutKeys(new FailingBindService("lookup", () -> null), tool), INVOCATION, null);
 
-        assertThatThrownBy(() -> round.executeTool(call("1", "lookup"), null, null))
+        assertThatThrownBy(() -> round.executeTool(0, call("1", "lookup"), null, null))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("lookup")
                 .hasMessageContaining(FailingBindService.class.getName());
@@ -190,7 +190,7 @@ class ToolGuardrailBindFailureTest {
         var round = new ToolService()
                 .startRound(contextWithoutKeys(new FailingBindService("lookup", () -> null), tool), INVOCATION, null);
 
-        assertThat(round.startTool(call("1", "lookup"), null, null, Runnable::run))
+        assertThat(round.startTool(0, call("1", "lookup"), null, null, Runnable::run))
                 .failsWithin(Duration.ofSeconds(5))
                 .withThrowableThat()
                 .havingRootCause()
@@ -252,7 +252,7 @@ class ToolGuardrailBindFailureTest {
 
         var context = toolService.createContext(INVOCATION, null, List.of());
         assertThat(context.toolGuardrailKeys()).containsOnlyKeys("guarded", "lookup");
-        toolService.startRound(context, INVOCATION, null).executeTool(call("1", "guarded"), null, null);
+        toolService.startRound(context, INVOCATION, null).executeTool(0, call("1", "guarded"), null, null);
         assertThat(ranGuardrails).containsExactly("own guardrail of guarded");
     }
 
