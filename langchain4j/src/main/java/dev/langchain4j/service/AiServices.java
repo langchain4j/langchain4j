@@ -975,7 +975,8 @@ public abstract class AiServices<T> {
      * application alone). To let it decide every call, set {@link ToolCallPolicy#requireApprovalForAll()} as the tool
      * call policy.
      * <p>
-     * The order is always: tool input guardrails, then the tool call policy, then the approver, then your application.
+     * The order is always: tool input guardrails, then the tool call policy, then the automatic tool call approver,
+     * then your application.
      * <p>
      * Building the AI Service fails if no call can ever reach the approver: when there is no tool provider (which could
      * bring tools that require approval), and neither the tool call policy nor a tool that requires approval can leave

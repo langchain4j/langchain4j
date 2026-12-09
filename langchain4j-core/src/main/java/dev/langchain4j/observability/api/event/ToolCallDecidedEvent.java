@@ -9,12 +9,12 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Invoked when it is settled whether a tool call the LLM made runs: a tool call policy allowed or denied it, or the
- * tool call approver or your application approved or rejected a call that had to be approved.
+ * automatic tool call approver or your application approved or rejected a call that had to be approved.
  * <p>
- * Only final decisions are reported here. Each step that decides about a call (the policy, the approver, your
- * application) fires one event: this event when it settles the call, a {@link ToolCallEscalatedEvent} when it passes
- * the call on to the next (a policy that requires approval, an approver that escalates the call). So the two events
- * give an audit log the whole route of a call: none, one or two escalations, then the final decision.
+ * Only final decisions are reported here. Each step that decides about a call (the policy, the automatic tool call
+ * approver, your application) fires one event: this event when it settles the call, a {@link ToolCallEscalatedEvent}
+ * when it passes the call on to the next (a policy that requires approval, an approver that escalates the call). So the
+ * two events give an audit log the whole route of a call: none, one or two escalations, then the final decision.
  * <p>
  * A call that must be approved gets its event only once it is approved or rejected, when your application resumes
  * the suspended invocation. The suspension itself ends the invocation with an {@link AiServiceCompletedEvent}, whose result is
@@ -73,8 +73,8 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
     @Nullable String approvalRequiredReason();
 
     /**
-     * Returns who decided: the tool call policy, the tool call approver, or your application when it resumed the
-     * suspended invocation.
+     * Returns who decided: the tool call policy, the automatic tool call approver, or your application when it resumed
+     * the suspended invocation.
      */
     DecidedBy decidedBy();
 
@@ -127,16 +127,16 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
         DENIED,
 
         /**
-         * The call was approved: it runs. Either your application approved it when the invocation resumed, or the tool
-         * call approver approved it on behalf of a person, without asking your application (for example a model-based
-         * approver).
+         * The call was approved: it runs. Either your application approved it when the invocation resumed, or the
+         * automatic tool call approver approved it on behalf of a person, without asking your application (for example
+         * a model-based approver).
          */
         APPROVED,
 
         /**
          * The call was rejected: it does not run, and the LLM gets the rejection's tool result text as the tool
-         * result. Either your application rejected it when the invocation resumed, or the tool call approver rejected
-         * it on behalf of a person.
+         * result. Either your application rejected it when the invocation resumed, or the automatic tool call approver
+         * rejected it on behalf of a person.
          */
         REJECTED
     }

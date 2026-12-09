@@ -13,8 +13,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * What a {@link ToolCallPolicy} decides about one tool call the LLM made: the call is allowed (it runs, it needs no
  * approval), denied (it does not run, and the LLM gets a text as its result), or it must be approved first. There are
- * two ways to require approval: the {@link ToolCallApprover}, if any, and then your application approve or reject the
- * call ({@link #requireApproval()}), or only your application approves or rejects it
+ * two ways to require approval: the automatic {@link ToolCallApprover}, if any, and then your application approve or
+ * reject the call ({@link #requireApproval()}), or only your application approves or rejects it
  * ({@link #requireApplicationApproval()}).
  * <p>
  * Create it with {@link #allow()}, {@link #deny(String)}, {@link #requireApproval()},
@@ -115,10 +115,10 @@ public final class ToolCallPolicyDecision {
     }
 
     /**
-     * The call must be approved by your application before it runs, and the {@link ToolCallApprover}, if the AI Service
-     * has one, does not decide about it: the AI Service suspends the invocation and hands the call to your application,
-     * as it does for a call that the approver escalates. Use it for calls that only your application, or a person it
-     * asks, may decide, even when an approver reviews the other calls.
+     * The call must be approved by your application before it runs, and the automatic {@link ToolCallApprover}, if the
+     * AI Service has one, does not decide about it: the AI Service suspends the invocation and hands the call to your
+     * application, as it does for a call that the approver escalates. Use it for calls that only your application, or
+     * a person it asks, may decide, even when an approver reviews the other calls.
      * <p>
      * The approver still sees the call in {@link ToolCallApproverRequest#toolCalls()}, as a {@link PendingToolCall},
      * but the call is not in

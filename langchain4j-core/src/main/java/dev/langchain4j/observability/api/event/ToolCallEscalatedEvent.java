@@ -9,16 +9,17 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Invoked when a tool call the LLM made is escalated: it is not settled yet, and the next to decide about it is the
- * tool call approver of the AI Service, or, when there is none or it escalates the call too, your application.
+ * automatic tool call approver of the AI Service, or, when there is none or it escalates the call too, your
+ * application.
  * <p>
  * A call is escalated in two cases: the tool call policy requires approval for it (also the built-in requirement of a
- * tool marked with {@code @Tool(requiresApproval = true)}), or the tool call approver escalates it, to have a person
- * decide. The final decision about the call is reported later by a {@link ToolCallDecidedEvent}.
+ * tool marked with {@code @Tool(requiresApproval = true)}), or the automatic tool call approver escalates it, to have
+ * a person decide. The final decision about the call is reported later by a {@link ToolCallDecidedEvent}.
  * <p>
- * Each step that decides about a call (the policy, the approver, your application) fires one event: this event when it
- * passes the call on to the next, a {@link ToolCallDecidedEvent} when it settles the call. So the two events give an
- * audit log the whole route of a call: none, one or two escalations, then the final decision. For example: the policy
- * required approval, the approver escalated the call, and your application approved it.
+ * Each step that decides about a call (the policy, the automatic tool call approver, your application) fires one
+ * event: this event when it passes the call on to the next, a {@link ToolCallDecidedEvent} when it settles the call. So
+ * the two events give an audit log the whole route of a call: none, one or two escalations, then the final decision.
+ * For example: the policy required approval, the approver escalated the call, and your application approved it.
  * <p>
  * Like {@link ToolCallDecidedEvent}, it can be invoked multiple times within a single AI Service invocation, and it is
  * invoked in the invocation that suspends, when the call is escalated. An event means that the call was escalated, not
@@ -94,7 +95,7 @@ public interface ToolCallEscalatedEvent extends AiServiceEvent {
         POLICY,
 
         /**
-         * The tool call approver of the AI Service escalated the call, to have a person decide.
+         * The automatic tool call approver of the AI Service escalated the call, to have a person decide.
          */
         APPROVER
     }

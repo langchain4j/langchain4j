@@ -98,7 +98,7 @@ public sealed interface ToolCallWithStatus permits PendingToolCall, DecidedToolC
         ALLOWED,
 
         /**
-         * The {@link ToolCallApprover} approved the call on behalf of a person
+         * The automatic {@link ToolCallApprover} approved the call on behalf of a person
          * ({@link ToolCallApproverDecision#approve()}): it runs when the invocation resumes.
          */
         APPROVED,
@@ -110,7 +110,7 @@ public sealed interface ToolCallWithStatus permits PendingToolCall, DecidedToolC
         DENIED,
 
         /**
-         * The {@link ToolCallApprover} rejected the call on behalf of a person
+         * The automatic {@link ToolCallApprover} rejected the call on behalf of a person
          * ({@link ToolCallApproverDecision#reject(String)}): it does not run, and the LLM gets the approver's
          * {@link DecidedToolCall#toolResultText() tool result text} as the tool result.
          */
@@ -123,10 +123,10 @@ public sealed interface ToolCallWithStatus permits PendingToolCall, DecidedToolC
         BLOCKED_BY_GUARDRAIL,
 
         /**
-         * The call must be approved: your application approves or rejects it when it resumes the invocation. A
-         * {@link ToolCallApprover} may have decided about it first, unless the policy left the call to your application
-         * alone ({@link ToolCallPolicyDecision#requireApplicationApproval()}). Only a {@link PendingToolCall} has this
-         * status.
+         * The call must be approved: your application approves or rejects it when it resumes the invocation. The
+         * automatic {@link ToolCallApprover} may have decided about it first, unless the policy left the call to your
+         * application alone ({@link ToolCallPolicyDecision#requireApplicationApproval()}). Only a
+         * {@link PendingToolCall} has this status.
          */
         APPROVAL_REQUIRED
     }

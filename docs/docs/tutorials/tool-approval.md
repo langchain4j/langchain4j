@@ -121,7 +121,7 @@ To try this without a real model, see [Testing](#testing): it has a runnable exa
 
 ## How a suspension works
 
-![Tool approval in an AI Service. The tool calls of an LLM response go through the tool input guardrails (pass or block), the tool call policy (allow, deny, require approval, or require approval by the application, which skips the approver) and the tool call approver, an automatic approver (approve, reject or escalate, without a person and without suspending). Blocked, denied and rejected calls do not run: the LLM gets the reason as the tool result. Allowed and approved calls can run, but only when no call of the LLM response waits for a person. If a call waits for a person, the invocation suspends and no call runs yet; your application asks a person, who approves or rejects. Then the calls run, and the next request to the LLM has the output of each call that ran and the reason for each call that did not. The LLM answers, or calls more tools](/img/tool-approval.svg)
+![Tool approval in an AI Service. The tool calls of an LLM response go through the tool input guardrails (pass or block), the tool call policy (allow, deny, require approval, or require approval by the application, which skips the automatic tool call approver) and the automatic tool call approver (approve, reject or escalate, without a person and without suspending). Blocked, denied and rejected calls do not run: the LLM gets the reason as the tool result. Allowed and approved calls can run, but only when no call of the LLM response waits for a person. If a call waits for a person, the invocation suspends and no call runs yet; your application asks a person, who approves or rejects. Then the calls run, and the next request to the LLM has the output of each call that ran and the reason for each call that did not. The LLM answers, or calls more tools](/img/tool-approval.svg)
 
 When the LLM responds with tool calls, the AI Service decides about **all calls of that response at once**, before
 any of them runs:
@@ -129,11 +129,11 @@ any of them runs:
 1. The [tool input guardrails](/tutorials/tool-guardrails) run for each call. A call they block is not asked about.
 2. The tool call policy decides about each remaining call (see [below](#tool-call-policies)). Calls of tools marked
    with `requiresApproval = true` must be approved, unless the policy denies them. The policy can also leave a call to
-   [your application alone](#only-the-application-decides), which skips the approver. Calls of a
+   [your application alone](#only-the-application-decides), which skips the automatic tool call approver. Calls of a
    [tool search](/tutorials/tools#tool-search)'s own search tool are not decided; the tools it finds are.
-3. If you set a [tool call approver](#tool-call-approvers), an automatic approver, it approves or rejects the calls
-   that must be approved, without a person and without suspending, or escalates them to a person. It does not decide about the calls that the policy leaves to your
-   application alone.
+3. If you set an automatic [tool call approver](#tool-call-approvers), it approves or rejects the calls that must be
+   approved, without a person and without suspending, or escalates them to a person. It does not decide about the calls
+   that the policy leaves to your application alone.
 4. If no call waits for a person, the calls run as usual. Otherwise, the invocation suspends: **no call of the response
    runs**, not even the ones that need no approval, so the user can see and judge the whole plan.
 
@@ -142,7 +142,7 @@ What each step sees and decides:
 | Step | Sees | Decides about | Answers |
 |---|---|---|---|
 | Tool input guardrails | One call at a time, with its arguments | That call | Let it through (also with changed arguments), or block it |
-| Tool call policy | Every call of the LLM response, except the calls a guardrail blocked and the calls of a tool search's own search tool | Every call it sees | Allow, deny, or require approval (also by your application alone, which skips the approver) |
+| Tool call policy | Every call of the LLM response, except the calls a guardrail blocked and the calls of a tool search's own search tool | Every call it sees | Allow, deny, or require approval (also by your application alone, which skips the automatic tool call approver) |
 | Tool call approver (automatic) | Every call of the LLM response, with what was decided about it so far (also the calls a guardrail blocked) | Only the calls that must be approved | Approve, reject, or escalate to a person |
 | Your application (for example, a person) | Every call of the LLM response, with what was decided about it so far | Only the calls that are still waiting | Approve or reject |
 
@@ -215,18 +215,18 @@ conversation can go on with a new message. If the application stops during the r
 remove the LLM response with the calls from the chat memory, as shown below.
 
 What was decided is what runs, also when your application changed in the meantime, for example after a deploy. A resume
-does not ask the tool call policy or the approver again about the calls of the suspended round: the decisions made when
-the invocation was suspended still apply to the calls that were allowed or approved then. To stop a call that waits for
-approval, reject it in the response. A resume only checks that the tool of a call is still the same:
+does not ask the tool call policy or the automatic tool call approver again about the calls of the suspended round: the
+decisions made when the invocation was suspended still apply to the calls that were allowed or approved then. To stop a
+call that waits for approval, reject it in the response. A resume only checks that the tool of a call is still the same:
 
 - A call that waited for approval and that you approve runs only with a tool from the same source as when the
   invocation was suspended. If its tool now comes from another source (for example another MCP server under the same
   name), did not exist then, or no longer exists, the resume fails with a `ToolApprovalStateException` before anything
   runs. Its `toolApprovalRequest()` holds the suspended calls: reject that call instead.
-- A call that the policy allowed or the approver approved does not run when its tool changed since: the call was allowed
-  and its tool requires approval now, or the tool comes from another source, or the tool is gone. The LLM gets "The tool
-  was not called: it changed since the call was decided" as its result, a `ToolCallDecidedEvent` with the outcome
-  `DENIED`, decided by the `POLICY`, reports it, and the resume goes on with the other calls.
+- A call that the policy allowed or the automatic tool call approver approved does not run when its tool changed since:
+  the call was allowed and its tool requires approval now, or the tool comes from another source, or the tool is gone.
+  The LLM gets "The tool was not called: it changed since the call was decided" as its result, a `ToolCallDecidedEvent`
+  with the outcome `DENIED`, decided by the `POLICY`, reports it, and the resume goes on with the other calls.
 
 The source of a tool is what the AI Service compares. Nothing else about the tool is compared, such as its description
 or its parameters:
@@ -341,11 +341,11 @@ For each call, a policy returns one of four `ToolCallPolicyDecision`s:
 | `allow()` | The call runs, unless its tool is marked with `requiresApproval = true`: such a call still must be approved. |
 | `deny(toolResultText)` | The call does not run. The LLM gets `toolResultText` as the tool result of the call, instead of running it. |
 | `requireApproval()`, `requireApproval(reason)` | The call must be approved; the reason is shown with it. |
-| `requireApplicationApproval()`, `requireApplicationApproval(reason)` | The call must be approved by your application, and the [tool call approver](#tool-call-approvers) does not decide about it (see [Only the application decides](#only-the-application-decides)). Without an approver, it works like `requireApproval()`. |
+| `requireApplicationApproval()`, `requireApplicationApproval(reason)` | The call must be approved by your application, and the automatic [tool call approver](#tool-call-approvers) does not decide about it (see [Only the application decides](#only-the-application-decides)). Without an approver, it works like `requireApproval()`. |
 
-A policy never approves a call. A call that must be approved goes to the [tool call approver](#tool-call-approvers),
-if you configured one, and then to your application. Without a policy, an approver and marked tools, AI Services work
-as before.
+A policy never approves a call. A call that must be approved goes to the automatic
+[tool call approver](#tool-call-approvers), if you configured one, and then to your application. Without a policy, an
+approver and marked tools, AI Services work as before.
 
 Policies name tools by the name the LLM sees: the `name` of `@Tool`, or the method name when it has none. Names are
 matched exactly. When `requireApprovalFor(...)`, `requireApplicationApprovalFor(...)` or `limitCalls(...)` (also inside `strictest(...)`) names a tool that
@@ -359,7 +359,7 @@ checked either.
 | Policy | What it does |
 |---|---|
 | `ToolCallPolicy.requireApprovalFor("a", "b")` | Calls of the named tools must be approved; others are allowed. |
-| `ToolCallPolicy.requireApplicationApprovalFor("a", "b")` | Calls of the named tools must be approved by your application, without a decision of the tool call approver; others are allowed (see [Only the application decides](#only-the-application-decides)). |
+| `ToolCallPolicy.requireApplicationApprovalFor("a", "b")` | Calls of the named tools must be approved by your application, without a decision of the automatic tool call approver; others are allowed (see [Only the application decides](#only-the-application-decides)). |
 | `ToolCallPolicy.requireApprovalForAll()` | Every call must be approved. |
 | `ToolCallPolicy.limitCalls("searchWeb", 3)` | The LLM can call `searchWeb` at most 3 times per user message; calls over the limit are denied with a text that names the limit (or your own text: `limitCalls(name, max, toolResultText)`). It also counts the calls that a small memory window no longer holds, except calls the window dropped before a suspension, which a resume no longer knows. A call limit never requires approval, so an AI Service whose only policy is a call limit needs no resume method. |
 | `ToolCallPolicy.forEachToolCall((call, request) -> ...)` | Your own decision for each call (see [below](#your-own-policy)). |
@@ -448,9 +448,9 @@ must leave at least one call to it, not only to your application alone. For each
 | `reject(toolResultText)` | The call does not run. The LLM gets `toolResultText` as the tool result of the call, instead of running it. |
 | `escalate()`, `escalate(reason)` | A person decides: the AI Service suspends, as without an approver. The reason replaces the one of the policy. |
 
-The order is always the same: tool input guardrails, then the policy, then the approver, then your application. So
-an approver can never let through a call that the policy denied. For example, to approve transfers up to 50 EUR and
-ask a person about the others:
+The order is always the same: tool input guardrails, then the policy, then the automatic tool call approver, then your
+application. So an approver can never let through a call that the policy denied. For example, to approve transfers up to
+50 EUR and ask a person about the others:
 
 ```java
 Assistant assistant = AiServices.builder(Assistant.class)
@@ -482,8 +482,8 @@ as a `DecidedToolCall` with the status `REJECTED`.
 
 ### Only the application decides
 
-Sometimes an approver may decide about most calls that need approval, but never about some of them: a person, or your
-application, must decide. A policy says so with `requireApplicationApproval()`, or, by tool name, with
+Sometimes an automatic tool call approver may decide about most calls that need approval, but never about some of them:
+a person, or your application, must decide. A policy says so with `requireApplicationApproval()`, or, by tool name, with
 `ToolCallPolicy.requireApplicationApprovalFor(...)`. For example, with a `deleteAccount` tool added to `BankTools`, a
 reviewer LLM decides about transfers, and nobody but the application decides about deleting an account:
 
@@ -568,7 +568,7 @@ a `TokenStream`, which otherwise uses `validate(...)`. So with a `TokenStream` a
 ## Letting a model decide
 
 Asking a person for every risky call can be tiresome. Four built-in classes let a model take part: two policies
-decide which calls need a person, and two approvers approve calls on behalf of a person.
+decide which calls need a person, and two automatic tool call approvers approve calls on behalf of a person.
 
 | Class | The model answers | Typical use |
 |---|---|---|
@@ -787,14 +787,15 @@ of the conversation only as markers such as `[image 1]`.
 
 ## Policies or approvers?
 
-A policy and an approver answer different questions:
+A policy and an automatic tool call approver answer different questions:
 
 - The **policy** answers "may this call run, must it not run, or must it be approved?". It is the gate: it decides
   every call, and it can make a call wait for approval or stop it, but it can never approve a call.
-- The **approver** answers "can I approve this call, so that no person needs to?". It acts for the person: it decides
-  only about the calls that must be approved, and it can let them run, stop them, or leave them to a person.
+- The **automatic tool call approver** answers "can I approve this call, so that no person needs to?". It acts for the
+  person: it decides only about the calls that must be approved, and it can let them run, stop them, or leave them to a
+  person.
 
-| | Tool call policy | Tool call approver |
+| | Tool call policy | Automatic tool call approver |
 |---|---|---|
 | Question | Does this call need approval? | Can I approve this call instead of a person? |
 | Decides about | Every call of the LLM response (except calls a guardrail blocked and the calls of a tool search's own search tool) | Only the calls that must be approved, except the calls a policy leaves to your application alone |
@@ -813,15 +814,16 @@ Recommendations:
   rarely.
 - **Put hard rules in a policy, in plain code.** "Only administrators may delete accounts", "at most 5 web searches per
   question": these are rules, not judgements, so deny such calls in a policy. A deny of the policy is final: no
-  approver and no person can let the call run.
-- **Use a policy to decide what needs a person, and an approver to decide what a person can skip.** If too many calls
-  reach a person and most of them are clearly fine, add an approver for these calls, rather than allowing more in the
-  policy: the policy still marks the risky calls, and the approver takes only the clear cases.
+  automatic tool call approver and no person can let the call run.
+- **Use a policy to decide what needs a person, and an automatic tool call approver to decide what a person can skip.**
+  If too many calls reach a person and most of them are clearly fine, add an approver for these calls, rather than
+  allowing more in the policy: the policy still marks the risky calls, and the approver takes only the clear cases.
 - **To let through some calls that another policy requires approval for, use an approver.** `strictest(...)` can only
   make a combination stricter, so a policy cannot loosen a built-in policy such as
   `McpToolCallPolicy.requireApprovalForSideEffects()`.
-- **An approver acts in the name of a person, so make it at least as careful as that person.** Approve only what you
-  could check: a known amount, a known recipient, a tool that is safe in your application. Escalate everything else.
+- **An automatic tool call approver acts in the name of a person, so make it at least as careful as that person.**
+  Approve only what you could check: a known amount, a known recipient, a tool that is safe in your application.
+  Escalate everything else.
 - **A model does not replace a rule.** Models can be wrong or talked into an answer. Use the model-based policies and
   approvers to reduce how often a person is asked, next to a policy with your hard rules, never instead of it.
 
@@ -932,9 +934,9 @@ Result<String> result = assistant.chat(
 ```
 
 Why not a policy that allows these transfers? If `transferMoney` is marked with `@Tool(requiresApproval = true)`, a
-policy cannot let its calls run: only an approver or a person can approve them. Also, the approver keeps the two
-questions apart: the policy says which calls need approval, the approver says which of them a person can skip. The
-`ToolCallDecidedEvent` of each call then says who let it run (`DecidedBy.APPROVER`), which helps in audits.
+policy cannot let its calls run: only an automatic tool call approver or a person can approve them. Also, the approver
+keeps the two questions apart: the policy says which calls need approval, the approver says which of them a person can
+skip. The `ToolCallDecidedEvent` of each call then says who let it run (`DecidedBy.APPROVER`), which helps in audits.
 
 </details>
 
@@ -1273,8 +1275,8 @@ fields of a call have the names of its Java accessors (`toolExecutionRequest().n
     - `arguments`: the arguments of the call, as a JSON string (as the tool input guardrails left them); left out
       when the call has none.
   - `status`: what happens to the call when the invocation resumes, the same value as `status()` in Java:
-    `APPROVAL_REQUIRED` (the user decides), `ALLOWED` (runs), `APPROVED` (the approver approved it on behalf of a person, runs), `DENIED` (the policy denied
-    it, does not run), `REJECTED` (the approver rejected it on behalf of a person, does not run) or
+    `APPROVAL_REQUIRED` (the user decides), `ALLOWED` (runs), `APPROVED` (the automatic tool call approver approved it on behalf of a person, runs), `DENIED` (the policy denied
+    it, does not run), `REJECTED` (the automatic tool call approver rejected it on behalf of a person, does not run) or
     `BLOCKED_BY_GUARDRAIL` (a tool input guardrail blocked it, does not run). Show the user at least
     the calls with `APPROVAL_REQUIRED`.
   - `approvalRequiredReason`: why the call needs approval, when the policy gave a reason; left out otherwise.
@@ -1341,9 +1343,9 @@ by HTTP session, or use a lock. Otherwise, two instances can run the same approv
 
 ## Observability
 
-Two events report what happens to the tool calls, so that an audit log gets the whole route of each call. Each step
-that decides about a call (the policy, the approver, your application) fires one of them: a `ToolCallEscalatedEvent`
-when it passes the call on to the next, a `ToolCallDecidedEvent` when it settles the call.
+Two events report what happens to the tool calls, so that an audit log gets the whole route of each call. Each step that
+decides about a call (the policy, the automatic tool call approver, your application) fires one of them: a
+`ToolCallEscalatedEvent` when it passes the call on to the next, a `ToolCallDecidedEvent` when it settles the call.
 
 - A `ToolCallEscalatedEvent` is fired when a call is not settled yet and goes on to the next to decide: the policy
   requires approval for it (also for a tool marked with `@Tool(requiresApproval = true)`, even when the AI Service has
@@ -1351,9 +1353,9 @@ when it passes the call on to the next, a `ToolCallDecidedEvent` when it settles
   `escalatedBy()` says who (`POLICY` or `APPROVER`), `approvalRequiredReason()` why (`null` when no reason was given), and
   `attributes()` holds the attributes of the decision that escalated the call.
 - A `ToolCallDecidedEvent` is fired when the call is settled, with an `outcome()`: `ALLOWED` and `DENIED` (by the
-  policy), and `APPROVED` and `REJECTED` (by the approver, or by your application on resume). `decidedBy()` says who
-  decided (`POLICY`, `APPROVER` or `APPLICATION`), and `attributes()` holds the attributes of the decision that settled
-  the call.
+  policy), and `APPROVED` and `REJECTED` (by the automatic tool call approver, or by your application on resume).
+  `decidedBy()` says who decided (`POLICY`, `APPROVER` or `APPLICATION`), and `attributes()` holds the attributes of the
+  decision that settled the call.
 
 For example, a call can go: the policy requires approval (`ToolCallEscalatedEvent`, `POLICY`), the approver escalates it
 (`ToolCallEscalatedEvent`, `APPROVER`), and your application approves it on resume (`ToolCallDecidedEvent`, `APPROVED`

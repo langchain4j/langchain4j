@@ -5,8 +5,8 @@ import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
 
 /**
  * A listener for {@link ToolCallDecidedEvent}, which represents an event that occurs when it is decided whether a
- * tool call the LLM made may run: by a tool call policy, by a tool call approver, or by your application when it
- * approves or rejects a call.
+ * tool call the LLM made may run: by a tool call policy, by an automatic tool call approver, or by your application
+ * when it approves or rejects a call.
  * This interface extends {@link AiServiceListener}, specializing it for handling tool-call decisions.
  * <p>
  * These events may occur multiple times within a single invocation.

@@ -116,8 +116,9 @@ public class Result<T> {
     /**
      * Returns all tool executions that happened during AI Service invocation.
      * <p>
-     * A call that the tool call policy denied, that the tool call approver or your application rejected, or that
-     * still waits for approval is not listed. The {@link ToolCallDecidedEvent} reports the calls that were decided.
+     * A call that the tool call policy denied, that the automatic tool call approver or your application rejected, or
+     * that still waits for approval is not listed. The {@link ToolCallDecidedEvent} reports the calls that were
+     * decided.
      */
     public List<ToolExecution> toolExecutions() {
         return toolExecutions;
