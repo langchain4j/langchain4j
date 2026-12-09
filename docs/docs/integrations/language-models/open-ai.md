@@ -257,7 +257,7 @@ langchain4j.open-ai.streaming-chat-model.custom-parameters.<key>=<value>
 ```java
 ModerationModel model = OpenAiModerationModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("text-moderation-stable")
+        .modelName("omni-moderation-latest")
         .build();
 ```
 
@@ -266,7 +266,7 @@ Add to the `application.properties`:
 ```properties
 # Mandatory properties:
 langchain4j.open-ai.moderation-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.moderation-model.model-name=text-moderation-stable
+langchain4j.open-ai.moderation-model.model-name=omni-moderation-latest
 
 # Optional properties:
 langchain4j.open-ai.moderation-model.base-url=...
@@ -392,7 +392,7 @@ Map<String, Object> customParameters = Map.of("web_search_options", webSearchOpt
 ChatRequest chatRequest = ChatRequest.builder()
     .messages(UserMessage.from("Where can I buy good coffee?"))
     .parameters(OpenAiChatRequestParameters.builder()
-        .modelName("gpt-4o-mini-search-preview")
+        .modelName("gpt-5-search-api")
         .customParameters(customParameters)
         .build())
     .build();
@@ -408,7 +408,7 @@ ChatResponse chatResponse = model.chat(chatRequest);
 This will produce an HTTP request with the following body:
 ```json
 {
-  "model" : "gpt-4o-mini-search-preview",
+  "model" : "gpt-5-search-api",
   "messages" : [ {
     "role" : "user",
     "content" : "Where can I buy good coffee?"

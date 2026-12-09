@@ -19,7 +19,7 @@ LLMs are currently available in two API types:
 This API is now becoming obsolete in favor of chat API (second API type).
 - `ChatModel`s. These accept multiple `ChatMessage`s as input and return a single `AiMessage` as output.
 `ChatMessage` usually contains text, but some LLMs also support other modalities (e.g., images, audio, etc.).
-Examples of such chat models include OpenAI's `gpt-4o-mini` and Google's `gemini-1.5-pro`.
+Examples of such chat models include OpenAI's `gpt-4o-mini` and Google's `gemini-3.8-flash`.
 
 Support for `LanguageModel`s will no longer be expanded in LangChain4j,
 so in all new features, we will use a `ChatModel` API.
