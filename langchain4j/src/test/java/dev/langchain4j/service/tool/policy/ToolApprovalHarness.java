@@ -409,7 +409,8 @@ final class ToolApprovalHarness {
         try {
             tokenStream = call.get();
         } catch (RuntimeException e) {
-            throw new AssertionError("A non-blocking call threw instead of failing through its handler", e);
+            // the AI Service method only builds the stream, and checks its arguments and configuration before that
+            return End.failed(e, true, List.of());
         }
         try {
             tokenStream
