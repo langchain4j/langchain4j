@@ -14,7 +14,7 @@
 
     <properties>
         <infinispan.version>16.3.1</infinispan.version>
-        <protostream.version>6.0.12</protostream.version>
+        <protostream.version>6.0.13</protostream.version>
     </properties>
 
     <dependencyManagement>
