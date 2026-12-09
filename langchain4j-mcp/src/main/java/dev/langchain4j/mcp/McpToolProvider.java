@@ -6,9 +6,13 @@ import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.merge;
 import static java.util.Arrays.asList;
 
+import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
 import dev.langchain4j.internal.Utils;
+import dev.langchain4j.mcp.client.DefaultMcpClient;
 import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.mcp.resourcesastools.McpResourcesAsToolsPresenter;
 import dev.langchain4j.service.IllegalConfigurationException;
@@ -37,9 +41,6 @@ import java.util.function.BiPredicate;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import dev.langchain4j.guardrail.ToolInputGuardrail;
-import dev.langchain4j.guardrail.ToolOutputGuardrail;
-import dev.langchain4j.mcp.client.DefaultMcpClient;
 
 /**
  * A tool provider backed by one or more MCP clients.
@@ -74,6 +75,8 @@ public class McpToolProvider implements ToolProvider {
     private final boolean failIfOneServerFails;
     private final AtomicReference<BiPredicate<McpClient, ToolSpecification>> mcpToolsFilter;
     private final Function<ToolExecutor, ToolExecutor> toolWrapper;
+    private final Function<McpClient, ? extends List<? extends ToolInputGuardrail>> toolInputGuardrails;
+    private final Function<McpClient, ? extends List<? extends ToolOutputGuardrail>> toolOutputGuardrails;
     private final McpResourcesAsToolsPresenter resourcesAsToolsPresenter;
     private final AtomicReference<BiFunction<McpClient, ToolSpecification, String>> toolNameMapper;
     private final AtomicReference<BiFunction<McpClient, ToolSpecification, ToolSpecification>> toolSpecificationMapper;
@@ -85,6 +88,8 @@ public class McpToolProvider implements ToolProvider {
         this.failIfOneServerFails = Utils.getOrDefault(builder.failIfOneServerFails, false);
         this.mcpToolsFilter = new AtomicReference<>(builder.mcpToolsFilter);
         this.toolWrapper = builder.toolWrapper;
+        this.toolInputGuardrails = builder.toolInputGuardrails;
+        this.toolOutputGuardrails = builder.toolOutputGuardrails;
         this.resourcesAsToolsPresenter = builder.resourcesAsToolsPresenter;
         this.toolNameMapper = new AtomicReference<>(builder.toolNameMapper);
         this.toolSpecificationMapper = new AtomicReference<>(builder.toolSpecificationMapper);
@@ -104,6 +109,8 @@ public class McpToolProvider implements ToolProvider {
         this.failIfOneServerFails = failIfOneServerFails;
         this.mcpToolsFilter = new AtomicReference<>(mcpToolsFilter);
         this.toolWrapper = toolWrapper;
+        this.toolInputGuardrails = client -> List.of();
+        this.toolOutputGuardrails = client -> List.of();
         this.resourcesAsToolsPresenter = resourcesAsToolsPresenter;
         this.toolNameMapper = new AtomicReference<>(toolNameMapper);
         this.toolSpecificationMapper = new AtomicReference<>(toolSpecificationMapper);
@@ -217,7 +224,10 @@ public class McpToolProvider implements ToolProvider {
                 resourcesServerKeys.addAll(clientServerKeys);
                 everyClientHasAKey &= !clientServerKeys.isEmpty();
                 ToolSource clientToolSource = ToolSource.mcp(clientServerKeys);
-                for (ToolSpecification originalSpec : mcpClient.listTools()) {
+                var tools = mcpClient.listTools();
+                var inputs = resolveGuardrails(toolInputGuardrails, mcpClient, "toolInputGuardrails");
+                var outputs = resolveGuardrails(toolOutputGuardrails, mcpClient, "toolOutputGuardrails");
+                for (ToolSpecification originalSpec : tools) {
                     if (mcpToolsFilter.test(mcpClient, originalSpec)) {
                         BiFunction<McpClient, ToolSpecification, String> nameMapper = toolNameMapper.get();
                         BiFunction<McpClient, ToolSpecification, ToolSpecification> specificationMapper =
@@ -244,6 +254,8 @@ public class McpToolProvider implements ToolProvider {
                                 .toolSpecification(newSpec)
                                 .toolExecutor(toolWrapper.apply(defaultToolExecutor))
                                 .toolSource(clientToolSource)
+                                .toolInputGuardrails(inputs)
+                                .toolOutputGuardrails(outputs)
                                 .build());
                     }
                 }
@@ -285,6 +297,18 @@ public class McpToolProvider implements ToolProvider {
         return builder.build();
     }
 
+    private static <G> List<G> resolveGuardrails(
+            Function<McpClient, ? extends List<? extends G>> resolver, McpClient client, String setting) {
+        try {
+            return List.copyOf(resolver.apply(client));
+        } catch (RuntimeException e) {
+            // A configuration error must not be treated as an unavailable MCP server.
+            var failure = new IllegalConfigurationException("Failed to resolve " + setting + " for MCP client");
+            failure.initCause(e);
+            throw failure;
+        }
+    }
+
     private List<String> serverKeys(McpClient mcpClient) {
         return key(mcpClient).map(List::of).orElseGet(List::of);
     }
@@ -292,9 +316,10 @@ public class McpToolProvider implements ToolProvider {
     private Set<String> sharedKeys(List<McpClient> clients) {
         Map<String, Set<McpClient>> clientsByKey = new HashMap<>();
         for (McpClient client : clients) {
-            key(client).ifPresent(key -> clientsByKey
-                    .computeIfAbsent(key, ignored -> Collections.newSetFromMap(new IdentityHashMap<>()))
-                    .add(client));
+            key(client)
+                    .ifPresent(key -> clientsByKey
+                            .computeIfAbsent(key, ignored -> Collections.newSetFromMap(new IdentityHashMap<>()))
+                            .add(client));
         }
         Set<String> sharedKeys = new HashSet<>();
         clientsByKey.forEach((key, clientsWithKey) -> {
@@ -321,8 +346,11 @@ public class McpToolProvider implements ToolProvider {
         } catch (RuntimeException e) {
             key = Optional.empty();
             if (keylessClientsReported.add(mcpClient)) {
-                log.warn("Failed to get the key() of MCP client {}: tool guardrails see its tools as an MCP source "
-                        + "without server keys", mcpClient.getClass().getName(), e);
+                log.warn(
+                        "Failed to get the key() of MCP client {}: tool guardrails see its tools as an MCP source "
+                                + "without server keys",
+                        mcpClient.getClass().getName(),
+                        e);
             }
         }
 
@@ -354,6 +382,10 @@ public class McpToolProvider implements ToolProvider {
         private Boolean failIfOneServerFails;
         private BiPredicate<McpClient, ToolSpecification> mcpToolsFilter = (mcp, tool) -> true;
         private Function<ToolExecutor, ToolExecutor> toolWrapper = Function.identity();
+        private Function<McpClient, ? extends List<? extends ToolInputGuardrail>> toolInputGuardrails =
+                client -> List.of();
+        private Function<McpClient, ? extends List<? extends ToolOutputGuardrail>> toolOutputGuardrails =
+                client -> List.of();
         private BiFunction<McpClient, ToolSpecification, String> toolNameMapper;
         private BiFunction<McpClient, ToolSpecification, ToolSpecification> toolSpecificationMapper;
         private Set<String> alwaysVisibleToolNames;
@@ -415,11 +447,42 @@ public class McpToolProvider implements ToolProvider {
         }
 
         /**
+         * Selects input guardrails for the tools returned by each client's {@link McpClient#listTools()}.
+         * They run after the global input guardrails. Return an empty list for a client with no rules.
+         * The function is called once per successful listing and must return a non-null list without null entries.
+         * Shared resource tools are not included.
+         *
+         * @since 1.25.0
+         */
+        @Experimental
+        public Builder toolInputGuardrails(
+                Function<McpClient, ? extends List<? extends ToolInputGuardrail>> guardrails) {
+            this.toolInputGuardrails = Objects.requireNonNull(guardrails, "toolInputGuardrails");
+            return this;
+        }
+
+        /**
+         * Selects output guardrails for the tools returned by each client's {@link McpClient#listTools()}.
+         * They run before the global output guardrails. Return an empty list for a client with no rules.
+         * The function is called once per successful listing and must return a non-null list without null entries.
+         * Shared resource tools are not included.
+         *
+         * @since 1.25.0
+         */
+        @Experimental
+        public Builder toolOutputGuardrails(
+                Function<McpClient, ? extends List<? extends ToolOutputGuardrail>> guardrails) {
+            this.toolOutputGuardrails = Objects.requireNonNull(guardrails, "toolOutputGuardrails");
+            return this;
+        }
+
+        /**
          * Provide a wrapper around the {@link ToolExecutor} that can be used to implement tracing for example.
          * <p>
          * For validating or rewriting tool inputs and outputs (such as prompt-injection checks), prefer
          * {@link ToolInputGuardrail} and {@link ToolOutputGuardrail}
-         * configured on the AI Service builder. Tool guardrails run outside the tool executor of every tool, so they
+         * configured on the AI Service builder or per client via {@link #toolInputGuardrails(Function)} and
+         * {@link #toolOutputGuardrails(Function)}. Tool guardrails run outside the tool executor of every tool, so they
          * also run outside this wrapper: the wrapper receives the input after tool input guardrails have validated or
          * rewritten it, and tool output guardrails receive the output returned by the wrapper. For MCP tools, the
          * guardrails see a {@link ToolSource.Mcp} source with the client's {@link McpClient#key() key}.

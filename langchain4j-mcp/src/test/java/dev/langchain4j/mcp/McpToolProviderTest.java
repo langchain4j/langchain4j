@@ -20,6 +20,8 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.ToolArgumentsException;
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolInputGuardrailResult;
 import dev.langchain4j.guardrail.ToolOutputGuardrail;
 import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
@@ -31,6 +33,7 @@ import dev.langchain4j.mcp.client.McpTextResourceContents;
 import dev.langchain4j.mcp.resourcesastools.DefaultMcpResourcesAsToolsPresenter;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
@@ -90,8 +93,7 @@ class McpToolProviderTest {
                         ToolSpecification.builder()
                                 .name("tool_2")
                                 .metadata(Map.of("two", 2))
-                                .build()
-                );
+                                .build());
     }
 
     @Test
@@ -139,6 +141,109 @@ class McpToolProviderTest {
                         tuple("tool_1", ToolSource.mcp("mcp-1")),
                         tuple("tool_2", ToolSource.mcp("mcp-1")),
                         tuple("tool_3", ToolSource.mcp("mcp-2")));
+    }
+
+    @Test
+    void should_bind_guardrails_only_to_the_selected_clients_tools_after_renaming() {
+        var other = mock(McpClient.class);
+        when(other.key()).thenReturn("mcp-2");
+        when(other.listTools())
+                .thenReturn(List.of(ToolSpecification.builder().name("tool_1").build()));
+        var input = mock(ToolInputGuardrail.class);
+        var output = mock(ToolOutputGuardrail.class);
+        var provider = McpToolProvider.builder()
+                .mcpClients(mcpClient, other)
+                .toolNameMapper((client, spec) -> client.key() + "_" + spec.name())
+                .toolInputGuardrails(client -> client == mcpClient ? List.of(input) : List.of())
+                .toolOutputGuardrails(client -> client == mcpClient ? List.of(output) : List.of())
+                .build();
+
+        var result = provider.provideTools(toolProviderRequest());
+
+        for (String name : List.of("mcp-1_tool_1", "mcp-1_tool_2")) {
+            var tool = toolByName(result, name);
+            assertThat(tool.toolInputGuardrails()).containsExactly(input);
+            assertThat(tool.toolOutputGuardrails()).containsExactly(output);
+        }
+        var unguarded = toolByName(result, "mcp-2_tool_1");
+        assertThat(unguarded.toolInputGuardrails()).isEmpty();
+        assertThat(unguarded.toolOutputGuardrails()).isEmpty();
+    }
+
+    @Test
+    void should_run_client_guardrails_inside_global_guardrails() {
+        var events = new ArrayList<String>();
+        when(mcpClient.executeTool(any(), any())).thenAnswer(invocation -> {
+            events.add("tool");
+            return ToolExecutionResult.builder().resultText("raw").build();
+        });
+        ToolInputGuardrail input = request -> {
+            events.add("client input");
+            return ToolInputGuardrailResult.success();
+        };
+        ToolOutputGuardrail output = request -> {
+            events.add("client output: " + request.text());
+            return ToolOutputGuardrailResult.successWith("masked");
+        };
+        var provider = McpToolProvider.builder()
+                .mcpClients(mcpClient)
+                .toolInputGuardrails(client -> List.of(input))
+                .toolOutputGuardrails(client -> List.of(output))
+                .build();
+        var call = ToolExecutionRequest.builder()
+                .id("1")
+                .name("tool_1")
+                .arguments("{}")
+                .build();
+        var assistant = AiServices.builder(ResourceAssistant.class)
+                .chatModel(MockChatModel.thatResponds(AiMessage.from(call), AiMessage.from("done")))
+                .toolProvider(provider)
+                .toolInputGuardrails((ToolInputGuardrail) request -> {
+                    events.add("global input");
+                    return ToolInputGuardrailResult.success();
+                })
+                .toolOutputGuardrails((ToolOutputGuardrail) request -> {
+                    events.add("global output: " + request.text());
+                    return ToolOutputGuardrailResult.success();
+                })
+                .build();
+
+        assertThat(assistant.chat("Call tool_1")).isEqualTo("done");
+        assertThat(events)
+                .containsExactly("global input", "client input", "tool", "client output: raw", "global output: masked");
+    }
+
+    @Test
+    void should_keep_client_guardrails_off_synthetic_resource_tools() {
+        var output = mock(ToolOutputGuardrail.class);
+        var provider = McpToolProvider.builder()
+                .mcpClients(mcpClient, mockResourceClient("other", "other_tool"))
+                .resourcesAsToolsPresenter(
+                        DefaultMcpResourcesAsToolsPresenter.builder().build())
+                .toolOutputGuardrails(client -> List.of(output))
+                .build();
+
+        var result = provider.provideTools(toolProviderRequest());
+
+        assertThat(toolByName(result, "tool_1").toolOutputGuardrails()).containsExactly(output);
+        assertThat(toolByName(result, "list_resources").toolOutputGuardrails()).isEmpty();
+        assertThat(toolByName(result, "get_resource").toolOutputGuardrails()).isEmpty();
+    }
+
+    @Test
+    void should_propagate_guardrail_configuration_errors_even_when_server_failures_are_ignored() {
+        var error = new IllegalStateException("cannot load rules");
+        var provider = McpToolProvider.builder()
+                .mcpClients(mcpClient)
+                .failIfOneServerFails(false)
+                .toolOutputGuardrails(client -> {
+                    throw error;
+                })
+                .build();
+
+        assertThatThrownBy(() -> provider.provideTools(toolProviderRequest()))
+                .isInstanceOf(IllegalConfigurationException.class)
+                .hasCause(error);
     }
 
     @Test
@@ -376,8 +481,8 @@ class McpToolProviderTest {
         var secondClient = mockResourceClient("shared", "second_tool");
         var keyedClient = mockResourceClient("keyed", "keyed_tool");
 
-        var result = resourcesToolProvider(firstClient, secondClient, keyedClient)
-                .provideTools(toolProviderRequest());
+        var result =
+                resourcesToolProvider(firstClient, secondClient, keyedClient).provideTools(toolProviderRequest());
 
         // a guardrail that trusts the server 'shared' could not tell the two servers apart
         assertThat(result.aiServiceTools())
