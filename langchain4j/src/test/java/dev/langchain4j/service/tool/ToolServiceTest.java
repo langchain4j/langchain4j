@@ -568,7 +568,7 @@ class ToolServiceTest {
                 .isError(true)
                 .resultText(error.getMessage())
                 .build();
-        return new ToolExecutionRoundCall(call, errorResult, null, null, null, false, true, null);
+        return new ToolExecutionRoundCall(call, errorResult, null, null, null, false, true, null, null);
     }
 
     private static ToolExecutionRound.Outcome outcome(Throwable firstError, ToolExecutionRoundCall... calls) {
