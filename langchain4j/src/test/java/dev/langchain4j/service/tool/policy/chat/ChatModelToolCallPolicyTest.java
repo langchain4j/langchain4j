@@ -139,6 +139,7 @@ class ChatModelToolCallPolicyTest {
         JsonObjectSchema item = (JsonObjectSchema) ((JsonArraySchema) root.properties().get("reviews")).items();
         assertThat(((JsonEnumSchema) item.properties().get("verdict")).enumValues())
                 .containsExactly("ALLOW", "REQUIRE_APPROVAL", "DENY");
+        assertThat(item.properties().keySet()).containsExactly("call", "reason", "verdict"); // reason before verdict
     }
 
     @Test
