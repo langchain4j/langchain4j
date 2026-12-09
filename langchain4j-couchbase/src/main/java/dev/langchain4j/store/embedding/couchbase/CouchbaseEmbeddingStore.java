@@ -13,6 +13,7 @@ import com.couchbase.client.java.search.vector.VectorSearch;
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.store.embedding.*;
 import reactor.util.annotation.NonNull;
 import reactor.util.annotation.Nullable;
@@ -267,8 +268,17 @@ public class CouchbaseEmbeddingStore implements EmbeddingStore<TextSegment> {
         cluster.query(String.format(REMOVE_QUERY_PATTERN, collection.bucketName(), collection.scopeName(), collection.name(), "true"));
     }
 
+    /**
+     * {@inheritDoc}
+     * Filtering by metadata is not supported: passing a filter in the request throws {@link UnsupportedFeatureException}.
+     */
     @Override
     public EmbeddingSearchResult<TextSegment> search(EmbeddingSearchRequest request) {
+        if (request.filter() != null) {
+            throw new UnsupportedFeatureException(
+                    "CouchbaseEmbeddingStore does not support EmbeddingSearchRequest.filter(). "
+                            + "Use an embedding store that supports filtering by metadata.");
+        }
         VectorQuery vectorQuery = VectorQuery.create("vector", request.queryEmbedding().vector())
                 .numCandidates(request.maxResults());
 

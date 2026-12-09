@@ -18,6 +18,7 @@ import static java.util.stream.Collectors.toMap;
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingSearchResult;
@@ -262,9 +263,15 @@ public class WeaviateEmbeddingStore implements EmbeddingStore<TextSegment> {
     /**
      * {@inheritDoc}
      * The score inside {@link EmbeddingMatch} is Weaviate's certainty.
+     * Filtering by metadata is not supported: passing a filter in the request throws {@link UnsupportedFeatureException}.
      */
     @Override
     public EmbeddingSearchResult<TextSegment> search(EmbeddingSearchRequest request) {
+        if (request.filter() != null) {
+            throw new UnsupportedFeatureException(
+                    "WeaviateEmbeddingStore does not support EmbeddingSearchRequest.filter(). "
+                            + "Use an embedding store that supports filtering by metadata.");
+        }
 
         List<Field> fields = new ArrayList<>();
         fields.add(Field.builder().name(textFieldName).build());
