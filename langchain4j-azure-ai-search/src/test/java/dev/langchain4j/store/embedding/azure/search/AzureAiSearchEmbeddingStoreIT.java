@@ -3,6 +3,7 @@ package dev.langchain4j.store.embedding.azure.search;
 import static dev.langchain4j.internal.RetryUtils.withRetry;
 import static dev.langchain4j.store.embedding.azure.search.AbstractAzureAiSearchEmbeddingStore.DEFAULT_FIELD_ID;
 import static dev.langchain4j.store.embedding.azure.search.AbstractAzureAiSearchEmbeddingStore.DEFAULT_INDEX_NAME;
+import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 
@@ -12,6 +13,7 @@ import com.azure.search.documents.indexes.SearchIndexClientBuilder;
 import com.azure.search.documents.indexes.models.SearchField;
 import com.azure.search.documents.indexes.models.SearchFieldDataType;
 import com.azure.search.documents.indexes.models.SearchIndex;
+import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2q.AllMiniLmL6V2QuantizedEmbeddingModel;
@@ -71,6 +73,42 @@ class AzureAiSearchEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
         if (ciDelaySeconds != null) {
             Thread.sleep(Integer.parseInt(ciDelaySeconds) * 1000L);
         }
+    }
+
+    @Test
+    void should_filter_by_is_in_with_values_that_contain_spaces_commas_and_pipes() {
+        should_filter_by_metadata(
+                metadataKey("city").isIn("New York", "Paris, France", "a|b"),
+                List.of(
+                        new Metadata().put("city", "New York"),
+                        new Metadata().put("city", "Paris, France"),
+                        new Metadata().put("city", "a|b")),
+                List.of(
+                        new Metadata().put("city", "New"),
+                        new Metadata().put("city", "Paris"),
+                        new Metadata().put("city", "a")));
+    }
+
+    @Test
+    void should_filter_by_is_not_in_with_values_that_contain_spaces_commas_and_pipes() {
+        should_filter_by_metadata(
+                metadataKey("city").isNotIn("New York", "Paris, France", "a|b"),
+                List.of(
+                        new Metadata().put("city", "New"),
+                        new Metadata().put("city", "Paris"),
+                        new Metadata().put("city", "a")),
+                List.of(
+                        new Metadata().put("city", "New York"),
+                        new Metadata().put("city", "Paris, France"),
+                        new Metadata().put("city", "a|b")));
+    }
+
+    @Test
+    void should_filter_numbers_with_number_semantics() {
+        should_filter_by_metadata(
+                metadataKey("price").isGreaterThan(10),
+                List.of(new Metadata().put("price", 11), new Metadata().put("price", 100)),
+                List.of(new Metadata().put("price", 9), new Metadata().put("price", 2)));
     }
 
     @Override
