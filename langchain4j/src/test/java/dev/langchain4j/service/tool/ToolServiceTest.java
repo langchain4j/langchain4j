@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -32,6 +33,24 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 class ToolServiceTest {
+
+    @Test
+    void tools_with_immediate_return_names_registers_through_the_overridable_tools_method() {
+        List<String> registered = new ArrayList<>();
+        ToolService toolService = new ToolService() {
+            @Override
+            public void tools(Map<ToolSpecification, ToolExecutor> tools) {
+                tools.keySet().forEach(specification -> registered.add(specification.name()));
+                super.tools(tools);
+            }
+        };
+        ToolSpecification notify = ToolSpecification.builder().name("notify").build();
+
+        toolService.tools(Map.of(notify, (request, memoryId) -> "notified"), Set.of("notify"));
+
+        assertThat(registered).containsExactly("notify");
+        assertThat(toolService.toolSpecifications()).containsExactly(notify);
+    }
 
     private static final ToolExecutionRequest DUMMY_REQUEST =
             ToolExecutionRequest.builder().name("test").arguments("{}").build();

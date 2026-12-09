@@ -2,13 +2,16 @@ package dev.langchain4j.service.tool;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ReturnBehavior;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.UserMessage;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
@@ -32,6 +35,11 @@ public class ToolServiceContext {
     private final Map<String, ToolKey> toolGuardrailKeys;
     private final ToolGuardrailService toolGuardrailService;
     private final GuardrailRequestParams guardrailRequestParams;
+    private final Map<String, AiServiceTool> tools;
+    private final String methodKey;
+    private final UserMessage userMessageForReview;
+    private final List<String> retrievedTextsForReview;
+    private final List<ToolExecutionRequest> callsOfTheTurn;
 
     public ToolServiceContext(Builder builder) {
         this.effectiveTools = copy(builder.effectiveTools);
@@ -42,6 +50,12 @@ public class ToolServiceContext {
         this.toolGuardrailKeys = copy(builder.toolGuardrailKeys);
         this.toolGuardrailService = builder.toolGuardrailService;
         this.guardrailRequestParams = builder.guardrailRequestParams;
+        this.tools = copy(builder.tools);
+        this.methodKey = builder.methodKey;
+        this.userMessageForReview = builder.userMessageForReview;
+        this.retrievedTextsForReview = copy(builder.retrievedTextsForReview);
+        this.callsOfTheTurn =
+                builder.callsOfTheTurn != null ? builder.callsOfTheTurn : new CopyOnWriteArrayList<>();
     }
 
     /**
@@ -57,6 +71,11 @@ public class ToolServiceContext {
         this.toolGuardrailKeys = Map.of();
         this.toolGuardrailService = null;
         this.guardrailRequestParams = null;
+        this.tools = Map.of();
+        this.methodKey = null;
+        this.userMessageForReview = null;
+        this.retrievedTextsForReview = List.of();
+        this.callsOfTheTurn = List.of();
     }
 
     /**
@@ -177,6 +196,63 @@ public class ToolServiceContext {
         return Optional.ofNullable(guardrailRequestParams);
     }
 
+    /**
+     * The tools of the context as {@link AiServiceTool}s, by name: the tools of the AI service (also the ones given
+     * as a specification and an executor) and of its tool providers. The tool of a tool search strategy is not in it.
+     *
+     * @return the tools, never {@code null}
+     * @since 1.25.0
+     */
+    public Map<String, AiServiceTool> tools() {
+        return tools;
+    }
+
+    /**
+     * The key of the AI service method of the invocation, which a suspended invocation reports as
+     * {@code ToolApprovalRequest.suspendedMethodKey()}.
+     *
+     * @return the key, or {@code null} when the context was not created for an AI service method
+     * @since 1.25.0
+     */
+    public @Nullable String methodKey() {
+        return methodKey;
+    }
+
+    /**
+     * The user message of the invocation as the model-based tool call policies review it, when it differs from the
+     * stored one: the message as the user wrote it, before retrieved content was added (see
+     * {@link #retrievedTextsForReview()}).
+     *
+     * @return the message, or {@code null} when the policies review the stored user message
+     * @since 1.25.0
+     */
+    public @Nullable UserMessage userMessageForReview() {
+        return userMessageForReview;
+    }
+
+    /**
+     * The texts retrieved for the user message, which the model-based tool call policies review marked as not written
+     * by the user, after {@link #userMessageForReview()}.
+     *
+     * @return the texts; empty when nothing was retrieved or the policies review the stored user message
+     * @since 1.25.0
+     */
+    public List<String> retrievedTextsForReview() {
+        return retrievedTextsForReview;
+    }
+
+    /**
+     * The tool calls the LLM made in the current turn (since the user message) before the current round, as the tool
+     * loop saw them, so that a tool call policy can count them even when the chat memory no longer holds them all.
+     * Shared by the contexts of all rounds of an invocation; the tool loop adds the calls of each round.
+     *
+     * @return the calls; never {@code null}
+     * @since 1.25.0
+     */
+    public List<ToolExecutionRequest> callsOfTheTurn() {
+        return callsOfTheTurn;
+    }
+
     public Builder toBuilder() {
         return builder()
                 .effectiveTools(effectiveTools)
@@ -186,7 +262,12 @@ public class ToolServiceContext {
                 .dynamicToolProviders(dynamicToolProviders)
                 .toolGuardrailKeys(toolGuardrailKeys)
                 .toolGuardrailService(toolGuardrailService)
-                .guardrailRequestParams(guardrailRequestParams);
+                .guardrailRequestParams(guardrailRequestParams)
+                .tools(tools)
+                .methodKey(methodKey)
+                .userMessageForReview(userMessageForReview)
+                .retrievedTextsForReview(retrievedTextsForReview)
+                .callsOfTheTurn(callsOfTheTurn);
     }
 
     @Override
@@ -200,7 +281,10 @@ public class ToolServiceContext {
                 && Objects.equals(dynamicToolProviders, that.dynamicToolProviders)
                 && Objects.equals(toolGuardrailKeys, that.toolGuardrailKeys)
                 && (toolGuardrailService == that.toolGuardrailService)
-                && Objects.equals(guardrailRequestParams, that.guardrailRequestParams);
+                && Objects.equals(guardrailRequestParams, that.guardrailRequestParams)
+                && Objects.equals(tools, that.tools)
+                && Objects.equals(methodKey, that.methodKey)
+                && Objects.equals(userMessageForReview, that.userMessageForReview);
     }
 
     @Override
@@ -224,7 +308,9 @@ public class ToolServiceContext {
                 + dynamicToolProviders + ", toolGuardrailKeys="
                 + toolGuardrailKeys + ", toolGuardrailService="
                 + toolGuardrailService + ", guardrailRequestParams="
-                + guardrailRequestParams + '}';
+                + guardrailRequestParams + ", tools="
+                + tools.keySet() + ", methodKey="
+                + methodKey + '}';
     }
 
     public static Builder builder() {
@@ -241,6 +327,11 @@ public class ToolServiceContext {
         private Map<String, ToolKey> toolGuardrailKeys;
         private ToolGuardrailService toolGuardrailService;
         private GuardrailRequestParams guardrailRequestParams;
+        private Map<String, AiServiceTool> tools;
+        private String methodKey;
+        private UserMessage userMessageForReview;
+        private List<String> retrievedTextsForReview;
+        private List<ToolExecutionRequest> callsOfTheTurn;
 
         /**
          * Sets <b>effective</b> tool specifications that should be included in the next {@link ChatRequest}.
@@ -353,6 +444,71 @@ public class ToolServiceContext {
          */
         public Builder guardrailRequestParams(@Nullable GuardrailRequestParams guardrailRequestParams) {
             this.guardrailRequestParams = guardrailRequestParams;
+            return this;
+        }
+
+        /**
+         * Sets the tools of the context that are known as {@link AiServiceTool}s, by name (see
+         * {@link ToolServiceContext#tools()}).
+         *
+         * @param tools the tools; may be {@code null} (no tool)
+         * @return this builder
+         * @since 1.25.0
+         */
+        public Builder tools(@Nullable Map<String, AiServiceTool> tools) {
+            this.tools = tools;
+            return this;
+        }
+
+        /**
+         * Sets the key of the AI service method of the invocation (see {@link ToolServiceContext#methodKey()}).
+         * Required when tool approval is on ({@code ToolService.isToolApprovalEnabled()}): without it,
+         * {@code ToolService.toolCallPolicy(ToolServiceContext)} fails in every round.
+         *
+         * @param methodKey the key; may be {@code null} when tool approval is off
+         * @return this builder
+         * @since 1.25.0
+         */
+        public Builder methodKey(@Nullable String methodKey) {
+            this.methodKey = methodKey;
+            return this;
+        }
+
+        /**
+         * Sets the user message as the model-based tool call policies review it (see
+         * {@link ToolServiceContext#userMessageForReview()}).
+         *
+         * @param userMessageForReview the message; {@code null} when the policies review the stored user message
+         * @return this builder
+         * @since 1.25.0
+         */
+        public Builder userMessageForReview(@Nullable UserMessage userMessageForReview) {
+            this.userMessageForReview = userMessageForReview;
+            return this;
+        }
+
+        /**
+         * Sets the texts retrieved for the user message (see {@link ToolServiceContext#retrievedTextsForReview()}).
+         *
+         * @param retrievedTextsForReview the texts; {@code null} for none
+         * @return this builder
+         * @since 1.25.0
+         */
+        public Builder retrievedTextsForReview(@Nullable List<String> retrievedTextsForReview) {
+            this.retrievedTextsForReview = retrievedTextsForReview;
+            return this;
+        }
+
+        /**
+         * Sets the list of the tool calls of the current turn (see {@link ToolServiceContext#callsOfTheTurn()}): the
+         * same mutable list, shared with the context it comes from. A new context gets a new list when not set.
+         *
+         * @param callsOfTheTurn the list; {@code null} for a new one
+         * @return this builder
+         * @since 1.25.0
+         */
+        public Builder callsOfTheTurn(@Nullable List<ToolExecutionRequest> callsOfTheTurn) {
+            this.callsOfTheTurn = callsOfTheTurn;
             return this;
         }
 

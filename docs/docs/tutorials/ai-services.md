@@ -404,6 +404,7 @@ the LLM (e.g., because tools were executed), it will sum token usages of all cal
 - `FinishReason` of the final chat response
 - All intermediate `ChatResponse`s
 - The final `ChatResponse`
+- The tool calls that wait for approval, when the invocation was suspended for [tool approval](/tutorials/tool-approval)
 
 An example:
 ```java
@@ -712,9 +713,15 @@ for example if neither or both of `onError(...)` and `ignoreErrors()` are called
 or if your `onRetrieved` callback or the chat request transformer of the AI Service throws.
 If your `onError` callback throws an exception, it is logged and not thrown from `start()`,
 but an `Error` that it throws on the calling thread before `start()` returns comes out of `start()`.
-If you call `ignoreErrors()` instead of `onError(...)`, failures are only logged,
+If you call `ignoreErrors()` instead of `onError(...)`, failures are only logged
+(except a [tool approval](/tutorials/tool-approval) `ToolApprovalStateException`, for example for a new message while
+tool calls wait for approval, which `start()` throws),
 and after a failure of the model call no other callback is called,
 so code that waits for `onCompleteResponse` (like the `futureResponse.join()` above) would wait forever.
+
+When tool calls can wait for [tool approval](/tutorials/tool-approval), also register `onToolApprovalRequested(...)`:
+it is called instead of `onCompleteResponse(...)` when the invocation suspends. See
+[Streaming and asynchronous AI Services](/tutorials/tool-approval#streaming-and-asynchronous-ai-services).
 
 ### Streaming Cancellation
 

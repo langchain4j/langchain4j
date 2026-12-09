@@ -71,11 +71,11 @@ public interface ToolInputGuardrail extends Guardrail<ToolInputGuardrailRequest,
     /**
      * Produces a successful result with rewritten tool arguments, given as a map of argument names to values, which
      * replace the original ones for the following guardrails and for the tool execution. The map is serialized to a
-     * JSON object with the same JSON codec that {@link ToolInputGuardrailRequest#argumentsAsMap()} parses the
+     * JSON object with the same JSON codec that {@link ToolInputGuardrailRequest#toolArgumentsAsMap()} parses the
      * arguments with, so a guardrail can read the arguments as a map, change them and return the map, without
      * escaping anything by hand:
      * <pre>{@code
-     * var arguments = new HashMap<>(request.argumentsAsMap());
+     * var arguments = new HashMap<>(request.toolArgumentsAsMap());
      * arguments.put("query", sanitize((String) arguments.get("query")));
      * return successWithArguments(arguments);
      * }</pre>

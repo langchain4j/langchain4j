@@ -760,6 +760,9 @@ The `@Tool` annotation has these fields:
 - `value`: alias of `description`, convenient for the shorthand form `@Tool("...")`.
   Use one or the other, but not both: setting both causes an `IllegalArgumentException` at AI Service creation time.
 - `returnBehavior`: see [this](/tutorials/tools#returning-immediately-the-result-of-a-tool-execution-request) for more details
+- `requiresApproval`: when `true`, each call of the tool must be approved, for example by the user, before it runs;
+see [Tool Approval](/tutorials/tool-approval). It is enforced by AI Services built with `AiServices`; the Quarkus
+extension does not support it yet and runs such tools without approval.
 - `metadata`: a valid JSON string that contains LLM-provider-specific tool metadata entries.
 By default, it is not sent to the LLM provider, you must explicitly specify which metadata keys should be sent
 when creating a `ChatModel`.
@@ -1165,6 +1168,14 @@ class WebTools {
 }
 ```
 
+### Approving Tool Calls
+
+[Tool approval](/tutorials/tool-approval) lets your application decide, before a tool call runs, whether it may run,
+must not run, or must first be approved, for example by the user. Mark a tool with `@Tool(requiresApproval = true)`,
+or configure a `ToolCallPolicy`. When a call must be approved, an automatic tool call approver (`ToolCallApprover`), if
+the AI Service has one, can approve or reject it first. For the calls left to your application, the AI Service suspends
+and returns the calls to approve, and your application resumes it with the answers.
+
 ### Specifying Tools Programmatically
 
 When using AI Services, tools can also be specified programmatically.
@@ -1235,6 +1246,18 @@ AiServiceTool tool = AiServiceTool.builder()
         .toolSpecification(toolSpecification)
         .toolExecutor(toolExecutor)
         .toolOutputGuardrails(new InjectionOutputGuardrail())
+        .build();
+```
+
+When each call of a programmatic tool must be approved before it runs, for example by the user, mark it with
+`requiresApproval(true)` on the `AiServiceTool` builder, the same as `@Tool(requiresApproval = true)` (see
+[Tool Approval](/tutorials/tool-approval)):
+
+```java
+AiServiceTool tool = AiServiceTool.builder()
+        .toolSpecification(toolSpecification)
+        .toolExecutor(toolExecutor)
+        .requiresApproval(true)
         .build();
 ```
 
@@ -1316,6 +1339,40 @@ Assistant assistant = AiServices.builder(Assistant.class)
 It is possible to mix statically (both `@Tool`-annotated methods and tools configured programmatically)
 and dynamically specified tools in the same AI Service invocation.
 In this case all static and dynamic tools are merged together.
+
+#### Approving Calls of Dynamic Tools
+
+To make each call of a dynamic tool wait for approval (see [Tool Approval](/tutorials/tool-approval)), wrap it in an
+`AiServiceTool` marked with `requiresApproval(true)`, and add it to the `ToolProviderResult`:
+
+```java
+ToolProvider toolProvider = (toolProviderRequest) -> {
+    AiServiceTool sendEmailTool = AiServiceTool.builder()
+            .toolSpecification(sendEmailSpec)
+            .toolExecutor(sendEmailExecutor)
+            .requiresApproval(true)
+            .build();
+    return ToolProviderResult.builder()
+            .add(sendEmailTool)
+            .build();
+};
+
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(model)
+        .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
+        .toolProvider(toolProvider)
+        .toolCallPolicy(ToolCallPolicy.forEachToolCall((call, request) -> ToolCallPolicyDecision.allow()))
+        .build();
+```
+
+The AI Service needs everything that tool approval needs, such as a chat memory and a resume method in the
+`Assistant` interface (see [Requirements and limitations](/tutorials/tool-approval#requirements-and-limitations)).
+Since the tools of a tool provider are known only when the AI Service runs, the AI Service is built for tool approval
+only when something it has when it is built can require approval: a tool call policy that can require approval, an
+automatic tool call approver, or a tool of its own that requires approval. Otherwise, the invocation fails with an
+`IllegalConfigurationException` as soon as the tool provider gives a tool that requires approval. The policy above
+allows every call, so only the calls of marked tools wait for approval. When you know the names of these tools, you
+can name them instead: `ToolCallPolicy.requireApprovalFor("sendEmail")`.
 
 #### Configuring Immediate Return for Dynamic Tools
 

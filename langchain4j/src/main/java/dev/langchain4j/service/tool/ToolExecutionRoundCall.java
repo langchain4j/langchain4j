@@ -31,16 +31,20 @@ import org.jspecify.annotations.Nullable;
  *                         or {@code null}
  * @param execution        the execution of the call through its tool guardrails, or {@code null} when it has none
  *                         (the call failed with an exception, or the round has no record of it)
+ * @param notRun           whether the call was denied by a tool call policy or rejected by its approver: its tool did
+ *                         not run, so it has no {@code ToolExecution}, no {@code ToolExecutedEvent}, and is never
+ *                         compensable
  */
 record ToolExecutionRoundCall(
         ToolExecutionRequest request,
         ToolExecutionResult result,
         @Nullable ToolExecutionResult toolResult,
         @Nullable CompensationReason guardrailFailure,
-        @Nullable GuardedToolExecution execution) {
+        @Nullable GuardedToolExecution execution,
+        boolean notRun) {
 
     static ToolExecutionRoundCall unguarded(ToolExecutionRequest request, ToolExecutionResult result) {
-        return new ToolExecutionRoundCall(request, result, null, null, null);
+        return new ToolExecutionRoundCall(request, result, null, null, null, false);
     }
 
     static List<ToolExecutionRoundCall> unguarded(
@@ -51,7 +55,7 @@ record ToolExecutionRoundCall(
     }
 
     ToolExecutionRoundCall withRequest(ToolExecutionRequest request) {
-        return new ToolExecutionRoundCall(request, result, toolResult, guardrailFailure, execution);
+        return new ToolExecutionRoundCall(request, result, toolResult, guardrailFailure, execution, notRun);
     }
 
     /**
@@ -75,7 +79,7 @@ record ToolExecutionRoundCall(
      * Whether the tool ran successfully and so may need to be rolled back, whatever its guardrails made of the result.
      */
     boolean hasRunSuccessfully() {
-        return !ranResult().isError();
+        return !notRun && !ranResult().isError();
     }
 
     CompensationReason compensationReason() {

@@ -1,5 +1,6 @@
 package dev.langchain4j.service;
 
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.Internal;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
@@ -14,6 +15,7 @@ import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import java.util.Map;
 import java.util.concurrent.Executor;
 
@@ -34,6 +36,7 @@ public class AiServiceTokenStreamParameters {
     private final InvocationContext invocationContext;
     private final GuardrailRequestParams commonGuardrailParams;
     private final Object methodKey;
+    private final ToolApprovalResponse toolApprovalResponse;
 
     protected AiServiceTokenStreamParameters(Builder builder) {
         this.messages = builder.messages;
@@ -47,6 +50,17 @@ public class AiServiceTokenStreamParameters {
         this.invocationContext = builder.invocationContext;
         this.commonGuardrailParams = builder.commonGuardrailParams;
         this.methodKey = builder.methodKey;
+        this.toolApprovalResponse = builder.toolApprovalResponse;
+    }
+
+    /**
+     * Returns the decisions to resume a suspended invocation with, or {@code null} for a stream that starts a new
+     * invocation.
+     *
+     * @since 1.25.0
+     */
+    public @Nullable ToolApprovalResponse toolApprovalResponse() {
+        return toolApprovalResponse;
     }
 
     /**
@@ -199,6 +213,7 @@ public class AiServiceTokenStreamParameters {
         private InvocationContext invocationContext;
         private GuardrailRequestParams commonGuardrailParams;
         private Object methodKey;
+        private ToolApprovalResponse toolApprovalResponse;
 
         protected Builder() {}
 
@@ -394,6 +409,19 @@ public class AiServiceTokenStreamParameters {
          */
         public Builder methodKey(Object methodKey) {
             this.methodKey = methodKey;
+            return this;
+        }
+
+        /**
+         * Sets the decisions to resume a suspended invocation with: the stream then runs the suspended tool calls as
+         * decided instead of starting with a model call.
+         *
+         * @param toolApprovalResponse the decisions; {@code null} for a stream that starts a new invocation
+         * @return this builder
+         * @since 1.25.0
+         */
+        public Builder toolApprovalResponse(@Nullable ToolApprovalResponse toolApprovalResponse) {
+            this.toolApprovalResponse = toolApprovalResponse;
             return this;
         }
 

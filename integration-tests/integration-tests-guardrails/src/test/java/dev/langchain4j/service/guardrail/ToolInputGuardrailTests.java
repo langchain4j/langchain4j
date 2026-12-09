@@ -313,7 +313,7 @@ class ToolInputGuardrailTests extends BaseGuardrailTests {
         var run = run(mode, services -> {
             ToolKind.LIST.register(services, tool);
             services.toolInputGuardrails(
-                    input(request -> "a".equals(request.argumentsAsMap().get("q"))
+                    input(request -> "a".equals(request.toolArgumentsAsMap().get("q"))
                             ? inputFailure("query 'a' is too short")
                             : ToolInputGuardrailResult.success()));
         });

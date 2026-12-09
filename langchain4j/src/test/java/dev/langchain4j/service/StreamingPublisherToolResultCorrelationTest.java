@@ -144,6 +144,30 @@ class StreamingPublisherToolResultCorrelationTest {
     }
 
     @Test
+    void should_execute_each_of_two_equal_announced_tool_calls_once() throws Exception {
+
+        List<ToolExecutionRequest> announced = List.of(
+                request("same", "{\"city\": \"Paris\", \"days\": 1}"),
+                request("same", "{\"city\": \"Paris\", \"days\": 1}"));
+        List<ToolExecutionRequest> reported = List.of(
+                request("same", "{\"days\":1,\"city\":\"Paris\"}"), request("same", "{\"days\":1,\"city\":\"Paris\"}"));
+
+        Tools tools = new Tools();
+        ReformattingArgumentsModel model = new ReformattingArgumentsModel(announced, reported);
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(model)
+                .tools(tools)
+                .build();
+
+        await(assistant.chat("Look up Paris twice"));
+
+        assertThat(tools.calls).containsExactly("Paris", "Paris");
+        assertThat(resultMessagesOfSecondRequest(model))
+                .extracting(ToolExecutionResultMessage::text)
+                .containsExactly("Paris:1", "Paris:1");
+    }
+
+    @Test
     void should_answer_a_tool_call_under_its_request_in_the_final_response() throws Exception {
 
         List<ToolExecutionRequest> announced = List.of(request("streamed-id", "{\"city\": \"Paris\", \"days\": 1}"));
