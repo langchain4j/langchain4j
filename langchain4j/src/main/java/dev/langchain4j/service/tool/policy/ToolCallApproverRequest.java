@@ -12,7 +12,6 @@ import dev.langchain4j.service.tool.AiServiceTool;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -32,52 +31,46 @@ public final class ToolCallApproverRequest {
     private final List<ToolCallWithStatus> toolCalls;
     private final List<PendingToolCall> pendingToolCalls;
     private final List<DecidedToolCall> decidedToolCalls;
+    private final List<Integer> approverPositions;
     private final List<Integer> positionsToApprove;
 
     /**
-     * @param positionsInPolicyRequest for each call of {@code toolCalls}, its position in the calls of
-     *                                 {@code policyRequest}; {@code null} for a call the policy was not asked about
-     * @param applicationOnlyCalls     the positions in {@code toolCalls} of the calls that wait for approval, and that
-     *                                 only the application decides: the approver does not decide about them
+     * @param approverPositions  the positions in {@code toolCalls} of the calls the approver decides about, in the
+     *                           order of the LLM: each one is a {@link PendingToolCall}
+     * @param positionsToApprove the position of each of these calls in the calls of {@code policyRequest}
      */
     private ToolCallApproverRequest(
             ToolCallPolicyRequest policyRequest,
             List<? extends ToolCallWithStatus> toolCalls,
-            List<@Nullable Integer> positionsInPolicyRequest,
-            Set<Integer> applicationOnlyCalls) {
-        this.policyRequest = policyRequest;
-        this.toolCalls = List.copyOf(toolCalls);
-        List<PendingToolCall> toApprove = new ArrayList<>();
-        List<Integer> positions = new ArrayList<>();
-        for (int i = 0; i < this.toolCalls.size(); i++) {
-            if (this.toolCalls.get(i) instanceof PendingToolCall pending && !applicationOnlyCalls.contains(i)) {
-                toApprove.add(pending);
-                positions.add(ensureNotNull(positionsInPolicyRequest.get(i), "positionsInPolicyRequest[%s]", i));
-            }
-        }
-        if (toApprove.isEmpty()) {
+            List<Integer> approverPositions,
+            List<Integer> positionsToApprove) {
+        if (approverPositions.isEmpty()) {
             throw new IllegalArgumentException("toolCalls must contain at least one PendingToolCall");
         }
-        this.pendingToolCalls = List.copyOf(toApprove);
+        this.policyRequest = policyRequest;
+        this.toolCalls = List.copyOf(toolCalls);
+        this.pendingToolCalls = approverPositions.stream()
+                .map(position -> (PendingToolCall) this.toolCalls.get(position))
+                .toList();
         this.decidedToolCalls = this.toolCalls.stream()
                 .filter(DecidedToolCall.class::isInstance)
                 .map(DecidedToolCall.class::cast)
                 .toList();
-        this.positionsToApprove = List.copyOf(positions);
+        this.approverPositions = List.copyOf(approverPositions);
+        this.positionsToApprove = List.copyOf(positionsToApprove);
     }
 
     /**
-     * The request of an AI Service: every call of the LLM response, each with what was decided about it, and the
-     * position of each call in the calls of {@code policyRequest} ({@code null} for a call the policy was not asked
-     * about). {@code applicationOnlyCalls} are the positions in {@code toolCalls} of the calls that wait for approval
-     * and that the approver does not decide about.
+     * The request of an AI Service: every call of the LLM response, each with what was decided about it, the
+     * positions in {@code toolCalls} of the calls the approver decides about, in the order of the LLM, and the position
+     * of each of these calls in the calls of {@code policyRequest}.
      */
     static ToolCallApproverRequest from(
             ToolCallPolicyRequest policyRequest,
             List<? extends ToolCallWithStatus> toolCalls,
-            List<@Nullable Integer> positionsInPolicyRequest,
-            Set<Integer> applicationOnlyCalls) {
-        return new ToolCallApproverRequest(policyRequest, toolCalls, positionsInPolicyRequest, applicationOnlyCalls);
+            List<Integer> approverPositions,
+            List<Integer> positionsToApprove) {
+        return new ToolCallApproverRequest(policyRequest, toolCalls, approverPositions, positionsToApprove);
     }
 
     /**
@@ -85,6 +78,13 @@ public final class ToolCallApproverRequest {
      */
     ToolCallPolicyRequest policyRequest() {
         return policyRequest;
+    }
+
+    /**
+     * The positions of {@link #pendingToolCalls()} in {@link #toolCalls()}.
+     */
+    List<Integer> approverPositions() {
+        return approverPositions;
     }
 
     /**
@@ -246,14 +246,16 @@ public final class ToolCallApproverRequest {
         public ToolCallApproverRequest build() {
             ensureNotEmpty(toolCalls, "toolCalls");
             List<ToolExecutionRequest> calls = new ArrayList<>(toolCalls.size());
-            List<@Nullable Integer> positions = new ArrayList<>(toolCalls.size());
+            List<Integer> approverPositions = new ArrayList<>();
+            List<Integer> positionsToApprove = new ArrayList<>();
             for (int i = 0; i < toolCalls.size(); i++) {
                 ToolCallWithStatus call = ensureNotNull(toolCalls.get(i), "toolCalls[%s] cannot be null", i);
                 // as in an AI Service, the policy is not asked about a call that a guardrail blocked
-                if (call.status() == ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL) {
-                    positions.add(null);
-                } else {
-                    positions.add(calls.size());
+                if (call.status() != ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL) {
+                    if (call instanceof PendingToolCall) {
+                        approverPositions.add(i);
+                        positionsToApprove.add(calls.size());
+                    }
                     calls.add(call.toolExecutionRequest());
                 }
             }
@@ -261,7 +263,10 @@ public final class ToolCallApproverRequest {
                 throw new IllegalArgumentException("toolCalls must contain at least one PendingToolCall");
             }
             return new ToolCallApproverRequest(
-                    policyRequest.toolExecutionRequests(calls).build(), toolCalls, positions, Set.of());
+                    policyRequest.toolExecutionRequests(calls).build(),
+                    toolCalls,
+                    approverPositions,
+                    positionsToApprove);
         }
     }
 }

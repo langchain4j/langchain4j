@@ -396,7 +396,7 @@ class FrameworkToolLoopTest {
                 request.approveAll(), MEMORY_ID, chatMemory, messages -> resumeContext);
 
         assertThat(start.suspendedAiMessage().toolExecutionRequests()).containsExactly(LOOKUP_CALL, TRANSFER_CALL);
-        assertThat(ToolApprovalMarker.suspendedRound(start.suspendedAiMessage())).isEmpty();
+        assertThat(ToolApprovalMarker.suspendedRound(List.of(start.suspendedAiMessage()))).isEmpty();
         assertThat(start.messages()).isEqualTo(chatMemory.messages());
         assertThat(ToolApprovalMarker.suspendedRound(chatMemory.messages())).isEmpty();
         assertThat(start.toolServiceContext()).isSameAs(resumeContext);

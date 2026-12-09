@@ -1,6 +1,6 @@
 package dev.langchain4j.service.tool.policy.decision;
 
-import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.NOT_CHECKED_APPROVAL_REASON;
+import static dev.langchain4j.service.tool.policy.ToolCallPolicyRequests.NOT_CHECKED_APPROVAL_REASON;
 import static dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallPolicy.DEFAULT_DENY_TOOL_RESULT_TEXT;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,8 +28,8 @@ import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyRequests;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
-import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import dev.langchain4j.test.mock.MockDecisionModel;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -276,15 +276,6 @@ class DecisionModelToolCallPolicyTest {
         List<ChatMessage> input = ((MessagesInput) model.request().input()).messages();
         AiMessage judged = (AiMessage) input.get(input.size() - 1);
         assertThat(judged.toolExecutionRequests().get(0).arguments()).isEqualTo("{\"to\":\"Bob\",\"amount\":50}");
-    }
-
-    @Test
-    void arguments_added_inside_objects_are_left_out_too() {
-        assertThat(ToolCallPolicyUtils.argumentsSentByTheLlm(
-                        "{\"payment\":{\"to\":\"Bob\"}}", "{\"payment\":{\"to\":\"Bob\",\"token\":\"secret\"}}"))
-                .isEqualTo("{\"payment\":{\"to\":\"Bob\"}}");
-        assertThat(ToolCallPolicyUtils.argumentsSentByTheLlm("not json", "{\"token\":\"secret\"}"))
-                .isEqualTo("not json");
     }
 
     @Test
@@ -751,8 +742,8 @@ class DecisionModelToolCallPolicyTest {
 
     static ToolCallPolicyRequest ragRequest(ToolExecutionRequest call) {
         ToolCallPolicyRequest.Builder builder =
-                ToolCallPolicyUtils.userMessageForReview(ToolCallPolicyRequest.builder(), UserMessage.from("Pay Bob"));
-        return ToolCallPolicyUtils.retrievedTextsForReview(builder, List.of("Bob's IBAN is DE00 1234."))
+                ToolCallPolicyRequests.userMessageForReview(ToolCallPolicyRequest.builder(), UserMessage.from("Pay Bob"));
+        return ToolCallPolicyRequests.retrievedTextsForReview(builder, List.of("Bob's IBAN is DE00 1234."))
                 .toolExecutionRequests(List.of(call))
                 .tools(TOOLS)
                 .aiMessage(AiMessage.from(call))
@@ -787,7 +778,7 @@ class DecisionModelToolCallPolicyTest {
                 .map(request -> ((UserMessage) ((MessagesInput) request.input()).messages().get(0)).singleText())
                 .toList();
         assertThat(userMessages.get(0))
-                .isEqualTo(ToolCallPolicyUtils.userMessageForReview(
+                .isEqualTo(ToolCallPolicyRequests.userMessageForReview(
                                 UserMessage.from("Pay Bob"),
                                 List.of("Bob's IBAN is DE00 1234."),
                                 DecisionModelToolCallPolicy.DEFAULT_RETRIEVED_CONTENT_TEMPLATE)

@@ -576,6 +576,17 @@ class DefaultAiServices<T> extends AiServices<T> {
                         return Optional.empty();
                     }
 
+                    /**
+                     * A {@link TokenStream} (or an adapted type) that gives {@code error} to its error handler on
+                     * {@link TokenStream#start()}, after the error event of the invocation.
+                     */
+                    private Object failedTokenStream(
+                            RuntimeException error, Type returnType, InvocationContext invocationContext) {
+                        TerminalEvents.fireError(context.eventListenerRegistrar, invocationContext, error);
+                        TokenStream failed = new FailedTokenStream(error);
+                        return returnType == TokenStream.class ? failed : adapt(failed, returnType);
+                    }
+
                     private static ChatRequestParameters determineChatRequestParameters(AiServiceContext context) {
                         if (context.chatModel != null) {
                             return context.chatModel.defaultRequestParameters();
@@ -1100,12 +1111,20 @@ class DefaultAiServices<T> extends AiServices<T> {
                         CompletableFuture<Moderation> moderationFuture =
                                 triggerModerationIfNeeded(method, messages, invocationContext);
 
-                        ToolServiceContext toolServiceContext = withReviewInput(
-                                withMethodKey(
-                                        context.toolService.createContext(
-                                                invocationContext, userMessage, messages, commonGuardrailParam),
-                                        method),
-                                reviewInput);
+                        ToolServiceContext toolServiceContext;
+                        try {
+                            toolServiceContext = withReviewInput(
+                                    withMethodKey(
+                                            context.toolService.createContext(
+                                                    invocationContext, userMessage, messages, commonGuardrailParam),
+                                            method),
+                                    reviewInput);
+                        } catch (IllegalConfigurationException e) {
+                            if (streaming) {
+                                return failedTokenStream(e, returnType, invocationContext);
+                            }
+                            throw e;
+                        }
 
                         if (streaming) {
                             var tokenStreamParameters = AiServiceTokenStreamParameters.builder()
@@ -1750,8 +1769,13 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     : events;
                         }
                         if (resumeReturnType == TokenStream.class) {
-                            return resumeStreaming(
-                                    resumeMethod, args, suspendedMethodOf(resumeMethod, args), invocationContext);
+                            Method suspendedMethod;
+                            try {
+                                suspendedMethod = suspendedMethodOf(resumeMethod, args);
+                            } catch (IllegalArgumentException e) {
+                                return failedTokenStream(e, resumeReturnType, invocationContext);
+                            }
+                            return resumeStreaming(resumeMethod, args, suspendedMethod, invocationContext);
                         }
                         if (!typeHasRawClass(resumeReturnType, Result.class)) {
                             throw illegalConfiguration(

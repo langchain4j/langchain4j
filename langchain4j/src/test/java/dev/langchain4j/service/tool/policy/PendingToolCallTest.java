@@ -118,7 +118,8 @@ class PendingToolCallTest {
                 .toolExecutionRequest(CALL)
                 .approvalRequiredReason("Moves a lot of money.")
                 .build();
-        PendingToolCall otherSource = ToolApprovalMarker.toolSource(PendingToolCall.builder(), "programmatic")
+        PendingToolCall otherSource = PendingToolCall.builder()
+                .toolSource("programmatic")
                 .toolExecutionRequest(CALL)
                 .approvalRequiredReason("Moves money.")
                 .build();

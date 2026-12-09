@@ -1,6 +1,6 @@
 package dev.langchain4j.service.tool.policy.chat;
 
-import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.NOT_CHECKED_APPROVAL_REASON;
+import static dev.langchain4j.service.tool.policy.ToolCallPolicyRequests.NOT_CHECKED_APPROVAL_REASON;
 import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApproverTest.CONVERSATION;
 import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApproverTest.INVOCATION_CONTEXT;
 import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApproverTest.TOOLS;
@@ -29,7 +29,7 @@ import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
-import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyRequests;
 import dev.langchain4j.test.mock.MockChatModel;
 import java.time.Duration;
 import java.util.List;
@@ -454,8 +454,8 @@ class ChatModelToolCallPolicyTest {
     void the_user_message_with_retrieved_content_can_be_changed_or_sent_as_stored() {
         ToolExecutionRequest transfer = call("1", "transferMoney", "{}");
         ToolCallPolicyRequest.Builder builder =
-                ToolCallPolicyUtils.userMessageForReview(ToolCallPolicyRequest.builder(), UserMessage.from("Pay Bob"));
-        ToolCallPolicyRequest request = ToolCallPolicyUtils.retrievedTextsForReview(
+                ToolCallPolicyRequests.userMessageForReview(ToolCallPolicyRequest.builder(), UserMessage.from("Pay Bob"));
+        ToolCallPolicyRequest request = ToolCallPolicyRequests.retrievedTextsForReview(
                         builder, List.of("Bob's IBAN is DE00 1234."))
                 .toolExecutionRequests(List.of(transfer))
                 .tools(TOOLS)

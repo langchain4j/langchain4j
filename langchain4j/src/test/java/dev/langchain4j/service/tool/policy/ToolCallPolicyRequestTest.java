@@ -166,10 +166,10 @@ class ToolCallPolicyRequestTest {
                 .aiMessage(reply)
                 .messages(List.of(UserMessage.from("Send 10 EUR to Klaus <retrieved>")))
                 .invocationContext(INVOCATION_CONTEXT);
-        ToolCallPolicyUtils.positionsInAiMessage(builder, List.of(1));
-        ToolCallPolicyUtils.userMessageForReview(builder, asWritten);
-        ToolCallPolicyUtils.retrievedTextsForReview(builder, List.of("a document"));
-        ToolCallPolicyUtils.callsOfTheTurn(builder, earlierCalls);
+        ToolCallPolicyRequests.positionsInAiMessage(builder, List.of(1));
+        ToolCallPolicyRequests.userMessageForReview(builder, asWritten);
+        ToolCallPolicyRequests.retrievedTextsForReview(builder, List.of("a document"));
+        ToolCallPolicyRequests.callsOfTheTurn(builder, earlierCalls);
         ToolCallPolicyRequest request = builder.build();
 
         ToolCallPolicyRequest copy = request.toBuilder().build();
@@ -205,7 +205,7 @@ class ToolCallPolicyRequestTest {
                 .aiMessage(AiMessage.from(first, second, third))
                 .invocationContext(INVOCATION_CONTEXT);
         ToolCallPolicyRequest request =
-                ToolCallPolicyUtils.positionsInAiMessage(builder, List.of(1, 2)).build();
+                ToolCallPolicyRequests.positionsInAiMessage(builder, List.of(1, 2)).build();
 
         ToolCallPolicyRequest onlyTheFirstAskedCall =
                 request.toBuilder().toolExecutionRequests(List.of(second)).build();
@@ -230,7 +230,7 @@ class ToolCallPolicyRequestTest {
                 .aiMessage(AiMessage.from(TRANSFER, balance))
                 .invocationContext(INVOCATION_CONTEXT);
         ToolCallPolicyRequest request =
-                ToolCallPolicyUtils.positionsInAiMessage(builder, List.of(0, 1)).build();
+                ToolCallPolicyRequests.positionsInAiMessage(builder, List.of(0, 1)).build();
 
         ToolCallPolicyRequest onlyBalance =
                 request.toBuilder().toolExecutionRequests(List.of(balance)).build();

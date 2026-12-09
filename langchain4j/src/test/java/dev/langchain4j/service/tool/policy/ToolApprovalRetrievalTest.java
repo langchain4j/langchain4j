@@ -122,7 +122,7 @@ class ToolApprovalRetrievalTest {
         assertThat(suspended.suspension()).isNotNull();
         assertThat(policy.reviewed)
                 .singleElement()
-                .isEqualTo(ToolCallPolicyUtils.userMessageForReview(
+                .isEqualTo(ToolCallPolicyRequests.userMessageForReview(
                         UserMessage.from("Pay Bob"),
                         List.of("Bob's IBAN is DE00 1234."),
                         ToolCallPolicyUtils.DEFAULT_RETRIEVED_CONTENT_TEMPLATE));

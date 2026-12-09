@@ -95,7 +95,7 @@ class ToolCallApproverRequestTest {
         assertThat(request.toolCalls()).containsExactly(blocked, APPROVAL_CALL_1, DENIED_CALL);
         assertThat(request.pendingToolCalls()).containsExactly(APPROVAL_CALL_1);
         assertThat(request.decidedToolCalls()).containsExactly(blocked, DENIED_CALL);
-        assertThat(ToolCallPolicyUtils.policyRequestOf(request).toolCalls())
+        assertThat(request.policyRequest().toolCalls())
                 .extracting(RequestedToolCall::toolExecutionRequest)
                 .containsExactly(TRANSFER, DELETE);
         assertThat(request.positionsToApprove()).containsExactly(0);

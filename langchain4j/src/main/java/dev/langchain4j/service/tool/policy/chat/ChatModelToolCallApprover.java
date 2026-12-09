@@ -1,12 +1,6 @@
 package dev.langchain4j.service.tool.policy.chat;
 
-import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
-import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
-import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
-import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
-import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.policyRequestOf;
-import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.positionsToApprove;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.Tool;
@@ -24,7 +18,6 @@ import dev.langchain4j.service.tool.policy.ToolCallApproverResult;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallApprover;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -81,6 +74,9 @@ import org.slf4j.LoggerFactory;
  */
 @Experimental
 public class ChatModelToolCallApprover implements ToolCallApprover {
+
+    private static final String FALLBACK_LOG_MESSAGE =
+            "Failed to review the tool calls with the chat model, they wait for a person";
 
     private static final Logger log = LoggerFactory.getLogger(ChatModelToolCallApprover.class);
 
@@ -199,73 +195,28 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
 
     @Override
     public ToolCallApproverResult decide(ToolCallApproverRequest request) {
-        ensureNotNull(request, "request");
-        List<Integer> reviewed = reviewed(request);
-        if (reviewed.isEmpty()) {
-            return escalateAll(request);
-        }
-        try {
-            return result(request, reviewed, reviewer.review(policyRequestOf(request), reviewed));
-        } catch (RuntimeException e) {
-            return fallback(request, e);
-        }
+        return ToolCallPolicyUtils.approveWithModel(
+                request, reviewer::review, this::decisionOf, fallbackStrategy, log, FALLBACK_LOG_MESSAGE);
     }
 
     @Override
     public CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
-        return failOnThrow(() -> {
-            ensureNotNull(request, "request");
-            List<Integer> reviewed = reviewed(request);
-            if (reviewed.isEmpty()) {
-                return CompletableFuture.completedFuture(escalateAll(request));
-            }
-            CompletableFuture<List<ToolCallReviewer.Review>> reviewing = reviewer.reviewAsync(policyRequestOf(request), reviewed);
-            CompletableFuture<ToolCallApproverResult> decided = reviewing
-                    .handle((reviews, failure) -> failure == null
-                            ? result(request, reviewed, reviews)
-                            : fallback(request, failure));
-            propagateCancellation(decided, reviewing);
-            return decided;
-        });
+        return ToolCallPolicyUtils.approveWithModelAsync(
+                request, reviewer::reviewAsync, this::decisionOf, fallbackStrategy, log, FALLBACK_LOG_MESSAGE);
     }
 
-    /**
-     * The positions of the calls to approve that the reviewer can see as they will run.
-     */
-    private static List<Integer> reviewed(ToolCallApproverRequest request) {
-        List<Integer> reviewed = new ArrayList<>();
-        for (int position : positionsToApprove(request)) {
-            if (ToolCallPolicyUtils.canBeReviewed(policyRequestOf(request), position)) {
-                reviewed.add(position);
-            }
+    private ToolCallApproverDecision decisionOf(PendingToolCall call, ToolCallReviewer.Review review) {
+        String reason = review.reason().isEmpty() ? "no reason given" : review.reason();
+        ToolCallApproverDecision decision;
+        if (review.verdict().equals("APPROVE")) {
+            decision = ToolCallApproverDecision.approve();
+        } else if (review.verdict().equals("DENY") && rejectCalls) {
+            decision = ToolCallApproverDecision.reject(
+                    rejectToolResultTemplate.apply(Map.of("reason", reason)).text());
+        } else {
+            decision = escalate(call, reason);
         }
-        return reviewed;
-    }
-
-    private ToolCallApproverResult result(
-            ToolCallApproverRequest request, List<Integer> reviewed, List<ToolCallReviewer.Review> reviews) {
-        List<Integer> positions = positionsToApprove(request);
-        List<ToolCallApproverDecision> decisions = new ArrayList<>(positions.size());
-        for (int i = 0; i < positions.size(); i++) {
-            int index = reviewed.indexOf(positions.get(i));
-            if (index < 0) {
-                decisions.add(ToolCallApproverDecision.escalate());
-                continue;
-            }
-            ToolCallReviewer.Review review = reviews.get(index);
-            String reason = review.reason().isEmpty() ? "no reason given" : review.reason();
-            ToolCallApproverDecision decision;
-            if (review.verdict().equals("APPROVE")) {
-                decision = ToolCallApproverDecision.approve();
-            } else if (review.verdict().equals("DENY") && rejectCalls) {
-                decision = ToolCallApproverDecision.reject(
-                        rejectToolResultTemplate.apply(Map.of("reason", reason)).text());
-            } else {
-                decision = escalate(request.pendingToolCalls().get(i), reason);
-            }
-            decisions.add(decision.withAttributes(Map.of(REVIEWER_REASON_ATTRIBUTE, reason)));
-        }
-        return ToolCallApproverResult.from(decisions);
+        return decision.withAttributes(Map.of(REVIEWER_REASON_ATTRIBUTE, reason));
     }
 
     /**
@@ -275,21 +226,6 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
         String policyReason = call.approvalRequiredReason();
         return ToolCallApproverDecision.escalate(
                 policyReason == null ? reviewerReason : policyReason + " Reviewer: " + reviewerReason);
-    }
-
-    private static ToolCallApproverResult escalateAll(ToolCallApproverRequest request) {
-        return ToolCallApproverResult.from(request.pendingToolCalls().stream()
-                .map(call -> ToolCallApproverDecision.escalate())
-                .toList());
-    }
-
-    private ToolCallApproverResult fallback(ToolCallApproverRequest request, Throwable failure) {
-        if (fallbackStrategy == FallbackStrategy.FAIL || ToolCallPolicyUtils.mustNotFallBack(failure)) {
-            throw ToolCallPolicyUtils.asRuntimeException(failure);
-        }
-        Throwable cause = unwrapCompletionException(failure);
-        log.warn("Failed to review the tool calls with the chat model, they wait for a person", cause);
-        return escalateAll(request);
     }
 
     @Override

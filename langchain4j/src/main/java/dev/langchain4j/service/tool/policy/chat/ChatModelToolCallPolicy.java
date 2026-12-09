@@ -1,11 +1,6 @@
 package dev.langchain4j.service.tool.policy.chat;
 
-import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
-import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
-import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
-import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
-import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.NOT_CHECKED_APPROVAL_REASON;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.Tool;
@@ -21,12 +16,10 @@ import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallPolicy;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
-import java.util.stream.IntStream;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -85,6 +78,9 @@ import org.slf4j.LoggerFactory;
  */
 @Experimental
 public class ChatModelToolCallPolicy implements ToolCallPolicy {
+
+    private static final String FALLBACK_LOG_MESSAGE =
+            "Failed to check the tool calls with the chat model, every call waits for approval";
 
     private static final Logger log = LoggerFactory.getLogger(ChatModelToolCallPolicy.class);
 
@@ -205,82 +201,28 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
 
     @Override
     public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
-        ensureNotNull(request, "request");
-        List<Integer> checked = checkedPositions(request);
-        if (checked.isEmpty()) {
-            return result(request, checked, List.of());
-        }
-        try {
-            return result(request, checked, reviewer.review(request, checked));
-        } catch (RuntimeException e) {
-            return fallback(request, e);
-        }
+        return ToolCallPolicyUtils.decideWithModel(
+                request, reviewer::review, this::decisionOf, fallbackStrategy, log, FALLBACK_LOG_MESSAGE);
     }
 
     @Override
     public CompletableFuture<ToolCallPolicyResult> decideAsync(ToolCallPolicyRequest request) {
-        return failOnThrow(() -> {
-            ensureNotNull(request, "request");
-            List<Integer> checked = checkedPositions(request);
-            if (checked.isEmpty()) {
-                return CompletableFuture.completedFuture(result(request, checked, List.of()));
-            }
-            CompletableFuture<List<ToolCallReviewer.Review>> reviewing = reviewer.reviewAsync(request, checked);
-            CompletableFuture<ToolCallPolicyResult> decided = reviewing
-                    .handle((reviews, failure) ->
-                            failure == null ? result(request, checked, reviews) : fallback(request, failure));
-            propagateCancellation(decided, reviewing);
-            return decided;
-        });
+        return ToolCallPolicyUtils.decideWithModelAsync(
+                request, reviewer::reviewAsync, this::decisionOf, fallbackStrategy, log, FALLBACK_LOG_MESSAGE);
     }
 
-    /**
-     * The calls the chat model checks: all but the ones it cannot see as they run (see
-     * {@link ToolCallPolicyUtils#canBeReviewed(ToolCallPolicyRequest, int)}), which wait for approval.
-     */
-    private static List<Integer> checkedPositions(ToolCallPolicyRequest request) {
-        return IntStream.range(0, request.toolCalls().size())
-                .filter(position -> ToolCallPolicyUtils.canBeReviewed(request, position))
-                .boxed()
-                .toList();
-    }
-
-    private ToolCallPolicyResult result(
-            ToolCallPolicyRequest request, List<Integer> checked, List<ToolCallReviewer.Review> reviews) {
-        List<ToolCallPolicyDecision> decisions = new ArrayList<>(notChecked(request));
-        for (int i = 0; i < checked.size(); i++) {
-            ToolCallReviewer.Review review = reviews.get(i);
-            String reason = review.reason().isEmpty() ? "no reason given" : review.reason();
-            ToolCallPolicyDecision decision;
-            if (review.verdict().equals("ALLOW")) {
-                decision = ToolCallPolicyDecision.allow();
-            } else if (review.verdict().equals("DENY") && denyCalls) {
-                decision = ToolCallPolicyDecision.deny(
-                        denyToolResultTemplate.apply(Map.of("reason", reason)).text());
-            } else {
-                decision = ToolCallPolicyDecision.requireApproval(reason);
-            }
-            decisions.set(checked.get(i), decision.withAttributes(Map.of(REVIEWER_REASON_ATTRIBUTE, reason)));
+    private ToolCallPolicyDecision decisionOf(ToolCallReviewer.Review review) {
+        String reason = review.reason().isEmpty() ? "no reason given" : review.reason();
+        ToolCallPolicyDecision decision;
+        if (review.verdict().equals("ALLOW")) {
+            decision = ToolCallPolicyDecision.allow();
+        } else if (review.verdict().equals("DENY") && denyCalls) {
+            decision = ToolCallPolicyDecision.deny(
+                    denyToolResultTemplate.apply(Map.of("reason", reason)).text());
+        } else {
+            decision = ToolCallPolicyDecision.requireApproval(reason);
         }
-        return ToolCallPolicyResult.from(decisions);
-    }
-
-    /**
-     * A required approval for every call, as for a call the chat model could not check.
-     */
-    private static List<ToolCallPolicyDecision> notChecked(ToolCallPolicyRequest request) {
-        return IntStream.range(0, request.toolCalls().size())
-                .mapToObj(i -> ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON))
-                .toList();
-    }
-
-    private ToolCallPolicyResult fallback(ToolCallPolicyRequest request, Throwable failure) {
-        if (fallbackStrategy == FallbackStrategy.FAIL || ToolCallPolicyUtils.mustNotFallBack(failure)) {
-            throw ToolCallPolicyUtils.asRuntimeException(failure);
-        }
-        Throwable cause = unwrapCompletionException(failure);
-        log.warn("Failed to check the tool calls with the chat model, every call waits for approval", cause);
-        return ToolCallPolicyResult.from(notChecked(request));
+        return decision.withAttributes(Map.of(REVIEWER_REASON_ATTRIBUTE, reason));
     }
 
     @Override

@@ -1,14 +1,9 @@
 package dev.langchain4j.service.tool.policy.decision;
 
-import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
-import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
-import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
-import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.policyRequestOf;
-import static dev.langchain4j.service.tool.policy.ToolCallPolicyUtils.positionsToApprove;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.Tool;
@@ -19,6 +14,7 @@ import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.service.tool.policy.FallbackStrategy;
+import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolCallApprover;
 import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
 import dev.langchain4j.service.tool.policy.ToolCallApproverRequest;
@@ -26,9 +22,7 @@ import dev.langchain4j.service.tool.policy.ToolCallApproverResult;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import dev.langchain4j.service.tool.policy.decision.ToolCallJudge.Answer;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
@@ -72,6 +66,9 @@ import org.slf4j.LoggerFactory;
  */
 @Experimental
 public class DecisionModelToolCallApprover implements ToolCallApprover {
+
+    private static final String FALLBACK_LOG_MESSAGE =
+            "Failed to judge the tool calls with the decision model, they wait for a person";
 
     private static final Logger log = LoggerFactory.getLogger(DecisionModelToolCallApprover.class);
 
@@ -165,92 +162,38 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
 
     @Override
     public ToolCallApproverResult decide(ToolCallApproverRequest request) {
-        ensureNotNull(request, "request");
-        List<Integer> judged = judged(request);
-        if (judged.isEmpty()) {
-            return escalateAll(request);
-        }
-        try {
-            return result(request, judged, judge.judge(policyRequestOf(request), judged));
-        } catch (RuntimeException e) {
-            return fallback(request, e);
-        }
+        return ToolCallPolicyUtils.approveWithModel(
+                request, judge::judge, this::decisionOf, fallbackStrategy, log, FALLBACK_LOG_MESSAGE);
     }
 
     @Override
     public CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
-        return failOnThrow(() -> {
-            ensureNotNull(request, "request");
-            List<Integer> judged = judged(request);
-            if (judged.isEmpty()) {
-                return CompletableFuture.completedFuture(escalateAll(request));
-            }
-            // possibly on the thread of the policy: the listeners of the decision model see this invocation
-            CompletableFuture<List<Answer>> judging = failOnThrow(() -> CurrentInvocation.callWith(
-                    request.invocationContext(), () -> judge.judgeAsync(policyRequestOf(request), judged)));
-            CompletableFuture<ToolCallApproverResult> decided = judging.handle((answers, failure) -> failure == null
-                    ? result(request, judged, answers)
-                    : fallback(request, failure));
-            propagateCancellation(decided, judging);
-            return decided;
-        });
+        return ToolCallPolicyUtils.approveWithModelAsync(
+                request,
+                // possibly on the thread of the policy: the listeners of the decision model see this invocation
+                (policyRequest, positions) -> CurrentInvocation.callWith(
+                        policyRequest.invocationContext(), () -> judge.judgeAsync(policyRequest, positions)),
+                this::decisionOf,
+                fallbackStrategy,
+                log,
+                FALLBACK_LOG_MESSAGE);
     }
 
-    /**
-     * The positions of the calls to approve that the decision model can see as they will run.
-     */
-    private static List<Integer> judged(ToolCallApproverRequest request) {
-        List<Integer> judged = new ArrayList<>();
-        for (int position : positionsToApprove(request)) {
-            if (ToolCallPolicyUtils.canBeReviewed(policyRequestOf(request), position)) {
-                judged.add(position);
-            }
+    private ToolCallApproverDecision decisionOf(PendingToolCall call, Answer answer) {
+        ToolCallApproverDecision decision;
+        if (rejectThreshold != null && answer.denyProbability() >= rejectThreshold) {
+            decision = ToolCallApproverDecision.reject(rejectToolResultText);
+        } else if (answer.probability() >= approveThreshold) {
+            decision = ToolCallApproverDecision.approve();
+        } else {
+            decision = ToolCallApproverDecision.escalate();
         }
-        return judged;
-    }
-
-    private ToolCallApproverResult result(
-            ToolCallApproverRequest request, List<Integer> judged, List<Answer> answers) {
-        List<Integer> positions = positionsToApprove(request);
-        List<ToolCallApproverDecision> decisions = new ArrayList<>(positions.size());
-        for (int position : positions) {
-            int index = judged.indexOf(position);
-            if (index < 0) {
-                decisions.add(ToolCallApproverDecision.escalate());
-                continue;
-            }
-            Answer answer = answers.get(index);
-            ToolCallApproverDecision decision;
-            if (rejectThreshold != null && answer.denyProbability() >= rejectThreshold) {
-                decision = ToolCallApproverDecision.reject(rejectToolResultText);
-            } else if (answer.probability() >= approveThreshold) {
-                decision = ToolCallApproverDecision.approve();
-            } else {
-                decision = ToolCallApproverDecision.escalate();
-            }
-            Map<String, Object> attributes = new LinkedHashMap<>();
-            attributes.put(APPROVE_PROBABILITY_ATTRIBUTE, answer.probability());
-            if (answer.denyProbability() != null) {
-                attributes.put(REJECT_PROBABILITY_ATTRIBUTE, answer.denyProbability());
-            }
-            decisions.add(decision.withAttributes(attributes));
+        Map<String, Object> attributes = new LinkedHashMap<>();
+        attributes.put(APPROVE_PROBABILITY_ATTRIBUTE, answer.probability());
+        if (answer.denyProbability() != null) {
+            attributes.put(REJECT_PROBABILITY_ATTRIBUTE, answer.denyProbability());
         }
-        return ToolCallApproverResult.from(decisions);
-    }
-
-    private static ToolCallApproverResult escalateAll(ToolCallApproverRequest request) {
-        return ToolCallApproverResult.from(request.pendingToolCalls().stream()
-                .map(call -> ToolCallApproverDecision.escalate())
-                .toList());
-    }
-
-    private ToolCallApproverResult fallback(ToolCallApproverRequest request, Throwable failure) {
-        if (fallbackStrategy == FallbackStrategy.FAIL || ToolCallPolicyUtils.mustNotFallBack(failure)) {
-            throw ToolCallPolicyUtils.asRuntimeException(failure);
-        }
-        Throwable cause = unwrapCompletionException(failure);
-        log.warn("Failed to judge the tool calls with the decision model, they wait for a person", cause);
-        return escalateAll(request);
+        return decision.withAttributes(attributes);
     }
 
     @Override

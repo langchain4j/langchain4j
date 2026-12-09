@@ -1,7 +1,10 @@
 package dev.langchain4j.service.tool.policy;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -15,7 +18,6 @@ import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.internal.DecisionModelInputUtils;
 import dev.langchain4j.internal.Json;
 import dev.langchain4j.model.input.PromptTemplate;
-import dev.langchain4j.service.tool.AiServiceTool;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.Collections;
@@ -27,12 +29,16 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.IntStream;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
 
 /**
- * Helpers for policies that wrap or combine other policies, and for the steps of a round of tool calls.
+ * Helpers for tool call policies and approvers: to wrap or combine policies, and to review tool calls with a model.
  */
 @Internal
 public final class ToolCallPolicyUtils {
@@ -41,48 +47,216 @@ public final class ToolCallPolicyUtils {
      * The reason given with a call that waits for approval because a tool call policy that asks a model could not check
      * it, for example because the model failed.
      */
-    public static final String NOT_CHECKED_APPROVAL_REASON = "The call could not be checked automatically.";
+    static final String NOT_CHECKED_APPROVAL_REASON = "The call could not be checked automatically.";
 
     private ToolCallPolicyUtils() {}
 
     /**
-     * Asks {@code approver} about the calls of {@code toolCalls} that must be approved, if any.
+     * Decides about the calls of {@code request} with a model, for the tool call policies of LangChain4j that ask a
+     * model: the model checks the calls it can see as they run (see {@link #canBeReviewed(ToolCallPolicyRequest, int)}),
+     * and every other call waits for approval. When the model fails, {@code fallbackStrategy} applies: every call
+     * waits for approval, or the failure is thrown.
      *
-     * @param policyRequest            the request the tool call policy got
-     * @param toolCalls                every call of the LLM response, in the order of the LLM, each with what was
-     *                                 decided about it so far
-     * @param positionsInPolicyRequest for each call of {@code toolCalls}, its position in the calls of
-     *                                 {@code policyRequest}; {@code null} for a call the policy was not asked about
-     * @param applicationOnlyCalls     the positions in {@code toolCalls} of the calls that wait for approval and that
-     *                                 only the application decides (see
-     *                                 {@link ToolCallPolicyDecision#requireApplicationApproval()}): the approver sees
-     *                                 them in {@link ToolCallApproverRequest#toolCalls()}, but does not decide about them
-     * @return what the approver decided, by the position of the call in {@code toolCalls}; empty when no call must be
-     *         approved by the approver
-     * @throws IllegalStateException if the approver returns {@code null} or a different number of decisions
+     * @param review          checks the calls at the given positions of the request, with one answer per call, in
+     *                        the same order
+     * @param decisionOf      the decision for the answer of the model about a call
+     * @param log             logs a failure of the model that the policy falls back from
+     * @param fallbackMessage the message of that log entry
+     * @param <A>             the type of an answer of the model
      */
-    public static Map<Integer, ToolCallApproverDecision> askApprover(
-            ToolCallApprover approver,
-            ToolCallPolicyRequest policyRequest,
-            List<ToolCallWithStatus> toolCalls,
-            List<@Nullable Integer> positionsInPolicyRequest,
-            Set<Integer> applicationOnlyCalls) {
-        return ApproverStage.decide(approver, policyRequest, toolCalls, positionsInPolicyRequest, applicationOnlyCalls);
+    public static <A> ToolCallPolicyResult decideWithModel(
+            ToolCallPolicyRequest request,
+            BiFunction<ToolCallPolicyRequest, List<Integer>, List<A>> review,
+            Function<A, ToolCallPolicyDecision> decisionOf,
+            FallbackStrategy fallbackStrategy,
+            Logger log,
+            String fallbackMessage) {
+        ensureNotNull(request, "request");
+        List<Integer> checked = reviewablePositions(request);
+        if (checked.isEmpty()) {
+            return policyResult(request, checked, List.of(), decisionOf);
+        }
+        try {
+            return policyResult(request, checked, review.apply(request, checked), decisionOf);
+        } catch (RuntimeException e) {
+            return policyFallback(request, e, fallbackStrategy, log, fallbackMessage);
+        }
     }
 
     /**
      * Non-blocking counterpart of
-     * {@link #askApprover(ToolCallApprover, ToolCallPolicyRequest, List, List, Set)}: nothing is thrown, every failure fails
-     * the returned future. Cancelling the returned future cancels the pending decision of the approver.
+     * {@link #decideWithModel(ToolCallPolicyRequest, BiFunction, Function, FallbackStrategy, Logger, String)}: nothing
+     * is thrown, every failure fails the returned future. Cancelling the returned future cancels the check of the model.
      */
-    public static CompletableFuture<Map<Integer, ToolCallApproverDecision>> askApproverAsync(
-            ToolCallApprover approver,
-            ToolCallPolicyRequest policyRequest,
-            List<ToolCallWithStatus> toolCalls,
-            List<@Nullable Integer> positionsInPolicyRequest,
-            Set<Integer> applicationOnlyCalls) {
-        return ApproverStage.decideAsync(
-                approver, policyRequest, toolCalls, positionsInPolicyRequest, applicationOnlyCalls);
+    public static <A> CompletableFuture<ToolCallPolicyResult> decideWithModelAsync(
+            ToolCallPolicyRequest request,
+            BiFunction<ToolCallPolicyRequest, List<Integer>, CompletableFuture<List<A>>> review,
+            Function<A, ToolCallPolicyDecision> decisionOf,
+            FallbackStrategy fallbackStrategy,
+            Logger log,
+            String fallbackMessage) {
+        return failOnThrow(() -> {
+            ensureNotNull(request, "request");
+            List<Integer> checked = reviewablePositions(request);
+            if (checked.isEmpty()) {
+                return CompletableFuture.completedFuture(policyResult(request, checked, List.of(), decisionOf));
+            }
+            CompletableFuture<List<A>> reviewing = failOnThrow(() -> review.apply(request, checked));
+            CompletableFuture<ToolCallPolicyResult> decided = reviewing.handle((answers, failure) -> (failure == null)
+                    ? policyResult(request, checked, answers, decisionOf)
+                    : policyFallback(request, failure, fallbackStrategy, log, fallbackMessage));
+            propagateCancellation(decided, reviewing);
+            return decided;
+        });
+    }
+
+    private static List<Integer> reviewablePositions(ToolCallPolicyRequest request) {
+        return IntStream.range(0, request.toolCalls().size())
+                .filter(position -> canBeReviewed(request, position))
+                .boxed()
+                .toList();
+    }
+
+    private static <A> ToolCallPolicyResult policyResult(
+            ToolCallPolicyRequest request,
+            List<Integer> checked,
+            List<A> answers,
+            Function<A, ToolCallPolicyDecision> decisionOf) {
+        List<ToolCallPolicyDecision> decisions = new ArrayList<>(notChecked(request));
+        for (int i = 0; i < checked.size(); i++) {
+            decisions.set(checked.get(i), decisionOf.apply(answers.get(i)));
+        }
+        return ToolCallPolicyResult.from(decisions);
+    }
+
+    /**
+     * A required approval for every call, as for a call the model could not check.
+     */
+    private static List<ToolCallPolicyDecision> notChecked(ToolCallPolicyRequest request) {
+        return IntStream.range(0, request.toolCalls().size())
+                .mapToObj(i -> ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON))
+                .toList();
+    }
+
+    private static ToolCallPolicyResult policyFallback(
+            ToolCallPolicyRequest request,
+            Throwable failure,
+            FallbackStrategy fallbackStrategy,
+            Logger log,
+            String fallbackMessage) {
+        logFallback(failure, fallbackStrategy, log, fallbackMessage);
+        return ToolCallPolicyResult.from(notChecked(request));
+    }
+
+    /**
+     * Decides about the calls of {@code request} with a model, for the tool call approvers of LangChain4j that ask a
+     * model: the model reviews the calls it can see as they will run (see
+     * {@link #canBeReviewed(ToolCallPolicyRequest, int)}), and every other call is escalated to a person. When the
+     * model fails, {@code fallbackStrategy} applies: every call is escalated, or the failure is thrown.
+     *
+     * @param review          reviews the calls at the given positions of the policy request the calls come from,
+     *                        with one answer per call, in the same order
+     * @param decisionOf      the decision for the answer of the model about a call
+     * @param log             logs a failure of the model that the approver falls back from
+     * @param fallbackMessage the message of that log entry
+     * @param <A>             the type of an answer of the model
+     */
+    public static <A> ToolCallApproverResult approveWithModel(
+            ToolCallApproverRequest request,
+            BiFunction<ToolCallPolicyRequest, List<Integer>, List<A>> review,
+            BiFunction<PendingToolCall, A, ToolCallApproverDecision> decisionOf,
+            FallbackStrategy fallbackStrategy,
+            Logger log,
+            String fallbackMessage) {
+        ensureNotNull(request, "request");
+        List<Integer> reviewed = reviewedPositions(request);
+        if (reviewed.isEmpty()) {
+            return escalateAll(request);
+        }
+        try {
+            return approverResult(request, reviewed, review.apply(request.policyRequest(), reviewed), decisionOf);
+        } catch (RuntimeException e) {
+            return approverFallback(request, e, fallbackStrategy, log, fallbackMessage);
+        }
+    }
+
+    /**
+     * Non-blocking counterpart of
+     * {@link #approveWithModel(ToolCallApproverRequest, BiFunction, BiFunction, FallbackStrategy, Logger, String)}:
+     * nothing is thrown, every failure fails the returned future. Cancelling the returned future cancels the review of
+     * the model.
+     */
+    public static <A> CompletableFuture<ToolCallApproverResult> approveWithModelAsync(
+            ToolCallApproverRequest request,
+            BiFunction<ToolCallPolicyRequest, List<Integer>, CompletableFuture<List<A>>> review,
+            BiFunction<PendingToolCall, A, ToolCallApproverDecision> decisionOf,
+            FallbackStrategy fallbackStrategy,
+            Logger log,
+            String fallbackMessage) {
+        return failOnThrow(() -> {
+            ensureNotNull(request, "request");
+            List<Integer> reviewed = reviewedPositions(request);
+            if (reviewed.isEmpty()) {
+                return CompletableFuture.completedFuture(escalateAll(request));
+            }
+            CompletableFuture<List<A>> reviewing = failOnThrow(() -> review.apply(request.policyRequest(), reviewed));
+            CompletableFuture<ToolCallApproverResult> decided = reviewing.handle((answers, failure) -> (failure == null)
+                    ? approverResult(request, reviewed, answers, decisionOf)
+                    : approverFallback(request, failure, fallbackStrategy, log, fallbackMessage));
+            propagateCancellation(decided, reviewing);
+            return decided;
+        });
+    }
+
+    /**
+     * The positions in the policy request of the calls to approve that a model can see as they will run.
+     */
+    private static List<Integer> reviewedPositions(ToolCallApproverRequest request) {
+        return request.positionsToApprove().stream()
+                .filter(position -> canBeReviewed(request.policyRequest(), position))
+                .toList();
+    }
+
+    private static <A> ToolCallApproverResult approverResult(
+            ToolCallApproverRequest request,
+            List<Integer> reviewed,
+            List<A> answers,
+            BiFunction<PendingToolCall, A, ToolCallApproverDecision> decisionOf) {
+        List<Integer> positions = request.positionsToApprove();
+        List<ToolCallApproverDecision> decisions = new ArrayList<>(positions.size());
+        for (int i = 0; i < positions.size(); i++) {
+            int index = reviewed.indexOf(positions.get(i));
+            decisions.add((index < 0)
+                    ? ToolCallApproverDecision.escalate()
+                    : decisionOf.apply(request.pendingToolCalls().get(i), answers.get(index)));
+        }
+        return ToolCallApproverResult.from(decisions);
+    }
+
+    private static ToolCallApproverResult escalateAll(ToolCallApproverRequest request) {
+        return ToolCallApproverResult.from(request.pendingToolCalls().stream()
+                .map(call -> ToolCallApproverDecision.escalate())
+                .toList());
+    }
+
+    private static ToolCallApproverResult approverFallback(
+            ToolCallApproverRequest request,
+            Throwable failure,
+            FallbackStrategy fallbackStrategy,
+            Logger log,
+            String fallbackMessage) {
+        logFallback(failure, fallbackStrategy, log, fallbackMessage);
+        return escalateAll(request);
+    }
+
+    /**
+     * Throws the failure of a model when the strategy or the failure does not allow a fallback, and logs it otherwise.
+     */
+    private static void logFallback(Throwable failure, FallbackStrategy fallbackStrategy, Logger log, String message) {
+        if (fallbackStrategy == FallbackStrategy.FAIL || mustNotFallBack(failure)) {
+            throw asRuntimeException(failure);
+        }
+        log.warn(message, unwrapCompletionException(failure));
     }
 
     /**
@@ -132,26 +306,12 @@ public final class ToolCallPolicyUtils {
     }
 
     /**
-     * The policy request the calls of an approver request come from, for the reviewing approvers of LangChain4j.
-     */
-    public static ToolCallPolicyRequest policyRequestOf(ToolCallApproverRequest request) {
-        return request.policyRequest();
-    }
-
-    /**
-     * The positions of {@link ToolCallApproverRequest#pendingToolCalls()} in the policy request.
-     */
-    public static List<Integer> positionsToApprove(ToolCallApproverRequest request) {
-        return request.positionsToApprove();
-    }
-
-    /**
      * Returns the result of a policy, after checking that it has one decision per call.
      *
      * @param method the method of the policy that returned the result, for the error message.
      * @throws IllegalStateException if the result is {@code null} or has a different number of decisions.
      */
-    public static ToolCallPolicyResult ensureValid(
+    static ToolCallPolicyResult ensureValid(
             @Nullable ToolCallPolicyResult result, ToolCallPolicy policy, String method, ToolCallPolicyRequest request) {
         if (result == null) {
             throw new IllegalStateException(
@@ -278,7 +438,7 @@ public final class ToolCallPolicyUtils {
      * texts are removed, so that a text cannot end its block early. The other contents of the message, such as images,
      * are kept.
      */
-    public static UserMessage userMessageForReview(
+    static UserMessage userMessageForReview(
             UserMessage userMessage, List<String> retrievedTexts, PromptTemplate template) {
         if (retrievedTexts.isEmpty()) {
             return userMessage;
@@ -368,7 +528,7 @@ public final class ToolCallPolicyUtils {
      * not leave the application, such as a user id or a token (see {@link #argumentsSentByTheLlm(String, String)}).
      * Calls are matched by their ids; a call that cannot be matched keeps the arguments of the LLM.
      */
-    public static AiMessage llmReplyForReview(ToolCallPolicyRequest request) {
+    static AiMessage llmReplyForReview(ToolCallPolicyRequest request) {
         AiMessage aiMessage = request.aiMessage();
         List<ToolExecutionRequest> calls = new ArrayList<>(aiMessage.toolExecutionRequests());
         for (int position = 0; position < request.toolCalls().size(); position++) {
@@ -394,7 +554,7 @@ public final class ToolCallPolicyUtils {
      * out, also inside objects and lists. When the guardrails changed the structure of the arguments (see
      * {@link #canBeReviewed(ToolCallPolicyRequest, int)}), or either is not a JSON object, the arguments of the LLM.
      */
-    public static String argumentsSentByTheLlm(@Nullable String llmArguments, String guardedArguments) {
+    static String argumentsSentByTheLlm(@Nullable String llmArguments, String guardedArguments) {
         String reviewed = reviewedArguments(llmArguments, guardedArguments);
         if (reviewed != null) {
             return reviewed;
@@ -411,7 +571,7 @@ public final class ToolCallPolicyUtils {
      *
      * @param position the position of the call in {@link ToolCallPolicyRequest#toolCalls()}.
      */
-    public static boolean canBeReviewed(ToolCallPolicyRequest request, int position) {
+    static boolean canBeReviewed(ToolCallPolicyRequest request, int position) {
         OptionalInt inReply = findPositionInLlmReply(request, position);
         if (inReply.isEmpty()) {
             return true; // the call cannot be matched: positionInLlmReply(..) fails the review
@@ -512,7 +672,7 @@ public final class ToolCallPolicyUtils {
      * the model does not support asynchronous calls (a configuration error), the invocation was cancelled or its
      * thread interrupted, or the failure is not an exception (an {@link Error}).
      */
-    public static boolean mustNotFallBack(Throwable failure) {
+    static boolean mustNotFallBack(Throwable failure) {
         Throwable cause = unwrapCompletionException(failure);
         if (cause instanceof AsyncNotSupportedException
                 || cause instanceof CancellationException
@@ -533,7 +693,7 @@ public final class ToolCallPolicyUtils {
      * The failure to throw for a failure of a model that reviews calls: the failure itself, without the
      * {@code CompletionException} around it, when it can be thrown as it is.
      */
-    public static RuntimeException asRuntimeException(Throwable failure) {
+    static RuntimeException asRuntimeException(Throwable failure) {
         Throwable cause = unwrapCompletionException(failure);
         if (cause instanceof Error error) {
             throw error;
@@ -584,42 +744,6 @@ public final class ToolCallPolicyUtils {
             }
         }
         return found;
-    }
-
-    /**
-     * Sets the position of each call of {@link ToolCallPolicyRequest.Builder#toolExecutionRequests(List)} among the
-     * calls of the LLM response, from 0, as AI Services know it: reviewers then never mix up calls without ids.
-     */
-    public static ToolCallPolicyRequest.Builder positionsInAiMessage(
-            ToolCallPolicyRequest.Builder builder, List<Integer> positions) {
-        return builder.positionsInAiMessage(positions);
-    }
-
-    /**
-     * Sets the user message of the current turn as reviewers get it (see
-     * {@link #userMessageForReview(UserMessage, List, PromptTemplate)}); {@code null} when they get the stored one.
-     */
-    public static ToolCallPolicyRequest.Builder userMessageForReview(
-            ToolCallPolicyRequest.Builder builder, @Nullable UserMessage userMessageForReview) {
-        return builder.userMessageForReview(userMessageForReview);
-    }
-
-    /**
-     * Sets the texts retrieved for the user message of the current turn, which reviewers get marked as not written by
-     * the user after the user message for review; {@code null} for none.
-     */
-    public static ToolCallPolicyRequest.Builder retrievedTextsForReview(
-            ToolCallPolicyRequest.Builder builder, @Nullable List<String> retrievedTextsForReview) {
-        return builder.retrievedTextsForReview(retrievedTextsForReview);
-    }
-
-    /**
-     * Sets the calls the LLM made in the current turn before the LLM response, as the tool loop saw them (see
-     * {@code ToolServiceContext.callsOfTheTurn()}); {@code null} when not known.
-     */
-    public static ToolCallPolicyRequest.Builder callsOfTheTurn(
-            ToolCallPolicyRequest.Builder builder, @Nullable List<ToolExecutionRequest> callsOfTheTurn) {
-        return builder.callsOfTheTurn(callsOfTheTurn);
     }
 
     /**

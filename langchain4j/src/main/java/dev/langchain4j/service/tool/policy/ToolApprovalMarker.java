@@ -76,7 +76,7 @@ public final class ToolApprovalMarker {
      * @return the suspended round, or empty when the message is not a marked LLM response
      * @throws IllegalArgumentException if the mark cannot be read
      */
-    public static Optional<ToolApprovalRequest> suspendedRound(ChatMessage message) {
+    static Optional<ToolApprovalRequest> suspendedRound(ChatMessage message) {
         if (message instanceof AiMessage aiMessage && aiMessage.attributes().get(ATTRIBUTE) instanceof String json) {
             return Optional.of(ToolApprovalRequest.fromJson(json));
         }
@@ -163,18 +163,11 @@ public final class ToolApprovalMarker {
     }
 
     /**
-     * The unique id of a suspension, which a resume claims (see {@code ToolService.startResume}).
-     */
-    public static String suspensionIdOf(ToolApprovalRequest request) {
-        return request.suspensionId();
-    }
-
-    /**
      * The identity of a tool's source that a suspension keeps for each call, so that a resume runs a call only with a tool
      * from the same source: the method of a local tool, the keys of the MCP servers of an MCP tool, and only the kind
      * of the source for a programmatic tool and for kinds of sources an application defines.
      */
-    public static @Nullable String toolSourceId(@Nullable ToolSource source) {
+    static @Nullable String toolSourceId(@Nullable ToolSource source) {
         if (source == null) {
             return null;
         }
@@ -195,26 +188,12 @@ public final class ToolApprovalMarker {
      * The identity a suspension keeps for a call of a tool that did not exist when the invocation was suspended: such a call never
      * runs with a tool that appeared since.
      */
-    public static final String NO_TOOL = "none";
-
-    /**
-     * Sets the identity of the source of the call's tool (see {@link #toolSourceId(ToolSource)} and {@link #NO_TOOL}).
-     */
-    public static PendingToolCall.Builder toolSource(PendingToolCall.Builder builder, @Nullable String toolSourceId) {
-        return builder.toolSource(toolSourceId);
-    }
-
-    /**
-     * Sets the identity of the source of the call's tool (see {@link #toolSourceId(ToolSource)} and {@link #NO_TOOL}).
-     */
-    public static DecidedToolCall.Builder toolSource(DecidedToolCall.Builder builder, @Nullable String toolSourceId) {
-        return builder.toolSource(toolSourceId);
-    }
+    static final String NO_TOOL = "none";
 
     /**
      * The identity of the source of the call's tool when the invocation was suspended, or {@code null} when not known.
      */
-    public static @Nullable String toolSourceOf(ToolCallWithStatus call) {
+    static @Nullable String toolSourceOf(ToolCallWithStatus call) {
         return call instanceof PendingToolCall pending
                 ? pending.toolSource()
                 : ((DecidedToolCall) call).toolSource();

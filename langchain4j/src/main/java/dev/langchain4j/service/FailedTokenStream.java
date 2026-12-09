@@ -18,7 +18,8 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
- * The {@link TokenStream} of an invocation that cannot start because the conversation waits for tool call approvals:
+ * The {@link TokenStream} of an invocation that cannot start, for example because the conversation waits for tool call
+ * approvals, the response to resume with is {@code null}, or a tool requires approval that nothing can give:
  * {@link #start()} gives the failure to the error handler, the same way a stream reports a failure while it runs. With
  * {@link #ignoreErrors()}, or without an error handler, {@link #start()} throws it: the AI Service is used in a wrong
  * way, which is not a failure during streaming.
