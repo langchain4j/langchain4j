@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool;
 
 import dev.langchain4j.Internal;
+import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -448,10 +449,20 @@ public class ToolServiceContext {
         }
 
         /**
-         * Sets the tools of the context that are known as {@link AiServiceTool}s, by name (see
-         * {@link ToolServiceContext#tools()}).
+         * Sets the tools of the context as {@link AiServiceTool}s, by name (see {@link ToolServiceContext#tools()}).
+         * <p>
+         * The tool loop reads the settings of a tool from its {@link AiServiceTool}: whether its calls need approval
+         * ({@link AiServiceTool#requiresApproval()}), and the compensating action that undoes an execution
+         * ({@link AiServiceTool#compensatingAction()}). An integration that builds the context itself must put every
+         * tool of the invocation here, with the same names as in {@link #toolExecutors(Map)}:
+         * <ul>
+         *     <li>with a tool call policy or tool approval, a tool with an executor but no {@link AiServiceTool}
+         *     fails the invocation;</li>
+         *     <li>without them, such a tool has no compensating action: only a
+         *     {@link CompensateFor @CompensateFor} method can undo its executions.</li>
+         * </ul>
          *
-         * @param tools the tools; may be {@code null} (no tool)
+         * @param tools the tools; {@code null} means no tool
          * @return this builder
          * @since 1.25.0
          */

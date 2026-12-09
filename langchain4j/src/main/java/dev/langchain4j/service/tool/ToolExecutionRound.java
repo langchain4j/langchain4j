@@ -1131,15 +1131,23 @@ public final class ToolExecutionRound {
         return ((DefaultToolExecutionRoundOutcome) outcome).calls();
     }
 
-    private ToolExecutionRoundCall roundCall(Call call, ToolExecutionResult result) {
-        return new ToolExecutionRoundCall(
+    /** The outcome of a call, with a null result if it never ran. */
+    private ToolExecutionRoundCall roundCall(Call call, @Nullable ToolExecutionResult result) {
+        ToolExecutionRoundCall roundCall = new ToolExecutionRoundCall(
                 reportedRequest(call),
                 result,
                 call.toolResult,
                 guardrailFailure(call).orElse(null),
                 call.execution,
                 call.notRun,
-                call.error != null);
+                call.error != null,
+                null);
+        if (!roundCall.hasRunSuccessfully()) {
+            return roundCall;
+        }
+        String toolName = call.request().name();
+        AiServiceTool tool = (toolName == null) ? null : tools().get(toolName);
+        return roundCall.withCompensatingAction(toolService.compensatingActionOf(toolName, tool));
     }
 
     /**

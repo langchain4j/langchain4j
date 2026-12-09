@@ -2217,6 +2217,98 @@ LangChain4j does not run compensating actions with the context that the `capture
 A compensating action has that context only when the thread it runs on already has it: the thread that starts the
 rollback, or the thread that completes the asynchronous result of the compensating action before it.
 
+#### Compensating Actions of Programmatically Defined Tools
+
+`@CompensateFor` applies to `@Tool`-annotated methods. A tool that is configured with a `ToolSpecification` and a
+`ToolExecutor` gets its compensating action from its `AiServiceTool`: set a `ToolCompensatingAction` that undoes an
+execution of the tool, and register the tool with `tools(List<AiServiceTool>)`:
+
+```java
+class CreditToolExecutor implements ToolExecutor {
+
+    @Override
+    public String execute(ToolExecutionRequest request, Object memoryId) {
+        return credit(request.arguments()); // application method returning a transaction id, e.g. "TX-42"
+    }
+}
+
+AiServiceTool creditTool = AiServiceTool.builder()
+        .toolSpecification(creditToolSpecification)
+        .toolExecutor(new CreditToolExecutor())
+        .compensatingAction(ToolCompensatingAction.from(toolExecution -> {
+            String transactionId = toolExecution.result(); // "TX-42"
+            reverseTransaction(transactionId); // application method
+        }))
+        .build();
+
+// a List<AiServiceTool> variable: tools(List.of(creditTool)) does not compile, as it matches two tools(...) methods
+List<AiServiceTool> tools = List.of(creditTool);
+
+Bank bank = AiServices.builder(Bank.class)
+        .chatModel(chatModel)
+        .tools(tools)
+        .compensateOnToolErrors(true)
+        .build();
+```
+
+The action gets the `ToolExecution` to undo, with the request and the result of the tool and the
+`InvocationContext` of the call to the AI Service (`toolExecution.invocationContext()`).
+
+`ToolCompensatingAction.from(...)` runs the code on the thread of the rollback and blocks it until the code returns,
+like a `void` `@CompensateFor` method. If the code throws, the compensating action fails (see the notes below).
+The action is done when the code returns, so the code must not start asynchronous work: the rollback would not wait
+for it. In the non-blocking AI Service modes (`CompletableFuture`, `Flow.Publisher`), the thread of the rollback is the
+thread that starts the rollback, as described above for `@CompensateFor` methods. So an action that does blocking I/O
+in these modes should implement `ToolCompensatingAction` directly and return a `CompletableFuture`.
+The rollback waits until that future completes before it runs the next compensating action.
+A failed future, a thrown exception and a `null` future all count as a failed compensating action:
+
+```java
+.compensatingAction(toolExecution -> bankClient.reverseTransactionAsync(toolExecution.result())) // a CompletableFuture<Void>
+```
+
+The rollback has no timeout. If a compensating action can hang, for example on a remote call, give it its own timeout
+(for example with `CompletableFuture.orTimeout(...)`).
+Compensating actions of different calls to the AI Service can run at the same time, so an action must be thread-safe.
+
+If a tool has both a `@CompensateFor` method and a compensating action on its `AiServiceTool`, the `@CompensateFor`
+method is used.
+
+A tool registered with `tools(Map<ToolSpecification, ToolExecutor>)` has no compensating action, so it is never undone.
+A `ToolProvider` can return `AiServiceTool`s with a compensating action in its `ToolProviderResult`.
+This also works for MCP tools (see [MCP](/tutorials/mcp)). For example, this tool provider takes the tools of an
+`McpToolProvider` and sets a compensating action on the tool that creates a ticket:
+
+```java
+McpToolProvider mcpToolProvider = McpToolProvider.builder()
+        .mcpClients(mcpClient)
+        .build();
+
+ToolProvider toolProvider = request -> {
+    ToolProviderResult.Builder result = ToolProviderResult.builder();
+    for (AiServiceTool tool : mcpToolProvider.provideTools(request).aiServiceTools()) {
+        if (tool.name().equals("create_ticket")) {
+            tool = tool.toBuilder()
+                    .compensatingAction(ToolCompensatingAction.from(toolExecution -> {
+                        String ticketId = toolExecution.result(); // the result of "create_ticket"
+                        deleteTicket(ticketId); // application method
+                    }))
+                    .build();
+        }
+        result.add(tool);
+    }
+    return result.build();
+};
+
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .toolProvider(toolProvider)
+        .compensateOnToolErrors(true)
+        .build();
+```
+
+Everything else in this section applies to these compensating actions as it does to `@CompensateFor` methods.
+
 #### Enabling Compensation
 
 Call `.compensateOnToolErrors(true)` when building the AI Service:
@@ -2304,8 +2396,10 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .build();
 ```
 
-Without `.compensateOnToolErrors(true)`, nothing is rolled back, even if `@CompensateFor` annotations are
-present: tool errors are handled by the error handlers as usual, and a cancellation only stops the call.
+Without `.compensateOnToolErrors(true)`, nothing is rolled back, even if the tools have `@CompensateFor` methods or
+compensating actions on their `AiServiceTool`s: tool errors are handled by the error handlers as usual, and a
+cancellation only stops the call. (In `langchain4j-agentic`,
+[cross-agent compensation](/tutorials/agents#cross-agent-compensation) can still undo the tools of an agent.)
 
 A `beforeToolExecution` or `afterToolExecution` callback that throws fails the invocation like a tool that throws, in
 every mode of the AI Service. When `afterToolExecution` throws, its tool has already run, so that call ended as a
@@ -2357,8 +2451,9 @@ nothing is undone.
 :::
 
 :::note
-Compensation is best-effort: if a compensating action itself throws an exception, it is
-logged at WARN level and the remaining compensating actions continue to execute.
+Compensation is best-effort: if a compensating action itself fails (it throws an exception, or its asynchronous
+result completes with an error), the failure is logged at WARN level and the remaining compensating actions continue
+to execute.
 The result of that tool call in the `ChatMemory` then says that the rollback failed and that the effects of the
 tool call may still be in place, so the LLM does not tell the user that it was undone.
 When a tool error ends the call, the exception of the compensating action is also added as a suppressed exception
@@ -2382,9 +2477,11 @@ execution is configured to run in parallel via `.executeToolsConcurrently()`.
 :::
 
 :::note
-`@CompensateFor` only works with `@Tool`-annotated methods. Programmatically or
-dynamically defined tools (e.g. MCP tools, tools registered via `ToolSpecification`)
-are not supported.
+`@CompensateFor` only works with `@Tool`-annotated methods. A programmatically or
+dynamically defined tool (e.g. a tool registered via `ToolSpecification`) has a compensating action
+when its `AiServiceTool` has one
+(see [Compensating Actions of Programmatically Defined Tools](#compensating-actions-of-programmatically-defined-tools)).
+This also applies to MCP tools provided as `AiServiceTool`s.
 :::
 
 :::note

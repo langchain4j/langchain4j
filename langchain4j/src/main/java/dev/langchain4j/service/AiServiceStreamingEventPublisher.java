@@ -32,6 +32,7 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.StreamingChatModelHelper;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -152,6 +153,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
     private final ToolServiceContext toolServiceContext;
     private final List<Content> retrievedContents;
     private final AiServiceContext context;
+    private final @Nullable StreamingChatModel streamingChatModel;
     private final InvocationContext invocationContext;
     private final GuardrailRequestParams commonGuardrailParams;
     private final Object methodKey;
@@ -165,7 +167,10 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         this.toolServiceContext = parameters.toolServiceContext();
         this.retrievedContents = copy(parameters.retrievedContents());
         this.context = ensureNotNull(parameters.context(), "context");
-        ensureNotNull(this.context.streamingChatModel, "streamingChatModel");
+        this.streamingChatModel = parameters.streamingChatModel();
+        if (this.streamingChatModel == null) {
+            ensureNotNull(this.context.streamingChatModel, "streamingChatModel");
+        }
         this.invocationContext = parameters.invocationContext();
         this.commonGuardrailParams = parameters.commonGuardrailParams();
         this.methodKey = parameters.methodKey();
@@ -175,6 +180,10 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 .withBackpressureStrategy(BackpressureStrategy.BUFFER)
                 .withBufferSize(bufferSize);
         this.delegate = ZeroPublisher.create(config, tube -> new Loop(tube).start());
+    }
+
+    private StreamingChatModel streamingChatModel() {
+        return streamingChatModel != null ? streamingChatModel : context.streamingChatModel;
     }
 
     @Override
@@ -357,7 +366,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                                         .build(),
                                 invocationContext.chatMemoryId()));
 
-                chatExecutor = ChatExecutor.builder(context.streamingChatModel)
+                chatExecutor = ChatExecutor.builder(streamingChatModel())
                         .chatRequest(chatRequest)
                         .invocationContext(invocationContext)
                         .eventListenerRegistrar(context.eventListenerRegistrar)
@@ -397,7 +406,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 return null;
             });
 
-            CurrentInvocation.callWith(invocationContext, () -> context.streamingChatModel.chat(chatRequest))
+            CurrentInvocation.callWith(invocationContext, () -> streamingChatModel().chat(chatRequest))
                     .subscribe(new Flow.Subscriber<>() {
 
                 private ChatResponse roundResponse;
@@ -1070,7 +1079,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                     parameters,
                     invocationContext,
                     currentToolContext,
-                    request -> StreamingChatModelHelper.chatAsync(context.streamingChatModel, request));
+                    request -> StreamingChatModelHelper.chatAsync(streamingChatModel(), request));
             OutputGuardrailRequest request = OutputGuardrailRequest.builder()
                     .responseFromLLM(finalChatResponse)
                     .chatExecutor(toolAwareRepromptExecutor)

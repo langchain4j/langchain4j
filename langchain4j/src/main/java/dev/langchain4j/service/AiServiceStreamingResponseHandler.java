@@ -25,6 +25,7 @@ import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.internal.HandlerWithoutInvocation;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -79,6 +80,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     private final ChatExecutor chatExecutor;
     private final ChatRequest chatRequest;
     private final AiServiceContext context;
+    private final @Nullable StreamingChatModel streamingChatModel;
     private final InvocationContext invocationContext;
     private final AtomicBoolean terminated = new AtomicBoolean();
     // the decision of the tool call policy about the calls of the response, cancelled when the invocation is
@@ -157,6 +159,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             ChatRequest chatRequest,
             ChatExecutor chatExecutor,
             AiServiceContext context,
+            @Nullable StreamingChatModel streamingChatModel,
             InvocationContext invocationContext,
             Consumer<String> partialResponseHandler,
             BiConsumer<PartialResponse, PartialResponseContext> partialResponseWithContextHandler,
@@ -185,6 +188,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         this.chatRequest = ensureNotNull(chatRequest, "chatRequest");
         this.chatExecutor = ensureNotNull(chatExecutor, "chatExecutor");
         this.context = ensureNotNull(context, "context");
+        this.streamingChatModel = streamingChatModel;
         this.invocationContext = ensureNotNull(invocationContext, "invocationContext");
         this.methodKey = methodKey;
 
@@ -299,6 +303,10 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
      * Starts the call at a position of the response on the tool executor, without waiting for it. A position that
      * was already started is not started again.
      */
+    private StreamingChatModel streamingChatModel() {
+        return streamingChatModel != null ? streamingChatModel : context.streamingChatModel;
+    }
+
     private void startConcurrently(int index, ToolExecutionRequest toolRequest) {
         if (!announcedPositions.add(index)) {
             return; // a position announced twice is started once
@@ -771,6 +779,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 next.chatRequest(),
                 chatExecutor,
                 context,
+                streamingChatModel,
                 invocationContext,
                 partialResponseHandler,
                 partialResponseWithContextHandler,
@@ -797,7 +806,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 methodKey,
                 compensableExecutions);
 
-        CurrentInvocation.runWith(invocationContext, () -> context.streamingChatModel.chat(next.chatRequest(), HandlerWithoutInvocation.wrap(handler)));
+        CurrentInvocation.runWith(invocationContext, () -> streamingChatModel().chat(next.chatRequest(), HandlerWithoutInvocation.wrap(handler)));
     }
 
     /**
@@ -861,7 +870,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
      */
     private ChatResponse executeSynchronously(ChatRequest request) {
         CompletableFuture<ChatResponse> future = new CompletableFuture<>();
-        context.streamingChatModel.chat(request, new StreamingChatResponseHandler() {
+        streamingChatModel().chat(request, new StreamingChatResponseHandler() {
             @Override
             public void onCompleteResponse(ChatResponse completeResponse) {
                 future.complete(completeResponse);

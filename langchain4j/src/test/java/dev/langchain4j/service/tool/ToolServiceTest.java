@@ -6,6 +6,7 @@ import static dev.langchain4j.service.tool.ToolService.shouldReturnImmediately;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 
+import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -19,6 +20,7 @@ import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
+import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.tool.ToolService.CompensableToolExecution;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -27,12 +29,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ToolServiceTest {
 
@@ -371,6 +376,150 @@ class ToolServiceTest {
     }
 
     @Test
+    void should_report_a_call_as_compensable_when_it_has_a_programmatic_compensating_action() {
+        List<String> calls = new ArrayList<>();
+        AiServiceTool credit = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("credit").build())
+                .toolExecutor((request, memoryId) -> {
+                    calls.add("credit");
+                    return "credited";
+                })
+                .compensatingAction(toolExecution -> {
+                    calls.add("uncredit:" + toolExecution.result());
+                    return CompletableFuture.completedFuture(null);
+                })
+                .build();
+        ToolService toolService = new ToolService();
+        toolService.tools(List.<AiServiceTool>of(credit));
+        toolService.tools(Map.of(ToolSpecification.builder().name("balance").build(), (request, memoryId) -> "42"));
+        List<ToolExecution> compensableExecutions = new ArrayList<>();
+        List<Consumer<ToolExecution>> compensatingActions = new ArrayList<>();
+        toolService.onCompensableToolExecution((toolExecution, compensatingAction) -> {
+            compensableExecutions.add(toolExecution);
+            compensatingActions.add(compensatingAction);
+        });
+        ToolExecutionRequest creditCall =
+                ToolExecutionRequest.builder().id("1").name("credit").arguments("{}").build();
+        ToolExecutionRequest balanceCall =
+                ToolExecutionRequest.builder().id("2").name("balance").arguments("{}").build();
+        UserMessage userMessage = UserMessage.from("transfer");
+        ToolServiceContext toolServiceContext =
+                toolService.createContext(DUMMY_CONTEXT, userMessage, List.of(userMessage));
+        AiServiceContext context = AiServiceContext.create(ToolServiceTest.class);
+        ToolExecutionRound round =
+                toolService.startRound(toolServiceContext, DUMMY_CONTEXT, context.eventListenerRegistrar);
+        round.executeTool(0, creditCall, null, null);
+        round.executeTool(1, balanceCall, null, null);
+
+        toolService.processToolResults(
+                context, round.complete(), new ArrayList<>(), DUMMY_CONTEXT, toolServiceContext);
+
+        // the tool without a compensating action is not reported
+        assertThat(compensableExecutions).singleElement().satisfies(toolExecution -> {
+            assertThat(toolExecution.request()).isEqualTo(creditCall);
+            assertThat(toolExecution.result()).isEqualTo("credited");
+        });
+        compensatingActions.get(0).accept(compensableExecutions.get(0));
+        assertThat(calls).containsExactly("credit", "uncredit:credited");
+    }
+
+    @Test
+    void annotated_compensating_method_takes_precedence_over_programmatic_action() {
+        List<String> calls = new ArrayList<>();
+        Object bank = new Object() {
+            @Tool
+            String credit() {
+                return "credited";
+            }
+
+            @CompensateFor("credit")
+            void uncredit(ToolExecution execution) {
+                calls.add("annotated:" + execution.result());
+            }
+        };
+        ToolService toolService = new ToolService();
+        toolService.tools(List.<Object>of(bank));
+        UserMessage userMessage = UserMessage.from("transfer");
+        ToolServiceContext context = toolService.createContext(DUMMY_CONTEXT, userMessage, List.of(userMessage));
+        AiServiceTool credit = context.tools().get("credit").toBuilder()
+                .compensatingAction(execution -> {
+                    calls.add("programmatic");
+                    return CompletableFuture.completedFuture(null);
+                })
+                .build();
+        ToolServiceContext roundContext = context.toBuilder().tools(Map.of("credit", credit)).build();
+        List<Runnable> compensations = new ArrayList<>();
+        toolService.onCompensableToolExecution((execution, action) -> compensations.add(() -> action.accept(execution)));
+        AiServiceContext serviceContext = AiServiceContext.create(ToolServiceTest.class);
+        ToolExecutionRound round =
+                toolService.startRound(roundContext, DUMMY_CONTEXT, serviceContext.eventListenerRegistrar);
+        round.executeTool(0, ToolExecutionRequest.builder().id("1").name("credit").arguments("{}").build(), null, null);
+        toolService.processToolResults(
+                serviceContext, round.complete(), new ArrayList<>(), DUMMY_CONTEXT, roundContext);
+
+        assertThat(compensations).singleElement().satisfies(Runnable::run);
+        assertThat(calls).containsExactly("annotated:credited");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cross_agent_compensation_should_wrap_a_thrown_error_or_null_future(boolean throwsError) {
+        List<String> calls = new ArrayList<>();
+        AssertionError failure = new AssertionError("cannot compensate");
+        AiServiceTool failing = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("second").build())
+                .toolExecutor((request, memoryId) -> "ok")
+                .compensatingAction(execution -> {
+                    if (throwsError) {
+                        throw failure;
+                    }
+                    return null;
+                })
+                .build();
+        AiServiceTool succeeding = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("first").build())
+                .toolExecutor((request, memoryId) -> "ok")
+                .compensatingAction(execution -> {
+                    calls.add("compensated");
+                    return CompletableFuture.completedFuture(null);
+                })
+                .build();
+        ToolService toolService = new ToolService();
+        toolService.tools(List.<AiServiceTool>of(succeeding, failing));
+        List<Runnable> compensations = new ArrayList<>();
+        toolService.onCompensableToolExecution((execution, action) -> compensations.add(() -> action.accept(execution)));
+        UserMessage userMessage = UserMessage.from("transfer");
+        ToolServiceContext toolServiceContext =
+                toolService.createContext(DUMMY_CONTEXT, userMessage, List.of(userMessage));
+        AiServiceContext context = AiServiceContext.create(ToolServiceTest.class);
+        ToolExecutionRound round =
+                toolService.startRound(toolServiceContext, DUMMY_CONTEXT, context.eventListenerRegistrar);
+        round.executeTool(0, ToolExecutionRequest.builder().id("1").name("first").arguments("{}").build(), null, null);
+        round.executeTool(1, ToolExecutionRequest.builder().id("2").name("second").arguments("{}").build(), null, null);
+        toolService.processToolResults(
+                context, round.complete(), new ArrayList<>(), DUMMY_CONTEXT, toolServiceContext);
+
+        List<Exception> failures = new ArrayList<>();
+        for (int i = compensations.size() - 1; i >= 0; i--) {
+            try {
+                compensations.get(i).run();
+            } catch (Exception e) {
+                failures.add(e);
+            }
+        }
+
+        assertThat(calls).containsExactly("compensated");
+        assertThat(failures).singleElement().satisfies(error -> {
+            assertThat(error).isInstanceOf(CompletionException.class);
+            if (throwsError) {
+                assertThat(error.getCause()).isSameAs(failure);
+            } else {
+                assertThat(error.getCause()).isInstanceOf(IllegalStateException.class).hasMessageContaining("returned null");
+            }
+        });
+    }
+
+    @Test
     void should_attach_a_failing_listener_exception_to_the_tool_error_of_a_failed_round() {
         AiServiceListenerRegistrar registrar = AiServiceListenerRegistrar.newInstance(true);
         RuntimeException listenerError = new RuntimeException("listener failed");
@@ -419,7 +568,7 @@ class ToolServiceTest {
                 .isError(true)
                 .resultText(error.getMessage())
                 .build();
-        return new ToolExecutionRoundCall(call, errorResult, null, null, null, false, true);
+        return new ToolExecutionRoundCall(call, errorResult, null, null, null, false, true, null);
     }
 
     private static ToolExecutionRound.Outcome outcome(Throwable firstError, ToolExecutionRoundCall... calls) {
