@@ -154,6 +154,14 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
      */
     public static final String MODEL_REASON_ATTRIBUTE = ToolCallReviewer.MODEL_REASON_ATTRIBUTE;
 
+    /**
+     * The attribute of each decision (see {@link ToolCallPolicyDecision#attributes()}) made because the check with the
+     * model failed (for example because the model failed or its answer could not be read) and {@link
+     * FallbackStrategy#REQUIRE_APPROVAL} applies: the fully qualified class name of the failure, as a {@code String}.
+     * Every call then waits for approval, and the failure is logged.
+     */
+    public static final String MODEL_FAILURE_ATTRIBUTE = ToolCallPolicyUtils.MODEL_FAILURE_ATTRIBUTE;
+
     static final int DEFAULT_MAX_MESSAGES = ToolCallReviewer.DEFAULT_MAX_MESSAGES;
     static final int DEFAULT_MAX_MESSAGE_LENGTH = ToolCallReviewer.DEFAULT_MAX_MESSAGE_LENGTH;
 

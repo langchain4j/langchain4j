@@ -1,5 +1,6 @@
 package dev.langchain4j.service.tool.policy.decision;
 
+import static dev.langchain4j.service.tool.policy.ToolCallPolicyRequests.MODEL_FAILED_APPROVAL_REASON;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyRequests.NOT_CHECKED_APPROVAL_REASON;
 import static dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallPolicy.DEFAULT_DENY_TOOL_RESULT_TEXT;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -474,8 +475,19 @@ class DecisionModelToolCallPolicyTest {
         assertThat(policy.decide(request(CONVERSATION, call("1", "getBalance", "{}"), call("2", "transferMoney", "{}")))
                         .decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
                 .containsExactly(
-                        ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON),
-                        ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON));
+                        ToolCallPolicyDecision.requireApproval(MODEL_FAILED_APPROVAL_REASON),
+                        ToolCallPolicyDecision.requireApproval(MODEL_FAILED_APPROVAL_REASON));
+    }
+
+    @Test
+    void a_failure_of_the_decision_model_is_in_the_attributes_of_each_decision() {
+        DecisionModelToolCallPolicy policy =
+                new DecisionModelToolCallPolicy(MockDecisionModel.thatFails(new IllegalArgumentException("down")));
+
+        assertThat(policy.decide(request(CONVERSATION, call("1", "transferMoney", "{}"))).decisions())
+                .extracting(ToolCallPolicyDecision::attributes)
+                .containsExactly(Map.of(
+                        DecisionModelToolCallPolicy.MODEL_FAILURE_ATTRIBUTE, IllegalArgumentException.class.getName()));
     }
 
     @Test
@@ -486,7 +498,7 @@ class DecisionModelToolCallPolicyTest {
                         .decide(request(CONVERSATION, call("1", "getBalance", "{}"), call("2", "transferMoney", "{}")))
                         .decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
                 .containsOnly(
-                        ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON));
+                        ToolCallPolicyDecision.requireApproval(MODEL_FAILED_APPROVAL_REASON));
     }
 
     @Test
@@ -613,7 +625,7 @@ class DecisionModelToolCallPolicyTest {
                         .get(5, SECONDS)
                         .decisions().stream().map(WITHOUT_ATTRIBUTES).toList())
                 .containsExactly(
-                        ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON));
+                        ToolCallPolicyDecision.requireApproval(MODEL_FAILED_APPROVAL_REASON));
     }
 
     @Test

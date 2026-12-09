@@ -49,6 +49,19 @@ public final class ToolCallPolicyUtils {
      */
     static final String NOT_CHECKED_APPROVAL_REASON = "The call could not be checked automatically.";
 
+    /**
+     * The reason given with a call that waits for approval because the check of a tool call policy that asks a model
+     * failed, for example because the model failed or its answer could not be read.
+     */
+    static final String MODEL_FAILED_APPROVAL_REASON =
+            "The call could not be checked automatically: the check with the model failed.";
+
+    /**
+     * The name of the decision attribute that a tool call policy or approver that asks a model sets when its check
+     * failed and it fell back: the fully qualified class name of the failure, as a {@code String}.
+     */
+    public static final String MODEL_FAILURE_ATTRIBUTE = "modelFailure";
+
     private ToolCallPolicyUtils() {}
 
     /**
@@ -145,8 +158,10 @@ public final class ToolCallPolicyUtils {
             boolean failOnModelFailure,
             Logger log,
             String fallbackMessage) {
-        logFallback(failure, failOnModelFailure, log, fallbackMessage);
-        return ToolCallPolicyResult.from(notChecked(request));
+        Throwable modelFailure = logFallback(failure, failOnModelFailure, log, fallbackMessage);
+        ToolCallPolicyDecision decision = ToolCallPolicyDecision.requireApproval(MODEL_FAILED_APPROVAL_REASON)
+                .withAttributes(modelFailureAttributes(modelFailure));
+        return ToolCallPolicyResult.from(Collections.nCopies(request.toolCalls().size(), decision));
     }
 
     /**
@@ -236,9 +251,13 @@ public final class ToolCallPolicyUtils {
     }
 
     private static ToolCallApproverResult escalateAll(ToolCallApproverRequest request) {
-        return ToolCallApproverResult.from(request.pendingToolCalls().stream()
-                .map(call -> ToolCallApproverDecision.escalate())
-                .toList());
+        return escalateAll(request, ToolCallApproverDecision.escalate());
+    }
+
+    private static ToolCallApproverResult escalateAll(
+            ToolCallApproverRequest request, ToolCallApproverDecision decision) {
+        return ToolCallApproverResult.from(
+                Collections.nCopies(request.pendingToolCalls().size(), decision));
     }
 
     private static ToolCallApproverResult approverFallback(
@@ -247,19 +266,28 @@ public final class ToolCallPolicyUtils {
             boolean failOnModelFailure,
             Logger log,
             String fallbackMessage) {
-        logFallback(failure, failOnModelFailure, log, fallbackMessage);
-        return escalateAll(request);
+        Throwable modelFailure = logFallback(failure, failOnModelFailure, log, fallbackMessage);
+        return escalateAll(
+                request, ToolCallApproverDecision.escalate().withAttributes(modelFailureAttributes(modelFailure)));
+    }
+
+    private static Map<String, Object> modelFailureAttributes(Throwable modelFailure) {
+        return Map.of(MODEL_FAILURE_ATTRIBUTE, modelFailure.getClass().getName());
     }
 
     /**
      * Throws the failure of a model when {@code failOnModelFailure} is {@code true} or the failure does not allow a
      * fallback, and logs it otherwise.
+     *
+     * @return the failure of the model, unwrapped from a {@code CompletionException}
      */
-    private static void logFallback(Throwable failure, boolean failOnModelFailure, Logger log, String message) {
+    private static Throwable logFallback(Throwable failure, boolean failOnModelFailure, Logger log, String message) {
         if (failOnModelFailure || mustNotFallBack(failure)) {
             throw asRuntimeException(failure);
         }
-        log.warn(message, unwrapCompletionException(failure));
+        Throwable modelFailure = unwrapCompletionException(failure);
+        log.warn(message, modelFailure);
+        return modelFailure;
     }
 
     /**

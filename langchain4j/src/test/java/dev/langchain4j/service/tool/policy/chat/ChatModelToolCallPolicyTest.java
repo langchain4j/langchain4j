@@ -1,5 +1,6 @@
 package dev.langchain4j.service.tool.policy.chat;
 
+import static dev.langchain4j.service.tool.policy.ToolCallPolicyRequests.MODEL_FAILED_APPROVAL_REASON;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyRequests.NOT_CHECKED_APPROVAL_REASON;
 import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApproverTest.CONVERSATION;
 import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApproverTest.INVOCATION_CONTEXT;
@@ -39,6 +40,12 @@ import org.junit.jupiter.api.Test;
 class ChatModelToolCallPolicyTest {
 
     static final ToolCallPolicyDecision NOT_CHECKED = ToolCallPolicyDecision.requireApproval(NOT_CHECKED_APPROVAL_REASON);
+    static final ToolCallPolicyDecision MODEL_FAILED = ToolCallPolicyDecision.requireApproval(MODEL_FAILED_APPROVAL_REASON);
+
+    static ToolCallPolicyDecision modelFailed(Class<? extends Throwable> failure) {
+        return MODEL_FAILED.withAttributes(
+                Map.of(ChatModelToolCallPolicy.MODEL_FAILURE_ATTRIBUTE, failure.getName()));
+    }
 
     static ChatModelToolCallPolicy policy(MockChatModel chatModel) {
         return new ChatModelToolCallPolicy(chatModel);
@@ -300,7 +307,7 @@ class ChatModelToolCallPolicyTest {
 
             assertThat(decide(policy(chatModel), request(call("1", "getBalance", "{}"), call("2", "closeAccount", "{}"))))
                     .as(answer)
-                    .containsExactly(NOT_CHECKED, NOT_CHECKED);
+                    .containsExactly(MODEL_FAILED, MODEL_FAILED);
         }
     }
 
@@ -337,7 +344,7 @@ class ChatModelToolCallPolicyTest {
                         .decideAsync(request(call("1", "getBalance", "{}")))
                         .get(5, SECONDS)
                         .decisions())
-                .containsExactly(NOT_CHECKED);
+                .containsExactly(modelFailed(RuntimeException.class));
     }
 
     @Test
@@ -403,7 +410,8 @@ class ChatModelToolCallPolicyTest {
                 .invocationContext(INVOCATION_CONTEXT)
                 .build();
 
-        assertThat(policy(chatModel).decide(request).decisions()).containsExactly(NOT_CHECKED);
+        assertThat(policy(chatModel).decide(request).decisions())
+                .containsExactly(modelFailed(IllegalStateException.class));
         assertThat(chatModel.requests()).isEmpty();
     }
 

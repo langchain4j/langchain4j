@@ -126,6 +126,14 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
     public static final String DENY_PROBABILITY_ATTRIBUTE = "denyProbability";
 
     /**
+     * The attribute of each decision (see {@link ToolCallPolicyDecision#attributes()}) made because the check with the
+     * model failed (for example because the model failed or its answer could not be read) and {@link
+     * FallbackStrategy#REQUIRE_APPROVAL} applies: the fully qualified class name of the failure, as a {@code String}.
+     * Every call then waits for approval, and the failure is logged.
+     */
+    public static final String MODEL_FAILURE_ATTRIBUTE = ToolCallPolicyUtils.MODEL_FAILURE_ATTRIBUTE;
+
+    /**
      * The default text of the user message that the decision model gets in a turn with retrieved content (RAG), see
      * {@link Builder#retrievedContentTemplate(PromptTemplate)}.
      */

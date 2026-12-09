@@ -446,7 +446,10 @@ class ChatModelToolCallApproverTest {
                 .build();
 
         assertThat(new ChatModelToolCallApprover(reviewer).decide(request).decisions())
-                .containsExactly(ToolCallApproverDecision.escalate());
+                .containsExactly(ToolCallApproverDecision.escalate()
+                        .withAttributes(Map.of(
+                                ChatModelToolCallApprover.MODEL_FAILURE_ATTRIBUTE,
+                                IllegalStateException.class.getName())));
         assertThat(reviewer.requests()).isEmpty();
     }
 
@@ -639,6 +642,25 @@ class ChatModelToolCallApproverTest {
                 .containsExactly(
                         Map.of(ChatModelToolCallApprover.MODEL_REASON_ATTRIBUTE, "The user asked to pay Bob 5 EUR."),
                         Map.of(ChatModelToolCallApprover.MODEL_REASON_ATTRIBUTE, "Not discussed."));
+    }
+
+    @Test
+    void a_failure_escalates_with_the_failure_in_the_attributes() {
+        MockChatModel reviewer = MockChatModel.thatFails(new RuntimeException("down"));
+        ToolExecutionRequest transfer = call("1", "transferMoney", "{}");
+        ToolCallApproverRequest request = ToolCallApproverRequest.builder()
+                .toolCalls(List.of(toApprove(transfer)))
+                .tools(TOOLS)
+                .aiMessage(AiMessage.from(transfer))
+                .messages(CONVERSATION)
+                .invocationContext(INVOCATION_CONTEXT)
+                .build();
+
+        // no reason of its own: a person sees the approval reason of the tool call policy
+        assertThat(new ChatModelToolCallApprover(reviewer).decide(request).decisions())
+                .containsExactly(ToolCallApproverDecision.escalate()
+                        .withAttributes(Map.of(
+                                ChatModelToolCallApprover.MODEL_FAILURE_ATTRIBUTE, RuntimeException.class.getName())));
     }
 
     static PendingToolCall toApprove(ToolExecutionRequest call) {

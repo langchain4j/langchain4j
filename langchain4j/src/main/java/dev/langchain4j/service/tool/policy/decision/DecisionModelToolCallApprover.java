@@ -117,6 +117,14 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
     public static final String REJECT_PROBABILITY_ATTRIBUTE = "rejectProbability";
 
     /**
+     * The attribute of each decision (see {@link ToolCallApproverDecision#attributes()}) made because the check with
+     * the model failed (for example because the model failed or its answer could not be read) and {@link
+     * FallbackStrategy#ESCALATE} applies: the fully qualified class name of the failure, as a {@code String}. Every
+     * call is then escalated, with the approval reason of the tool call policy, and the failure is logged.
+     */
+    public static final String MODEL_FAILURE_ATTRIBUTE = ToolCallPolicyUtils.MODEL_FAILURE_ATTRIBUTE;
+
+    /**
      * The default text of the user message that the decision model gets in a turn with retrieved content (RAG), see
      * {@link Builder#retrievedContentTemplate(PromptTemplate)}.
      */

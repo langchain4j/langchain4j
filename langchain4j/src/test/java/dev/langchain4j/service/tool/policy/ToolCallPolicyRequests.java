@@ -11,6 +11,7 @@ import java.util.List;
 public final class ToolCallPolicyRequests {
 
     public static final String NOT_CHECKED_APPROVAL_REASON = ToolCallPolicyUtils.NOT_CHECKED_APPROVAL_REASON;
+    public static final String MODEL_FAILED_APPROVAL_REASON = ToolCallPolicyUtils.MODEL_FAILED_APPROVAL_REASON;
 
     private ToolCallPolicyRequests() {}
 
