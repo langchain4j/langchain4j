@@ -1,5 +1,6 @@
 package dev.langchain4j.service;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -9,9 +10,14 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
+import dev.langchain4j.guardrail.OutputGuardrail;
+import dev.langchain4j.guardrail.OutputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.model.chat.ChatModel;
@@ -32,6 +38,7 @@ import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -324,6 +331,135 @@ class AiServiceTokenStreamTest {
         assertThatNoException().isThrownBy(tokenStream::start);
 
         assertThat(callbacks).isEmpty();
+    }
+
+    static class Tools {
+
+        @Tool
+        String currentTemperature() {
+            return "42";
+        }
+    }
+
+    static class RejectBadAnswers implements OutputGuardrail {
+
+        @Override
+        public OutputGuardrailResult validate(AiMessage responseFromLLM) {
+            return responseFromLLM.text().startsWith("BAD") ? reprompt("bad answer", "Use the tool") : success();
+        }
+    }
+
+    @Test
+    void should_call_the_streaming_model_of_its_parameters_for_every_request() throws Exception {
+        MockStreamingChatModel modelOfTheService = MockStreamingChatModel.thatResponds("not expected");
+        MockStreamingChatModel modelOfTheInvocation = MockStreamingChatModel.thatCallsTool(
+                        "currentTemperature", Map.of())
+                .thenResponds("It is 42 degrees");
+        AiServiceContext context = contextWithTools(modelOfTheService);
+        TokenStream tokenStream = new AiServiceTokenStream(
+                parametersWithTools(context).streamingChatModel(modelOfTheInvocation).build());
+
+        assertThat(answerOf(tokenStream)).isEqualTo("It is 42 degrees");
+
+        assertThat(modelOfTheInvocation.requests()).hasSize(2); // the first one, and the one after the tool ran
+        assertThat(modelOfTheService.requests()).isEmpty();
+    }
+
+    @Test
+    void should_call_the_streaming_model_of_the_ai_service_when_its_parameters_have_none() throws Exception {
+        MockStreamingChatModel modelOfTheService = MockStreamingChatModel.thatCallsTool(
+                        "currentTemperature", Map.of())
+                .thenResponds("It is 42 degrees");
+        AiServiceContext context = contextWithTools(modelOfTheService);
+        TokenStream tokenStream =
+                new AiServiceTokenStream(parametersWithTools(context).build());
+
+        assertThat(answerOf(tokenStream)).isEqualTo("It is 42 degrees");
+
+        assertThat(modelOfTheService.requests()).hasSize(2);
+    }
+
+    @Test
+    void should_call_the_streaming_model_of_its_parameters_when_the_ai_service_has_none() throws Exception {
+        MockStreamingChatModel modelOfTheInvocation = MockStreamingChatModel.thatResponds("Hello");
+        AiServiceContext context = contextWithTools(null);
+        TokenStream tokenStream = new AiServiceTokenStream(
+                parametersWithTools(context).streamingChatModel(modelOfTheInvocation).build());
+
+        assertThat(answerOf(tokenStream)).isEqualTo("Hello");
+    }
+
+    @Test
+    void should_fail_when_neither_its_parameters_nor_the_ai_service_have_a_streaming_model() {
+        AiServiceContext context = contextWithTools(null);
+        AiServiceTokenStreamParameters parameters = parametersWithTools(context).build();
+
+        assertThatThrownBy(() -> new AiServiceTokenStream(parameters))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("streamingChatModel cannot be null");
+    }
+
+    @Test
+    void should_call_the_streaming_model_of_its_parameters_when_an_output_guardrail_reprompts() throws Exception {
+        MockStreamingChatModel modelOfTheService = MockStreamingChatModel.thatResponds("not expected");
+        // the answer the guardrail rejects, the answer to its reprompt, and the answer after the tool ran
+        MockStreamingChatModel modelOfTheInvocation = MockStreamingChatModel.thatResponds("BAD answer")
+                .thenCallsTool("currentTemperature", Map.of())
+                .thenResponds("It is 42 degrees");
+        AiServiceContext context = contextWithTools(modelOfTheService);
+        context.guardrailServiceBuilder.outputGuardrails(List.of(new RejectBadAnswers()));
+        AiServiceTokenStreamParameters.Builder parameters = parametersWithTools(context);
+        InvocationContext invocationContext = parameters.build().invocationContext();
+        TokenStream tokenStream = new AiServiceTokenStream(parameters
+                .streamingChatModel(modelOfTheInvocation)
+                .methodKey(Assistant.class.getMethod("chat", String.class))
+                .commonGuardrailParams(GuardrailRequestParams.builder()
+                        .userMessageTemplate("")
+                        .variables(Map.of())
+                        .invocationContext(invocationContext)
+                        .build())
+                .build());
+
+        assertThat(answerOf(tokenStream)).isEqualTo("It is 42 degrees");
+
+        assertThat(modelOfTheInvocation.requests()).hasSize(3);
+        assertThat(modelOfTheService.requests()).isEmpty();
+    }
+
+    private static AiServiceContext contextWithTools(StreamingChatModel modelOfTheService) {
+        AiServiceContext context = AiServiceContext.create(Assistant.class);
+        context.streamingChatModel = modelOfTheService;
+        context.toolService.tools(List.of(new Tools()));
+        return context;
+    }
+
+    private static AiServiceTokenStreamParameters.Builder parametersWithTools(AiServiceContext context) {
+        UserMessage userMessage = UserMessage.from("What is the temperature?");
+        List<ChatMessage> messages = List.of(userMessage);
+        InvocationContext invocationContext = InvocationContext.builder()
+                .interfaceName(Assistant.class.getName())
+                .methodName("chat")
+                .chatMemoryId("default")
+                .userMessage(userMessage)
+                .build();
+        return AiServiceTokenStreamParameters.builder()
+                .messages(messages)
+                .toolServiceContext(context.toolService.createContext(invocationContext, userMessage, messages))
+                .toolArgumentsErrorHandler((e, c) -> {
+                    throw new RuntimeException(e);
+                })
+                .toolExecutionErrorHandler((e, c) -> ToolErrorHandlerResult.text(e.getMessage()))
+                .context(context)
+                .invocationContext(invocationContext);
+    }
+
+    private static String answerOf(TokenStream tokenStream) throws Exception {
+        CompletableFuture<ChatResponse> completeResponse = new CompletableFuture<>();
+        tokenStream
+                .onCompleteResponse(completeResponse::complete)
+                .onError(completeResponse::completeExceptionally)
+                .start();
+        return completeResponse.get(10, SECONDS).aiMessage().text();
     }
 
     private AiServiceTokenStream setupAiServiceTokenStream() {

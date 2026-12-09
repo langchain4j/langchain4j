@@ -37,6 +37,9 @@ import org.jspecify.annotations.Nullable;
  * @param failed           whether the call failed with an exception that ends the invocation (for example a fatal
  *                         tool guardrail failure, or a tool error that its handler rethrows); its {@code result} then
  *                         carries the text of the exception, which the chat memory never gets
+ * @param executor         the executor of the tool of the call, which can supply its compensating action (see
+ *                         {@link ToolExecutor#compensatingAction()}), or {@code null} when the tool does not exist or
+ *                         the round has no record of it
  */
 record ToolExecutionRoundCall(
         ToolExecutionRequest request,
@@ -45,10 +48,11 @@ record ToolExecutionRoundCall(
         @Nullable CompensationReason guardrailFailure,
         @Nullable GuardedToolExecution execution,
         boolean notRun,
-        boolean failed) {
+        boolean failed,
+        @Nullable ToolExecutor executor) {
 
     static ToolExecutionRoundCall unguarded(ToolExecutionRequest request, ToolExecutionResult result) {
-        return new ToolExecutionRoundCall(request, result, null, null, null, false, false);
+        return new ToolExecutionRoundCall(request, result, null, null, null, false, false, null);
     }
 
     static List<ToolExecutionRoundCall> unguarded(
@@ -59,7 +63,7 @@ record ToolExecutionRoundCall(
     }
 
     ToolExecutionRoundCall withRequest(ToolExecutionRequest request) {
-        return new ToolExecutionRoundCall(request, result, toolResult, guardrailFailure, execution, notRun, failed);
+        return new ToolExecutionRoundCall(request, result, toolResult, guardrailFailure, execution, notRun, failed, executor);
     }
 
     /**

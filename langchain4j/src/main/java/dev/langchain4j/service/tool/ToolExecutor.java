@@ -3,13 +3,18 @@ package dev.langchain4j.service.tool;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.internal.AsyncNotSupported;
+import dev.langchain4j.agent.tool.CompensateFor;
+import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.MemoryId;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.function.BiFunction;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A low-level executor/handler of a {@link ToolExecutionRequest}.
@@ -88,5 +93,29 @@ public interface ToolExecutor {
                 + " If blocking execution is acceptable, it can return"
                 + " CompletableFuture.completedFuture(executeWithContext(request, context)),"
                 + " or CompletableFuture.failedFuture(e) when executeWithContext throws.");
+    }
+
+    /**
+     * Returns the compensating action of the tool this executor runs: what undoes an execution of the tool that
+     * succeeded. This is how a tool that is not a {@link Tool @Tool}-annotated method (a tool configured with its
+     * specification and its executor, or supplied by a {@link ToolProvider}) gets a compensating action, which a
+     * {@code @Tool}-annotated method gets from a {@link CompensateFor @CompensateFor} method. The action is used the
+     * same way: it runs when the AI Service rolls back the tool calls of an invocation (see
+     * {@link AiServices#compensateOnToolErrors(boolean)}).
+     * <p>
+     * The action gets the execution to undo, with the request the tool was executed with and the result it returned,
+     * and the context of the AI Service invocation. It must return a {@link CompletableFuture}, never {@code null}:
+     * the rollback waits until it completes before it runs the next compensating action. An action that throws, or
+     * whose future completes exceptionally, is a compensating action that failed.
+     * <p>
+     * The AI Service calls this method after an execution of the tool that succeeded, possibly more than once, so it
+     * should only return the action.
+     *
+     * @return the compensating action of the tool, or {@code null} (the default) when the tool has none
+     * @since 1.25.0
+     */
+    @Experimental
+    default @Nullable BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction() {
+        return null;
     }
 }

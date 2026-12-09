@@ -20,9 +20,10 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
  * asynchronous type that AI Services support for tools through an adapter, the rollback waits until it completes
  * before it runs the next compensating action.
  * <p>
- * Only {@link Tool @Tool}-annotated methods support compensating actions. Programmatically
- * or dynamically defined tools (e.g. MCP tools, tools registered via {@code ToolSpecification})
- * are not supported.
+ * This annotation only applies to {@link Tool @Tool}-annotated methods. A programmatically
+ * or dynamically defined tool (e.g. a tool registered via {@code ToolSpecification}, or supplied by a
+ * {@code ToolProvider}) has a compensating action when its {@code ToolExecutor} returns one from
+ * {@code compensatingAction()}. The executors of MCP tools return none, so MCP tools are not rolled back.
  *
  * @since 1.17.0
  */

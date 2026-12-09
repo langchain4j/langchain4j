@@ -19,6 +19,7 @@ import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
+import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.tool.ToolService.CompensableToolExecution;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -31,6 +32,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
@@ -371,6 +373,60 @@ class ToolServiceTest {
     }
 
     @Test
+    void should_report_a_call_as_compensable_when_its_executor_supplies_the_compensating_action() {
+        List<String> calls = new ArrayList<>();
+        ToolExecutor credit = new ToolExecutor() {
+
+            @Override
+            public String execute(ToolExecutionRequest request, Object memoryId) {
+                calls.add("credit");
+                return "credited";
+            }
+
+            @Override
+            public BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction() {
+                return (toolExecution, invocationContext) -> {
+                    calls.add("uncredit:" + toolExecution.result());
+                    return CompletableFuture.completedFuture(null);
+                };
+            }
+        };
+        ToolService toolService = new ToolService();
+        toolService.tools(Map.of(
+                ToolSpecification.builder().name("credit").build(), credit,
+                ToolSpecification.builder().name("balance").build(), (request, memoryId) -> "42"));
+        List<ToolExecution> compensableExecutions = new ArrayList<>();
+        List<Consumer<ToolExecution>> compensatingActions = new ArrayList<>();
+        toolService.onCompensableToolExecution((toolExecution, compensatingAction) -> {
+            compensableExecutions.add(toolExecution);
+            compensatingActions.add(compensatingAction);
+        });
+        ToolExecutionRequest creditCall =
+                ToolExecutionRequest.builder().id("1").name("credit").arguments("{}").build();
+        ToolExecutionRequest balanceCall =
+                ToolExecutionRequest.builder().id("2").name("balance").arguments("{}").build();
+        UserMessage userMessage = UserMessage.from("transfer");
+        ToolServiceContext toolServiceContext =
+                toolService.createContext(DUMMY_CONTEXT, userMessage, List.of(userMessage));
+        AiServiceContext context = AiServiceContext.create(ToolServiceTest.class);
+        ToolExecutionRound round =
+                toolService.startRound(toolServiceContext, DUMMY_CONTEXT, context.eventListenerRegistrar);
+        round.executeTool(0, creditCall, null, null);
+        round.executeTool(1, balanceCall, null, null);
+
+        toolService.processToolResults(
+                context, round.complete(), new ArrayList<>(), DUMMY_CONTEXT, toolServiceContext);
+
+        // the tool without a compensating action is not reported
+        assertThat(compensableExecutions).singleElement().satisfies(toolExecution -> {
+            assertThat(toolExecution.request()).isEqualTo(creditCall);
+            assertThat(toolExecution.result()).isEqualTo("credited");
+        });
+        compensatingActions.get(0).accept(compensableExecutions.get(0));
+        assertThat(calls).containsExactly("credit", "uncredit:credited");
+    }
+
+    @Test
     void should_attach_a_failing_listener_exception_to_the_tool_error_of_a_failed_round() {
         AiServiceListenerRegistrar registrar = AiServiceListenerRegistrar.newInstance(true);
         RuntimeException listenerError = new RuntimeException("listener failed");
@@ -419,7 +475,7 @@ class ToolServiceTest {
                 .isError(true)
                 .resultText(error.getMessage())
                 .build();
-        return new ToolExecutionRoundCall(call, errorResult, null, null, null, false, true);
+        return new ToolExecutionRoundCall(call, errorResult, null, null, null, false, true, null);
     }
 
     private static ToolExecutionRound.Outcome outcome(Throwable firstError, ToolExecutionRoundCall... calls) {

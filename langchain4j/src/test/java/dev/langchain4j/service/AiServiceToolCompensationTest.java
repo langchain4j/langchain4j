@@ -11,6 +11,7 @@ import static org.mockito.Mockito.spy;
 import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
@@ -35,6 +36,9 @@ import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
+import dev.langchain4j.service.tool.ToolExecutionResult;
+import dev.langchain4j.service.tool.ToolExecutor;
+import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
@@ -56,6 +60,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -476,6 +481,99 @@ class AiServiceToolCompensationTest {
         @CompensateFor("credit")
         void uncredit(String name, double amount) {
             calls.add("uncredit:" + name);
+        }
+    }
+
+    // runs in every AI service mode: the non-blocking modes execute it on the thread that calls executeAsync
+    abstract static class BlockingToolExecutor implements ToolExecutor {
+
+        @Override
+        public CompletableFuture<ToolExecutionResult> executeAsync(
+                ToolExecutionRequest request, InvocationContext context) {
+            try {
+                return CompletableFuture.completedFuture(executeWithContext(request, context));
+            } catch (Throwable e) {
+                return CompletableFuture.failedFuture(e);
+            }
+        }
+    }
+
+    // its tools are not @Tool methods: each one has its own executor, and the one of credit supplies the compensating
+    // action
+    static class BankWithToolExecutors {
+
+        final List<String> calls = new CopyOnWriteArrayList<>();
+        final InsufficientFundsException thrown = new InsufficientFundsException();
+        final CountDownLatch credited = new CountDownLatch(1);
+        final CountDownLatch reserveStarted = new CountDownLatch(1);
+        final CountDownLatch releaseReserve = new CountDownLatch(1);
+        volatile RuntimeException uncreditFailure;
+        volatile InvocationContext uncreditContext;
+
+        final ToolExecutor credit = new BlockingToolExecutor() {
+
+            @Override
+            public String execute(ToolExecutionRequest request, Object memoryId) {
+                calls.add("credit");
+                credited.countDown();
+                return "credited";
+            }
+
+            @Override
+            public BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction() {
+                return (toolExecution, invocationContext) -> {
+                    calls.add("uncredit:" + toolExecution.result());
+                    uncreditContext = invocationContext;
+                    if (uncreditFailure != null) {
+                        throw uncreditFailure;
+                    }
+                    return CompletableFuture.completedFuture(null);
+                };
+            }
+        };
+
+        final ToolExecutor creditWithoutCompensatingAction = new BlockingToolExecutor() {
+
+            @Override
+            public String execute(ToolExecutionRequest request, Object memoryId) {
+                calls.add("credit");
+                return "credited";
+            }
+        };
+
+        final ToolExecutor reserve = new BlockingToolExecutor() {
+
+            @Override
+            public String execute(ToolExecutionRequest request, Object memoryId) {
+                calls.add("reserve");
+                reserveStarted.countDown();
+                try {
+                    releaseReserve.await(10, SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return "reserved";
+            }
+        };
+
+        final ToolExecutor withdraw = new BlockingToolExecutor() {
+
+            @Override
+            public String execute(ToolExecutionRequest request, Object memoryId) {
+                calls.add("withdraw");
+                throw thrown;
+            }
+        };
+
+        Map<ToolSpecification, ToolExecutor> tools() {
+            return tools(credit);
+        }
+
+        Map<ToolSpecification, ToolExecutor> tools(ToolExecutor credit) {
+            return Map.of(
+                    ToolSpecification.builder().name("credit").build(), credit,
+                    ToolSpecification.builder().name("reserve").build(), reserve,
+                    ToolSpecification.builder().name("withdraw").build(), withdraw);
         }
     }
 
@@ -1707,6 +1805,205 @@ class AiServiceToolCompensationTest {
         assertThat(compensatedEvents).singleElement().satisfies(event -> assertThat(event.reason())
                 .isEqualTo(CompensationReason.INVOCATION_CANCELLED));
         assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLED_BACK_ON_CANCELLATION);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void should_roll_back_a_tool_whose_executor_supplies_the_compensating_action(Mode mode) {
+
+        BankWithToolExecutors bank = new BankWithToolExecutors();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+
+        CompletableFuture<String> answer = chat(
+                mode,
+                List.of(AiMessage.from(CREDIT), AiMessage.from(WITHDRAW), AiMessage.from("done")),
+                aiServices -> aiServices
+                        .tools(bank.tools())
+                        .chatMemory(memory)
+                        .compensateOnToolErrors(true)
+                        .toolExecutionErrorHandler(ToolExecutionErrorHandler.sendExceptionMessageToLlm())
+                        .registerListener((ToolCompensatedEventListener) compensatedEvents::add));
+
+        assertThat(answer).succeedsWithin(10, SECONDS).isEqualTo("done");
+        assertThat(bank.calls).containsExactly("credit", "withdraw", "uncredit:credited");
+        assertThat(bank.uncreditContext).isNotNull();
+        assertThat(compensatedEvents).singleElement().satisfies(event -> {
+            assertThat(event.request().name()).isEqualTo("credit");
+            assertThat(event.resultText()).isEqualTo("credited");
+            assertThat(event.reason()).isEqualTo(CompensationReason.TOOL_EXECUTION_FAILED);
+            assertThat(event.compensationError()).isNull();
+        });
+        assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLED_BACK);
+        assertThat(toolResultTexts(memory, "withdraw")).containsExactly("insufficient funds");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void should_roll_back_a_tool_of_the_same_round_whose_executor_supplies_the_compensating_action(Mode mode) {
+
+        BankWithToolExecutors bank = new BankWithToolExecutors();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+
+        CompletableFuture<String> answer = chat(
+                mode,
+                List.of(AiMessage.from(CREDIT, WITHDRAW), AiMessage.from("done")),
+                aiServices -> aiServices
+                        .tools(bank.tools())
+                        .chatMemory(memory)
+                        .compensateOnToolErrors(true)
+                        .toolExecutionErrorHandler(ToolExecutionErrorHandler.sendExceptionMessageToLlm()));
+
+        assertThat(answer).succeedsWithin(10, SECONDS).isEqualTo("done");
+        assertThat(bank.calls).containsExactlyInAnyOrder("credit", "withdraw", "uncredit:credited");
+        assertThat(bank.calls).last().isEqualTo("uncredit:credited");
+        // the result of credit is not in the chat memory yet: it is replaced in the results of the round
+        assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLED_BACK);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void should_roll_back_a_tool_whose_executor_supplies_the_compensating_action_before_a_rethrown_tool_error(
+            Mode mode) {
+
+        BankWithToolExecutors bank = new BankWithToolExecutors();
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+
+        CompletableFuture<String> answer = chat(
+                mode,
+                List.of(AiMessage.from(CREDIT, WITHDRAW), AiMessage.from("done")),
+                aiServices -> aiServices
+                        .tools(bank.tools())
+                        .compensateOnToolErrors(true)
+                        .toolExecutionErrorHandler(ToolExecutionErrorHandler.failInvocation())
+                        .registerListener((ToolCompensatedEventListener) compensatedEvents::add));
+
+        assertThat(answer)
+                .failsWithin(10, SECONDS)
+                .withThrowableOfType(ExecutionException.class)
+                .havingRootCause()
+                .isSameAs(bank.thrown);
+        assertThat(bank.calls).containsExactlyInAnyOrder("credit", "withdraw", "uncredit:credited");
+        assertThat(bank.calls).last().isEqualTo("uncredit:credited");
+        assertThat(compensatedEvents).singleElement().satisfies(event -> {
+            assertThat(event.request().name()).isEqualTo("credit");
+            assertThat(event.reason()).isEqualTo(CompensationReason.TOOL_EXECUTION_FAILED);
+        });
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void should_roll_back_a_tool_of_a_tool_provider_whose_executor_supplies_the_compensating_action(Mode mode) {
+
+        BankWithToolExecutors bank = new BankWithToolExecutors();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+
+        CompletableFuture<String> answer = chat(
+                mode,
+                List.of(AiMessage.from(CREDIT), AiMessage.from(WITHDRAW), AiMessage.from("done")),
+                aiServices -> aiServices
+                        .toolProvider(request ->
+                                ToolProviderResult.builder().addAll(bank.tools()).build())
+                        .chatMemory(memory)
+                        .compensateOnToolErrors(true)
+                        .toolExecutionErrorHandler(ToolExecutionErrorHandler.sendExceptionMessageToLlm())
+                        .registerListener((ToolCompensatedEventListener) compensatedEvents::add));
+
+        assertThat(answer).succeedsWithin(10, SECONDS).isEqualTo("done");
+        assertThat(bank.calls).containsExactly("credit", "withdraw", "uncredit:credited");
+        assertThat(compensatedEvents).singleElement().satisfies(event -> {
+            assertThat(event.request().name()).isEqualTo("credit");
+            assertThat(event.reason()).isEqualTo(CompensationReason.TOOL_EXECUTION_FAILED);
+        });
+        assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLED_BACK);
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = Mode.class,
+            names = {"COMPLETABLE_FUTURE", "REACTIVE"})
+    void should_roll_back_a_tool_whose_executor_supplies_the_compensating_action_after_a_cancellation(Mode mode)
+            throws Exception {
+
+        BankWithToolExecutors bank = new BankWithToolExecutors();
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+        CountDownLatch rolledBack = new CountDownLatch(1);
+        Consumer<AiServices<?>> configurer = aiServices -> aiServices
+                .tools(bank.tools())
+                .executeToolsConcurrently()
+                .compensateOnToolErrors(true)
+                .registerListener((ToolCompensatedEventListener) event -> {
+                    compensatedEvents.add(event);
+                    rolledBack.countDown();
+                });
+        // both tools are of the round that is cancelled: credit has finished, reserve is still running
+        Runnable cancel =
+                startCancellable(mode, List.of(AiMessage.from(CREDIT, RESERVE), AiMessage.from("done")), configurer);
+        assertThat(bank.credited.await(10, SECONDS)).isTrue();
+        assertThat(bank.reserveStarted.await(10, SECONDS)).isTrue();
+        cancel.run();
+        bank.releaseReserve.countDown();
+
+        assertThat(rolledBack.await(10, SECONDS)).isTrue();
+        assertThat(bank.calls).containsExactlyInAnyOrder("credit", "reserve", "uncredit:credited");
+        assertThat(bank.calls).last().isEqualTo("uncredit:credited");
+        assertThat(compensatedEvents).singleElement().satisfies(event -> {
+            assertThat(event.request().name()).isEqualTo("credit");
+            assertThat(event.reason()).isEqualTo(CompensationReason.INVOCATION_CANCELLED);
+        });
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void should_report_the_error_the_compensating_action_of_a_tool_executor_failed_with(Mode mode) {
+
+        BankWithToolExecutors bank = new BankWithToolExecutors();
+        bank.uncreditFailure = new IllegalStateException("cannot uncredit");
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+
+        CompletableFuture<String> answer = chat(
+                mode,
+                List.of(AiMessage.from(CREDIT), AiMessage.from(WITHDRAW), AiMessage.from("done")),
+                aiServices -> aiServices
+                        .tools(bank.tools())
+                        .chatMemory(memory)
+                        .compensateOnToolErrors(true)
+                        .toolExecutionErrorHandler(ToolExecutionErrorHandler.sendExceptionMessageToLlm())
+                        .registerListener((ToolCompensatedEventListener) compensatedEvents::add));
+
+        assertThat(answer).succeedsWithin(10, SECONDS).isEqualTo("done");
+        assertThat(bank.calls).containsExactly("credit", "withdraw", "uncredit:credited");
+        assertThat(compensatedEvents).singleElement().satisfies(event -> {
+            assertThat(event.request().name()).isEqualTo("credit");
+            assertThat(event.compensationError()).isSameAs(bank.uncreditFailure);
+        });
+        assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLBACK_FAILED);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void should_not_roll_back_a_tool_whose_executor_supplies_no_compensating_action(Mode mode) {
+
+        BankWithToolExecutors bank = new BankWithToolExecutors();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+
+        CompletableFuture<String> answer = chat(
+                mode,
+                List.of(AiMessage.from(CREDIT), AiMessage.from(WITHDRAW), AiMessage.from("done")),
+                aiServices -> aiServices
+                        .tools(bank.tools(bank.creditWithoutCompensatingAction))
+                        .chatMemory(memory)
+                        .compensateOnToolErrors(true)
+                        .toolExecutionErrorHandler(ToolExecutionErrorHandler.sendExceptionMessageToLlm())
+                        .registerListener((ToolCompensatedEventListener) compensatedEvents::add));
+
+        assertThat(answer).succeedsWithin(10, SECONDS).isEqualTo("done");
+        assertThat(bank.calls).containsExactly("credit", "withdraw");
+        assertThat(compensatedEvents).isEmpty();
+        assertThat(toolResultTexts(memory, "credit")).containsExactly("credited");
     }
 
     @ParameterizedTest

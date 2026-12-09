@@ -1139,7 +1139,8 @@ public final class ToolExecutionRound {
                 guardrailFailure(call).orElse(null),
                 call.execution,
                 call.notRun,
-                call.error != null);
+                call.error != null,
+                toolExecutors().get(call.request().name()));
     }
 
     /**

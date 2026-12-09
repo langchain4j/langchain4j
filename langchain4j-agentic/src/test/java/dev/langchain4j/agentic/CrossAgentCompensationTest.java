@@ -8,6 +8,7 @@ import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.agentic.AgenticServices.AgentConfigurator;
 import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
@@ -17,6 +18,7 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.guardrail.ToolOutputGuardrail;
 import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
+import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -24,15 +26,19 @@ import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
+import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
+import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.test.mock.MockChatModel;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
 
 public class CrossAgentCompensationTest {
@@ -324,6 +330,52 @@ public class CrossAgentCompensationTest {
 
         assertThat(creditService.compensated).isTrue();
         assertThat(compensationLog).containsExactly("credit:100", "noCompensation:test", "uncredit:100");
+    }
+
+    @Test
+    void should_compensate_a_tool_whose_executor_supplies_the_compensating_action() {
+        compensationLog.clear();
+        ToolExecutor credit = new ToolExecutor() {
+
+            @Override
+            public String execute(ToolExecutionRequest request, Object memoryId) {
+                compensationLog.add("credit");
+                return "credited";
+            }
+
+            @Override
+            public BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction() {
+                return (toolExecution, invocationContext) -> {
+                    compensationLog.add("uncredit:" + toolExecution.result());
+                    return CompletableFuture.completedFuture(null);
+                };
+            }
+        };
+
+        var creditAgent = AgenticServices.agentBuilder(CreditAgentService.class)
+                .chatModel(modelThatCallsTool("credit", "{\"amount\": 100}"))
+                .tools(Map.of(ToolSpecification.builder().name("credit").build(), credit))
+                .name("creditAgent")
+                .build();
+
+        var failAgent = AgenticServices.agentBuilder(FailingAgentService.class)
+                .chatModel(throwingModel())
+                .name("failAgent")
+                .build();
+
+        interface TestAgent {
+            String run(@V("request") String request);
+        }
+
+        TestAgent sequenceAgent = AgenticServices.<TestAgent>sequenceBuilder(TestAgent.class)
+                .subAgents(creditAgent, failAgent)
+                .compensateOnError(true)
+                .name("sequenceAgent")
+                .build();
+
+        assertThrows(AgentInvocationException.class, () -> sequenceAgent.run("test"));
+
+        assertThat(compensationLog).containsExactly("credit", "uncredit:credited");
     }
 
     @Test

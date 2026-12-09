@@ -2217,6 +2217,40 @@ LangChain4j does not run compensating actions with the context that the `capture
 A compensating action has that context only when the thread it runs on already has it: the thread that starts the
 rollback, or the thread that completes the asynchronous result of the compensating action before it.
 
+#### Compensating Actions of Programmatically Defined Tools
+
+`@CompensateFor` applies to `@Tool`-annotated methods. A tool that is configured with a `ToolSpecification` and a
+`ToolExecutor`, or that a `ToolProvider` supplies, gets its compensating action from its executor:
+override `ToolExecutor.compensatingAction()` and return the function that undoes an execution of the tool.
+
+```java
+class CreditToolExecutor implements ToolExecutor {
+
+    @Override
+    public String execute(ToolExecutionRequest request, Object memoryId) {
+        return credit(request.arguments()); // returns the id of the transaction, e.g. "TX-42"
+    }
+
+    @Override
+    public BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction() {
+        return (toolExecution, invocationContext) -> {
+            String transactionId = toolExecution.result(); // "TX-42"
+            reverseTransaction(transactionId);
+            return CompletableFuture.completedFuture(null);
+        };
+    }
+}
+```
+
+The function gets the `ToolExecution` to undo, with the request and the result of the tool, and the
+`InvocationContext` of the call to the AI Service. It returns a `CompletableFuture`:
+the rollback waits until it completes before it runs the next compensating action.
+A function that throws, or whose `CompletableFuture` completes with an error, counts as a failed compensating action
+(see the notes below).
+An executor that does not override `compensatingAction()` has no compensating action, so its tool is never undone.
+
+Everything else in this section applies to these compensating actions as it does to `@CompensateFor` methods.
+
 #### Enabling Compensation
 
 Call `.compensateOnToolErrors(true)` when building the AI Service:
@@ -2382,9 +2416,11 @@ execution is configured to run in parallel via `.executeToolsConcurrently()`.
 :::
 
 :::note
-`@CompensateFor` only works with `@Tool`-annotated methods. Programmatically or
-dynamically defined tools (e.g. MCP tools, tools registered via `ToolSpecification`)
-are not supported.
+`@CompensateFor` only works with `@Tool`-annotated methods. A programmatically or
+dynamically defined tool (e.g. a tool registered via `ToolSpecification`) has a compensating action
+when its `ToolExecutor` supplies one
+(see [Compensating Actions of Programmatically Defined Tools](#compensating-actions-of-programmatically-defined-tools)).
+The executors of MCP tools supply none, so MCP tools are not undone.
 :::
 
 :::note

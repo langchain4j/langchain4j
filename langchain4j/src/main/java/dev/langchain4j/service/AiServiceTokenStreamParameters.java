@@ -5,6 +5,7 @@ import dev.langchain4j.Internal;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.StreamingHandle;
 import dev.langchain4j.rag.content.Content;
@@ -37,6 +38,7 @@ public class AiServiceTokenStreamParameters {
     private final GuardrailRequestParams commonGuardrailParams;
     private final Object methodKey;
     private final ToolApprovalResponse toolApprovalResponse;
+    private final StreamingChatModel streamingChatModel;
 
     protected AiServiceTokenStreamParameters(Builder builder) {
         this.messages = builder.messages;
@@ -50,6 +52,7 @@ public class AiServiceTokenStreamParameters {
         this.invocationContext = builder.invocationContext;
         this.commonGuardrailParams = builder.commonGuardrailParams;
         this.methodKey = builder.methodKey;
+        this.streamingChatModel = builder.streamingChatModel;
         this.toolApprovalResponse = builder.toolApprovalResponse;
     }
 
@@ -189,6 +192,14 @@ public class AiServiceTokenStreamParameters {
     }
 
     /**
+     * @see Builder#streamingChatModel(StreamingChatModel)
+     * @since 1.25.0
+     */
+    public StreamingChatModel streamingChatModel() {
+        return streamingChatModel;
+    }
+
+    /**
      * Creates a new builder for {@link AiServiceTokenStreamParameters}.
      *
      * @return a new builder
@@ -214,6 +225,7 @@ public class AiServiceTokenStreamParameters {
         private GuardrailRequestParams commonGuardrailParams;
         private Object methodKey;
         private ToolApprovalResponse toolApprovalResponse;
+        private StreamingChatModel streamingChatModel;
 
         protected Builder() {}
 
@@ -422,6 +434,20 @@ public class AiServiceTokenStreamParameters {
          */
         public Builder toolApprovalResponse(@Nullable ToolApprovalResponse toolApprovalResponse) {
             this.toolApprovalResponse = toolApprovalResponse;
+            return this;
+        }
+
+        /**
+         * Sets the {@link StreamingChatModel} of this invocation. {@link AiServiceTokenStream} sends every request of the invocation to it: the first one, the ones
+         * that follow the execution of the tools, and the ones the output guardrails issue when they retry or reprompt.
+         * <p>
+         * If not set (or {@code null}), the {@code streamingChatModel} of the {@link #context(AiServiceContext)} is
+         * used, which is then mandatory.
+         *
+         * @since 1.25.0
+         */
+        public Builder streamingChatModel(StreamingChatModel streamingChatModel) {
+            this.streamingChatModel = streamingChatModel;
             return this;
         }
 
