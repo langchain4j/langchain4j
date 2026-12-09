@@ -30,6 +30,16 @@ class SupervisorCollectionArgumentTest {
         }
     }
 
+    public record Tag(String name) {}
+
+    public static class RecordSetTagger {
+
+        @Agent(description = "Tags a request", outputKey = "tagged")
+        public String tag(@V("tags") Set<Tag> tags) {
+            return "tagged " + new TreeSet<>(tags.stream().map(Tag::name).toList());
+        }
+    }
+
     @Test
     void supervisor_passes_a_json_array_to_an_array_argument() {
         assertThat(supervisor(new ArrayTagger()).invoke("tag it")).isEqualTo("tagged [urgent, legal]");
@@ -40,10 +50,22 @@ class SupervisorCollectionArgumentTest {
         assertThat(supervisor(new SetTagger()).invoke("tag it")).isEqualTo("tagged [legal, urgent]");
     }
 
+    @Test
+    void supervisor_passes_a_json_array_of_objects_to_a_set_of_records_argument() {
+        String tags = """
+                [{"name": "urgent"}, {"name": "legal"}]""";
+        assertThat(supervisor(new RecordSetTagger(), tags).invoke("tag it")).isEqualTo("tagged [legal, urgent]");
+    }
+
     private static SupervisorAgent supervisor(Object tagger) {
+        return supervisor(tagger, """
+                ["urgent", "legal"]""");
+    }
+
+    private static SupervisorAgent supervisor(Object tagger, String tags) {
         MockChatModel plannerModel = MockChatModel.thatResponds(AiMessage.from("""
-                {"agentName": "tag", "arguments": {"tags": ["urgent", "legal"]}}
-                """), AiMessage.from("""
+                {"agentName": "tag", "arguments": {"tags": %s}}
+                """.formatted(tags)), AiMessage.from("""
                 {"agentName": "done", "arguments": {"response": "tagged"}}
                 """));
 

@@ -77,6 +77,28 @@ class AgentArgumentConversionTest {
         String list(@V("doc") List<String> items);
     }
 
+    record Envelope<T>(T content) {}
+
+    interface RecordSetAgent {
+        @Agent("registers something")
+        String register(@V("doc") Set<Constructible> docs);
+    }
+
+    interface NotConstructibleSetAgent {
+        @Agent("registers something")
+        String register(@V("doc") Set<NotConstructible> docs);
+    }
+
+    interface RecordListAgent {
+        @Agent("registers something")
+        String register(@V("doc") List<Constructible> docs);
+    }
+
+    interface EnvelopeAgent {
+        @Agent("registers something")
+        String register(@V("doc") Envelope<Constructible> doc);
+    }
+
     @Test
     void a_list_from_the_planner_is_converted_to_an_array_argument() {
         assertThat(arguments(TaggingAgent.class, List.of("urgent", "legal")))
@@ -89,6 +111,34 @@ class AgentArgumentConversionTest {
         assertThat(arguments(LabelingAgent.class, List.of("urgent", "legal")))
                 .isInstanceOf(Set.class)
                 .isEqualTo(Set.of("urgent", "legal"));
+    }
+
+    @Test
+    void a_list_from_the_planner_is_converted_to_a_set_of_the_declared_element_type() {
+        assertThat(arguments(RecordSetAgent.class, List.of(Map.of("author", "Mario", "amountInUSD", 100.0))))
+                .isEqualTo(Set.of(new Constructible("Mario", 100.0)));
+    }
+
+    @Test
+    void a_list_whose_elements_cannot_be_read_as_the_declared_element_type_names_the_argument() {
+        assertThatThrownBy(() -> arguments(NotConstructibleSetAgent.class, List.of(Map.of("author", "Mario"))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc'")
+                .hasMessageContaining("Set<" + NotConstructible.class.getName() + ">");
+    }
+
+    @Test
+    void a_json_string_is_read_as_a_list_of_the_declared_element_type() {
+        assertThat(arguments(RecordListAgent.class, "[{\"author\": \"Mario\", \"amountInUSD\": 100.0}]"))
+                .isEqualTo(List.of(new Constructible("Mario", 100.0)));
+    }
+
+    @Test
+    void a_map_from_the_planner_is_read_as_the_declared_generic_type() {
+        Object argument =
+                arguments(EnvelopeAgent.class, Map.of("content", Map.of("author", "Mario", "amountInUSD", 100.0)));
+
+        assertThat(argument).isEqualTo(new Envelope<>(new Constructible("Mario", 100.0)));
     }
 
     @Test

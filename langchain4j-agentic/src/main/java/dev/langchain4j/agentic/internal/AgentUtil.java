@@ -480,7 +480,7 @@ public class AgentUtil {
             }
             if (additionalArgs.containsKey(argName)) {
                 // converted like a value read from the scope, but not written to it
-                Object argValue = adaptValueToType(additionalArgs.get(argName), arg.rawType(), argName);
+                Object argValue = adaptValueToType(additionalArgs.get(argName), arg.type(), argName);
                 positionalArgs[i++] = argValue;
                 namedArgs.put(argName, argValue);
                 continue;
@@ -505,14 +505,15 @@ public class AgentUtil {
                 throw new MissingArgumentException(arg.name());
             }
         }
-        Object parsedArgument = adaptValueToType(argValue, arg.rawType(), arg.name());
+        Object parsedArgument = adaptValueToType(argValue, arg.type(), arg.name());
         if (writeConvertedValue && argValue != parsedArgument) {
             agenticScope.writeState(arg.name(), parsedArgument);
         }
         return parsedArgument;
     }
 
-    private static Object adaptValueToType(Object value, Class<?> type, String argumentName) {
+    private static Object adaptValueToType(Object value, Type declaredType, String argumentName) {
+        Class<?> type = rawType(declaredType);
         if (type.isInstance(value)) {
             return value;
         }
@@ -524,7 +525,10 @@ public class AgentUtil {
                 case "double", "java.lang.Double" -> Double.parseDouble(s);
                 case "float", "java.lang.Float" -> Float.parseFloat(s);
                 case "boolean", "java.lang.Boolean" -> Boolean.parseBoolean(s);
-                default -> type.isEnum() ? enumConstant(s, type, argumentName) : readArgument(s, type, argumentName);
+                default ->
+                    type.isEnum()
+                            ? enumConstant(s, type, argumentName)
+                            : readArgument(s, declaredType, argumentName);
             };
         }
         if (value instanceof Number n) {
@@ -544,11 +548,11 @@ public class AgentUtil {
             };
         }
         if (value instanceof Map && !Map.class.isAssignableFrom(type)) {
-            return readArgument(Json.toJson(value), type, argumentName);
+            return readArgument(Json.toJson(value), declaredType, argumentName);
         }
         // a planner reads a JSON array as a List, so it is converted to the array or the collection that is declared
         if (value instanceof Collection && (type.isArray() || Collection.class.isAssignableFrom(type))) {
-            return readArgument(Json.toJson(value), type, argumentName);
+            return readArgument(Json.toJson(value), declaredType, argumentName);
         }
         if (value instanceof Image image && type == ImageContent.class) {
             return ImageContent.from(image);
@@ -590,14 +594,16 @@ public class AgentUtil {
      * JSON library can build: a record, a type with a no-arg constructor, or one whose constructor
      * carries {@code @JsonCreator}. Saying that is more use than the JSON library's own message,
      * which names neither the argument nor what to do about it. The value itself is left out: it
-     * came from a model and can carry anything the prompt did.
+     * came from a model and can carry anything the prompt did. The JSON is read as the declared type
+     * and not as its raw class, so that the elements of a {@code Set<Person>} are read as
+     * {@code Person} and one that can't be built fails here, not later in the agent.
      */
-    private static <T> T readArgument(String json, Class<T> type, String argumentName) {
+    private static Object readArgument(String json, Type type, String argumentName) {
         try {
             return Json.fromJson(json, type);
         } catch (Exception e) {
             throw new IllegalArgumentException(
-                    "Cannot read agent argument '" + argumentName + "' as " + type.getName()
+                    "Cannot read agent argument '" + argumentName + "' as " + type.getTypeName()
                             + ". A type used as an agent argument must be a record, have a no-arg"
                             + " constructor, or have a constructor annotated with @JsonCreator.",
                     e);
