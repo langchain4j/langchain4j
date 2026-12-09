@@ -2247,6 +2247,38 @@ class AiServiceToolCompensationTest {
         assertThat(completed).isNotDone();
     }
 
+    @Test
+    void token_stream_should_send_no_further_request_when_cancelled_during_sequential_tools_without_compensation() {
+
+        CancellingBank bank = new CancellingBank();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
+                AiMessage.from("Paying", List.of(CREDIT, WITHDRAW)), AiMessage.from("done"));
+
+        TokenStreamAssistant assistant = AiServices.builder(TokenStreamAssistant.class)
+                .streamingChatModel(StreamingTestModels.streamingOnCallingThread(model))
+                .chatMemory(memory)
+                .tools(bank)
+                .compensateOnToolErrors(false)
+                .build();
+
+        CompletableFuture<Object> completed = new CompletableFuture<>();
+        assistant
+                .chat("transfer")
+                .onPartialResponseWithContext(
+                        (partialResponse, context) -> bank.streamingHandle = context.streamingHandle())
+                .onCompleteResponse(completed::complete)
+                .onError(completed::completeExceptionally)
+                .start();
+
+        // credit cancels the invocation: the round ends and its results are saved, but nothing more is sent
+        assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "withdraw:Mario");
+        assertThat(toolResultTexts(memory, "credit")).containsExactly("credited");
+        assertThat(toolResultTexts(memory, "withdraw")).containsExactly("withdrawn");
+        assertThat(model.requests()).hasSize(1);
+        assertThat(completed).isNotDone();
+    }
+
     @ParameterizedTest
     @EnumSource(CancellationWhileSaving.class)
     void token_stream_should_roll_back_and_stop_when_cancelled_while_the_results_of_a_round_are_saved(
