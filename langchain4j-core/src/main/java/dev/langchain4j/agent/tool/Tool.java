@@ -109,7 +109,7 @@ public @interface Tool {
      * <p>
      * When {@code true}, an AI Service does not run this tool when the LLM calls it, unless the call is approved. If
      * the AI Service has an automatic tool call approver (a {@code ToolCallApprover}), it decides first: it can approve
-     * or reject the call on behalf of a person, for example after asking a decision model, without suspending the
+     * or reject the call on behalf of a person, for example after asking a chat or decision model, without suspending the
      * invocation. Otherwise, or when the approver escalates the call, the AI Service suspends the invocation and hands
      * the pending call to your application, which approves or rejects it (for example after asking a person). The tool
      * runs only after it was approved. A rejected call does not run, and the LLM gets the reason as the tool result.
