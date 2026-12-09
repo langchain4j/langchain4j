@@ -20,6 +20,7 @@ import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
+import dev.langchain4j.agentic.workflow.WorkflowAgentsBuilder;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Type;
@@ -187,7 +188,7 @@ public abstract class AbstractServiceBuilder<T, S> {
      * the declarative annotations, configure the agent next to the static methods of its type, applied by the
      * constructor. Used by the declarative API with the helper objects returned by the {@code helperObjectsResolver}
      * of an {@link AgenticServices.AgentConfigurator}, also on the builders that a
-     * {@link dev.langchain4j.agentic.workflow.WorkflowAgentsBuilder} creates without knowing them.
+     * {@link WorkflowAgentsBuilder} creates without knowing them.
      */
     public S helperObjects(List<Object> helperObjects) {
         this.helperObjects = helperObjects;
