@@ -43,6 +43,7 @@ import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.AiServiceStreamingEvent.AfterToolExecutionEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.BeforeToolExecutionEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.FinalResponseEvent;
@@ -50,6 +51,9 @@ import dev.langchain4j.service.AiServiceStreamingEvent.IntermediateResponseEvent
 import dev.langchain4j.service.AiServiceStreamingEvent.PartialResponseEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.RawEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.RetrievedContentsEvent;
+import dev.langchain4j.service.AiServiceStreamingEvent.ToolApprovalRequestedEvent;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.time.Duration;
@@ -1844,6 +1848,57 @@ class AiServiceStreamingPublisherTest {
         assertThat(finalText(collected)).isEqualTo("It is 42 degrees");
         assertThat(modelOfTheInvocation.requests()).hasSize(3);
         assertThat(modelOfTheService.requests()).isEmpty();
+    }
+
+    @Test
+    void calls_the_streaming_model_of_its_parameters_when_resuming_an_approved_tool_call() throws Exception {
+        MockStreamingChatModel modelOfTheService = MockStreamingChatModel.thatResponds("not expected");
+        MockStreamingChatModel modelOfTheInvocation = MockStreamingChatModel.thatResponds(
+                AiMessage.from(temperatureRequest()), AiMessage.from("It is 42 degrees"));
+        AiServiceContext context = contextWithTools(modelOfTheService);
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        context.initChatMemories(memory);
+        context.toolService.toolCallPolicy(ToolCallPolicy.requireApprovalFor("currentTemperature"));
+        AiServiceTokenStreamParameters parameters = parametersWithTools(context).build();
+        ToolServiceContext toolServiceContext =
+                parameters.toolServiceContext().toBuilder().methodKey("chat").build();
+        memory.add(parameters.messages().get(0));
+
+        Collected<AiServiceStreamingEvent> suspended = collect(eventPublisher(parametersWithTools(context)
+                .streamingChatModel(modelOfTheInvocation)
+                .toolServiceContext(toolServiceContext)));
+        assertThat(suspended.error).isNull();
+        ToolApprovalRequest approvalRequest = suspended.items.stream()
+                .filter(ToolApprovalRequestedEvent.class::isInstance)
+                .map(event -> ((ToolApprovalRequestedEvent) event).toolApprovalRequest())
+                .findFirst()
+                .orElseThrow();
+        Collected<AiServiceStreamingEvent> resumed = collect(eventPublisher(parametersWithTools(context)
+                .messages(memory.messages())
+                .streamingChatModel(modelOfTheInvocation)
+                .toolServiceContext(toolServiceContext)
+                .toolApprovalResponse(approvalRequest.approveAll())));
+
+        assertThat(resumed.error).isNull();
+        assertThat(finalText(resumed)).isEqualTo("It is 42 degrees");
+        assertThat(modelOfTheInvocation.requests()).hasSize(2); // the one that suspended, and the one after approval
+        assertThat(modelOfTheService.requests()).isEmpty();
+    }
+
+    @Test
+    void calls_the_current_streaming_model_of_the_ai_service_when_its_parameters_have_none() throws Exception {
+        MockStreamingChatModel modelWhenCreated = MockStreamingChatModel.thatResponds("not expected");
+        MockStreamingChatModel modelWhenSubscribed = MockStreamingChatModel.thatResponds(AiMessage.from("Hello"));
+        AiServiceContext context = contextWithTools(modelWhenCreated);
+        Flow.Publisher<AiServiceStreamingEvent> publisher = eventPublisher(parametersWithTools(context));
+
+        context.streamingChatModel = modelWhenSubscribed;
+        Collected<AiServiceStreamingEvent> collected = collect(publisher);
+
+        assertThat(collected.error).isNull();
+        assertThat(finalText(collected)).isEqualTo("Hello");
+        assertThat(modelWhenSubscribed.requests()).hasSize(1);
+        assertThat(modelWhenCreated.requests()).isEmpty();
     }
 
     @Test

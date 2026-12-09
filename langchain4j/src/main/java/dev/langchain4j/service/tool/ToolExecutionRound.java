@@ -1146,7 +1146,8 @@ public final class ToolExecutionRound {
             return roundCall;
         }
         String toolName = call.request().name();
-        return roundCall.withCompensatingAction(toolService.compensatingActionOf(toolName, tools().get(toolName)));
+        AiServiceTool tool = (toolName == null) ? null : tools().get(toolName);
+        return roundCall.withCompensatingAction(toolService.compensatingActionOf(toolName, tool));
     }
 
     /**

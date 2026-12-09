@@ -1,7 +1,6 @@
 package dev.langchain4j.service;
 
 import static dev.langchain4j.internal.Utils.copy;
-import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
@@ -48,6 +47,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 
 @Internal
 public class AiServiceTokenStream implements TokenStream {
@@ -62,7 +62,7 @@ public class AiServiceTokenStream implements TokenStream {
 
     private final List<Content> retrievedContents;
     private final AiServiceContext context;
-    private final StreamingChatModel streamingChatModel;
+    private final @Nullable StreamingChatModel streamingChatModel;
     private final InvocationContext invocationContext;
     private final GuardrailRequestParams commonGuardrailParams;
     private final Object methodKey;
@@ -116,8 +116,10 @@ public class AiServiceTokenStream implements TokenStream {
                 parameters.completeResponseProcessingExecutor(), parameters.invocationContext());
         this.retrievedContents = copy(parameters.retrievedContents());
         this.context = ensureNotNull(parameters.context(), "context");
-        this.streamingChatModel = ensureNotNull(
-                getOrDefault(parameters.streamingChatModel(), this.context.streamingChatModel), "streamingChatModel");
+        this.streamingChatModel = parameters.streamingChatModel();
+        if (this.streamingChatModel == null) {
+            ensureNotNull(this.context.streamingChatModel, "streamingChatModel");
+        }
         this.invocationContext = parameters.invocationContext();
         this.commonGuardrailParams = parameters.commonGuardrailParams();
         this.methodKey = parameters.methodKey();
@@ -238,6 +240,10 @@ public class AiServiceTokenStream implements TokenStream {
         });
     }
 
+    private StreamingChatModel streamingChatModel() {
+        return streamingChatModel != null ? streamingChatModel : context.streamingChatModel;
+    }
+
     private void startRun() {
         boolean startedAgain = startedBefore.getAndSet(true);
         InvocationContext runContext = startedAgain ? newRunContext() : invocationContext;
@@ -282,7 +288,7 @@ public class AiServiceTokenStream implements TokenStream {
                                 .build(),
                         runContext.chatMemoryId()));
 
-        ChatExecutor chatExecutor = ChatExecutor.builder(streamingChatModel)
+        ChatExecutor chatExecutor = ChatExecutor.builder(streamingChatModel())
                 .chatRequest(chatRequest)
                 .invocationContext(runContext)
                 .eventListenerRegistrar(context.eventListenerRegistrar)
@@ -335,7 +341,7 @@ public class AiServiceTokenStream implements TokenStream {
                 .build());
 
         CurrentInvocation.runWith(
-                runContext, () -> streamingChatModel.chat(chatRequest, HandlerWithoutInvocation.wrap(handler)));
+                runContext, () -> streamingChatModel().chat(chatRequest, HandlerWithoutInvocation.wrap(handler)));
     }
 
     /**

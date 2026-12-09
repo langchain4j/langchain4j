@@ -2161,6 +2161,80 @@ class AiServiceToolCompensationTest {
     }
 
     @ParameterizedTest
+    @MethodSource("modesAndErrorHandling")
+    void should_not_run_the_compensating_action_of_an_ai_service_tool_when_compensation_is_not_enabled(
+            Mode mode, ErrorHandling errorHandling) {
+
+        BankWithToolExecutors bank = new BankWithToolExecutors();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+
+        CompletableFuture<String> answer = chat(
+                mode,
+                List.of(AiMessage.from(CREDIT), AiMessage.from(WITHDRAW), AiMessage.from("done")),
+                aiServices -> aiServices
+                        .tools(bank.tools())
+                        .chatMemory(memory)
+                        .toolExecutionErrorHandler(
+                                errorHandling == ErrorHandling.SEND_TO_LLM
+                                        ? ToolExecutionErrorHandler.sendExceptionMessageToLlm()
+                                        : ToolExecutionErrorHandler.failInvocation())
+                        .registerListener((ToolCompensatedEventListener) compensatedEvents::add));
+
+        if (errorHandling == ErrorHandling.SEND_TO_LLM) {
+            assertThat(answer).succeedsWithin(10, SECONDS).isEqualTo("done");
+        } else {
+            assertThat(answer)
+                    .failsWithin(10, SECONDS)
+                    .withThrowableOfType(ExecutionException.class)
+                    .havingRootCause()
+                    .isSameAs(bank.thrown);
+        }
+        assertThat(bank.calls).containsExactly("credit", "withdraw");
+        assertThat(compensatedEvents).isEmpty();
+        assertThat(toolResultTexts(memory, "credit")).containsExactly("credited");
+    }
+
+    @ParameterizedTest
+    @MethodSource("modesAndErrorHandling")
+    void should_not_run_the_compensating_action_of_the_tool_that_failed(Mode mode, ErrorHandling errorHandling) {
+
+        BankWithToolExecutors bank = new BankWithToolExecutors();
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+        AiServiceTool withdraw = tool("withdraw", bank.withdraw).toBuilder()
+                .compensatingAction(ToolCompensatingAction.from(toolExecution -> bank.calls.add("unwithdraw")))
+                .build();
+
+        CompletableFuture<String> answer = chat(
+                mode,
+                List.of(AiMessage.from(CREDIT), AiMessage.from(WITHDRAW), AiMessage.from("done")),
+                aiServices -> aiServices
+                        .tools(List.<AiServiceTool>of(
+                                tool("credit", bank.credit).toBuilder()
+                                        .compensatingAction(bank.uncredit)
+                                        .build(),
+                                withdraw))
+                        .compensateOnToolErrors(true)
+                        .toolExecutionErrorHandler(
+                                errorHandling == ErrorHandling.SEND_TO_LLM
+                                        ? ToolExecutionErrorHandler.sendExceptionMessageToLlm()
+                                        : ToolExecutionErrorHandler.failInvocation())
+                        .registerListener((ToolCompensatedEventListener) compensatedEvents::add));
+
+        if (errorHandling == ErrorHandling.SEND_TO_LLM) {
+            assertThat(answer).succeedsWithin(10, SECONDS).isEqualTo("done");
+        } else {
+            assertThat(answer)
+                    .failsWithin(10, SECONDS)
+                    .withThrowableOfType(ExecutionException.class)
+                    .havingRootCause()
+                    .isSameAs(bank.thrown);
+        }
+        assertThat(bank.calls).containsExactly("credit", "withdraw", "uncredit:credited");
+        assertThat(compensatedEvents).extracting(event -> event.request().name()).containsExactly("credit");
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void token_stream_should_report_to_cross_agent_compensation_before_a_rethrown_tool_error_fails_the_invocation(
             boolean executeToolsConcurrently) {

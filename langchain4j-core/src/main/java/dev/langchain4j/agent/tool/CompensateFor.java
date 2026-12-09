@@ -23,7 +23,9 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
  * This annotation only applies to {@link Tool @Tool}-annotated methods. A programmatically
  * or dynamically defined tool (e.g. a tool registered via {@code ToolSpecification}, or supplied by a
  * {@code ToolProvider}, MCP tools included) gets its compensating action from its {@code AiServiceTool}:
- * see {@code AiServiceTool.Builder.compensatingAction(ToolCompensatingAction)}.
+ * see {@code AiServiceTool.Builder.compensatingAction(ToolCompensatingAction)}. When a tool has both a
+ * {@code @CompensateFor} method and a compensating action on its {@code AiServiceTool}, the {@code @CompensateFor}
+ * method is used.
  *
  * @since 1.17.0
  */

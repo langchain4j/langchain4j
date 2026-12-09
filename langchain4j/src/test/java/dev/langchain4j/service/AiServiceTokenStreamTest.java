@@ -446,6 +446,20 @@ class AiServiceTokenStreamTest {
     }
 
     @Test
+    void should_call_the_current_streaming_model_of_the_ai_service_when_its_parameters_have_none() throws Exception {
+        MockStreamingChatModel modelWhenCreated = MockStreamingChatModel.thatResponds("not expected");
+        MockStreamingChatModel modelWhenStarted = MockStreamingChatModel.thatResponds("Hello");
+        AiServiceContext context = contextWithTools(modelWhenCreated);
+        TokenStream tokenStream = new AiServiceTokenStream(parametersWithTools(context).build());
+
+        context.streamingChatModel = modelWhenStarted;
+
+        assertThat(answerOf(tokenStream)).isEqualTo("Hello");
+        assertThat(modelWhenStarted.requests()).hasSize(1);
+        assertThat(modelWhenCreated.requests()).isEmpty();
+    }
+
+    @Test
     void should_call_the_streaming_model_of_its_parameters_when_the_ai_service_has_none() throws Exception {
         MockStreamingChatModel modelOfTheInvocation = MockStreamingChatModel.thatResponds("Hello");
         AiServiceContext context = contextWithTools(null);

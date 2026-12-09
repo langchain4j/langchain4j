@@ -2243,10 +2243,9 @@ public class ToolService {
      * work happens on the appropriate thread. The tool <i>execution</i> itself and the delivery of intermediate
      * responses are likewise left to each mode.
      * <p>
-     * The calls are known by their requests and results only, so a tool is compensable here when it has a
-     * {@code @CompensateFor} method: the compensating action of an {@link AiServiceTool}
-     * ({@link AiServiceTool#compensatingAction()}) needs the overload that takes the
-     * {@link ToolExecutionRound.Outcome}.
+     * The calls are known by their requests and results only. A tool is compensable here when it has a
+     * {@code @CompensateFor} method, or when its {@link AiServiceTool} in {@code toolServiceContext} has a
+     * compensating action ({@link AiServiceTool#compensatingAction()}).
      *
      * @since 1.20.0
      * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make,
@@ -2264,7 +2263,10 @@ public class ToolService {
             ToolServiceContext toolServiceContext) {
         return processToolResults(
                 context,
-                unguardedCalls(toolExecutionRequests, toolResults),
+                unguardedCalls(
+                        toolExecutionRequests,
+                        toolResults,
+                        (toolServiceContext == null) ? null : toolServiceContext.tools()),
                 toolExecutions,
                 invocationContext,
                 toolServiceContext);
@@ -2445,12 +2447,21 @@ public class ToolService {
     }
 
     private List<ToolExecutionRoundCall> unguardedCalls(
-            List<ToolExecutionRequest> requests, Map<ToolExecutionRequest, ToolExecutionResult> results) {
+            List<ToolExecutionRequest> requests,
+            Map<ToolExecutionRequest, ToolExecutionResult> results,
+            @Nullable Map<String, AiServiceTool> tools) {
         return ToolExecutionRoundCall.unguarded(requests, results).stream()
                 .map(call -> call.hasRunSuccessfully()
-                        ? call.withCompensatingAction(compensatingExecutors.get(call.request().name()))
+                        ? call.withCompensatingAction(compensatingActionOf(call, tools))
                         : call)
                 .toList();
+    }
+
+    private @Nullable BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingActionOf(
+            ToolExecutionRoundCall call, @Nullable Map<String, AiServiceTool> tools) {
+        String toolName = call.request().name();
+        AiServiceTool tool = (tools == null || toolName == null) ? null : tools.get(toolName);
+        return compensatingActionOf(toolName, tool);
     }
 
     /**
@@ -2730,7 +2741,7 @@ public class ToolService {
             InvocationContext invocationContext,
             AiServiceListenerRegistrar listenerRegistrar) {
         rollBackIfNeeded(
-                unguardedCalls(toolExecutionRequests, toolResults),
+                unguardedCalls(toolExecutionRequests, toolResults, null),
                 resultMessages,
                 compensableExecutions,
                 anyToolErrored,
@@ -3403,7 +3414,7 @@ public class ToolService {
             Map<ToolExecutionRequest, ToolExecutionResult> toolResults,
             List<CompensableToolExecution> compensableExecutions,
             InvocationContext invocationContext) {
-        var calls = unguardedCalls(toolExecutionRequests, toolResults);
+        var calls = unguardedCalls(toolExecutionRequests, toolResults, null);
         collectCompensableRound(calls, compensableExecutions, invocationContext);
         return firstFailedCall(calls).map(FailedCall::toolName).orElse(null);
     }

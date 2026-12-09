@@ -159,11 +159,17 @@ public class AiServiceTool {
     }
 
     /**
-     * Returns the action that undoes one successful execution of this tool. When the AI Service is built with
-     * {@link AiServices#compensateOnToolErrors(boolean) compensateOnToolErrors(true)}, this action runs during
-     * rollback when a tool fails or the invocation is cancelled. It is also reported to cross-agent compensation
-     * enabled with {@code compensateOnError(true)} in langchain4j-agentic.
-     * A {@link Tool @Tool} method declares its compensating action with {@link CompensateFor @CompensateFor} instead.
+     * Returns the action that undoes one successful execution of this tool.
+     * <p>
+     * The action has an effect only when the AI Service is built with
+     * {@link AiServices#compensateOnToolErrors(boolean) compensateOnToolErrors(true)} (then it runs when another
+     * tool fails or the invocation is cancelled), or when the tool belongs to an agent configured with
+     * {@code compensateOnError} in langchain4j-agentic (cross-agent compensation).
+     * Otherwise it is never called.
+     * <p>
+     * A {@link Tool @Tool} method declares its compensating action with a {@link CompensateFor @CompensateFor}
+     * method instead. When the tool has both, the {@link CompensateFor @CompensateFor} method is used and this
+     * action is ignored. See {@link ToolCompensatingAction} for how the action must behave.
      *
      * @return the compensating action, or {@code null} if this tool has none
      * @since 1.25.0
@@ -375,8 +381,12 @@ public class AiServiceTool {
         }
 
         /**
-         * Sets the action that undoes a successful execution of this tool (see
-         * {@link AiServiceTool#compensatingAction()}). Default: none.
+         * Sets the action that undoes a successful execution of this tool. Default: none.
+         * <p>
+         * It has an effect only with {@link AiServices#compensateOnToolErrors(boolean)
+         * compensateOnToolErrors(true)}, or with cross-agent compensation in langchain4j-agentic.
+         * A {@link CompensateFor @CompensateFor} method of the tool takes precedence over it.
+         * See {@link AiServiceTool#compensatingAction()}.
          *
          * @param compensatingAction the compensating action; {@code null} means none
          * @return this builder

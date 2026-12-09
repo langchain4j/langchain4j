@@ -58,9 +58,11 @@ public interface ToolCompensatedEvent extends AiServiceEvent {
     CompensationReason reason();
 
     /**
-     * Returns the error of the compensating action, when it failed: the exception the compensating method threw, or
-     * the error its returned asynchronous result (for example a {@code CompletableFuture}) completed with. When this
-     * is not {@code null}, the tool could not be rolled back, and its effects may still be in place.
+     * Returns the error of the compensating action, when it failed: the exception the compensating action threw, or
+     * the error its returned asynchronous result (for example a {@code CompletableFuture}) completed with. A
+     * compensating action set on the tool's {@code AiServiceTool} that returns {@code null} instead of a future fails
+     * with an {@link IllegalStateException}. When this is not {@code null}, the tool could not be rolled back, and its
+     * effects may still be in place.
      *
      * @return the error of the compensating action, or {@code null} when the tool was rolled back successfully.
      * @throws UnsupportedOperationException if the integration that created this event does not report it. Events

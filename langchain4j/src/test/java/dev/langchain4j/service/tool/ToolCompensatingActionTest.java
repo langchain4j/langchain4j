@@ -48,6 +48,42 @@ class ToolCompensatingActionTest {
     }
 
     @Test
+    void from_should_return_a_failed_future_when_the_consumer_throws_an_error() {
+        AssertionError failure = new AssertionError("cannot reverse");
+
+        CompletableFuture<Void> future = ToolCompensatingAction.from(toolExecution -> {
+                    throw failure;
+                })
+                .compensate(EXECUTION);
+
+        assertThat(future).isCompletedExceptionally();
+        assertThatThrownBy(future::get).isInstanceOf(ExecutionException.class).hasCause(failure);
+    }
+
+    @Test
+    void from_should_keep_the_interrupt_flag_when_the_consumer_is_interrupted() {
+        InterruptedException interrupted = new InterruptedException("interrupted while reversing");
+
+        try {
+            CompletableFuture<Void> future = ToolCompensatingAction.from(toolExecution -> {
+                        sneakyThrow(interrupted);
+                    })
+                    .compensate(EXECUTION);
+
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            assertThat(future).isCompletedExceptionally();
+            assertThatThrownBy(future::join).hasCause(interrupted);
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> void sneakyThrow(Throwable throwable) throws E {
+        throw (E) throwable;
+    }
+
+    @Test
     void from_should_fail_for_a_null_consumer() {
         assertThatThrownBy(() -> ToolCompensatingAction.from(null))
                 .isInstanceOf(IllegalArgumentException.class)
