@@ -64,11 +64,13 @@ import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import dev.langchain4j.spi.services.AiServicesFactory;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Future;
@@ -76,6 +78,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
@@ -459,6 +462,42 @@ public abstract class AiServices<T> {
         if (chatMemoryProvider != null) {
             context.initChatMemories(chatMemoryProvider);
         }
+        return this;
+    }
+
+    /**
+     * Sets the supplier of {@link InvocationContext#invocationId()}: it is called once per invocation of the AI Service
+     * (and once per re-subscription of a reactive stream). Defaults to {@link UUID#randomUUID()}.
+     * <p>
+     * Useful when the AI Service runs inside a durable execution engine (for example Temporal, DBOS or Restate) that
+     * replays code and requires every value it reads to be the same on replay:
+     * <pre>
+     * AiServices.builder(Assistant.class)
+     *         .invocationIdSupplier(Workflow::randomUUID)
+     *         .invocationTimestampSupplier(() -&gt; Instant.ofEpochMilli(Workflow.currentTimeMillis()))
+     *         .build();
+     * </pre>
+     *
+     * @param invocationIdSupplier the supplier of invocation ids. It must not return {@code null}.
+     * @return builder
+     * @since 1.25.0
+     */
+    public AiServices<T> invocationIdSupplier(Supplier<UUID> invocationIdSupplier) {
+        context.invocationIdSupplier = ensureNotNull(invocationIdSupplier, "invocationIdSupplier");
+        return this;
+    }
+
+    /**
+     * Sets the supplier of {@link InvocationContext#timestamp()}: it is called once per invocation of the AI Service
+     * (and once per re-subscription of a reactive stream). Defaults to {@link Instant#now()}.
+     * See {@link #invocationIdSupplier(Supplier)} for why this is useful with durable execution engines.
+     *
+     * @param invocationTimestampSupplier the supplier of invocation timestamps. It must not return {@code null}.
+     * @return builder
+     * @since 1.25.0
+     */
+    public AiServices<T> invocationTimestampSupplier(Supplier<Instant> invocationTimestampSupplier) {
+        context.invocationTimestampSupplier = ensureNotNull(invocationTimestampSupplier, "invocationTimestampSupplier");
         return this;
     }
 
