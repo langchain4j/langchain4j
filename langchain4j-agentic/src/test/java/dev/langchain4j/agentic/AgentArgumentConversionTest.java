@@ -99,6 +99,31 @@ class AgentArgumentConversionTest {
         String register(@V("doc") Envelope<Constructible> doc);
     }
 
+    interface NotConstructibleListAgent {
+        @Agent("registers something")
+        String register(@V("doc") List<NotConstructible> docs);
+    }
+
+    interface WildcardListAgent {
+        @Agent("registers something")
+        String register(@V("doc") List<? extends Constructible> docs);
+    }
+
+    interface RecordMapAgent {
+        @Agent("registers something")
+        String register(@V("doc") Map<String, Constructible> docs);
+    }
+
+    interface NestedRecordMapAgent {
+        @Agent("registers something")
+        String register(@V("doc") Map<String, List<Constructible>> docs);
+    }
+
+    interface LongListAgent {
+        @Agent("counts something")
+        String count(@V("doc") List<Long> counts);
+    }
+
     @Test
     void a_list_from_the_planner_is_converted_to_an_array_argument() {
         assertThat(arguments(TaggingAgent.class, List.of("urgent", "legal")))
@@ -145,6 +170,64 @@ class AgentArgumentConversionTest {
     void a_list_argument_is_passed_unchanged() {
         List<String> items = List.of("urgent", "legal");
         assertThat(arguments(ListingAgent.class, items)).isSameAs(items);
+    }
+
+    @Test
+    void a_list_of_maps_from_the_planner_is_converted_to_a_list_of_the_declared_element_type() {
+        List<Map<String, Object>> docs = List.of(Map.of("author", "Mario", "amountInUSD", 100.0));
+
+        assertThat(arguments(RecordListAgent.class, docs)).isEqualTo(List.of(new Constructible("Mario", 100.0)));
+        assertThat(arguments(WildcardListAgent.class, docs)).isEqualTo(List.of(new Constructible("Mario", 100.0)));
+    }
+
+    @Test
+    void a_map_of_maps_from_the_planner_is_converted_to_a_map_of_the_declared_value_type() {
+        assertThat(arguments(RecordMapAgent.class, Map.of("first", Map.of("author", "Mario", "amountInUSD", 100.0))))
+                .isEqualTo(Map.of("first", new Constructible("Mario", 100.0)));
+    }
+
+    @Test
+    void nested_collections_from_the_planner_are_converted_to_the_declared_element_types() {
+        assertThat(arguments(
+                        NestedRecordMapAgent.class,
+                        Map.of("first", List.of(Map.of("author", "Mario", "amountInUSD", 100.0)))))
+                .isEqualTo(Map.of("first", List.of(new Constructible("Mario", 100.0))));
+    }
+
+    @Test
+    void a_list_of_numbers_from_the_planner_is_converted_to_the_declared_number_type() {
+        assertThat(arguments(LongListAgent.class, List.of(1, 2))).isEqualTo(List.of(1L, 2L));
+    }
+
+    @Test
+    void a_list_or_map_of_the_declared_element_type_is_passed_unchanged() {
+        List<Constructible> list = List.of(new Constructible("Mario", 100.0));
+        Map<String, Constructible> map = Map.of("first", new Constructible("Mario", 100.0));
+        Map<String, List<Constructible>> nested = Map.of("first", list);
+
+        assertThat(arguments(RecordListAgent.class, list)).isSameAs(list);
+        assertThat(arguments(WildcardListAgent.class, list)).isSameAs(list);
+        assertThat(arguments(RecordMapAgent.class, map)).isSameAs(map);
+        assertThat(arguments(NestedRecordMapAgent.class, nested)).isSameAs(nested);
+    }
+
+    @Test
+    void a_list_of_the_declared_element_type_is_copied_to_a_set_argument_without_reading_it_through_json() {
+        // a NotConstructible can't be read from JSON, so it reaches the Set only if it is copied
+        NotConstructible doc = new NotConstructible("Mario");
+
+        Object argument = arguments(NotConstructibleSetAgent.class, List.of(doc));
+
+        assertThat(argument).isInstanceOf(Set.class);
+        assertThat((Set<?>) argument).hasSize(1).first().isSameAs(doc);
+    }
+
+    @Test
+    void a_list_of_maps_that_cannot_be_read_as_the_declared_element_type_names_the_argument() {
+        assertThatThrownBy(() -> arguments(NotConstructibleListAgent.class, List.of(Map.of("author", "Mario"))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc'")
+                .hasMessageContaining("List<" + NotConstructible.class.getName() + ">");
     }
 
     @Test

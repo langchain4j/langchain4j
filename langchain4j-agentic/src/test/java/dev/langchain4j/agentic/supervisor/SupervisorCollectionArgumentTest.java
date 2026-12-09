@@ -8,7 +8,10 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.service.V;
 import dev.langchain4j.test.mock.MockChatModel;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 
@@ -40,6 +43,22 @@ class SupervisorCollectionArgumentTest {
         }
     }
 
+    public static class RecordListTagger {
+
+        @Agent(description = "Tags a request", outputKey = "tagged")
+        public String tag(@V("tags") List<Tag> tags) {
+            return "tagged " + tags.stream().map(Tag::name).toList();
+        }
+    }
+
+    public static class RecordMapTagger {
+
+        @Agent(description = "Tags a request", outputKey = "tagged")
+        public String tag(@V("tags") Map<String, Tag> tags) {
+            return "tagged " + new TreeMap<>(tags).values().stream().map(Tag::name).toList();
+        }
+    }
+
     @Test
     void supervisor_passes_a_json_array_to_an_array_argument() {
         assertThat(supervisor(new ArrayTagger()).invoke("tag it")).isEqualTo("tagged [urgent, legal]");
@@ -55,6 +74,20 @@ class SupervisorCollectionArgumentTest {
         String tags = """
                 [{"name": "urgent"}, {"name": "legal"}]""";
         assertThat(supervisor(new RecordSetTagger(), tags).invoke("tag it")).isEqualTo("tagged [legal, urgent]");
+    }
+
+    @Test
+    void supervisor_passes_a_json_array_of_objects_to_a_list_of_records_argument() {
+        String tags = """
+                [{"name": "urgent"}, {"name": "legal"}]""";
+        assertThat(supervisor(new RecordListTagger(), tags).invoke("tag it")).isEqualTo("tagged [urgent, legal]");
+    }
+
+    @Test
+    void supervisor_passes_a_json_object_of_objects_to_a_map_of_records_argument() {
+        String tags = """
+                {"first": {"name": "urgent"}, "second": {"name": "legal"}}""";
+        assertThat(supervisor(new RecordMapTagger(), tags).invoke("tag it")).isEqualTo("tagged [urgent, legal]");
     }
 
     private static SupervisorAgent supervisor(Object tagger) {
