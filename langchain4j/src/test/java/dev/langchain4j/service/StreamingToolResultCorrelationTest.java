@@ -12,6 +12,7 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.CompleteToolCall;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -151,7 +152,8 @@ class StreamingToolResultCorrelationTest {
         assertThat(results)
                 .hasSize(2)
                 .extracting(ToolExecutionResultMessage::text)
-                .containsExactlyInAnyOrder("roll:1", "roll:2");
+                // the second call runs first when the tools run concurrently: each result stays at its own position
+                .containsExactly(concurrent ? "roll:2" : "roll:1", concurrent ? "roll:1" : "roll:2");
     }
 
     /** The failure of one of two equal calls does not replace the result of the other, and is not lost. */
@@ -166,32 +168,14 @@ class StreamingToolResultCorrelationTest {
         assertThat(results)
                 .hasSize(2)
                 .extracting(ToolExecutionResultMessage::text)
-                .containsExactlyInAnyOrder("roll:1", "boom 2");
+                .containsExactly(concurrent ? "boom 2" : "roll:1", concurrent ? "roll:1" : "boom 2");
     }
 
     private static List<ToolExecutionResultMessage> runEqualCalls(CountingTools tools, boolean concurrent)
             throws Exception {
         var call = request(null, "{}", "roll");
         List<ToolExecutionRequest> announced = List.of(call, call);
-        List<ChatRequest> modelRequests = new ArrayList<>();
-        StreamingChatModel model = new StreamingChatModel() {
-            @Override
-            public void doChat(ChatRequest request, StreamingChatResponseHandler handler) {
-                modelRequests.add(request);
-                if (modelRequests.size() == 1) {
-                    for (int i = 0; i < announced.size(); i++) {
-                        handler.onCompleteToolCall(new CompleteToolCall(i, announced.get(i)));
-                    }
-                    handler.onCompleteResponse(ChatResponse.builder()
-                            .aiMessage(AiMessage.from(announced))
-                            .build());
-                } else {
-                    handler.onCompleteResponse(ChatResponse.builder()
-                            .aiMessage(AiMessage.from("done"))
-                            .build());
-                }
-            }
-        };
+        var model = MockStreamingChatModel.thatResponds(AiMessage.from(announced), AiMessage.from("done"));
         var builder =
                 AiServices.builder(Assistant.class).streamingChatModel(model).tools(tools);
         if (concurrent) {
@@ -214,8 +198,8 @@ class StreamingToolResultCorrelationTest {
                 .start();
 
         assertThat(response.get(5, TimeUnit.SECONDS).aiMessage().text()).isEqualTo("done");
-        assertThat(modelRequests).hasSize(2);
-        return modelRequests.get(1).messages().stream()
+        assertThat(model.requests()).hasSize(2);
+        return model.requests().get(1).messages().stream()
                 .filter(ToolExecutionResultMessage.class::isInstance)
                 .map(ToolExecutionResultMessage.class::cast)
                 .toList();

@@ -1228,8 +1228,8 @@ public class ToolService {
      * responses are likewise left to each mode.
      *
      * @since 1.20.0
-     * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make, only
-     *             the first one is in {@code toolResults}, so every copy is answered with its result. Use
+     * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make,
+     *             {@code toolResults} holds only one result, so every copy is answered with that result. Use
      *             {@link #processToolResults(AiServiceContext, ToolExecutionRound.Outcome, List, InvocationContext,
      *             ToolServiceContext)}, which handles the calls by position.
      */
@@ -1453,8 +1453,8 @@ public class ToolService {
      * memory I/O. Each mode supplies how the returned request is actually dispatched.
      *
      * @since 1.20.0
-     * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make, only
-     *             the first one is in {@code toolResults}, so tool search does not see the results of the others.
+     * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make,
+     *             {@code toolResults} holds only one result, so tool search does not see the results of the others.
      *             Use {@link #prepareNextChatRequest(AiServiceContext, Object, List, InvocationContext,
      *             ToolServiceContext, Collection, ChatRequestParameters)}, which takes the results of every call.
      */
@@ -1588,8 +1588,8 @@ public class ToolService {
      * when compensation is disabled.
      *
      * @since 1.20.0
-     * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make, only
-     *             the first one is in {@code toolResults}, so every copy is rolled back with its result. Use
+     * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make,
+     *             {@code toolResults} holds only one result, so every copy is rolled back with that result. Use
      *             {@link #compensateIfNeeded(ToolExecutionRound.Outcome, List, List, boolean, ChatMemory, List,
      *             InvocationContext, AiServiceListenerRegistrar)}, which handles the calls by position.
      */
@@ -2102,8 +2102,8 @@ public class ToolService {
      * path; the result messages are derived the same way as the cancellation path ({@link #toResultMessage}).
      *
      * @since 1.20.0
-     * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make, only
-     *             the first one is in {@code toolResults}, so the others are collected with its result. Use
+     * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make,
+     *             {@code toolResults} holds only one result, so every copy is collected with that result. Use
      *             {@link #collectCompensableRound(ToolExecutionRound.Outcome, List, InvocationContext)}, which
      *             handles the calls by position.
      */
@@ -3067,8 +3067,8 @@ public class ToolService {
      * remaining events are not fired and the listener's exception is added as suppressed to the first tool error, which
      * is the one the caller rethrows.
      * <p>
-     * Of calls executed with equal requests, which a model that sends no tool call ids can make, only the first one
-     * is in {@code results} and in {@code errors}, so every copy is reported with its outcome. A round reports each
+     * Of calls executed with equal requests, which a model that sends no tool call ids can make, {@code results} and
+     * {@code errors} hold only one outcome, so every copy is reported with that outcome. A round reports each
      * of its calls on its own ({@link ToolExecutionRound#failBeforeRethrow}).
      */
     @Internal

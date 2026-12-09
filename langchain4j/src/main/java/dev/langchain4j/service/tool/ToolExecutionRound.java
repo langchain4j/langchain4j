@@ -433,6 +433,19 @@ public final class ToolExecutionRound {
     }
 
     /**
+     * Claims the position of a call of the round and executes it without blocking, for a caller that drives one call
+     * of its own; see {@link #executeAsync(Call, Function, Function, Executor)}.
+     */
+    CompletableFuture<ToolExecutionResult> executeAsync(
+            int index,
+            ToolExecutionRequest call,
+            Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tool,
+            Function<ToolArgumentsException, CompletableFuture<ToolExecutionResult>> argumentsError,
+            Executor executor) {
+        return failOnThrow(() -> executeAsync(claim(index, call), tool, argumentsError, executor));
+    }
+
+    /**
      * Non-blocking counterpart of {@link #execute(Call, Function, Function)}. Nothing is thrown: a
      * fatal guardrail failure, or a failure of {@code tool}, fails the returned future. Once the round is canceled, no
      * tool is started any more, and a call whose input guardrails are in flight is canceled. A call whose tool has
@@ -452,19 +465,6 @@ public final class ToolExecutionRound {
      *                       {@link ToolExecutor}) keeps that thread.
      * @return the future of the result to send to the LLM
      */
-    /**
-     * Claims the position of a call of the round and executes it without blocking, for a caller that drives one call
-     * of its own; see {@link #executeAsync(Call, Function, Function, Executor)}.
-     */
-    CompletableFuture<ToolExecutionResult> executeAsync(
-            int index,
-            ToolExecutionRequest call,
-            Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tool,
-            Function<ToolArgumentsException, CompletableFuture<ToolExecutionResult>> argumentsError,
-            Executor executor) {
-        return executeAsync(claim(index, call), tool, argumentsError, executor);
-    }
-
     CompletableFuture<ToolExecutionResult> executeAsync(
             Call call,
             Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tool,
