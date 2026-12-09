@@ -20,6 +20,10 @@ import dev.langchain4j.guardrail.OutputGuardrail;
 import dev.langchain4j.guardrail.OutputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.invocation.InvocationParameters;
+import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
@@ -366,6 +370,68 @@ class AiServiceTokenStreamTest {
     }
 
     @Test
+    void should_isolate_models_of_streams_created_on_the_same_context() throws Exception {
+        MockStreamingChatModel firstModel = MockStreamingChatModel.thatCallsTool("currentTemperature", Map.of())
+                .thenResponds("first");
+        MockStreamingChatModel secondModel = MockStreamingChatModel.thatCallsTool("currentTemperature", Map.of())
+                .thenResponds("second");
+        MockStreamingChatModel contextModel = MockStreamingChatModel.thatResponds("context");
+        AiServiceContext context = contextWithTools(contextModel);
+        UserMessage firstMessage = UserMessage.from("first question");
+        UserMessage secondMessage = UserMessage.from("second question");
+        UserMessage thirdMessage = UserMessage.from("third question");
+        TokenStream first = new AiServiceTokenStream(
+                parametersWithTools(context, firstMessage).streamingChatModel(firstModel).build());
+        TokenStream second = new AiServiceTokenStream(
+                parametersWithTools(context, secondMessage).streamingChatModel(secondModel).build());
+        TokenStream third = new AiServiceTokenStream(parametersWithTools(context, thirdMessage).build());
+
+        assertThat(answerOf(first)).isEqualTo("first");
+        assertThat(answerOf(second)).isEqualTo("second");
+        assertThat(answerOf(third)).isEqualTo("context");
+
+        assertThat(firstModel.requests()).hasSize(2).allSatisfy(request ->
+                assertThat(request.messages()).contains(firstMessage).doesNotContain(secondMessage, thirdMessage));
+        assertThat(secondModel.requests()).hasSize(2).allSatisfy(request ->
+                assertThat(request.messages()).contains(secondMessage).doesNotContain(firstMessage, thirdMessage));
+        assertThat(contextModel.requests()).singleElement().satisfies(request ->
+                assertThat(request.messages()).containsExactly(thirdMessage));
+    }
+
+    @Test
+    void should_use_the_parameters_model_when_resuming_an_approved_tool_call() throws Exception {
+        MockStreamingChatModel contextModel = MockStreamingChatModel.thatResponds("not expected");
+        MockStreamingChatModel model = MockStreamingChatModel.thatCallsTool("currentTemperature", Map.of())
+                .thenResponds("It is 42 degrees");
+        AiServiceContext context = contextWithTools(contextModel);
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        context.initChatMemories(memory);
+        context.toolService.toolCallPolicy(ToolCallPolicy.requireApprovalFor("currentTemperature"));
+        AiServiceTokenStreamParameters parameters = parametersWithTools(context).build();
+        memory.add(parameters.messages().get(0));
+        CompletableFuture<ToolApprovalRequest> suspension = new CompletableFuture<>();
+        new AiServiceTokenStream(parametersWithTools(context)
+                .streamingChatModel(model)
+                .toolServiceContext(parameters.toolServiceContext().toBuilder().methodKey("chat").build())
+                .build())
+                .onToolApprovalRequested(suspension::complete)
+                .onError(suspension::completeExceptionally)
+                .start();
+
+        TokenStream resumed = new AiServiceTokenStream(parametersWithTools(context)
+                .messages(memory.messages())
+                .streamingChatModel(model)
+                .toolServiceContext(parameters.toolServiceContext().toBuilder().methodKey("chat").build())
+                .toolApprovalResponse(suspension.get(10, SECONDS).approveAll())
+                .build())
+                .onToolApprovalRequested(ignored -> {});
+
+        assertThat(answerOf(resumed)).isEqualTo("It is 42 degrees");
+        assertThat(model.requests()).hasSize(2);
+        assertThat(contextModel.requests()).isEmpty();
+    }
+
+    @Test
     void should_call_the_streaming_model_of_the_ai_service_when_its_parameters_have_none() throws Exception {
         MockStreamingChatModel modelOfTheService = MockStreamingChatModel.thatCallsTool(
                         "currentTemperature", Map.of())
@@ -434,7 +500,11 @@ class AiServiceTokenStreamTest {
     }
 
     private static AiServiceTokenStreamParameters.Builder parametersWithTools(AiServiceContext context) {
-        UserMessage userMessage = UserMessage.from("What is the temperature?");
+        return parametersWithTools(context, UserMessage.from("What is the temperature?"));
+    }
+
+    private static AiServiceTokenStreamParameters.Builder parametersWithTools(
+            AiServiceContext context, UserMessage userMessage) {
         List<ChatMessage> messages = List.of(userMessage);
         InvocationContext invocationContext = InvocationContext.builder()
                 .interfaceName(Assistant.class.getName())

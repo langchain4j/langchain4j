@@ -19,6 +19,7 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.guardrail.ToolOutputGuardrail;
@@ -1794,6 +1795,39 @@ class AiServiceStreamingPublisherTest {
     }
 
     @Test
+    void isolates_models_of_publishers_created_on_the_same_context() throws Exception {
+        MockStreamingChatModel firstModel = MockStreamingChatModel.thatResponds(
+                AiMessage.from(temperatureRequest()), AiMessage.from("first"));
+        MockStreamingChatModel secondModel = MockStreamingChatModel.thatResponds(
+                AiMessage.from(temperatureRequest()), AiMessage.from("second"));
+        MockStreamingChatModel contextModel = MockStreamingChatModel.thatResponds("context");
+        AiServiceContext context = contextWithTools(contextModel);
+        UserMessage firstMessage = UserMessage.from("first question");
+        UserMessage secondMessage = UserMessage.from("second question");
+        UserMessage thirdMessage = UserMessage.from("third question");
+        var first = eventPublisher(parametersWithTools(context, firstMessage).streamingChatModel(firstModel));
+        var second = eventPublisher(parametersWithTools(context, secondMessage).streamingChatModel(secondModel));
+        var third = eventPublisher(parametersWithTools(context, thirdMessage));
+
+        Collected<AiServiceStreamingEvent> firstEvents = collect(first);
+        Collected<AiServiceStreamingEvent> secondEvents = collect(second);
+        Collected<AiServiceStreamingEvent> thirdEvents = collect(third);
+
+        assertThat(firstEvents.error).isNull();
+        assertThat(secondEvents.error).isNull();
+        assertThat(thirdEvents.error).isNull();
+        assertThat(finalText(firstEvents)).isEqualTo("first");
+        assertThat(finalText(secondEvents)).isEqualTo("second");
+        assertThat(finalText(thirdEvents)).isEqualTo("context");
+        assertThat(firstModel.requests()).hasSize(2).allSatisfy(request ->
+                assertThat(request.messages()).contains(firstMessage).doesNotContain(secondMessage, thirdMessage));
+        assertThat(secondModel.requests()).hasSize(2).allSatisfy(request ->
+                assertThat(request.messages()).contains(secondMessage).doesNotContain(firstMessage, thirdMessage));
+        assertThat(contextModel.requests()).singleElement().satisfies(request ->
+                assertThat(request.messages()).containsExactly(thirdMessage));
+    }
+
+    @Test
     void calls_the_streaming_model_of_its_parameters_when_an_output_guardrail_reprompts() throws Exception {
         MockStreamingChatModel modelOfTheService = MockStreamingChatModel.thatResponds("not expected");
         // the answer the guardrail rejects, the answer to its reprompt, and the answer after the tool ran
@@ -1843,8 +1877,11 @@ class AiServiceStreamingPublisherTest {
     // the publisher as an integration builds it, without AiServices
     private static AiServiceTokenStreamParameters.Builder parametersWithTools(AiServiceContext context)
             throws NoSuchMethodException {
-        dev.langchain4j.data.message.UserMessage userMessage =
-                dev.langchain4j.data.message.UserMessage.from("What is the temperature in Berlin?");
+        return parametersWithTools(context, UserMessage.from("What is the temperature in Berlin?"));
+    }
+
+    private static AiServiceTokenStreamParameters.Builder parametersWithTools(
+            AiServiceContext context, UserMessage userMessage) throws NoSuchMethodException {
         List<ChatMessage> messages = List.of(userMessage);
         InvocationContext invocationContext = InvocationContext.builder()
                 .interfaceName(EventStreamer.class.getName())

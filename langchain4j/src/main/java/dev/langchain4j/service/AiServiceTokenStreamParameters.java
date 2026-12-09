@@ -38,7 +38,7 @@ public class AiServiceTokenStreamParameters {
     private final GuardrailRequestParams commonGuardrailParams;
     private final Object methodKey;
     private final ToolApprovalResponse toolApprovalResponse;
-    private final StreamingChatModel streamingChatModel;
+    private final @Nullable StreamingChatModel streamingChatModel;
 
     protected AiServiceTokenStreamParameters(Builder builder) {
         this.messages = builder.messages;
@@ -192,10 +192,11 @@ public class AiServiceTokenStreamParameters {
     }
 
     /**
+     * @return the model, or {@code null} if not set: the streamingChatModel of the context is used
      * @see Builder#streamingChatModel(StreamingChatModel)
      * @since 1.25.0
      */
-    public StreamingChatModel streamingChatModel() {
+    public @Nullable StreamingChatModel streamingChatModel() {
         return streamingChatModel;
     }
 
@@ -225,7 +226,7 @@ public class AiServiceTokenStreamParameters {
         private GuardrailRequestParams commonGuardrailParams;
         private Object methodKey;
         private ToolApprovalResponse toolApprovalResponse;
-        private StreamingChatModel streamingChatModel;
+        private @Nullable StreamingChatModel streamingChatModel;
 
         protected Builder() {}
 
@@ -444,10 +445,13 @@ public class AiServiceTokenStreamParameters {
          * <p>
          * If not set (or {@code null}), the {@code streamingChatModel} of the {@link #context(AiServiceContext)} is
          * used, which is then mandatory.
+         * The model is selected when the stream is created, so supply it again when resuming a suspended invocation
+         * (see {@link #toolApprovalResponse(ToolApprovalResponse)}). The supplied {@link InvocationContext} should
+         * describe this model (its provider and default request parameters), which listeners read from there.
          *
          * @since 1.25.0
          */
-        public Builder streamingChatModel(StreamingChatModel streamingChatModel) {
+        public Builder streamingChatModel(@Nullable StreamingChatModel streamingChatModel) {
             this.streamingChatModel = streamingChatModel;
             return this;
         }

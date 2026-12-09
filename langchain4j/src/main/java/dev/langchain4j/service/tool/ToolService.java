@@ -2262,7 +2262,7 @@ public class ToolService {
             ToolServiceContext toolServiceContext) {
         return processToolResults(
                 context,
-                ToolExecutionRoundCall.unguarded(toolExecutionRequests, toolResults),
+                unguardedCalls(toolExecutionRequests, toolResults),
                 toolExecutions,
                 invocationContext,
                 toolServiceContext);
@@ -2346,7 +2346,7 @@ public class ToolService {
                         call.execution(),
                         call.notRun(),
                         call.failed(),
-                        call.executor()));
+                        call.compensatingAction()));
             }
         }
         return convertibleCalls;
@@ -2408,8 +2408,8 @@ public class ToolService {
     private void reportCompensableToolExecution(ToolExecutionRoundCall call, InvocationContext invocationContext) {
         ToolExecutionRequest request = call.request();
         BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction =
-                ((onCompensableToolExecution != null) && call.hasRunSuccessfully()) ? compensatingActionOf(call) : null;
-        if (compensatingAction != null) {
+                call.compensatingAction();
+        if (onCompensableToolExecution != null && compensatingAction != null) {
             ToolExecution compensableExecution = ToolExecution.builder()
                     .request(request)
                     .result(call.ranResult())
@@ -2417,30 +2417,44 @@ public class ToolService {
                     .build();
             onCompensableToolExecution.accept(
                     compensableExecution,
-                    te -> compensatingAction.apply(te, te.invocationContext()).join());
+                    te -> failOnThrow(() -> compensatingAction.apply(te, te.invocationContext())).join());
         }
     }
 
     /**
-     * The compensating action of a call, or {@code null} when its tool has none: the {@code @CompensateFor} method of
-     * its tool, otherwise the action that the executor of its tool supplies
-     * ({@link ToolExecutor#compensatingAction()}), which runs with the invocation as the current one, as the tool does.
-     * A call without a record of its executor (it was not executed by a {@link ToolExecutionRound}) only has the
-     * former.
+     * Resolves the action of a successful call, or returns {@code null} when its tool has none.
+     * The annotated method takes precedence; a null executor means only annotated methods are available.
      */
-    private @Nullable BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingActionOf(
-            ToolExecutionRoundCall call) {
+    @Nullable BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingActionOf(
+            String toolName, @Nullable ToolExecutor executor, InvocationContext invocationContext) {
         BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> ofCompensatingMethod =
-                compensatingExecutors.get(call.request().name());
-        if ((ofCompensatingMethod != null) || (call.executor() == null)) {
+                compensatingExecutors.get(toolName);
+        if (ofCompensatingMethod != null || executor == null) {
             return ofCompensatingMethod;
         }
-        ToolCompensatingAction ofExecutor = call.executor().compensatingAction();
+        ToolCompensatingAction ofExecutor;
+        try {
+            ofExecutor = CurrentInvocation.callWith(invocationContext, executor::compensatingAction);
+        } catch (Throwable error) {
+            restoreInterruptIfInterrupted(error);
+            return (toolExecution, ctx) -> CompletableFuture.failedFuture(error);
+        }
         if (ofExecutor == null) {
             return null;
         }
-        return (toolExecution, ctx) ->
-                CurrentInvocation.callWith(ctx, () -> ofExecutor.compensate(toolExecution, ctx));
+        return (toolExecution, ctx) -> failOnThrow(
+                ofExecutor,
+                "compensate(ToolExecution, InvocationContext)",
+                () -> CurrentInvocation.callWith(ctx, () -> ofExecutor.compensate(toolExecution, ctx)));
+    }
+
+    private List<ToolExecutionRoundCall> unguardedCalls(
+            List<ToolExecutionRequest> requests, Map<ToolExecutionRequest, ToolExecutionResult> results) {
+        return ToolExecutionRoundCall.unguarded(requests, results).stream()
+                .map(call -> call.hasRunSuccessfully()
+                        ? call.withCompensatingAction(compensatingExecutors.get(call.request().name()))
+                        : call)
+                .toList();
     }
 
     /**
@@ -2719,7 +2733,7 @@ public class ToolService {
             InvocationContext invocationContext,
             AiServiceListenerRegistrar listenerRegistrar) {
         rollBackIfNeeded(
-                ToolExecutionRoundCall.unguarded(toolExecutionRequests, toolResults),
+                unguardedCalls(toolExecutionRequests, toolResults),
                 resultMessages,
                 compensableExecutions,
                 anyToolErrored,
@@ -3391,7 +3405,7 @@ public class ToolService {
             Map<ToolExecutionRequest, ToolExecutionResult> toolResults,
             List<CompensableToolExecution> compensableExecutions,
             InvocationContext invocationContext) {
-        var calls = ToolExecutionRoundCall.unguarded(toolExecutionRequests, toolResults);
+        var calls = unguardedCalls(toolExecutionRequests, toolResults);
         collectCompensableRound(calls, compensableExecutions, invocationContext);
         return firstFailedCall(calls).map(FailedCall::toolName).orElse(null);
     }
@@ -3462,7 +3476,7 @@ public class ToolService {
             // a tool is compensable if it ran successfully, whatever its output guardrails made of the result: its
             // compensating action gets the result it ran with, and its compensation events the guarded result
             BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction =
-                    call.hasRunSuccessfully() ? compensatingActionOf(call) : null;
+                    call.compensatingAction();
             if (compensatingAction != null) {
                 ToolExecution toolExecution = ToolExecution.builder()
                         .request(request)
@@ -3483,10 +3497,6 @@ public class ToolService {
                         compensatingAction));
             }
         }
-    }
-
-    private boolean isCompensable(ToolExecutionRoundCall call) {
-        return call.hasRunSuccessfully() && (compensatingActionOf(call) != null);
     }
 
     private static CompletableFuture<Void> toVoidFuture(@Nullable Object result, Type declaredType) {
@@ -3547,7 +3557,7 @@ public class ToolService {
             List<ToolExecutionRoundCall> calls, boolean[] matched, ToolExecutionRequest request) {
         for (int i = calls.size() - 1; i >= 0; i--) {
             ToolExecutionRoundCall call = calls.get(i);
-            if (!matched[i] && (call.request() == request) && isCompensable(call)) {
+            if (!matched[i] && (call.request() == request) && (call.compensatingAction() != null)) {
                 return i;
             }
         }
@@ -3718,7 +3728,7 @@ public class ToolService {
      * @param resultContentsForLlm the contents the LLM gets for contents of a result of the call, applied to the text
      *                             that replaces the result (see
      *                             {@link GuardedToolExecution#resultContentsForLlm(List)})
-     * @param compensatingAction   the compensating action of the call, as it was when the call was collected: the
+     * @param compensatingAction   the compensating action resolved after the tool executed: the
      *                             {@code @CompensateFor} method of its tool, or the action its executor supplied (see
      *                             {@link ToolExecutor#compensatingAction()})
      */

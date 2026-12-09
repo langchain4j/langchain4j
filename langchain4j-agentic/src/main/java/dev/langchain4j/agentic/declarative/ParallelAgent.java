@@ -68,7 +68,8 @@ public @interface ParallelAgent {
 
     /**
      * When true, if any agent in the hierarchy fails, all previously successful tool
-     * executions with {@code @CompensateFor} actions are compensated in reverse order.
+     * executions with a compensating action (a {@code @CompensateFor} method
+     * or one supplied by the tool's {@code ToolExecutor}) are compensated in reverse order.
      *
      * @return whether to enable cross-agent compensation on error.
      */

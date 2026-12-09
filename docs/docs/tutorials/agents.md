@@ -934,9 +934,9 @@ The error handler is also invoked when an argument is available but cannot be co
 
 ## Cross-agent compensation
 
-When an agentic system performs side effects through tools (e.g., database writes, API calls, financial transactions), a failure partway through the workflow can leave the system in an inconsistent state. Cross-agent compensation tries to solve, or at least mitigate, this problem: if any agent in the hierarchy fails, all previously successful tool invocations with `@CompensateFor` actions are compensated in reverse order.
+When an agentic system performs side effects through tools (e.g., database writes, API calls, financial transactions), a failure partway through the workflow can leave the system in an inconsistent state. Cross-agent compensation tries to solve, or at least mitigate, this problem: if any agent in the hierarchy fails, all previously successful tool invocations with a compensating action (a `@CompensateFor` method or one supplied by the tool's `ToolExecutor`) are compensated in reverse order.
 
-This builds on the per-agent `@CompensateFor` mechanism (see [Tools](/tutorials/tools#compensating-tool-actions)). While per-agent compensation handles tool errors within a single agent, cross-agent compensation handles agent-level failures across an entire hierarchy.
+This builds on the per-agent tool compensation mechanism (see [Tools](/tutorials/tools#compensating-tool-actions)). While per-agent compensation handles tool errors within a single agent, cross-agent compensation handles agent-level failures across an entire hierarchy.
 
 In order to enable this feature set `compensateOnError(true)` on the composed agent builder:
 
@@ -948,15 +948,15 @@ UntypedAgent transferWorkflow = AgenticServices.sequenceBuilder()
         .build();
 ```
 
-If `notificationAgent` throws an exception, the tools invoked by `creditAgent` and `debitAgent` that have `@CompensateFor` methods will be compensated in reverse chronological order (last executed first).
+If `notificationAgent` throws an exception, the tools invoked by `creditAgent` and `debitAgent` that have compensating actions will be compensated in reverse chronological order (last executed first).
 
-A failing tool also starts the compensation, as soon as it fails: whether its error is sent to the LLM, or it fails the agent (for example with `ToolExecutionErrorHandler.failInvocation()`). This happens before the [error handler](#error-handling) of the agentic system decides how to go on, so the tools stay rolled back even if the error handler recovers with `ErrorRecoveryResult.retry()` or `ErrorRecoveryResult.result(...)`. When the error is sent to the LLM, no error handler runs: the agent and the agentic system go on, also to a successful end, with those tools rolled back. For example, if a tool of an agent fails, its error is sent to the LLM, and the LLM then calls that tool again with success, the tool calls with a `@CompensateFor` method that all agents (including this one) made before the failure are undone right away, and the workflow goes on. A retried agent runs again, but the agents that ran before it are not run again, so their tools are not called again.
+A failing tool also starts the compensation, as soon as it fails: whether its error is sent to the LLM, or it fails the agent (for example with `ToolExecutionErrorHandler.failInvocation()`). This happens before the [error handler](#error-handling) of the agentic system decides how to go on, so the tools stay rolled back even if the error handler recovers with `ErrorRecoveryResult.retry()` or `ErrorRecoveryResult.result(...)`. When the error is sent to the LLM, no error handler runs: the agent and the agentic system go on, also to a successful end, with those tools rolled back. For example, if a tool of an agent fails, its error is sent to the LLM, and the LLM then calls that tool again with success, the tool calls with a compensating action that all agents (including this one) made before the failure are undone right away, and the workflow goes on. A retried agent runs again, but the agents that ran before it are not run again, so their tools are not called again.
 
 Tools without a compensating action are simply skipped during compensation. A tool that is not a `@Tool`-annotated method, for example one configured with a `ToolSpecification` and a `ToolExecutor`, has a compensating action when its `ToolExecutor` supplies one (see [Tools](/tutorials/tools#compensating-actions-of-programmatically-defined-tools)).
 
 A rolled-back failure reaches every compensable tool of the hierarchy that ran before it, including the tools that **other agents** ran earlier, not only the ones of the failing agent. A [tool guardrail](/tutorials/tool-guardrails#compensation) that rejects a call or turns a tool result into an error result is a failure like a tool that throws. The tools of the failing agent are rolled back with the reason `TOOL_INPUT_GUARDRAIL_FAILED` or `TOOL_OUTPUT_GUARDRAIL_FAILED` in their `ToolCompensatedEvent`, and the tool whose output was rejected is compensated with its original result. The tools that other agents ran earlier are rolled back like for any other failure of the hierarchy: their compensating actions run, without a reason and without a `ToolCompensatedEvent`. A guardrail rewrite that keeps `isError == false` rolls nothing back.
 
-Compensating actions are defined on tool classes using `@CompensateFor`, the same annotation used for per-agent tool compensation:
+Compensating actions can be supplied by the tool's `ToolExecutor` or defined on tool classes using `@CompensateFor`, as in per-agent tool compensation:
 
 ```java
 public class AccountService {

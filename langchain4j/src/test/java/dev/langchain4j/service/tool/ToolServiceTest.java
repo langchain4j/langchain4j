@@ -28,12 +28,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ToolServiceTest {
 
@@ -423,6 +426,78 @@ class ToolServiceTest {
         });
         compensatingActions.get(0).accept(compensableExecutions.get(0));
         assertThat(calls).containsExactly("credit", "uncredit:credited");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cross_agent_compensation_should_wrap_a_thrown_error_or_null_future(boolean throwsError) {
+        List<String> calls = new ArrayList<>();
+        AssertionError failure = new AssertionError("cannot compensate");
+        ToolExecutor failing = new ToolExecutor() {
+            @Override
+            public String execute(ToolExecutionRequest request, Object memoryId) {
+                return "ok";
+            }
+
+            @Override
+            public ToolCompensatingAction compensatingAction() {
+                return (execution, context) -> {
+                    if (throwsError) {
+                        throw failure;
+                    }
+                    return null;
+                };
+            }
+        };
+        ToolExecutor succeeding = new ToolExecutor() {
+            @Override
+            public String execute(ToolExecutionRequest request, Object memoryId) {
+                return "ok";
+            }
+
+            @Override
+            public ToolCompensatingAction compensatingAction() {
+                return (execution, context) -> {
+                    calls.add("compensated");
+                    return CompletableFuture.completedFuture(null);
+                };
+            }
+        };
+        ToolService toolService = new ToolService();
+        toolService.tools(Map.of(
+                ToolSpecification.builder().name("first").build(), succeeding,
+                ToolSpecification.builder().name("second").build(), failing));
+        List<Runnable> compensations = new ArrayList<>();
+        toolService.onCompensableToolExecution((execution, action) -> compensations.add(() -> action.accept(execution)));
+        UserMessage userMessage = UserMessage.from("transfer");
+        ToolServiceContext toolServiceContext =
+                toolService.createContext(DUMMY_CONTEXT, userMessage, List.of(userMessage));
+        AiServiceContext context = AiServiceContext.create(ToolServiceTest.class);
+        ToolExecutionRound round =
+                toolService.startRound(toolServiceContext, DUMMY_CONTEXT, context.eventListenerRegistrar);
+        round.executeTool(0, ToolExecutionRequest.builder().id("1").name("first").arguments("{}").build(), null, null);
+        round.executeTool(1, ToolExecutionRequest.builder().id("2").name("second").arguments("{}").build(), null, null);
+        toolService.processToolResults(
+                context, round.complete(), new ArrayList<>(), DUMMY_CONTEXT, toolServiceContext);
+
+        List<Exception> failures = new ArrayList<>();
+        for (int i = compensations.size() - 1; i >= 0; i--) {
+            try {
+                compensations.get(i).run();
+            } catch (Exception e) {
+                failures.add(e);
+            }
+        }
+
+        assertThat(calls).containsExactly("compensated");
+        assertThat(failures).singleElement().satisfies(error -> {
+            assertThat(error).isInstanceOf(CompletionException.class);
+            if (throwsError) {
+                assertThat(error.getCause()).isSameAs(failure);
+            } else {
+                assertThat(error.getCause()).isInstanceOf(IllegalStateException.class).hasMessageContaining("returned null");
+            }
+        });
     }
 
     @Test

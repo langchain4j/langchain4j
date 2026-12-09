@@ -102,8 +102,8 @@ public interface ToolExecutor {
      * same way: it runs when the AI Service rolls back the tool calls of an invocation (see
      * {@link AiServices#compensateOnToolErrors(boolean)}).
      * <p>
-     * The AI Service calls this method after an execution of the tool that succeeded, possibly more than once, so it
-     * should only return the action.
+     * This method may be called more than once and from any thread. It should only return the action,
+     * without side effects or blocking. LangChain4j uses the action returned right after the successful tool execution.
      *
      * @return the compensating action of the tool, or {@code null} (the default) when the tool has none
      * @since 1.25.0

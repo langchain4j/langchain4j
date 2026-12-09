@@ -9,10 +9,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.observability.api.event.ToolCompensatedEvent;
 import dev.langchain4j.observability.api.listener.ToolCompensatedEventListener;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
+import dev.langchain4j.service.tool.ToolCompensatingAction;
+import dev.langchain4j.service.tool.ToolExecutionResult;
+import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Mode;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Model;
@@ -20,6 +26,7 @@ import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Service;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -78,6 +85,67 @@ class ToolApprovalCompensationTest {
         return policy(call -> call.name().equals("credit") && call.arguments().contains("1000")
                 ? ToolCallPolicyDecision.deny("Too much.")
                 : ToolCallPolicyDecision.allow());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void approved_executor_supplied_tools_are_compensated_but_denied_calls_are_not(Mode mode) {
+        ToolExecutor credit = new ToolExecutor() {
+            @Override
+            public String execute(ToolExecutionRequest request, Object memoryId) {
+                bank.log.add("credit " + request.arguments());
+                return "credited";
+            }
+
+            @Override
+            public CompletableFuture<ToolExecutionResult> executeAsync(
+                    ToolExecutionRequest request, InvocationContext context) {
+                try {
+                    return CompletableFuture.completedFuture(executeWithContext(request, context));
+                } catch (Throwable e) {
+                    return CompletableFuture.failedFuture(e);
+                }
+            }
+
+            @Override
+            public ToolCompensatingAction compensatingAction() {
+                return (execution, context) -> {
+                    bank.log.add("uncredit " + execution.request().arguments());
+                    return CompletableFuture.completedFuture(null);
+                };
+            }
+        };
+        Model model = model(
+                mode,
+                AiMessage.from(toolCall("credit", Map.of("amount", 10)), toolCall("credit", Map.of("amount", 1000))),
+                AiMessage.from(toolCall("withdraw", Map.of())),
+                AiMessage.from("Something failed."));
+        Service service = ToolApprovalHarness.service(mode, model, services -> services
+                .tools(Map.of(ToolSpecification.builder().name("credit").build(), credit))
+                .tools(new Object() {
+                    @Tool
+                    String withdraw() {
+                        return bank.withdraw();
+                    }
+                })
+                .toolCallPolicy(policy(call -> call.name().equals("credit")
+                        ? call.arguments().contains("1000")
+                                ? ToolCallPolicyDecision.deny("Too much.")
+                                : ToolCallPolicyDecision.requireApproval("Approve credit.")
+                        : ToolCallPolicyDecision.allow()))
+                .compensateOnToolErrors(true)
+                .toolExecutionErrorHandler((error, context) -> ToolErrorHandlerResult.text(error.getMessage()))
+                .registerListeners((ToolCompensatedEventListener) compensatedEvents::add));
+
+        ToolApprovalRequest suspended = service.chat("Credit and withdraw").suspension();
+        assertThat(suspended.toolCalls()).extracting(ToolCallWithStatus::status)
+                .containsExactly(ToolCallWithStatus.Status.APPROVAL_REQUIRED, ToolCallWithStatus.Status.DENIED);
+
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Something failed.");
+
+        assertThat(bank.log).containsExactly("credit {\"amount\":10}", "withdraw", "uncredit {\"amount\":10}");
+        assertThat(compensatedEvents).extracting(event -> event.request().arguments())
+                .containsExactly("{\"amount\":10}");
     }
 
     @ParameterizedTest

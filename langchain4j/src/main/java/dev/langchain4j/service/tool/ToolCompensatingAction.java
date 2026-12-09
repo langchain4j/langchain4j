@@ -17,9 +17,10 @@ public interface ToolCompensatingAction {
     /**
      * Undoes an execution of the tool.
      * <p>
-     * The rollback waits until the returned future completes before it runs the next compensating action. An
-     * implementation that throws, or whose future completes exceptionally, is a compensating action that failed: the
-     * other compensating actions still run.
+     * The rollback waits until the returned future completes before it runs the next compensating action.
+     * Implementations must report every failure by returning a failed future ({@code CompletableFuture.failedFuture(e)}),
+     * never {@code null}. A thrown exception is treated the same way: the compensating action fails,
+     * but the other compensating actions still run.
      *
      * @param toolExecution     the execution to undo, with the request the tool was executed with and the result it
      *                          returned

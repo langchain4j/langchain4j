@@ -2228,15 +2228,19 @@ class CreditToolExecutor implements ToolExecutor {
 
     @Override
     public String execute(ToolExecutionRequest request, Object memoryId) {
-        return credit(request.arguments()); // returns the id of the transaction, e.g. "TX-42"
+        return credit(request.arguments()); // application method returning a transaction id, e.g. "TX-42"
     }
 
     @Override
     public ToolCompensatingAction compensatingAction() {
         return (toolExecution, invocationContext) -> {
             String transactionId = toolExecution.result(); // "TX-42"
-            reverseTransaction(transactionId);
-            return CompletableFuture.completedFuture(null);
+            try {
+                reverseTransaction(transactionId); // application method
+                return CompletableFuture.completedFuture(null);
+            } catch (Exception e) {
+                return CompletableFuture.failedFuture(e);
+            }
         };
     }
 }
@@ -2245,9 +2249,19 @@ class CreditToolExecutor implements ToolExecutor {
 The action gets the `ToolExecution` to undo, with the request and the result of the tool, and the
 `InvocationContext` of the call to the AI Service. It returns a `CompletableFuture`:
 the rollback waits until it completes before it runs the next compensating action.
-An action that throws, or whose `CompletableFuture` completes with an error, counts as a failed compensating action
+Report a failure by returning a failed future; a thrown exception is treated the same way
 (see the notes below).
 An executor that does not override `compensatingAction()` has no compensating action, so its tool is never undone.
+
+Register the executor with its tool specification and enable compensation:
+
+```java
+Bank bank = AiServices.builder(Bank.class)
+        .chatModel(chatModel)
+        .tools(Map.of(creditToolSpecification, new CreditToolExecutor()))
+        .compensateOnToolErrors(true)
+        .build();
+```
 
 Everything else in this section applies to these compensating actions as it does to `@CompensateFor` methods.
 
