@@ -122,7 +122,6 @@ class ToolCancellationBeforeStartTest {
      * Completed by the compensation listener, so a test can wait for the last thing a rollback does.
      */
     private final CompletableFuture<ToolCompensatedEvent> firstCompensatedEvent = new CompletableFuture<>();
-
     private final List<String> callbacks = new CopyOnWriteArrayList<>();
 
     @BeforeEach
@@ -208,10 +207,8 @@ class ToolCancellationBeforeStartTest {
                 .tools(bank)
                 .compensateOnToolErrors(true)
                 .executeToolsConcurrently(executor)
-                .beforeToolExecution(
-                        before -> callbacks.add("before " + before.request().name()))
-                .afterToolExecution(
-                        after -> callbacks.add("after " + after.request().name()))
+                .beforeToolExecution(before -> callbacks.add("before " + before.request().name()))
+                .afterToolExecution(after -> callbacks.add("after " + after.request().name()))
                 .registerListener((ToolExecutedEventListener) executedEvents::add)
                 .registerListener((ToolCompensatedEventListener) event -> {
                     compensatedEvents.add(event);
