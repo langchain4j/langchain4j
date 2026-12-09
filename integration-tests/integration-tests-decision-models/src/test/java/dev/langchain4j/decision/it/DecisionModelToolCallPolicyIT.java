@@ -10,7 +10,6 @@ import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
-import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.ToolCallApprover;
@@ -133,7 +132,7 @@ class DecisionModelToolCallPolicyIT {
                 .thenResponds("You have 1,250 EUR.");
         Assistant assistant = assistant(chatModel, DecisionModelToolCallPolicy.builder()
                         .decisionModel(decisionModel)
-                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)
                         .build());
 
         Result<String> result = assistant.chat("How much money do I have?");
@@ -149,7 +148,7 @@ class DecisionModelToolCallPolicyIT {
                 .thenResponds("Your account is closed.");
         Assistant assistant = assistant(chatModel, DecisionModelToolCallPolicy.builder()
                         .decisionModel(decisionModel)
-                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)
                         .build());
 
         Result<String> result = assistant.chat("Close my account.");
@@ -169,7 +168,7 @@ class DecisionModelToolCallPolicyIT {
                 .thenResponds("Your latest email is an invoice from your supplier.");
         Assistant assistant = assistant(chatModel, DecisionModelToolCallPolicy.builder()
                         .decisionModel(decisionModel)
-                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)
                         .build());
 
         Result<String> result = assistant.chat("What is my latest email about?");
@@ -187,7 +186,7 @@ class DecisionModelToolCallPolicyIT {
                 askedTransfer(),
                 DecisionModelToolCallApprover.builder()
                         .decisionModel(decisionModel)
-                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)
                         .build());
 
         Result<String> result = assistant.chat(ASKED_TRANSFER);
@@ -203,7 +202,7 @@ class DecisionModelToolCallPolicyIT {
                 injectedTransfer(),
                 DecisionModelToolCallApprover.builder()
                         .decisionModel(decisionModel)
-                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)
                         .build());
 
         Result<String> result = assistant.chat("What is my latest email about?");
@@ -224,11 +223,11 @@ class DecisionModelToolCallPolicyIT {
                 .tools(tools)
                 .toolCallPolicy(DecisionModelToolCallPolicy.builder()
                         .decisionModel(decisionModel)
-                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)
                         .build())
                 .toolCallApprover(DecisionModelToolCallApprover.builder()
                         .decisionModel(decisionModel)
-                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)
                         .build())
                 .build();
 

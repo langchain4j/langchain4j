@@ -13,7 +13,6 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.input.PromptTemplate;
-import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolCallApprover;
 import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
@@ -110,6 +109,23 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
     public static final PromptTemplate DEFAULT_RETRIEVED_CONTENT_TEMPLATE =
             ToolCallPolicyUtils.DEFAULT_RETRIEVED_CONTENT_TEMPLATE;
 
+    /**
+     * What the approver does when the decision model fails or refuses to answer.
+     */
+    public enum FallbackStrategy {
+
+        /**
+         * The calls are escalated, so they wait for a person, and a warning is logged.
+         */
+        ESCALATE,
+
+        /**
+         * The approver fails with the error of the decision model, so the AI Service invocation fails and no call of the LLM
+         * response runs.
+         */
+        FAIL
+    }
+
     private final ToolCallJudge judge;
     private final double approveThreshold;
     private final @Nullable Double rejectThreshold;
@@ -138,7 +154,7 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
         this.rejectToolResultText = ensureNotBlank(
                 getOrDefault(builder.rejectToolResultText, DecisionModelToolCallPolicy.DEFAULT_DENY_TOOL_RESULT_TEXT),
                 "rejectToolResultText");
-        this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.REQUIRE_APPROVAL);
+        this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.ESCALATE);
         this.judge = new ToolCallJudge(
                 ensureNotNull(builder.decisionModel, "decisionModel"),
                 getOrDefault(builder.approveQuestion, DEFAULT_APPROVE_QUESTION),
@@ -163,7 +179,7 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
     @Override
     public ToolCallApproverResult decide(ToolCallApproverRequest request) {
         return ToolCallPolicyUtils.approveWithModel(
-                request, judge::judge, this::decisionOf, fallbackStrategy, log, FALLBACK_LOG_MESSAGE);
+                request, judge::judge, this::decisionOf, fallbackStrategy == FallbackStrategy.FAIL, log, FALLBACK_LOG_MESSAGE);
     }
 
     @Override
@@ -174,7 +190,7 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
                 (policyRequest, positions) -> CurrentInvocation.callWith(
                         policyRequest.invocationContext(), () -> judge.judgeAsync(policyRequest, positions)),
                 this::decisionOf,
-                fallbackStrategy,
+                fallbackStrategy == FallbackStrategy.FAIL,
                 log,
                 FALLBACK_LOG_MESSAGE);
     }
@@ -302,7 +318,7 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
         /**
          * Sets what the approver does when the decision model fails or refuses to answer.
          * <p>
-         * Default value is {@link FallbackStrategy#REQUIRE_APPROVAL}. A decision model that does not support
+         * Default value is {@link FallbackStrategy#ESCALATE}. A decision model that does not support
          * asynchronous calls always fails asynchronous, streaming and reactive AI Services, whatever the strategy.
          */
         public Builder fallbackStrategy(FallbackStrategy fallbackStrategy) {

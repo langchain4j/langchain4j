@@ -12,7 +12,6 @@ import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.input.PromptTemplate;
-import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
@@ -137,6 +136,23 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
     static final int DEFAULT_MAX_MESSAGES = 30;
     static final int DEFAULT_MAX_MESSAGE_LENGTH = 2000;
 
+    /**
+     * What the policy does when the decision model fails or refuses to answer.
+     */
+    public enum FallbackStrategy {
+
+        /**
+         * Every call of the LLM response waits for approval, and a warning is logged.
+         */
+        REQUIRE_APPROVAL,
+
+        /**
+         * The policy fails with the error of the decision model, so the AI Service invocation fails and no call of the LLM
+         * response runs.
+         */
+        FAIL
+    }
+
     private final ToolCallJudge judge;
     private final double requireApprovalThreshold;
     private final @Nullable Double denyThreshold;
@@ -182,7 +198,7 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
     @Override
     public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
         return ToolCallPolicyUtils.decideWithModel(
-                request, judge::judge, this::decisionOf, fallbackStrategy, log, FALLBACK_LOG_MESSAGE);
+                request, judge::judge, this::decisionOf, fallbackStrategy == FallbackStrategy.FAIL, log, FALLBACK_LOG_MESSAGE);
     }
 
     @Override
@@ -193,7 +209,7 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
                 (policyRequest, positions) -> CurrentInvocation.callWith(
                         policyRequest.invocationContext(), () -> judge.judgeAsync(policyRequest, positions)),
                 this::decisionOf,
-                fallbackStrategy,
+                fallbackStrategy == FallbackStrategy.FAIL,
                 log,
                 FALLBACK_LOG_MESSAGE);
     }

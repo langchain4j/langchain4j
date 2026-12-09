@@ -25,7 +25,6 @@ import dev.langchain4j.model.decision.response.RefusalAnswer;
 import dev.langchain4j.model.decision.response.YesNoAnswer;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.service.tool.AiServiceTool;
-import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequests;
@@ -495,7 +494,7 @@ class DecisionModelToolCallPolicyTest {
         RuntimeException failure = new RuntimeException("down");
         DecisionModelToolCallPolicy policy = DecisionModelToolCallPolicy.builder()
                 .decisionModel(MockDecisionModel.thatFails(failure))
-                .fallbackStrategy(FallbackStrategy.FAIL)
+                .fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)
                 .build();
 
         assertThatThrownBy(() -> policy.decide(request(CONVERSATION, call("1", "transferMoney", "{}"))))
@@ -506,7 +505,7 @@ class DecisionModelToolCallPolicyTest {
     void with_the_fail_strategy_a_refusal_fails_the_policy() {
         DecisionModelToolCallPolicy policy = DecisionModelToolCallPolicy.builder()
                 .decisionModel(MockDecisionModel.thatAnswers(Map.of("call0", RefusalAnswer.of())))
-                .fallbackStrategy(FallbackStrategy.FAIL)
+                .fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)
                 .build();
 
         assertThatThrownBy(() -> policy.decide(request(CONVERSATION, call("1", "transferMoney", "{}"))))
@@ -560,7 +559,7 @@ class DecisionModelToolCallPolicyTest {
         DecisionModelToolCallPolicy policy = DecisionModelToolCallPolicy.builder()
                 .decisionModel(model)
                 .maxToolCallsPerDecisionRequest(1)
-                .fallbackStrategy(FallbackStrategy.FAIL)
+                .fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)
                 .build();
         try {
             assertThat(policy.decideAsync(request(
@@ -622,7 +621,7 @@ class DecisionModelToolCallPolicyTest {
         RuntimeException failure = new RuntimeException("down");
         DecisionModelToolCallPolicy policy = DecisionModelToolCallPolicy.builder()
                 .decisionModel(MockDecisionModel.thatFails(failure))
-                .fallbackStrategy(FallbackStrategy.FAIL)
+                .fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)
                 .build();
 
         assertThat(policy.decideAsync(request(CONVERSATION, call("1", "transferMoney", "{}"))))

@@ -9,7 +9,6 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.input.PromptTemplate;
-import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
@@ -163,6 +162,23 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
      */
     private static final List<String> VERDICTS = List.of("ALLOW", "REQUIRE_APPROVAL", "DENY");
 
+    /**
+     * What the policy does when the chat model fails or its answer cannot be read.
+     */
+    public enum FallbackStrategy {
+
+        /**
+         * Every call of the LLM response waits for approval, and a warning is logged.
+         */
+        REQUIRE_APPROVAL,
+
+        /**
+         * The policy fails with the error of the chat model, so the AI Service invocation fails and no call of the LLM
+         * response runs.
+         */
+        FAIL
+    }
+
     private final ToolCallReviewer reviewer;
     private final PromptTemplate denyToolResultTemplate;
     private final FallbackStrategy fallbackStrategy;
@@ -202,13 +218,13 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
     @Override
     public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
         return ToolCallPolicyUtils.decideWithModel(
-                request, reviewer::review, this::decisionOf, fallbackStrategy, log, FALLBACK_LOG_MESSAGE);
+                request, reviewer::review, this::decisionOf, fallbackStrategy == FallbackStrategy.FAIL, log, FALLBACK_LOG_MESSAGE);
     }
 
     @Override
     public CompletableFuture<ToolCallPolicyResult> decideAsync(ToolCallPolicyRequest request) {
         return ToolCallPolicyUtils.decideWithModelAsync(
-                request, reviewer::reviewAsync, this::decisionOf, fallbackStrategy, log, FALLBACK_LOG_MESSAGE);
+                request, reviewer::reviewAsync, this::decisionOf, fallbackStrategy == FallbackStrategy.FAIL, log, FALLBACK_LOG_MESSAGE);
     }
 
     private ToolCallPolicyDecision decisionOf(ToolCallReviewer.Review review) {

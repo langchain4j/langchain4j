@@ -9,7 +9,6 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.input.PromptTemplate;
-import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolCallApprover;
 import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
@@ -155,6 +154,23 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
      */
     private static final List<String> VERDICTS = List.of("APPROVE", "ESCALATE", "DENY");
 
+    /**
+     * What the approver does when the reviewer fails or its answer cannot be read.
+     */
+    public enum FallbackStrategy {
+
+        /**
+         * The calls are escalated, so they wait for a person, and a warning is logged.
+         */
+        ESCALATE,
+
+        /**
+         * The approver fails with the error of the reviewer, so the AI Service invocation fails and no call of the LLM
+         * response runs.
+         */
+        FAIL
+    }
+
     private final ToolCallReviewer reviewer;
     private final PromptTemplate rejectToolResultTemplate;
     private final FallbackStrategy fallbackStrategy;
@@ -185,7 +201,7 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
                 getOrDefault(builder.rejectToolResultTemplate, DEFAULT_REJECT_TOOL_RESULT_TEMPLATE),
                 "rejectToolResultTemplate",
                 "reason");
-        this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.REQUIRE_APPROVAL);
+        this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.ESCALATE);
         this.rejectCalls = getOrDefault(builder.rejectCalls, false);
         if (!rejectCalls && builder.rejectToolResultTemplate != null) {
             throw new IllegalArgumentException(
@@ -196,13 +212,13 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
     @Override
     public ToolCallApproverResult decide(ToolCallApproverRequest request) {
         return ToolCallPolicyUtils.approveWithModel(
-                request, reviewer::review, this::decisionOf, fallbackStrategy, log, FALLBACK_LOG_MESSAGE);
+                request, reviewer::review, this::decisionOf, fallbackStrategy == FallbackStrategy.FAIL, log, FALLBACK_LOG_MESSAGE);
     }
 
     @Override
     public CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
         return ToolCallPolicyUtils.approveWithModelAsync(
-                request, reviewer::reviewAsync, this::decisionOf, fallbackStrategy, log, FALLBACK_LOG_MESSAGE);
+                request, reviewer::reviewAsync, this::decisionOf, fallbackStrategy == FallbackStrategy.FAIL, log, FALLBACK_LOG_MESSAGE);
     }
 
     private ToolCallApproverDecision decisionOf(PendingToolCall call, ToolCallReviewer.Review review) {
@@ -358,7 +374,7 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
         /**
          * Sets what the approver does when the reviewer fails or its answer cannot be read.
          * <p>
-         * Default value is {@link FallbackStrategy#REQUIRE_APPROVAL}. A chat model that does not support
+         * Default value is {@link FallbackStrategy#ESCALATE}. A chat model that does not support
          * asynchronous calls always fails asynchronous, streaming and reactive AI Services, whatever the strategy.
          */
         public Builder fallbackStrategy(FallbackStrategy fallbackStrategy) {

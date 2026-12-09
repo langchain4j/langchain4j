@@ -24,7 +24,6 @@ import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.tool.AiServiceTool;
-import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.PolicyAndApproverRound;
@@ -372,7 +371,7 @@ class ChatModelToolCallApproverTest {
                 ToolCallPolicy.requireApprovalForAll(),
                 ChatModelToolCallApprover.builder()
                         .chatModel(MockChatModel.thatResponds("not JSON"))
-                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .fallbackStrategy(ChatModelToolCallApprover.FallbackStrategy.FAIL)
                         .build());
 
         assertThatThrownBy(() -> approver.decide(request(call("1", "transferMoney", "{}"))))
@@ -399,7 +398,7 @@ class ChatModelToolCallApproverTest {
                 ToolCallPolicy.requireApprovalForAll(),
                 ChatModelToolCallApprover.builder()
                         .chatModel(MockChatModel.thatFails(failure))
-                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .fallbackStrategy(ChatModelToolCallApprover.FallbackStrategy.FAIL)
                         .build());
 
         assertThat(approver.decideAsync(request(call("1", "transferMoney", "{}"))))

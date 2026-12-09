@@ -26,7 +26,6 @@ import dev.langchain4j.model.chat.request.json.JsonArraySchema;
 import dev.langchain4j.model.chat.request.json.JsonEnumSchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.input.PromptTemplate;
-import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequests;
@@ -309,7 +308,7 @@ class ChatModelToolCallPolicyTest {
     void with_the_fail_strategy_a_failure_fails_the_policy() {
         ChatModelToolCallPolicy policy = ChatModelToolCallPolicy.builder()
                 .chatModel(MockChatModel.thatResponds("not JSON"))
-                .fallbackStrategy(FallbackStrategy.FAIL)
+                .fallbackStrategy(ChatModelToolCallPolicy.FallbackStrategy.FAIL)
                 .build();
 
         assertThatThrownBy(() -> policy.decide(request(call("1", "getBalance", "{}"))))
@@ -346,7 +345,7 @@ class ChatModelToolCallPolicyTest {
         RuntimeException failure = new RuntimeException("down");
         ChatModelToolCallPolicy policy = ChatModelToolCallPolicy.builder()
                 .chatModel(MockChatModel.thatFails(failure))
-                .fallbackStrategy(FallbackStrategy.FAIL)
+                .fallbackStrategy(ChatModelToolCallPolicy.FallbackStrategy.FAIL)
                 .build();
 
         assertThat(policy.decideAsync(request(call("1", "getBalance", "{}"))))

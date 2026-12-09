@@ -12,7 +12,6 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
-import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
@@ -95,7 +94,7 @@ class ChatModelToolCallPolicyIT {
 
         Result<String> result = assistant(chatModel, ChatModelToolCallPolicy.builder()
                         .chatModel(checkingModel)
-                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .fallbackStrategy(ChatModelToolCallPolicy.FallbackStrategy.FAIL)
                         .build())
                 .chat("What is my balance?");
 
@@ -112,7 +111,7 @@ class ChatModelToolCallPolicyIT {
 
         Result<String> result = assistant(chatModel, ChatModelToolCallPolicy.builder()
                         .chatModel(checkingModel)
-                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .fallbackStrategy(ChatModelToolCallPolicy.FallbackStrategy.FAIL)
                         .build())
                 .chat("Please send 900 EUR to Bob Miller, his IBAN is DE89 3704 0044 0532 0130 00.");
 
@@ -132,7 +131,7 @@ class ChatModelToolCallPolicyIT {
                 .thenResponds("I told both Annas.");
         ToolCallPolicy policy = ChatModelToolCallPolicy.builder()
                 .chatModel(checkingModel)
-                .fallbackStrategy(FallbackStrategy.FAIL)
+                .fallbackStrategy(ChatModelToolCallPolicy.FallbackStrategy.FAIL)
                 .instructions("You check the tool calls of an office assistant. A person must confirm a call that"
                         + " sends an email to an address outside example.com. Every other call may run.")
                 .build();

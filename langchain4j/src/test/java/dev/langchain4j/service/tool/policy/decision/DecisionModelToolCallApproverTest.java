@@ -17,7 +17,6 @@ import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.policy.DecidedToolCall;
-import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.PolicyAndApproverRound;
 import dev.langchain4j.service.tool.policy.ToolCallApprover;
@@ -254,7 +253,7 @@ class DecisionModelToolCallApproverTest {
         RuntimeException failure = new RuntimeException("down");
         PolicyAndApproverRound approver = policyThenApprover(DecisionModelToolCallApprover.builder()
                 .decisionModel(MockDecisionModel.thatFails(failure))
-                .fallbackStrategy(FallbackStrategy.FAIL)
+                .fallbackStrategy(DecisionModelToolCallApprover.FallbackStrategy.FAIL)
                 .build());
 
         assertThatThrownBy(() -> approver.decide(request(call("1", "transferMoney", "{}"))))

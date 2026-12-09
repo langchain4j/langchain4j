@@ -12,7 +12,6 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
-import dev.langchain4j.service.tool.policy.FallbackStrategy;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApprover;
@@ -97,7 +96,7 @@ class ChatModelToolCallApproverIT {
                 .tools(tools)
                 .toolCallApprover(ChatModelToolCallApprover.builder()
                         .chatModel(reviewer)
-                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .fallbackStrategy(ChatModelToolCallApprover.FallbackStrategy.FAIL)
                         .build())
                 .build();
 
@@ -120,7 +119,7 @@ class ChatModelToolCallApproverIT {
                 .tools(tools)
                 .toolCallApprover(ChatModelToolCallApprover.builder()
                         .chatModel(reviewer)
-                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .fallbackStrategy(ChatModelToolCallApprover.FallbackStrategy.FAIL)
                         .build())
                 .build();
 
@@ -142,7 +141,7 @@ class ChatModelToolCallApproverIT {
                 .tools(tools)
                 .toolCallApprover(ChatModelToolCallApprover.builder()
                         .chatModel(reviewer)
-                        .fallbackStrategy(FallbackStrategy.FAIL)
+                        .fallbackStrategy(ChatModelToolCallApprover.FallbackStrategy.FAIL)
                         .build())
                 .build();
 

@@ -54,21 +54,22 @@ public final class ToolCallPolicyUtils {
     /**
      * Decides about the calls of {@code request} with a model, for the tool call policies of LangChain4j that ask a
      * model: the model checks the calls it can see as they run (see {@link #canBeReviewed(ToolCallPolicyRequest, int)}),
-     * and every other call waits for approval. When the model fails, {@code fallbackStrategy} applies: every call
-     * waits for approval, or the failure is thrown.
+     * and every other call waits for approval. When the model fails, every call waits for approval, or the
+     * failure is thrown if {@code failOnModelFailure} is {@code true}.
      *
-     * @param review          checks the calls at the given positions of the request, with one answer per call, in
-     *                        the same order
-     * @param decisionOf      the decision for the answer of the model about a call
-     * @param log             logs a failure of the model that the policy falls back from
-     * @param fallbackMessage the message of that log entry
-     * @param <A>             the type of an answer of the model
+     * @param review             checks the calls at the given positions of the request, with one answer per call, in
+     *                           the same order
+     * @param decisionOf         the decision for the answer of the model about a call
+     * @param failOnModelFailure whether a failure of the model fails the policy instead of falling back
+     * @param log                logs a failure of the model that the policy falls back from
+     * @param fallbackMessage    the message of that log entry
+     * @param <A>                the type of an answer of the model
      */
     public static <A> ToolCallPolicyResult decideWithModel(
             ToolCallPolicyRequest request,
             BiFunction<ToolCallPolicyRequest, List<Integer>, List<A>> review,
             Function<A, ToolCallPolicyDecision> decisionOf,
-            FallbackStrategy fallbackStrategy,
+            boolean failOnModelFailure,
             Logger log,
             String fallbackMessage) {
         ensureNotNull(request, "request");
@@ -79,20 +80,20 @@ public final class ToolCallPolicyUtils {
         try {
             return policyResult(request, checked, review.apply(request, checked), decisionOf);
         } catch (RuntimeException e) {
-            return policyFallback(request, e, fallbackStrategy, log, fallbackMessage);
+            return policyFallback(request, e, failOnModelFailure, log, fallbackMessage);
         }
     }
 
     /**
      * Non-blocking counterpart of
-     * {@link #decideWithModel(ToolCallPolicyRequest, BiFunction, Function, FallbackStrategy, Logger, String)}: nothing
+     * {@link #decideWithModel(ToolCallPolicyRequest, BiFunction, Function, boolean, Logger, String)}: nothing
      * is thrown, every failure fails the returned future. Cancelling the returned future cancels the check of the model.
      */
     public static <A> CompletableFuture<ToolCallPolicyResult> decideWithModelAsync(
             ToolCallPolicyRequest request,
             BiFunction<ToolCallPolicyRequest, List<Integer>, CompletableFuture<List<A>>> review,
             Function<A, ToolCallPolicyDecision> decisionOf,
-            FallbackStrategy fallbackStrategy,
+            boolean failOnModelFailure,
             Logger log,
             String fallbackMessage) {
         return failOnThrow(() -> {
@@ -104,7 +105,7 @@ public final class ToolCallPolicyUtils {
             CompletableFuture<List<A>> reviewing = failOnThrow(() -> review.apply(request, checked));
             CompletableFuture<ToolCallPolicyResult> decided = reviewing.handle((answers, failure) -> (failure == null)
                     ? policyResult(request, checked, answers, decisionOf)
-                    : policyFallback(request, failure, fallbackStrategy, log, fallbackMessage));
+                    : policyFallback(request, failure, failOnModelFailure, log, fallbackMessage));
             propagateCancellation(decided, reviewing);
             return decided;
         });
@@ -141,10 +142,10 @@ public final class ToolCallPolicyUtils {
     private static ToolCallPolicyResult policyFallback(
             ToolCallPolicyRequest request,
             Throwable failure,
-            FallbackStrategy fallbackStrategy,
+            boolean failOnModelFailure,
             Logger log,
             String fallbackMessage) {
-        logFallback(failure, fallbackStrategy, log, fallbackMessage);
+        logFallback(failure, failOnModelFailure, log, fallbackMessage);
         return ToolCallPolicyResult.from(notChecked(request));
     }
 
@@ -152,20 +153,21 @@ public final class ToolCallPolicyUtils {
      * Decides about the calls of {@code request} with a model, for the tool call approvers of LangChain4j that ask a
      * model: the model reviews the calls it can see as they will run (see
      * {@link #canBeReviewed(ToolCallPolicyRequest, int)}), and every other call is escalated to a person. When the
-     * model fails, {@code fallbackStrategy} applies: every call is escalated, or the failure is thrown.
+     * model fails, every call is escalated, or the failure is thrown if {@code failOnModelFailure} is {@code true}.
      *
-     * @param review          reviews the calls at the given positions of the policy request the calls come from,
-     *                        with one answer per call, in the same order
-     * @param decisionOf      the decision for the answer of the model about a call
-     * @param log             logs a failure of the model that the approver falls back from
-     * @param fallbackMessage the message of that log entry
-     * @param <A>             the type of an answer of the model
+     * @param review             reviews the calls at the given positions of the policy request the calls come from,
+     *                           with one answer per call, in the same order
+     * @param decisionOf         the decision for the answer of the model about a call
+     * @param failOnModelFailure whether a failure of the model fails the approver instead of falling back
+     * @param log                logs a failure of the model that the approver falls back from
+     * @param fallbackMessage    the message of that log entry
+     * @param <A>                the type of an answer of the model
      */
     public static <A> ToolCallApproverResult approveWithModel(
             ToolCallApproverRequest request,
             BiFunction<ToolCallPolicyRequest, List<Integer>, List<A>> review,
             BiFunction<PendingToolCall, A, ToolCallApproverDecision> decisionOf,
-            FallbackStrategy fallbackStrategy,
+            boolean failOnModelFailure,
             Logger log,
             String fallbackMessage) {
         ensureNotNull(request, "request");
@@ -176,13 +178,13 @@ public final class ToolCallPolicyUtils {
         try {
             return approverResult(request, reviewed, review.apply(request.policyRequest(), reviewed), decisionOf);
         } catch (RuntimeException e) {
-            return approverFallback(request, e, fallbackStrategy, log, fallbackMessage);
+            return approverFallback(request, e, failOnModelFailure, log, fallbackMessage);
         }
     }
 
     /**
      * Non-blocking counterpart of
-     * {@link #approveWithModel(ToolCallApproverRequest, BiFunction, BiFunction, FallbackStrategy, Logger, String)}:
+     * {@link #approveWithModel(ToolCallApproverRequest, BiFunction, BiFunction, boolean, Logger, String)}:
      * nothing is thrown, every failure fails the returned future. Cancelling the returned future cancels the review of
      * the model.
      */
@@ -190,7 +192,7 @@ public final class ToolCallPolicyUtils {
             ToolCallApproverRequest request,
             BiFunction<ToolCallPolicyRequest, List<Integer>, CompletableFuture<List<A>>> review,
             BiFunction<PendingToolCall, A, ToolCallApproverDecision> decisionOf,
-            FallbackStrategy fallbackStrategy,
+            boolean failOnModelFailure,
             Logger log,
             String fallbackMessage) {
         return failOnThrow(() -> {
@@ -202,7 +204,7 @@ public final class ToolCallPolicyUtils {
             CompletableFuture<List<A>> reviewing = failOnThrow(() -> review.apply(request.policyRequest(), reviewed));
             CompletableFuture<ToolCallApproverResult> decided = reviewing.handle((answers, failure) -> (failure == null)
                     ? approverResult(request, reviewed, answers, decisionOf)
-                    : approverFallback(request, failure, fallbackStrategy, log, fallbackMessage));
+                    : approverFallback(request, failure, failOnModelFailure, log, fallbackMessage));
             propagateCancellation(decided, reviewing);
             return decided;
         });
@@ -242,18 +244,19 @@ public final class ToolCallPolicyUtils {
     private static ToolCallApproverResult approverFallback(
             ToolCallApproverRequest request,
             Throwable failure,
-            FallbackStrategy fallbackStrategy,
+            boolean failOnModelFailure,
             Logger log,
             String fallbackMessage) {
-        logFallback(failure, fallbackStrategy, log, fallbackMessage);
+        logFallback(failure, failOnModelFailure, log, fallbackMessage);
         return escalateAll(request);
     }
 
     /**
-     * Throws the failure of a model when the strategy or the failure does not allow a fallback, and logs it otherwise.
+     * Throws the failure of a model when {@code failOnModelFailure} is {@code true} or the failure does not allow a
+     * fallback, and logs it otherwise.
      */
-    private static void logFallback(Throwable failure, FallbackStrategy fallbackStrategy, Logger log, String message) {
-        if (fallbackStrategy == FallbackStrategy.FAIL || mustNotFallBack(failure)) {
+    private static void logFallback(Throwable failure, boolean failOnModelFailure, Logger log, String message) {
+        if (failOnModelFailure || mustNotFallBack(failure)) {
             throw asRuntimeException(failure);
         }
         log.warn(message, unwrapCompletionException(failure));
@@ -476,7 +479,7 @@ public final class ToolCallPolicyUtils {
      * @param markRetrievedContent whether the retrieved content is marked
      * @param template             the template given to the builder; {@code null} for the default one
      * @throws IllegalArgumentException if the template does not use both of its variables, or uses others, or if a
-     *                                  template is given while the retrieved content is not marked
+     *                                     template is given while the retrieved content is not marked
      */
     public static @Nullable PromptTemplate retrievedContentTemplate(
             boolean markRetrievedContent, @Nullable PromptTemplate template) {
@@ -707,7 +710,7 @@ public final class ToolCallPolicyUtils {
      *
      * @param position the position of the call in {@link ToolCallPolicyRequest#toolCalls()}.
      * @throws IllegalStateException if the call cannot be told apart from other calls of the LLM response, so that a
-     *                               reviewer could judge another call than the one decided about
+     *                                  reviewer could judge another call than the one decided about
      */
     public static int positionInLlmReply(ToolCallPolicyRequest request, int position) {
         return findPositionInLlmReply(request, position).orElseThrow(() -> new IllegalStateException(("The tool call"
