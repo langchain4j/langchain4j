@@ -239,41 +239,6 @@ public final class ToolExecutionRound {
     }
 
     /**
-     * Executes every call of the round, each at its position, on {@code executor}, as
-     * {@link #executeToolAsync(int, ToolExecutionRequest, Consumer, Consumer, Executor)} does. A call that the
-     * executor rejects fails like a call that threw, and the other calls still run.
-     *
-     * @param calls the calls of the round, as the LLM made them, in its order
-     * @return the future of each call, in the same order
-     */
-    public List<CompletableFuture<GuardedToolExecution>> executeAllAsync(
-            List<ToolExecutionRequest> calls,
-            Consumer<BeforeToolExecution> beforeToolExecution,
-            Consumer<ToolExecution> afterToolExecution,
-            Executor executor) {
-        return IntStream.range(0, calls.size())
-                .mapToObj(i -> executeToolAsync(i, calls.get(i), beforeToolExecution, afterToolExecution, executor))
-                .toList();
-    }
-
-    /**
-     * Starts every call of the round, each at its position, on {@code executor}, as
-     * {@link #startTool(int, ToolExecutionRequest, Consumer, Consumer, Executor)} does.
-     *
-     * @param calls the calls of the round, as the LLM made them, in its order
-     * @return the future of the result of each call, in the same order
-     */
-    public List<CompletableFuture<ToolExecutionResult>> startAll(
-            List<ToolExecutionRequest> calls,
-            Consumer<BeforeToolExecution> beforeToolExecution,
-            Consumer<ToolExecution> afterToolExecution,
-            Executor executor) {
-        return IntStream.range(0, calls.size())
-                .mapToObj(i -> startTool(i, calls.get(i), beforeToolExecution, afterToolExecution, executor))
-                .toList();
-    }
-
-    /**
      * Executes a call whose position is already claimed, blocking, as
      * {@link #executeTool(int, ToolExecutionRequest, Consumer, Consumer)} does.
      */

@@ -1053,7 +1053,9 @@ public class ToolService {
             ToolExecutionRound round =
                     startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar, cancellation);
             Executor toolExecutor = CapturedContextSupport.restoringIn(effectiveToolExecutor(), invocationContext);
-            round.startAll(calls, null, null, toolExecutor);
+            for (int i = 0; i < calls.size(); i++) {
+                round.startTool(i, calls.get(i), null, null, toolExecutor);
+            }
             return round;
         }
 
@@ -2997,7 +2999,10 @@ public class ToolService {
             List<ToolExecutionRequest> toolRequests, ToolExecutionRound round, InvocationContext invocationContext) {
         Executor toolExecutor = CapturedContextSupport.restoringIn(executor, invocationContext);
         // a call that the executor rejects fails like a call that threw, and the other calls still run
-        var futures = round.executeAllAsync(toolRequests, null, null, toolExecutor);
+        List<CompletableFuture<GuardedToolExecution>> futures = new ArrayList<>();
+        for (int i = 0; i < toolRequests.size(); i++) {
+            futures.add(round.executeToolAsync(i, toolRequests.get(i), null, null, toolExecutor));
+        }
 
         // The round records the failure of every call (ToolExecutionRound#executeToolAsync), and reports each one with
         // its own ToolExecutedEvent (ToolExecutionRound#failBeforeRethrow). Only the first failure, in the order of the
