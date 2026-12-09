@@ -1042,7 +1042,8 @@ public final class ToolExecutionRound {
      * {@link AiMessage}: a provider can give a call another id in its final response, or format its arguments
      * differently. Each call is executed as it was started, and reported with the request of the {@link AiMessage} at
      * its position, which the history keeps, with the arguments it was executed with when an input guardrail rewrote
-     * them. Its compensating action gets the request it was executed with.
+     * them. The compensating action of a call gets the request the call was executed with; the events and the chat
+     * memory get the reported request.
      *
      * @param aiMessageCalls the calls of the {@link AiMessage}, in its order; the round must hold as many calls, which
      *                       are matched to them in the order of their positions
@@ -1133,8 +1134,9 @@ public final class ToolExecutionRound {
 
     /** The outcome of a call, with a null result if it never ran. */
     private ToolExecutionRoundCall roundCall(Call call, @Nullable ToolExecutionResult result) {
+        ToolExecutionRequest request = reportedRequest(call);
         ToolExecutionRoundCall roundCall = new ToolExecutionRoundCall(
-                reportedRequest(call),
+                request,
                 result,
                 call.toolResult,
                 guardrailFailure(call).orElse(null),
@@ -1142,7 +1144,7 @@ public final class ToolExecutionRound {
                 call.notRun,
                 call.error != null,
                 null,
-                null);
+                request);
         if (!roundCall.hasRunSuccessfully()) {
             return roundCall;
         }

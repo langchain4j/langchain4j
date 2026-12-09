@@ -424,6 +424,60 @@ class ToolServiceTest {
     }
 
     @Test
+    void should_report_a_compensable_call_with_the_request_it_was_executed_with_when_reported_with_another_one() {
+        List<String> compensatedArguments = new ArrayList<>();
+        AiServiceTool credit = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("credit").build())
+                .toolExecutor((request, memoryId) -> "credited")
+                .compensatingAction(toolExecution -> {
+                    compensatedArguments.add(toolExecution.request().arguments());
+                    return CompletableFuture.completedFuture(null);
+                })
+                .build();
+        ToolService toolService = new ToolService();
+        toolService.tools(List.<AiServiceTool>of(credit));
+        List<ToolExecution> compensableExecutions = new ArrayList<>();
+        List<Consumer<ToolExecution>> compensatingActions = new ArrayList<>();
+        toolService.onCompensableToolExecution((toolExecution, compensatingAction) -> {
+            compensableExecutions.add(toolExecution);
+            compensatingActions.add(compensatingAction);
+        });
+        // a streaming model announces the call, which starts the tool, and gives it other arguments in its response
+        ToolExecutionRequest announcedCall = ToolExecutionRequest.builder()
+                .id("announced")
+                .name("credit")
+                .arguments("{\"amount\":10}")
+                .build();
+        ToolExecutionRequest finalCall = ToolExecutionRequest.builder()
+                .id("final")
+                .name("credit")
+                .arguments("{\"amount\":20}")
+                .build();
+        UserMessage userMessage = UserMessage.from("transfer");
+        ToolServiceContext toolServiceContext =
+                toolService.createContext(DUMMY_CONTEXT, userMessage, List.of(userMessage));
+        AiServiceContext context = AiServiceContext.create(ToolServiceTest.class);
+        ToolExecutionRound round =
+                toolService.startRound(toolServiceContext, DUMMY_CONTEXT, context.eventListenerRegistrar);
+        round.executeTool(0, announcedCall, null, null);
+        List<ToolExecution> toolExecutions = new ArrayList<>();
+
+        toolService.processToolResults(
+                context,
+                round.completeAsync(List.of(finalCall)).join(),
+                toolExecutions,
+                DUMMY_CONTEXT,
+                toolServiceContext);
+
+        assertThat(toolExecutions).singleElement().satisfies(toolExecution -> assertThat(toolExecution.request())
+                .isEqualTo(finalCall));
+        assertThat(compensableExecutions).singleElement().satisfies(toolExecution -> assertThat(toolExecution.request())
+                .isEqualTo(announcedCall));
+        compensatingActions.get(0).accept(compensableExecutions.get(0));
+        assertThat(compensatedArguments).containsExactly("{\"amount\":10}");
+    }
+
+    @Test
     void annotated_compensating_method_takes_precedence_over_programmatic_action() {
         List<String> calls = new ArrayList<>();
         Object bank = new Object() {
@@ -568,7 +622,7 @@ class ToolServiceTest {
                 .isError(true)
                 .resultText(error.getMessage())
                 .build();
-        return new ToolExecutionRoundCall(call, errorResult, null, null, null, false, true, null, null);
+        return new ToolExecutionRoundCall(call, errorResult, null, null, null, false, true, null, call);
     }
 
     private static ToolExecutionRound.Outcome outcome(Throwable firstError, ToolExecutionRoundCall... calls) {

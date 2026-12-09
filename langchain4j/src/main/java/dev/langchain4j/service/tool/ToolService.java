@@ -2342,16 +2342,7 @@ public class ToolService {
                         .isError(true)
                         .resultText(failedToolResultText(call.request(), true))
                         .build();
-                convertibleCalls.add(new ToolExecutionRoundCall(
-                        call.request(),
-                        failedResult,
-                        call.toolResult(),
-                        call.guardrailFailure(),
-                        call.execution(),
-                        call.notRun(),
-                        call.failed(),
-                        call.compensatingAction(),
-                        call.executedAs()));
+                convertibleCalls.add(call.withResult(failedResult));
             }
         }
         return convertibleCalls;
@@ -2411,17 +2402,11 @@ public class ToolService {
      * cross-agent compensation runs off the reactive path, where blocking is fine.
      */
     private void reportCompensableToolExecution(ToolExecutionRoundCall call, InvocationContext invocationContext) {
-        ToolExecutionRequest request = call.executedRequest();
         BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction =
                 call.compensatingAction();
         if (onCompensableToolExecution != null && compensatingAction != null) {
-            ToolExecution compensableExecution = ToolExecution.builder()
-                    .request(request)
-                    .result(call.ranResult())
-                    .invocationContext(invocationContext)
-                    .build();
             onCompensableToolExecution.accept(
-                    compensableExecution,
+                    call.compensationExecution(invocationContext),
                     te -> failOnThrow(() -> compensatingAction.apply(te, te.invocationContext())).join());
         }
     }
@@ -3488,11 +3473,7 @@ public class ToolService {
             BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction =
                     call.compensatingAction();
             if (compensatingAction != null) {
-                ToolExecution toolExecution = ToolExecution.builder()
-                        .request(call.executedRequest())
-                        .result(call.ranResult())
-                        .invocationContext(invocationContext)
-                        .build();
+                ToolExecution toolExecution = call.compensationExecution(invocationContext);
                 ToolExecution guardedExecution = ToolExecution.builder()
                         .request(request)
                         .result(result)
@@ -3733,7 +3714,9 @@ public class ToolService {
      * pass it back to compensateOnCancellationAsync(...); not part of the user-facing API.
      *
      * @param toolExecution    the execution for the compensating action, with the request the tool was executed with
-     * @param guardedExecution the execution for the compensation events, with the request of the call in the history
+     * @param guardedExecution the execution for the compensation events, with the request the call is reported with
+     *                         (the call of the final response when the call was started before it, and the arguments
+     *                         an input guardrail rewrote), and the result the LLM sees
      * @param resultMessage    the result message of the call in the history, which the rollback replaces
      * @param resultContentsForLlm the contents the LLM gets for contents of a result of the call, applied to the text
      *                             that replaces the result (see

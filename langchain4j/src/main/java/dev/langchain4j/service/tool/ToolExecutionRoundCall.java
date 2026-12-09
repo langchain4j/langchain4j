@@ -42,8 +42,8 @@ import org.jspecify.annotations.Nullable;
  *                         tool guardrail failure, or a tool error that its handler rethrows); its {@code result} then
  *                         carries the text of the exception, which the chat memory never gets
  * @param compensatingAction the resolved compensating action, or {@code null} when the call is not compensable
- * @param executedAs       the request the call was executed with when it is reported with another one, or
- *                         {@code null} when it is reported with the request it was executed with
+ * @param executedRequest  the request the call was executed with, which its compensating action gets; the same as
+ *                         {@code request} unless the call is reported with another one
  */
 record ToolExecutionRoundCall(
         ToolExecutionRequest request,
@@ -54,10 +54,10 @@ record ToolExecutionRoundCall(
         boolean notRun,
         boolean failed,
         @Nullable BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction,
-        @Nullable ToolExecutionRequest executedAs) {
+        ToolExecutionRequest executedRequest) {
 
     static ToolExecutionRoundCall unguarded(ToolExecutionRequest request, ToolExecutionResult result) {
-        return new ToolExecutionRoundCall(request, result, null, null, null, false, false, null, null);
+        return new ToolExecutionRoundCall(request, result, null, null, null, false, false, null, request);
     }
 
     static List<ToolExecutionRoundCall> unguarded(
@@ -72,7 +72,6 @@ record ToolExecutionRoundCall(
      * compensating action.
      */
     ToolExecutionRoundCall withRequest(ToolExecutionRequest request) {
-        ToolExecutionRequest executed = executedRequest();
         return new ToolExecutionRoundCall(
                 request,
                 result,
@@ -82,7 +81,21 @@ record ToolExecutionRoundCall(
                 notRun,
                 failed,
                 compensatingAction,
-                (executed == request) ? null : executed);
+                executedRequest);
+    }
+
+    /** Returns the call with {@code result} as the result the LLM sees. */
+    ToolExecutionRoundCall withResult(ToolExecutionResult result) {
+        return new ToolExecutionRoundCall(
+                request,
+                result,
+                toolResult,
+                guardrailFailure,
+                execution,
+                notRun,
+                failed,
+                compensatingAction,
+                executedRequest);
     }
 
     /** Returns a call with the resolved action, or no action when {@code null}. */
@@ -97,14 +110,19 @@ record ToolExecutionRoundCall(
                 notRun,
                 failed,
                 compensatingAction,
-                executedAs);
+                executedRequest);
     }
 
     /**
-     * The request the call was executed with, which its compensating action gets.
+     * The execution its compensating action gets: the request the call was executed with, and the result of the tool
+     * as it ran.
      */
-    ToolExecutionRequest executedRequest() {
-        return Optional.ofNullable(executedAs).orElse(request);
+    ToolExecution compensationExecution(InvocationContext invocationContext) {
+        return ToolExecution.builder()
+                .request(executedRequest)
+                .result(ranResult())
+                .invocationContext(invocationContext)
+                .build();
     }
 
     /**
