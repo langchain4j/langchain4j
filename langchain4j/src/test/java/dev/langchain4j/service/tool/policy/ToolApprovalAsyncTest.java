@@ -11,14 +11,18 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.Result;
+import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.test.mock.MockChatModel;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import org.junit.jupiter.api.Test;
@@ -211,6 +215,35 @@ class ToolApprovalAsyncTest {
                 .withCauseInstanceOf(ToolApprovalStateException.class);
         assertThat(memory.messages()).isEqualTo(before);
         assertThat(model.requests()).hasSize(1);
+    }
+
+    interface MultiUserAssistant {
+
+        CompletableFuture<Result<String>> chat(@MemoryId String user, @UserMessage String message);
+
+        CompletableFuture<Result<String>> resume(@MemoryId String user, ToolApprovalResponse response);
+    }
+
+    @Test
+    void a_new_message_while_calls_wait_for_approval_names_the_memory_id_of_the_invocation() {
+        MockChatModel model = balanceAndTransferThen("unused");
+        Map<Object, ChatMemory> memories = new ConcurrentHashMap<>();
+        MultiUserAssistant assistant = AiServices.builder(MultiUserAssistant.class)
+                .chatModel(model)
+                .chatMemoryProvider(user -> memories.computeIfAbsent(
+                        user, ignored -> MessageWindowChatMemory.withMaxMessages(50))) // memories without own id
+                .tools(bank)
+                .build();
+        assistant.chat("alice", "Pay Bob 5 EUR").join();
+
+        CompletableFuture<Result<String>> future = assistant.chat("alice", "Hello?");
+
+        assertThat(future)
+                .failsWithin(TIMEOUT)
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isInstanceOf(ToolApprovalStateException.class)
+                .withMessageContaining("of the conversation 'alice' wait for approval");
     }
 
     @Test

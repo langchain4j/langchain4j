@@ -1217,7 +1217,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 if (readError != null) {
                                     throw unwrapCompletionException(readError);
                                 }
-                                ToolApprovalMarker.ensureNoSuspendedRound(history, chatMemory.id());
+                                ToolApprovalMarker.ensureNoSuspendedRound(history, invocationContext.chatMemoryId());
                                 augmentation = augmentAsyncIfNeeded(
                                         chatMemory, systemMessage, originalUserMessage, invocationContext);
                             } catch (Throwable t) {
