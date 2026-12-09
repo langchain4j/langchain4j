@@ -203,6 +203,24 @@ class DecisionModelToolCallApproverTest {
     }
 
     @Test
+    void a_rejection_uses_the_default_reject_question_and_tool_result_text() {
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(
+                        question -> question.text().startsWith("Does") ? 0.95 : 0.9)
+                .thenRepeats();
+        PolicyAndApproverRound approver = policyThenApprover(DecisionModelToolCallApprover.builder()
+                .decisionModel(model)
+                .rejectThreshold(0.9)
+                .build());
+
+        assertThat(approver.decide(request(call("1", "transferMoney", "{}"))).decisions().stream().map(RECORDED).toList())
+                .containsExactly(ToolCallApproverDecision.reject(
+                        DecisionModelToolCallApprover.DEFAULT_REJECT_TOOL_RESULT_TEXT));
+        assertThat(model.request().questions().get("deny0"))
+                .isInstanceOfSatisfying(YesNoQuestion.class, question -> assertThat(question.yesWhen())
+                        .isEqualTo(DecisionModelToolCallApprover.DEFAULT_REJECT_QUESTION.yesWhen()));
+    }
+
+    @Test
     void the_reject_probability_is_an_attribute_of_the_decision() {
         MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(
                         question -> question.text().startsWith("Does") ? 0.2 : 0.9)

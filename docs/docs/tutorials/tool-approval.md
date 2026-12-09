@@ -816,8 +816,8 @@ or extend them instead of writing your own from scratch:
 | | `denyToolResultText(...)`, only with `denyThreshold(...)` | | `DEFAULT_DENY_TOOL_RESULT_TEXT` |
 | | `retrievedContentTemplate(...)` | `{{userMessage}}`, `{{documents}}` | `DEFAULT_RETRIEVED_CONTENT_TEMPLATE` |
 | `DecisionModelToolCallApprover` | `approveQuestion(...)` | `{{call}}`, `{{name}}`, `{{id}}`, `{{position}}`, `{{description}}` | `DEFAULT_APPROVE_QUESTION` |
-| | `rejectQuestion(...)`, only with `rejectThreshold(...)` | the same | `DecisionModelToolCallPolicy.DEFAULT_DENY_QUESTION` |
-| | `rejectToolResultText(...)`, only with `rejectThreshold(...)` | | `DecisionModelToolCallPolicy.DEFAULT_DENY_TOOL_RESULT_TEXT` |
+| | `rejectQuestion(...)`, only with `rejectThreshold(...)` | the same | `DEFAULT_REJECT_QUESTION` |
+| | `rejectToolResultText(...)`, only with `rejectThreshold(...)` | | `DEFAULT_REJECT_TOOL_RESULT_TEXT` |
 | | `retrievedContentTemplate(...)` | `{{userMessage}}`, `{{documents}}` | `DEFAULT_RETRIEVED_CONTENT_TEMPLATE` |
 | `ChatModelToolCallPolicy` | `instructions(...)` | | `DEFAULT_INSTRUCTIONS` |
 | | `userMessageTemplate(...)` | `{{conversation}}`, `{{toolCalls}}` | `DEFAULT_USER_MESSAGE_TEMPLATE` |

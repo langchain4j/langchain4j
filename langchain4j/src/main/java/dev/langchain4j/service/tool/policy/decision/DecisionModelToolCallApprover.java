@@ -90,6 +90,20 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
     static final double DEFAULT_APPROVE_THRESHOLD = 0.8;
 
     /**
+     * The default question asked for each judged call when calls can be rejected (see
+     * {@link Builder#rejectThreshold(Double)}): "yes" rejects the call. Its text names the call with the
+     * {@code {{call}}} variable. It is the same as {@link DecisionModelToolCallPolicy#DEFAULT_DENY_QUESTION}.
+     */
+    public static final YesNoQuestion DEFAULT_REJECT_QUESTION = DecisionModelToolCallPolicy.DEFAULT_DENY_QUESTION;
+
+    /**
+     * The default text the LLM gets as the tool result of a rejected call. It is the same as
+     * {@link DecisionModelToolCallPolicy#DEFAULT_DENY_TOOL_RESULT_TEXT}.
+     */
+    public static final String DEFAULT_REJECT_TOOL_RESULT_TEXT =
+            DecisionModelToolCallPolicy.DEFAULT_DENY_TOOL_RESULT_TEXT;
+
+    /**
      * The attribute of each decision about a judged call (see {@link ToolCallApproverDecision#attributes()}) with the
      * probability of "yes" to the approve question, as a {@code Double}.
      */
@@ -152,7 +166,7 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
                     + " threshold: set rejectThreshold(...)");
         }
         this.rejectToolResultText = ensureNotBlank(
-                getOrDefault(builder.rejectToolResultText, DecisionModelToolCallPolicy.DEFAULT_DENY_TOOL_RESULT_TEXT),
+                getOrDefault(builder.rejectToolResultText, DEFAULT_REJECT_TOOL_RESULT_TEXT),
                 "rejectToolResultText");
         this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.ESCALATE);
         this.judge = new ToolCallJudge(
@@ -160,7 +174,7 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
                 getOrDefault(builder.approveQuestion, DEFAULT_APPROVE_QUESTION),
                 rejectThreshold == null
                         ? null
-                        : getOrDefault(builder.rejectQuestion, DecisionModelToolCallPolicy.DEFAULT_DENY_QUESTION),
+                        : getOrDefault(builder.rejectQuestion, DEFAULT_REJECT_QUESTION),
                 ensureGreaterThanZero(
                         getOrDefault(builder.maxMessages, DecisionModelToolCallPolicy.DEFAULT_MAX_MESSAGES),
                         "maxMessages"),
@@ -286,7 +300,7 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
          * against what the user asked. Its text can use the same variables as {@link #approveQuestion(YesNoQuestion)}.
          * Only asked when a reject threshold is set.
          * <p>
-         * Default value is {@link DecisionModelToolCallPolicy#DEFAULT_DENY_QUESTION}.
+         * Default value is {@link DecisionModelToolCallApprover#DEFAULT_REJECT_QUESTION}.
          */
         public Builder rejectQuestion(YesNoQuestion rejectQuestion) {
             this.rejectQuestion = rejectQuestion;
@@ -308,7 +322,7 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
         /**
          * Sets the text the LLM gets as the tool result of a rejected call.
          * <p>
-         * Default value is {@link DecisionModelToolCallPolicy#DEFAULT_DENY_TOOL_RESULT_TEXT}.
+         * Default value is {@link DecisionModelToolCallApprover#DEFAULT_REJECT_TOOL_RESULT_TEXT}.
          */
         public Builder rejectToolResultText(String rejectToolResultText) {
             this.rejectToolResultText = rejectToolResultText;

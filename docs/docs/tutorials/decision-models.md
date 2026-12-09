@@ -479,7 +479,7 @@ The [tool call policy and approver](/tutorials/tool-approval#letting-a-model-dec
 texts can use variables such as `{{call}}`: `requireApprovalQuestion(...)` and `denyQuestion(...)` of the
 `DecisionModelToolCallPolicy`, with the defaults `DEFAULT_REQUIRE_APPROVAL_QUESTION` and `DEFAULT_DENY_QUESTION`, and
 `approveQuestion(...)` and `rejectQuestion(...)` of the `DecisionModelToolCallApprover`, with the defaults
-`DecisionModelToolCallApprover.DEFAULT_APPROVE_QUESTION` and `DecisionModelToolCallPolicy.DEFAULT_DENY_QUESTION`.
+`DecisionModelToolCallApprover.DEFAULT_APPROVE_QUESTION` and `DEFAULT_REJECT_QUESTION`.
 
 ### Guardrails
 
