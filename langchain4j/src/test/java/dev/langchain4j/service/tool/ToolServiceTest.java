@@ -32,7 +32,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
@@ -384,7 +383,7 @@ class ToolServiceTest {
             }
 
             @Override
-            public BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction() {
+            public ToolCompensatingAction compensatingAction() {
                 return (toolExecution, invocationContext) -> {
                     calls.add("uncredit:" + toolExecution.result());
                     return CompletableFuture.completedFuture(null);

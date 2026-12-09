@@ -2435,12 +2435,12 @@ public class ToolService {
         if ((ofCompensatingMethod != null) || (call.executor() == null)) {
             return ofCompensatingMethod;
         }
-        BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> ofExecutor =
-                call.executor().compensatingAction();
+        ToolCompensatingAction ofExecutor = call.executor().compensatingAction();
         if (ofExecutor == null) {
             return null;
         }
-        return (toolExecution, ctx) -> CurrentInvocation.callWith(ctx, () -> ofExecutor.apply(toolExecution, ctx));
+        return (toolExecution, ctx) ->
+                CurrentInvocation.callWith(ctx, () -> ofExecutor.compensate(toolExecution, ctx));
     }
 
     /**

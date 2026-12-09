@@ -34,6 +34,7 @@ import dev.langchain4j.observability.api.listener.AiServiceResponseReceivedListe
 import dev.langchain4j.observability.api.listener.ToolCompensatedEventListener;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
+import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionResult;
@@ -60,7 +61,6 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -520,7 +520,7 @@ class AiServiceToolCompensationTest {
             }
 
             @Override
-            public BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction() {
+            public ToolCompensatingAction compensatingAction() {
                 return (toolExecution, invocationContext) -> {
                     calls.add("uncredit:" + toolExecution.result());
                     uncreditContext = invocationContext;

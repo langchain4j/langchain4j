@@ -13,7 +13,6 @@ import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.MemoryId;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
-import java.util.function.BiFunction;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -103,11 +102,6 @@ public interface ToolExecutor {
      * same way: it runs when the AI Service rolls back the tool calls of an invocation (see
      * {@link AiServices#compensateOnToolErrors(boolean)}).
      * <p>
-     * The action gets the execution to undo, with the request the tool was executed with and the result it returned,
-     * and the context of the AI Service invocation. It must return a {@link CompletableFuture}, never {@code null}:
-     * the rollback waits until it completes before it runs the next compensating action. An action that throws, or
-     * whose future completes exceptionally, is a compensating action that failed.
-     * <p>
      * The AI Service calls this method after an execution of the tool that succeeded, possibly more than once, so it
      * should only return the action.
      *
@@ -115,7 +109,7 @@ public interface ToolExecutor {
      * @since 1.25.0
      */
     @Experimental
-    default @Nullable BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction() {
+    default @Nullable ToolCompensatingAction compensatingAction() {
         return null;
     }
 }

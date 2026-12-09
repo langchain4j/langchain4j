@@ -2221,7 +2221,7 @@ rollback, or the thread that completes the asynchronous result of the compensati
 
 `@CompensateFor` applies to `@Tool`-annotated methods. A tool that is configured with a `ToolSpecification` and a
 `ToolExecutor`, or that a `ToolProvider` supplies, gets its compensating action from its executor:
-override `ToolExecutor.compensatingAction()` and return the function that undoes an execution of the tool.
+override `ToolExecutor.compensatingAction()` and return the `ToolCompensatingAction` that undoes an execution of the tool.
 
 ```java
 class CreditToolExecutor implements ToolExecutor {
@@ -2232,7 +2232,7 @@ class CreditToolExecutor implements ToolExecutor {
     }
 
     @Override
-    public BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction() {
+    public ToolCompensatingAction compensatingAction() {
         return (toolExecution, invocationContext) -> {
             String transactionId = toolExecution.result(); // "TX-42"
             reverseTransaction(transactionId);
@@ -2242,10 +2242,10 @@ class CreditToolExecutor implements ToolExecutor {
 }
 ```
 
-The function gets the `ToolExecution` to undo, with the request and the result of the tool, and the
+The action gets the `ToolExecution` to undo, with the request and the result of the tool, and the
 `InvocationContext` of the call to the AI Service. It returns a `CompletableFuture`:
 the rollback waits until it completes before it runs the next compensating action.
-A function that throws, or whose `CompletableFuture` completes with an error, counts as a failed compensating action
+An action that throws, or whose `CompletableFuture` completes with an error, counts as a failed compensating action
 (see the notes below).
 An executor that does not override `compensatingAction()` has no compensating action, so its tool is never undone.
 

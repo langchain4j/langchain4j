@@ -18,7 +18,6 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.guardrail.ToolOutputGuardrail;
 import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
-import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -26,7 +25,7 @@ import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
-import dev.langchain4j.service.tool.ToolExecution;
+import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.test.mock.MockChatModel;
@@ -38,7 +37,6 @@ import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
 
 public class CrossAgentCompensationTest {
@@ -344,7 +342,7 @@ public class CrossAgentCompensationTest {
             }
 
             @Override
-            public BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction() {
+            public ToolCompensatingAction compensatingAction() {
                 return (toolExecution, invocationContext) -> {
                     compensationLog.add("uncredit:" + toolExecution.result());
                     return CompletableFuture.completedFuture(null);
