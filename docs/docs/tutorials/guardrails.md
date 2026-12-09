@@ -1,10 +1,9 @@
 ---
 sidebar_position: 12
 toc_max_heading_level: 5
+description: "Check and fix what goes into and comes out of an LLM with input and output guardrails in AI Services: rewrite, fail, retry or reprompt."
 ---
 
-import useBaseUrl from '@docusaurus/useBaseUrl';
-import ThemedImage from '@theme/ThemedImage';
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 
@@ -27,13 +26,11 @@ Those are just examples. You can do many other things with guardrails.
 Guardrails are only available when using [AI Services](/tutorials/ai-services). They are a higher-level construct that can not be applied to a `ChatModel` or `StreamingChatModel`.
 :::
 
-<ThemedImage
-  alt="Guardrails"
-  sources={{
-    light: useBaseUrl('/img/guardrails-light-bg.png'),
-    dark: useBaseUrl('/img/guardrails-dark-bg.png'),
-  }}
-/>;
+:::info
+The guardrails on this page check the user message and the LLM response. To check what goes into a [tool](/tutorials/tools) and what comes out of it (for instance to defend against indirect prompt injection in tool results), see [Tool Guardrails](/tutorials/tool-guardrails).
+:::
+
+![Guardrails in an AI Service: input guardrails check the user message before the LLM is called, output guardrails check the response and can retry or reprompt the LLM](/img/guardrails.svg)
 
 The implementation was originally done in the [Quarkus LangChain4j extension](https://docs.quarkiverse.io/quarkus-langchain4j/dev/) and was backported here. 
 
@@ -109,6 +106,9 @@ There are several ways to declare input guardrails, listed here in order of prec
 1. [`InputGuardrail`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/guardrail/InputGuardrail.java) implementation class names or instances set directly on the [`AiServices`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/AiServices.java) builder.
 2. [`@InputGuardrails` annotations](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/InputGuardrails.java) placed on an individual [AI Service](/tutorials/ai-services) method.
 3. [`@InputGuardrails` annotation](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/InputGuardrails.java) placed on an [AI Service](/tutorials/ai-services) class.
+
+Only the input guardrails from one of these places are used: the ones set on the `AiServices` builder if there is at least one, otherwise the `@InputGuardrails` annotation on the method if it is present, otherwise the one on the class. Guardrails declared in different places are not combined. For example, an `@InputGuardrails` annotation on a method replaces the one on the class for that method.
+
 Regardless of how they are declared, input guardrails are always executed in the order they appear in the list. A user message rewritten by any guardrail in the list is visible to the guardrails that follow it and, unless a later guardrail rewrites it again, to the LLM.
 
 #### `AiServices` builder
@@ -153,7 +153,7 @@ The way classes are converted to instances can be customized. For example, frame
 
 #### Annotation on individual AI Service methods
 
-[`@InputGuardrails` annotations](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/InputGuardrails.java) placed on an individual [AI Service](/tutorials/ai-services) methods have the next highest precedence.
+[`@InputGuardrails` annotations](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/InputGuardrails.java) placed on individual [AI Service](/tutorials/ai-services) methods have the next highest precedence.
 
 ```java
 public interface Assistant {
@@ -300,6 +300,8 @@ Output guardrails can have the following outcomes. There are helper methods on t
 | **_fatal with retry_**     | `retry(String)` or `retry(String, Throwable)`                       | - Similar to **_fatal_** except the LLM is called again with the same prompt and chat history as the original call.<br/> - If the failure persists after a [configurable number of retries](#configuration) then execution is halted with an `OutputGuardrailException` thrown to the caller.<br/> - If the guardrail passes after a retry, the entire chain of guardrails are re-executed from the beginning.                                                                                                                                                                                                        |
 | **_fatal with reprompt_**  | `reprompt(String, String)` or `reprompt(String, Throwable, String)` | - Similar to **_fatal with retry_** except the LLM is called again with a new prompt supplied by the guardrail.<br/> - In this situation, the guardrail supplies an additional message to append to the previous user message, then sends a new request to the LLM with the new user message and original chat history.<br/> - If the failure persists after a [configurable number of retries](#configuration) then execution is halted with an `OutputGuardrailException` thrown to the caller.<br/> - If the guardrail passes after a reprompt, the entire chain of guardrails are re-executed from the beginning. |
 
+When the AI Service method returns a `TokenStream`, the `OutputGuardrailException` is not thrown from `TokenStream.start()`: it is passed to the `onError` callback of the `TokenStream`.
+
 A retry or reprompt resends the conversation of the original call (the system message, the user message, any tool calls and results, and the rejected response), whether or not the AI Service has a [chat memory](/tutorials/chat-memory). Without one, the conversation is kept for the duration of the call only.
 
 ### Declaring Output Guardrails
@@ -308,6 +310,8 @@ There are several ways to declare output guardrails, listed here in order of pre
 1. [`OutputGuardrail`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/guardrail/OutputGuardrail.java) implementation class names or instances set directly on the [`AiServices`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/AiServices.java) builder.
 2. [`@OutputGuardrails` annotations](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/OutputGuardrails.java) placed on an individual [AI Service](/tutorials/ai-services) method.
 3. [`@OutputGuardrails` annotation](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/OutputGuardrails.java) placed on an [AI Service](/tutorials/ai-services) class.
+
+Only the output guardrails from one of these places are used: the ones set on the `AiServices` builder if there is at least one, otherwise the `@OutputGuardrails` annotation on the method if it is present, otherwise the one on the class. Guardrails declared in different places are not combined. For example, an `@OutputGuardrails` annotation on a method replaces the one on the class for that method.
 
 Regardless of how they are declared, output guardrails are always executed in the order they appear in the list. An output rewritten by any guardrail in the list is visible to the guardrails that follow it and, unless a later guardrail rewrites it again, to the caller.
 
@@ -349,7 +353,7 @@ The way classes are converted to instances can be customized. For example, frame
 
 #### Annotation on individual AI Service methods
 
-[`@OutputGuardrails` annotations](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/OutputGuardrails.java) placed on ndividual [AI Service](/tutorials/ai-services) methods have the next highest precendence.
+[`@OutputGuardrails` annotations](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/OutputGuardrails.java) placed on individual [AI Service](/tutorials/ai-services) methods have the next highest precedence.
 
 ```java
 public interface Assistant {
@@ -396,7 +400,9 @@ Output guardrails have the following additional configuration that can be suppli
 
 | Configuration | Description                                                                                                                                                |
 |:--------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `maxRetries`  | - The maximum number of retries for an output guardrail when performing a retry or reprompt.<br/> - Defaults to `2`.<br/> - Set to `0` to disable retries. |
+| `maxRetries`  | - The maximum number of times the output guardrails validate a response of the model, including the first one: at most `maxRetries - 1` retries or reprompts.<br/> - Unlike `maxRetries` on chat models, which counts only the retries after the first call, this value includes the first response.<br/> - Defaults to `2` (one retry or reprompt).<br/> - Set to `0` or `1` to disable retries. A negative value uses the default. |
+
+The configuration is resolved independently of the guardrails themselves, following the same order of precedence: an `OutputGuardrailsConfig` set on the `AiServices` builder, then the `@OutputGuardrails` annotation on the AI Service method, then the one on the AI Service class. For example, output guardrails set on the `AiServices` builder still use the `maxRetries` of an `@OutputGuardrails` annotation when no `OutputGuardrailsConfig` is set on the builder. An `@OutputGuardrails` annotation on a method replaces the one on the class as a whole: when it does not set `maxRetries`, the default applies, not the `maxRetries` of the annotation on the class.
 
 ##### Annotation on individual AI Service methods
 
@@ -440,7 +446,7 @@ var outputGuardrailsConfig = OutputGuardrailsConfig.builder()
 var assistant = AiServices.builder(Assistant.class)
         .chatModel(chatModel)
         .outputGuardrailsConfig(outputGuardrailsConfig)
-        .outputGuardrailClasss(FirstOutputGuardrail.class, SecondOutputGuardrail.class)
+        .outputGuardrailClasses(FirstOutputGuardrail.class, SecondOutputGuardrail.class)
         .build();
 ```
 
@@ -458,6 +464,8 @@ public interface StreamingAssistant {
 In this scenario, the output guardrails will be executed once the entire stream is complete, or more specifically, when `TokenStream.onCompleteResponse` is called. `onPartialResponse` will be buffered and replayed once the guardrails succeed.
 
 In the situation where a **_retry_** or **_reprompt_** in the chain eventually succeeds, then the entire chain is re-executed _synchronously_. Each guardrail will be re-executed one after the other in the original order. Once the chain completes the result is passed into `TokenStream.onCompleteResponse`.
+
+If the output guardrails fail, the `OutputGuardrailException` is passed to `TokenStream.onError`. It is not thrown from `TokenStream.start()`, also when the model streams on the thread that calls `start()`.
 
 ### Out-of-the-box Output Guardrails
 
@@ -570,21 +578,10 @@ In this example, all the methods on the `Assistant` have a single input guardrai
 
 The `chat` method has a single output guardrail, `SomeOutputGuardrail`, with a `maxRetries` value == `10`.
 
-The `chatAndReturnJson` method a single output guardrail, `MyObjectJsonOutputGuardrail` with a `maxRetries` value == `10`.
+The `chatAndReturnJson` method has a single output guardrail, `MyObjectJsonOutputGuardrail` with a `maxRetries` value == `10`.
 
 ## Extension points
 
-The guardrail system was built in a composable way so it can be extended and reused in other downstream frameworks (such as [Quarkus](https://quarkus.io) or [Spring Boot](https://spring.io/projects/spring-boot)). This section describes some of the extension points or "hooks" that are provided.
+import ExtensionPoints from './_guardrails-extension-points.mdx';
 
-All of these extension points utilize the [Java Service Provider Interface (Java SPI)](https://www.baeldung.com/java-spi).
-
-| Extension point interface                                                                                                                                                                                    | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [`ClassInstanceFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/spi/classloading/ClassInstanceFactory.java)                                     | Provides instances of classes.<br/> - Intended to delegate instance creation/retrieval to some other means.<br/> - If not provided, uses reflection to create an instance using the default constructor.<br/> - Other frameworks (like Quarkus or Spring) may use their own bean containers to provide instances of classes. Those frameworks would provide an implementation.<br/> - A Quarkus implementation may look something like [`CDIClassInstanceFactory`](https://github.com/langchain4j/langchain4j/blob/main/integration-tests/integration-tests-class-instance-loader/integration-tests-class-instance-loader-quarkus/src/main/java/com/example/CDIClassInstanceFactory.java)<br/> - A Spring implementation may look something like [`ApplicationContextClassInstanceFactory`](https://github.com/langchain4j/langchain4j/blob/main/integration-tests/integration-tests-class-instance-loader/integration-tests-class-instance-loader-spring/src/main/java/com/example/classes/ApplicationContextClassInstanceFactory.java) |
-| [`ClassMetadataProviderFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/spi/classloading/ClassMetadataProviderFactory.java)                     | Provides access to class metadata.<br/> - Used to scan the methods on `AiService` interfaces, and find and process the `@InputGuardrails`/`@OutputGuardrails` annotations.<br/> - [`ReflectionBasedClassMetadataProviderFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/classloading/ReflectionBasedClassMetadataProviderFactory.java) is the default implementation if no others are found, providing class metadata using reflection.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
- | [`GuardrailServiceBuilderFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/spi/GuardrailServiceBuilderFactory.java)                 | Provides builder instances for building [`GuardrailService`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/GuardrailService.java) instances. An application or framework would implement this if they needed to customize the way they build `GuardrailService` instances.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
- | [`InputGuardrailsConfigBuilderFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/spi/guardrail/config/InputGuardrailsConfigBuilderFactory.java)   | - SPI for overriding and/or extending the default [`InputGuardrailsConfigBuilder`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/guardrail/config/InputGuardrailsConfig.java)<br/> - Other frameworks may provide their own implementation with extra additional configuration for input guardrails.<br/> - Would also allow other frameworks to drive input guardrail configuration via some other mechanism (i.e. a properties file).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| [`OutputGuardrailsConfigBuilderFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/spi/guardrail/config/OutputGuardrailsConfigBuilderFactory.java) | - SPI for overriding and/or extending the default [`OutputGuardrailsConfigBuilder`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/guardrail/config/OutputGuardrailsConfig.java)<br/> - Other frameworks may provide their own implementation with extra additional configuration for output guardrails.<br/> - Would also allow other frameworks to drive output guardrail configuration via some other mechanism (i.e. a properties file).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| [`InputGuardrailExecutorBuilderFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/spi/guardrail/InputGuardrailExecutorBuilderFactory.java)        | - SPI for overriding and/or extending the default `InputGuardrailExecutorBuilder responsible for building [`InputGuardrailExecutor`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/guardrail/InputGuardrailExecutor.java) instances.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| [`OutputGuardrailExecutorBuilderFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/spi/guardrail/OutputGuardrailExecutorBuilderFactory.java)      | - SPI for overriding and/or extending the default `OutputGuardrailExecutorBuilder responsible for building [`OutputGuardrailExecutor`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/guardrail/OutputGuardrailExecutor.java) instances.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-
+<ExtensionPoints />

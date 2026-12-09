@@ -10,8 +10,9 @@ import dev.langchain4j.observability.api.event.GuardrailExecutedEvent;
 
 /**
  * Represents a factory for creating instances of {@link GuardrailExecutorBuilder}.
- * This interface is sealed and can only be extended by specific implementations like
- * {@code InputGuardrailExecutorBuilderFactory} and {@code OutputGuardrailExecutorBuilderFactory}.
+ * This interface is sealed and can only be extended by the factories of the kinds of guardrails that LangChain4j has,
+ * like {@code InputGuardrailExecutorBuilderFactory} and {@code OutputGuardrailExecutorBuilderFactory}. Later versions
+ * may permit more, and an exhaustive {@code switch} over it then needs the new cases.
  *
  * @param <C> the type of guardrails configuration, extending from {@link GuardrailsConfig}
  * @param <R> the type of guardrail result, extending from {@link GuardrailResult}
@@ -27,7 +28,10 @@ public sealed interface GuardrailExecutorBuilderFactory<
                 G extends Guardrail<P, R>,
                 E extends GuardrailExecutedEvent<P, R, G>,
                 B extends GuardrailExecutorBuilder<C, R, P, G, E, B>>
-        permits InputGuardrailExecutorBuilderFactory, OutputGuardrailExecutorBuilderFactory {
+        permits InputGuardrailExecutorBuilderFactory,
+                OutputGuardrailExecutorBuilderFactory,
+                ToolInputGuardrailExecutorBuilderFactory,
+                ToolOutputGuardrailExecutorBuilderFactory {
 
     /**
      * Retrieves a builder for creating instances of {@link GuardrailExecutor}.

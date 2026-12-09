@@ -24,6 +24,7 @@ import dev.langchain4j.Internal;
 import dev.langchain4j.agentic.agent.AgentBuilder;
 import dev.langchain4j.agentic.agent.DecisionAgentBuilder;
 import dev.langchain4j.agentic.agent.UntypedAgentBuilder;
+import dev.langchain4j.agentic.declarative.A2AAgentCardHeaders;
 import dev.langchain4j.agentic.declarative.A2AClientAgent;
 import dev.langchain4j.agentic.declarative.A2AClientCustomizer;
 import dev.langchain4j.agentic.declarative.A2AServerUrlSupplier;
@@ -48,6 +49,7 @@ import dev.langchain4j.agentic.internal.AgentInvoker;
 import dev.langchain4j.agentic.internal.AgentUtil;
 import dev.langchain4j.agentic.internal.HelperMethod;
 import dev.langchain4j.agentic.internal.InternalAgent;
+import dev.langchain4j.agentic.internal.McpClientBuilder;
 import dev.langchain4j.agentic.internal.McpService;
 import dev.langchain4j.agentic.internal.ResolvedParameters;
 import dev.langchain4j.agentic.observability.AgentListener;
@@ -71,11 +73,6 @@ import dev.langchain4j.agentic.workflow.ParallelAgentService;
 import dev.langchain4j.agentic.workflow.ParallelMapperService;
 import dev.langchain4j.agentic.workflow.SequentialAgentService;
 import dev.langchain4j.agentic.workflow.WorkflowAgentsBuilder;
-import dev.langchain4j.agentic.workflow.impl.ConditionalAgentServiceImpl;
-import dev.langchain4j.agentic.workflow.impl.LoopAgentServiceImpl;
-import dev.langchain4j.agentic.workflow.impl.ParallelAgentServiceImpl;
-import dev.langchain4j.agentic.workflow.impl.ParallelMapperServiceImpl;
-import dev.langchain4j.agentic.workflow.impl.SequentialAgentServiceImpl;
 import dev.langchain4j.agentic.workflow.impl.WorkflowAgentsBuilderImpl;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.decision.DecisionModel;
@@ -88,6 +85,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.ServiceLoader;
 import java.util.function.Consumer;
@@ -351,20 +349,40 @@ public class AgenticServices {
         Class<T> agentServiceClass();
 
         /**
-         * The builder of the AI agent being created, or {@code null} when it is a decision agent.
+         * The builder of the AI agent being created, or {@code null} when it is another kind of agent.
          */
         AgentBuilder<T, ?> agentBuilder();
 
         /**
-         * The builder of the decision agent being created, or {@code null} when it is an AI agent.
+         * The builder of the decision agent being created, or {@code null} when it is another kind of agent.
          */
         default DecisionAgentBuilder<T> decisionAgentBuilder() {
+            return null;
+        }
+
+        /**
+         * The builder of the agent being created when it orchestrates subagents through a planner, like a sequence
+         * or any other workflow, a supervisor or a planner agent, or {@code null} when it is another kind of agent.
+         */
+        default AgenticService<?, T> agenticService() {
             return null;
         }
     }
 
     public record DefaultDeclarativeAgentCreationContext<T>(Class<T> agentServiceClass, AgentBuilder<T, ?> agentBuilder)
             implements DeclarativeAgentCreationContext<T> {}
+
+    /**
+     * The creation context of an agent orchestrating subagents through a planner.
+     */
+    private record AgenticServiceCreationContext<T>(Class<T> agentServiceClass, AgenticService<?, T> agenticService)
+            implements DeclarativeAgentCreationContext<T> {
+
+        @Override
+        public AgentBuilder<T, ?> agentBuilder() {
+            return null;
+        }
+    }
 
     @Internal
     public static final class DefaultDeclarativeDecisionAgentCreationContext<T>
@@ -398,21 +416,34 @@ public class AgenticServices {
     /**
      * The hooks through which an integration takes part in the creation of a declarative agentic system.
      * <p>
-     * The {@code configurator} is called for every agent of the system, AI agents and decision agents alike, with
-     * a {@link DeclarativeAgentCreationContext}. For an AI agent its {@code agentBuilder()} is set and its
-     * {@code decisionAgentBuilder()} is {@code null}, for a decision agent it is the other way round, so a
-     * configurator must check which builder it received before using it. The {@code agentInstanceFactory} is
-     * applied to both kinds of agents.
+     * The {@code configurator} is called for every AI agent and decision agent of the system, and for every agent
+     * orchestrating subagents through a planner: a sequence, a loop, a conditional, a parallel or a parallel mapper
+     * agent, a supervisor and a planner agent. It is called with a {@link DeclarativeAgentCreationContext}, after the
+     * declarative configuration of the agent has been applied and before the agent is built. The context provides
+     * the builder of the agent through one of three methods, and the other two return {@code null}:
+     * {@code agentBuilder()} for an AI agent, {@code decisionAgentBuilder()} for a decision agent and
+     * {@code agenticService()} for an agent orchestrating subagents. So a configurator must check which builder it
+     * received before using it, and do nothing with a context providing none of the builders it knows, since other
+     * kinds of agents can be added to these. The {@code agentInstanceFactory} is applied to the same agents, and to
+     * an A2A or MCP client agent whose type is a class, which cannot be created without it, while one whose type is
+     * an interface is always a JDK proxy. What the factory must return for such an agent is described on
+     * {@link A2AClientBuilder#agentInstanceFactory(Function)} and
+     * {@link McpClientBuilder#agentInstanceFactory(Function)}.
      * <p>
-     * The {@code helperObjectsResolver} is called with the type of every agent of the system, the root agent and
-     * each nested agent, and returns its <em>helper objects</em>: the objects whose instance methods, annotated with
-     * the declarative annotations like {@code @ExitCondition} or {@code @ChatModelSupplier}, configure the agent
+     * It is how an integration registers something on every such agent, like an {@code AgentListener}: a listener
+     * is notified of the events of the agent it is registered on, and of the agents below it when it is inherited,
+     * but never of the events of the agents containing it, like the model calls that a supervisor makes to choose
+     * its subagents.
+     * <p>
+     * The {@code helperObjectsResolver} is called with the type of every agent that the system builds, the root agent
+     * and each nested agent, and returns its <em>helper objects</em>: the objects whose instance methods, annotated
+     * with the declarative annotations like {@code @ExitCondition} or {@code @ChatModelSupplier}, configure the agent
      * instead of, or next to, the static methods of the agent type. It can return {@code null} or an empty list for
      * an agent without helper objects. It is how a dependency injection container provides the helpers of an agent
      * as methods of a managed bean, typically an instance of the agent type itself.
      * <p>
-     * The resolver is called once for each agent, when the agentic system is built. The returned objects are then
-     * shared by all the invocations of the agent, also by the ones running at the same time, so they must be
+     * The {@code helperObjectsResolver} is called once for each agent, when the agentic system is built.
+     * The returned objects are then shared by all the invocations of the agent, also by the ones running at the same time, so they must be
      * thread-safe, or be proxies finding the current instance at each call, like the client proxies of the
      * normal-scoped beans of a CDI container. Their annotated methods are found and invoked through reflection, on the
      * class of each object, its superclasses and its interfaces. They can have any visibility but private, and cannot
@@ -421,6 +452,17 @@ public class AgenticServices {
      * final class. A helper method declared by the agent type itself that is
      * not static needs one of the helper objects to be invoked on, an instance of its declaring class, typically the
      * agent bean: the agentic system fails to build otherwise, instead of skipping the helper silently.
+     * <p>
+     * The {@code subAgentResolver} is called with each type listed among the subagents of a declarative agent, and
+     * returns the subagent to use for it, or {@code null} to let the system build it from that type. When it returns
+     * an instance of a class with an {@code @Agent} or {@code @HumanInTheLoop} method, a non-AI agent or a
+     * human-in-the-loop object, the helper objects of the subagent are that instance followed by the ones that the
+     * {@code helperObjectsResolver} returns for the listed type, not for the class of the instance, which can be the
+     * proxy of a container bean. Helper objects are compared by identity: an object returned by both resolvers, like
+     * the bean of a container, counts once, while another instance of the same class is a second helper object, whose
+     * helpers conflict with the ones of the first. When the {@code subAgentResolver} returns an agent that is built
+     * already, like one created by an agent builder or by {@code AgenticServices.humanInTheLoopBuilder()}, the
+     * {@code helperObjectsResolver} is not called for it: its helpers belong to whoever built it.
      * <p>
      * Create a configurator with {@link #builder()}, setting only the hooks needed: the constructors are kept, but
      * each hook added to the record adds a positional component to them.
@@ -473,7 +515,14 @@ public class AgenticServices {
                 return List.of();
             }
             List<?> helperObjects = helperObjectsResolver.apply(agentType);
-            return helperObjects == null ? List.of() : new ArrayList<>(helperObjects);
+            if (helperObjects == null) {
+                return List.of();
+            }
+            if (helperObjects.stream().anyMatch(Objects::isNull)) {
+                throw new IllegalArgumentException(
+                        "The helperObjectsResolver returned a null helper object for the agent " + agentType.getName());
+            }
+            return new ArrayList<>(helperObjects);
         }
 
         public static final class Builder {
@@ -586,14 +635,12 @@ public class AgenticServices {
         if (agent == null) {
             Optional<Method> a2aClientMethod = getAnnotatedMethodOnClass(agentServiceClass, A2AClientAgent.class);
             if (a2aClientMethod.isPresent()) {
-                return createA2AClient(
-                        agentServiceClass, a2aClientMethod.get(), helpers(agentServiceClass, agentConfigurator));
+                return createA2AClient(agentServiceClass, a2aClientMethod.get(), agentConfigurator);
             }
 
             Optional<Method> mcpClientMethod = getAnnotatedMethodOnClass(agentServiceClass, McpClientAgent.class);
             if (mcpClientMethod.isPresent()) {
-                return createMcpClient(
-                        agentServiceClass, mcpClientMethod.get(), helpers(agentServiceClass, agentConfigurator));
+                return createMcpClient(agentServiceClass, mcpClientMethod.get(), agentConfigurator);
             }
 
             if (isDecisionAgent(agentServiceClass)) {
@@ -680,12 +727,46 @@ public class AgenticServices {
 
     private static void setAgentInstanceFactory(Object builder, AgentConfigurator agentConfigurator) {
         if (agentConfigurator.agentInstanceFactory() != null) {
-            ((AbstractServiceBuilder<?, ?>) builder).agentInstanceFactory(agentConfigurator.agentInstanceFactory());
+            serviceBuilder(builder, "agent instance factory").agentInstanceFactory(agentConfigurator.agentInstanceFactory());
         }
         if (agentConfigurator.defaultMemoryIdSupplier() != null) {
-            ((AbstractServiceBuilder<?, ?>) builder)
+            serviceBuilder(builder, "default memory id supplier")
                     .defaultMemoryIdSupplier(agentConfigurator.defaultMemoryIdSupplier());
         }
+    }
+
+    /**
+     * @throws AgenticSystemConfigurationException if the given builder, returned by the {@link WorkflowAgentsBuilder},
+     *         does not extend {@link AbstractServiceBuilder}, so it cannot get the given configuration of the agent
+     */
+    private static AbstractServiceBuilder<?, ?> serviceBuilder(Object builder, String configuration) {
+        if (builder instanceof AbstractServiceBuilder<?, ?> serviceBuilder) {
+            return serviceBuilder;
+        }
+        throw new AgenticSystemConfigurationException("The builder " + builder.getClass().getName()
+                + " returned by the WorkflowAgentsBuilder cannot get the " + configuration + " of the agent: it has to"
+                + " extend " + AbstractServiceBuilder.class.getName() + ", typically through the default builder of"
+                + " its kind, like SequentialAgentServiceImpl.");
+    }
+
+    /**
+     * Applies the helper objects of the agent to the builder returned by the {@link WorkflowAgentsBuilder}, whose
+     * constructor applied the static helpers of the agent type: the helpers of the objects are applied on top of
+     * them, before the attributes of the agent annotation.
+     */
+    private static void setHelperObjects(Object builder, List<Object> helperObjects) {
+        if (!helperObjects.isEmpty()) {
+            serviceBuilder(builder, "helper objects").helperObjects(helperObjects);
+        }
+    }
+
+    /**
+     * Hands the builder of an agent orchestrating subagents to the configurator, once its declarative configuration
+     * has been applied.
+     */
+    private static <T> void applyConfigurator(
+            Class<T> agentServiceClass, AgenticService<?, T> builder, AgentConfigurator agentConfigurator) {
+        agentConfigurator.configurator().accept(new AgenticServiceCreationContext<>(agentServiceClass, builder));
     }
 
     private static void buildAgentSpecs(
@@ -714,9 +795,9 @@ public class AgenticServices {
     private static <T> T buildSequentialAgent(
             Class<T> agentServiceClass, Method agentMethod, ChatModel chatModel, AgentConfigurator agentConfigurator) {
         SequenceAgent annotation = agentMethod.getAnnotation(SequenceAgent.class);
-        var builder = new SequentialAgentServiceImpl<>(
-                        agentServiceClass, agentMethod, agentConfigurator.helperObjects(agentServiceClass))
-                .subAgents(createSubagents(annotation.subAgents(), chatModel, agentConfigurator));
+        var builder = sequenceBuilder(agentServiceClass);
+        setHelperObjects(builder, agentConfigurator.helperObjects(agentServiceClass));
+        builder.subAgents(createSubagents(annotation.subAgents(), chatModel, agentConfigurator));
 
         setAgentInstanceFactory(builder, agentConfigurator);
 
@@ -728,15 +809,16 @@ public class AgenticServices {
                 annotation.compensateOnError(),
                 builder);
 
+        applyConfigurator(agentServiceClass, builder, agentConfigurator);
         return builder.build();
     }
 
     private static <T> T buildLoopAgent(
             Class<T> agentServiceClass, Method agentMethod, ChatModel chatModel, AgentConfigurator agentConfigurator) {
         LoopAgent annotation = agentMethod.getAnnotation(LoopAgent.class);
-        var builder = new LoopAgentServiceImpl<>(
-                        agentServiceClass, agentMethod, agentConfigurator.helperObjects(agentServiceClass))
-                .subAgents(createSubagents(annotation.subAgents(), chatModel, agentConfigurator))
+        var builder = loopBuilder(agentServiceClass);
+        setHelperObjects(builder, agentConfigurator.helperObjects(agentServiceClass));
+        builder.subAgents(createSubagents(annotation.subAgents(), chatModel, agentConfigurator))
                 .maxIterations(annotation.maxIterations());
 
         setAgentInstanceFactory(builder, agentConfigurator);
@@ -749,14 +831,16 @@ public class AgenticServices {
                 annotation.compensateOnError(),
                 builder);
 
+        applyConfigurator(agentServiceClass, builder, agentConfigurator);
         return builder.build();
     }
 
     private static <T> T buildConditionalAgent(
             Class<T> agentServiceClass, Method agentMethod, ChatModel chatModel, AgentConfigurator agentConfigurator) {
         ConditionalAgent annotation = agentMethod.getAnnotation(ConditionalAgent.class);
+        var builder = conditionalBuilder(agentServiceClass);
         List<Object> helperObjects = agentConfigurator.helperObjects(agentServiceClass);
-        var builder = new ConditionalAgentServiceImpl<>(agentServiceClass, agentMethod, helperObjects);
+        setHelperObjects(builder, helperObjects);
 
         setAgentInstanceFactory(builder, agentConfigurator);
 
@@ -770,12 +854,11 @@ public class AgenticServices {
 
         AgentHelpers helpers = AgentHelpers.of(agentServiceClass, helperObjects);
         for (Class<?> subagent : annotation.subAgents()) {
-            predicateHelper(
-                            helpers,
-                            ActivationCondition.class,
-                            method -> Arrays.asList(method.getAnnotation(ActivationCondition.class)
-                                            .value())
-                                    .contains(subagent))
+            Predicate<Method> namesSubagent = method -> Arrays.asList(
+                            method.getAnnotation(ActivationCondition.class).value())
+                    .contains(subagent);
+            checkSingleCondition(helpers, subagent, namesSubagent);
+            predicateHelper(helpers, ActivationCondition.class, namesSubagent)
                     .ifPresent(helper -> builder.subAgent(
                             helper.method()
                                     .getAnnotation(ActivationCondition.class)
@@ -784,15 +867,27 @@ public class AgenticServices {
                             createSubagent(subagent, chatModel, agentConfigurator)));
         }
 
+        applyConfigurator(agentServiceClass, builder, agentConfigurator);
         return builder.build();
+    }
+
+    private static void checkSingleCondition(
+            AgentHelpers helpers, Class<?> subagent, Predicate<Method> namesSubagent) {
+        List<HelperMethod> conditions = helpers.selectAll(ActivationCondition.class, namesSubagent);
+        if (conditions.size() > 1) {
+            throw new AgenticSystemConfigurationException("The subagent " + subagent.getName()
+                    + " of the @ConditionalAgent " + helpers.agentType().getName()
+                    + " is named by two @ActivationCondition helpers, " + conditions.get(0).describe() + " and "
+                    + conditions.get(1).describe() + ": name each subagent in only one condition.");
+        }
     }
 
     private static <T> T buildParallelAgent(
             Class<T> agentServiceClass, Method agentMethod, ChatModel chatModel, AgentConfigurator agentConfigurator) {
         ParallelAgent annotation = agentMethod.getAnnotation(ParallelAgent.class);
-        var builder = new ParallelAgentServiceImpl<>(
-                        agentServiceClass, agentMethod, agentConfigurator.helperObjects(agentServiceClass))
-                .subAgents(createSubagents(annotation.subAgents(), chatModel, agentConfigurator));
+        var builder = parallelBuilder(agentServiceClass);
+        setHelperObjects(builder, agentConfigurator.helperObjects(agentServiceClass));
+        builder.subAgents(createSubagents(annotation.subAgents(), chatModel, agentConfigurator));
 
         setAgentInstanceFactory(builder, agentConfigurator);
 
@@ -804,15 +899,16 @@ public class AgenticServices {
                 annotation.compensateOnError(),
                 builder);
 
+        applyConfigurator(agentServiceClass, builder, agentConfigurator);
         return builder.build();
     }
 
     private static <T> T buildParallelMapperAgent(
             Class<T> agentServiceClass, Method agentMethod, ChatModel chatModel, AgentConfigurator agentConfigurator) {
         ParallelMapperAgent annotation = agentMethod.getAnnotation(ParallelMapperAgent.class);
-        var builder = new ParallelMapperServiceImpl<>(
-                        agentServiceClass, agentMethod, agentConfigurator.helperObjects(agentServiceClass))
-                .subAgents(List.of(createSubagent(annotation.subAgent(), chatModel, agentConfigurator)))
+        var builder = parallelMapperBuilder(agentServiceClass);
+        setHelperObjects(builder, agentConfigurator.helperObjects(agentServiceClass));
+        builder.subAgents(List.of(createSubagent(annotation.subAgent(), chatModel, agentConfigurator)))
                 .itemsProvider(annotation.itemsProvider());
 
         setAgentInstanceFactory(builder, agentConfigurator);
@@ -825,6 +921,7 @@ public class AgenticServices {
                 annotation.compensateOnError(),
                 builder);
 
+        applyConfigurator(agentServiceClass, builder, agentConfigurator);
         return builder.build();
     }
 
@@ -845,6 +942,7 @@ public class AgenticServices {
                 annotation.compensateOnError(),
                 builder);
 
+        applyConfigurator(agentServiceClass, builder, agentConfigurator);
         return builder.build();
     }
 
@@ -874,6 +972,7 @@ public class AgenticServices {
             builder.compensateOnError(true);
         }
 
+        applyConfigurator(agentServiceClass, builder, agentConfigurator);
         return builder.build();
     }
 
@@ -889,7 +988,7 @@ public class AgenticServices {
         if (agentConfigurator.subAgentResolver() != null) {
             Object subagent = agentConfigurator.subAgentResolver().apply(subgentClass);
             if (subagent != null) {
-                return agentToExecutor(subagent);
+                return agentToExecutor(subagent, () -> agentConfigurator.helperObjects(subgentClass));
             }
         }
 
@@ -979,8 +1078,7 @@ public class AgenticServices {
 
         Optional<Method> a2aClientMethod = getAnnotatedMethodOnClass(agentServiceClass, A2AClientAgent.class);
         if (a2aClientMethod.isPresent()) {
-            return agentToExecutor(createA2AClient(
-                    agentServiceClass, a2aClientMethod.get(), helpers(agentServiceClass, agentConfigurator)));
+            return agentToExecutor(createA2AClient(agentServiceClass, a2aClientMethod.get(), agentConfigurator));
         }
 
         Optional<Method> registryAgentMethod = getAnnotatedMethodOnClass(agentServiceClass, RegistryAgent.class);
@@ -991,8 +1089,7 @@ public class AgenticServices {
 
         Optional<Method> mcpClientMethod = getAnnotatedMethodOnClass(agentServiceClass, McpClientAgent.class);
         if (mcpClientMethod.isPresent()) {
-            return createMcpClientAgent(
-                    agentServiceClass, mcpClientMethod.get(), helpers(agentServiceClass, agentConfigurator));
+            return createMcpClientAgent(agentServiceClass, mcpClientMethod.get(), agentConfigurator);
         }
 
         if (isDecisionAgent(agentServiceClass)) {
@@ -1046,7 +1143,9 @@ public class AgenticServices {
         return agentToExecutor(agent);
     }
 
-    private static <T> T createA2AClient(Class<T> agentServiceClass, Method a2aMethod, AgentHelpers helpers) {
+    private static <T> T createA2AClient(
+            Class<T> agentServiceClass, Method a2aMethod, AgentConfigurator agentConfigurator) {
+        AgentHelpers helpers = helpers(agentServiceClass, agentConfigurator);
         var a2aClient = a2aMethod.getAnnotation(A2AClientAgent.class);
         String a2aServerUrl = resolveA2AServerUrl(helpers, a2aClient);
         // checked before creating the builder, which validates the A2A server URL, and its resolved parameters are
@@ -1055,6 +1154,13 @@ public class AgenticServices {
                 .map(helper -> ResolvedParameters.of(agentServiceClass, helper)
                         .checkFrameworkParameters(Object.class)
                         .resolvedNow());
+        Optional<ResolvedParameters> cardHeaders = helpers.select(A2AAgentCardHeaders.class)
+                .map(helper -> {
+                    checkReturnType(helper.method(), Map.class);
+                    return ResolvedParameters.of(agentServiceClass, helper)
+                            .checkAllResolved()
+                            .resolvedNow();
+                });
         var a2aClientBuilder = a2aBuilder(a2aServerUrl, a2aClient.tenant(), agentServiceClass);
 
         a2aClientBuilder
@@ -1063,6 +1169,11 @@ public class AgenticServices {
                         .toArray(String[]::new))
                 .outputKey(AgentUtil.outputKey(a2aClient.outputKey(), a2aClient.typedOutputKey()))
                 .async(a2aClient.async());
+        // The factory of the configurator is the one of all the agents of an integration, which is not expected to
+        // know an agent that can be a JDK proxy: it is passed on only for a class, which cannot be created without it
+        if (!agentServiceClass.isInterface()) {
+            a2aClientBuilder.agentInstanceFactory(agentConfigurator.agentInstanceFactory());
+        }
         if (a2aClient.resolutionTimeoutSeconds() != -1) {
             a2aClientBuilder.resolutionTimeout(Duration.ofSeconds(a2aClient.resolutionTimeoutSeconds()));
         }
@@ -1072,6 +1183,7 @@ public class AgenticServices {
                     a2aActivationCondition.description(), a2aActivationCondition.predicate());
         }
         customizer.ifPresent(parameters -> a2aClientBuilder.clientCustomizer(cb -> parameters.invoke(cb)));
+        cardHeaders.ifPresent(parameters -> a2aClientBuilder.agentCardHeaders(parameters::invoke));
 
         buildListener(helpers, a2aClientBuilder::listener);
 
@@ -1101,11 +1213,13 @@ public class AgenticServices {
     }
 
     private static AgentExecutor createMcpClientAgent(
-            Class<?> agentServiceClass, Method mcpMethod, AgentHelpers helpers) {
-        return agentToExecutor(createMcpClient(agentServiceClass, mcpMethod, helpers));
+            Class<?> agentServiceClass, Method mcpMethod, AgentConfigurator agentConfigurator) {
+        return agentToExecutor(createMcpClient(agentServiceClass, mcpMethod, agentConfigurator));
     }
 
-    private static <T> T createMcpClient(Class<T> agentServiceClass, Method mcpMethod, AgentHelpers helpers) {
+    private static <T> T createMcpClient(
+            Class<T> agentServiceClass, Method mcpMethod, AgentConfigurator agentConfigurator) {
+        AgentHelpers helpers = helpers(agentServiceClass, agentConfigurator);
         var mcpAgent = mcpMethod.getAnnotation(McpClientAgent.class);
 
         HelperMethod mcpClientSupplierMethod = helpers.select(McpClientSupplier.class)
@@ -1133,6 +1247,11 @@ public class AgenticServices {
                         .toArray(String[]::new))
                 .outputKey(AgentUtil.outputKey(mcpAgent.outputKey(), mcpAgent.typedOutputKey()))
                 .async(mcpAgent.async());
+        // Only for a class, as for an A2A client agent, so that a builder compiled before this method was added keeps
+        // working for an interface, also when the integration sets a factory
+        if (!agentServiceClass.isInterface()) {
+            mcpClientBuilder.agentInstanceFactory(agentConfigurator.agentInstanceFactory());
+        }
         if (mcpAgent.resolutionTimeoutSeconds() != -1) {
             mcpClientBuilder.resolutionTimeout(Duration.ofSeconds(mcpAgent.resolutionTimeoutSeconds()));
         }

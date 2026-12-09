@@ -25,6 +25,8 @@ Typical uses are:
 - **Gating**: is this message spam? Does this answer contain personal data? Does this query need retrieval at all?
 - **Grading**: how urgent is this incident? How frustrated is the customer? How well does this answer address the question?
   (see the [confidence cascade agentic pattern](/tutorials/agents#confidence-cascade-agentic-pattern))
+- **Step-by-step orchestration**: which agent would be the most useful to invoke next? Has the goal been reached?
+  (see the [decision scheduler agentic pattern](/tutorials/agents#decision-scheduler-agentic-pattern))
 - **Decisions inside an agentic system**: a classifier, a grader or a check whose typed answer other agents consume
   (see [decision agents](/tutorials/agents#decision-agents))
 
@@ -124,6 +126,10 @@ YesNoQuestion refundRequested = YesNoQuestion.builder()
         .build();
 ```
 
+The criteria describe what "yes" and "no" mean for this question when the question alone is ambiguous. When only one
+of them is set, how it combines with the question is up to the model: some models read a lone `yesWhen` as the only
+reason to answer "yes". To split the cases clearly, set both.
+
 ### Choice questions
 
 A `ChoiceQuestion` selects exactly one option out of a named set (at least 2 options).
@@ -183,6 +189,29 @@ ScaleQuestion severity = ScaleQuestion.builder()
         .build();
 ```
 
+## Instructions for all questions
+
+Since 1.25.0, rules that apply to all questions of a request, such as definitions of terms, rules of your domain, or what to
+ignore in the input, can be set once with `instructions(...)` instead of being repeated in the text of each question:
+
+```java
+DecisionRequest request = DecisionRequest.builder()
+        .instructions("A refund request is any message that asks for money back, also for a part of an order. "
+                + "Ignore greetings and signatures.")
+        .input("Hi! Two of the five cups arrived broken, I want my money back for them. Best, Anna")
+        .question("refund", YesNoQuestion.from("Is this a refund request?"))
+        .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+        .build();
+```
+
+The decision model receives the instructions as rules to follow, not as part of the input to evaluate.
+Decision models whose API has a separate place for such instructions send them there. The others add them in front
+of the text of each question, so they are sent once per question and the input tokens grow with the number of
+questions. The notes under [the comparison table](/integrations/decision-models) say which decision model does what.
+
+Only put text you trust in the instructions. Text written by users, or taken from documents or tool results, belongs
+in the input: it can contain text written to influence the decision (prompt injection).
+
 ## Describing the input (state)
 
 The input is one of:
@@ -210,8 +239,9 @@ the model provider: convert them to a `Map` that holds only what the decision ne
 ### Images
 
 The input can also be a list of contents, such as text and images, if the decision model supports them
-(for example [OpenAI](/integrations/decision-models/open-ai), or [Ollama](/integrations/decision-models/ollama) with
-a vision model such as Clef):
+(for example [OpenAI](/integrations/decision-models/open-ai),
+[Google AI Gemini](/integrations/decision-models/google-ai-gemini), or
+[Ollama](/integrations/decision-models/ollama) with a vision model such as Clef):
 
 ```java
 DecisionRequest request = DecisionRequest.builder()
@@ -235,6 +265,24 @@ DecisionRequest request = DecisionRequest.builder()
 
 A decision model that does not support a kind of content throws `UnsupportedFeatureException` without calling
 the model.
+
+### Audio, video and PDF files
+
+Some decision models also take audio, video and PDF files (for example
+[Google AI Gemini](/integrations/decision-models/google-ai-gemini)), as `AudioContent`, `VideoContent` and
+`PdfFileContent`, in the same places as images: in a list of contents, as the values of fields, and in conversations:
+
+```java
+DecisionRequest request = DecisionRequest.builder()
+        .inputContents(List.of(
+                TextContent.from("The customer left this voice message and attached the receipt."),
+                AudioContent.from(base64Audio, "audio/mp3"),
+                PdfFileContent.from(base64Pdf, "application/pdf")))
+        .question("refund", YesNoQuestion.from("Does the customer ask for a refund?"))
+        .build();
+```
+
+See the [comparison table](/integrations/decision-models) for the kinds of input each decision model takes.
 
 ### Conversations
 
@@ -287,15 +335,21 @@ Decision models receive the conversation as a transcript in JSON: a list named `
 ]
 ```
 
+A `SystemMessage` in the conversation is part of the transcript: the decision model evaluates it like the other
+messages and does not follow it. Rules the decision model must follow belong in the
+[instructions](#instructions-for-all-questions).
+
 The components that send conversations to a decision model (chat model router, query router, tool filtering and
 output guardrail) can limit the number of messages and shorten long ones; see each component below. Everything they
 send, including system messages, tool results and retrieved content, goes to the provider of the decision model:
 leave out what must not go there with `messageFilter(...)`.
 
-Images in the conversation are referred to by their position, such as `[image 1]`, and sent next to the transcript
-if the decision model supports images. The decision model sees the names and arguments of the tool calls, but not
-the tool specifications: if a decision depends on what a tool does, describe it in a `SystemMessage` or in the
-question. A failed tool result (`isError()`) has `"is_error": true`, and a `UserMessage` with a name has `"name"`.
+Images, audio, video and PDF files in the conversation are referred to by their kind and their position among the
+contents of that kind, such as `[image 1]` or `[audio 1]`, and sent next to the transcript if the decision model
+supports them. The decision model sees the names and arguments of the tool calls, but not
+the tool specifications: if a decision depends on what a tool does, describe it in the
+[instructions](#instructions-for-all-questions), in a `SystemMessage` or in the question.
+A failed tool result (`isError()`) has `"is_error": true`, and a `UserMessage` with a name has `"name"`.
 A `CustomMessage`, or a content that the decision model does not support, throws `UnsupportedFeatureException`
 without calling the model.
 
@@ -351,11 +405,15 @@ Decision models can offer their own subclass of `DecisionRequestParameters` with
 
 `decideAsync(request)` returns a `CompletableFuture<DecisionResponse>`.
 Implementations that do not support non-blocking calls return a future that fails with `AsyncNotSupportedException`.
+`decideAsync(request)` never throws: every failure, including an invalid request, completes the returned future
+exceptionally.
 
 ## Refusals
 
 A decision model can refuse to answer a question, for example because the input or the question goes against the
-usage policies of the provider. The answers to the other questions are still returned. Check
+usage policies of the provider. The answers to the other questions are still returned, unless the provider blocks the
+whole input, as [Google AI Gemini](/integrations/decision-models/google-ai-gemini#blocked-input) and
+[Google Gen AI](/integrations/decision-models/google-genai#blocked-input) do: then every question is refused. Check
 `response.isRefused(name)` before reading an answer: reading a refused answer, for example with
 `response.yesNo(name)`, throws a `ContentFilteredException`. When a decision is used as a safety check, treat a
 refused answer as a failed check, as the [guardrails](#guardrails) do, rather than as a "no".
@@ -388,18 +446,26 @@ needed. They work with any `DecisionModel` implementation.
 | `DecisionScoringModel`, `DecisionModelQueryRouter`, `RoutingChatModel` + `DecisionModelChatModelRouter` | `langchain4j-core` |
 | `DecisionModelToolSearchStrategy`, `DecisionModelFilteringToolProvider` | `langchain4j` |
 | `AgenticServices.decisionAgentBuilder` | `langchain4j-agentic` |
-| `DecisionRouterPlanner`, `ConfidenceCascadePlanner` | `langchain4j-agentic-patterns` |
+| `DecisionRouterPlanner`, `ConfidenceCascadePlanner`, `DecisionSchedulerPlanner` | `langchain4j-agentic-patterns` |
 
-Each of these components makes an additional call to the decision model. Its token usage is not included in the token
-usage of the chat response; it is reported to the `DecisionModelListener`s of the decision model.
-A decision agent is the exception: its decision call is the only call of the agent, and its token usage is also reported
-to the agent listeners and counted by the `AgentMonitor`.
+Each of these components makes one or more additional calls to the decision model. Their token usage is not included
+in the token usage of the chat response; it is reported to the `DecisionModelListener`s of the decision model.
+The agentic components are the exception: their token usage is also reported to the agent listeners and counted by the
+`AgentMonitor`. The decision call of a decision agent is the only call of the agent, and is counted on its invocation.
+The decision calls of the three planners are notified, each with the response of the decision model, to the
+`onPlannerModelResponse` method of the agent listeners and counted on the invocation of the pattern, separately from
+the tokens of its subagents, as explained in the [monitoring](/tutorials/agents#monitoring) section of the agents
+tutorial.
 
 Each component asks the decision model a default question, which works well in most cases.
 The questions are part of the behavior, so they can be replaced: with `questionTemplate(...)` (a `PromptTemplate`
-with variables such as `{{document}}`, `{{description}}` or `{{name}}`, as documented on each component) or, for the
-chat model router, `question(...)`. The default templates are available as `DEFAULT_QUESTION_TEMPLATE` constants
-(`DEFAULT_QUESTION` for the chat model router).
+with variables such as `{{document}}`, `{{description}}` or `{{name}}`, as documented on each component), for the
+chat model router and the confidence cascade, with `question(...)`, for the decision router, with `choiceQuestion(...)`
+and `relevanceQuestionTemplate(...)`, and for the decision scheduler, with `goalQuestionTemplate(...)` and
+`usefulnessQuestionTemplate(...)`. The defaults are available as `DEFAULT_QUESTION_TEMPLATE` constants
+(`DEFAULT_QUESTION` for the chat model router and the confidence cascade, `DEFAULT_CHOICE_QUESTION` and
+`DEFAULT_RELEVANCE_QUESTION_TEMPLATE` for the decision router, `DEFAULT_GOAL_QUESTION_TEMPLATE` and
+`DEFAULT_USEFULNESS_QUESTION_TEMPLATE` for the decision scheduler).
 For example:
 
 ```java
@@ -548,9 +614,10 @@ A [decision agent](/tutorials/agents#decision-agents) is an agent of an agentic 
 as the input of the decision, and its typed answer, with its probabilities, is written to the scope for the
 predicates, the exit conditions and the agents that follow. It is created with
 `AgenticServices.decisionAgentBuilder(...)` of the `langchain4j-agentic` module, or declaratively with
-`@DecisionModelSupplier`. The [decision router](/tutorials/agents#decision-router-agentic-pattern) and the
-[confidence cascade](/tutorials/agents#confidence-cascade-agentic-pattern) patterns use a decision model inside
-their orchestration instead, to choose which agents run and when to stop escalating.
+`@DecisionModelSupplier`. The [decision router](/tutorials/agents#decision-router-agentic-pattern), the
+[confidence cascade](/tutorials/agents#confidence-cascade-agentic-pattern) and the
+[decision scheduler](/tutorials/agents#decision-scheduler-agentic-pattern) patterns use a decision model inside
+their orchestration instead, to choose which agents run, when to stop escalating and which agent to invoke next.
 
 ### What the components send to the decision model
 
@@ -673,4 +740,4 @@ The input is sent to the provider of the model, so treat it like any other data 
 - redact personal data that is not needed for the decision;
 - do not enable request and response logging in production if the input contains personal data.
 
-`DecisionRequest.toString()` leaves the input out, so requests can be logged without it.
+`DecisionRequest.toString()` leaves the input and the instructions out, so requests can be logged without them.

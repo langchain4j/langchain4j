@@ -6,6 +6,9 @@ sidebar_position: 7
 
 https://ai.google.dev/gemini-api/docs
 
+To answer yes/no, choice and scale questions with probabilities, see the
+[Google AI Gemini decision model](/integrations/decision-models/google-ai-gemini).
+
 ## Table of Contents
 
 - [Maven Dependency](#maven-dependency)
@@ -41,7 +44,7 @@ https://ai.google.dev/gemini-api/docs
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-google-ai-gemini</artifactId>
-    <version>1.23.0</version>
+    <version>1.24.1</version>
 </dependency>
 ```
 
@@ -53,12 +56,11 @@ Get an API key for free here: https://ai.google.dev/gemini-api/docs/api-key .
 
 Check the list of [available models](https://ai.google.dev/gemini-api/docs/models/gemini) in the documentation.
 
-* `gemini-3-pro-preview`
-* `gemini-2.5-pro`
-* `gemini-2.5-flash`
-* `gemini-2.5-flash-lite`
-* `gemini-2.0-flash`
-* `gemini-2.0-flash-lite`
+* `gemini-4-carbon`
+* `gemini-3.8-flash`
+* `gemini-3.6-flash`
+* `gemini-3.5-flash-lite`
+* `gemini-3.1-pro-preview`
 
 ## GoogleAiGeminiChatModel
 
@@ -67,7 +69,7 @@ The usual `chat(...)` methods are available:
 ```java
 ChatModel gemini = GoogleAiGeminiChatModel.builder()
     .apiKey(System.getenv("GEMINI_AI_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     ...
     .build();
 
@@ -79,7 +81,7 @@ As well, as the `ChatResponse chat(ChatRequest req)` method:
 ```java
 ChatModel gemini = GoogleAiGeminiChatModel.builder()
     .apiKey(System.getenv("GEMINI_AI_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .build();
 
 ChatResponse chatResponse = gemini.chat(ChatRequest.builder()
@@ -98,7 +100,7 @@ ChatModel gemini = GoogleAiGeminiChatModel.builder()
     .defaultRequestParameters(...)
     .apiKey(System.getenv("GEMINI_AI_KEY"))
     .baseUrl(...)
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .maxRetries(...)
     .temperature(1.0)
     .topP(0.95)
@@ -140,7 +142,7 @@ The latter additionally exposes Gemini-only options such as `aspectRatio` and `i
 
 ```java
 GoogleAiGeminiChatRequestParameters parameters = GoogleAiGeminiChatRequestParameters.builder()
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .temperature(1.0)
     .maxOutputTokens(8192)
     .aspectRatio("16:9") // Gemini-specific
@@ -160,12 +162,12 @@ When the same parameter is set both via `defaultRequestParameters(...)` and via 
 ChatModel gemini = GoogleAiGeminiChatModel.builder()
     .apiKey(System.getenv("GEMINI_AI_KEY"))
     .defaultRequestParameters(GoogleAiGeminiChatRequestParameters.builder()
-        .modelName("gemini-2.5-flash")
+        .modelName("gemini-3.8-flash")
         .temperature(1.0)
         .build())
     .temperature(0.0) // overrides temperature from defaultRequestParameters
     .build();
-// effective parameters: modelName=gemini-2.5-flash, temperature=0.0
+// effective parameters: modelName=gemini-3.8-flash, temperature=0.0
 ```
 
 ## GoogleAiGeminiStreamingChatModel
@@ -174,7 +176,7 @@ The response must be handled by a `StreamingChatResponseHandler`.
 ```java
 StreamingChatModel gemini = GoogleAiGeminiStreamingChatModel.builder()
         .apiKey(System.getenv("GEMINI_AI_KEY"))
-        .modelName("gemini-2.5-flash")
+        .modelName("gemini-3.8-flash")
         .build();
 
 CompletableFuture<ChatResponse> futureResponse = new CompletableFuture<>();
@@ -210,7 +212,7 @@ You control how strict those checks are with `safetySettings(...)` on the model 
 ```java
 ChatModel model = GoogleAiGeminiChatModel.builder()
     .apiKey(System.getenv("GEMINI_AI_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .safetySettings(Map.of(
         GeminiHarmCategory.HARM_CATEGORY_HARASSMENT, GeminiHarmBlockThreshold.BLOCK_ONLY_HIGH,
         GeminiHarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, GeminiHarmBlockThreshold.BLOCK_LOW_AND_ABOVE))
@@ -301,7 +303,7 @@ WeatherForecastService weatherForecastService =
 
 ChatModel gemini = GoogleAiGeminiChatModel.builder()
     .apiKey(System.getenv("GEMINI_AI_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .temperature(0.0)
     .build();
 
@@ -394,7 +396,7 @@ interface WeatherForecastAssistant {
 
 ChatModel gemini = GoogleAiGeminiChatModel.builder()
     .apiKey(System.getenv("GEMINI_AI_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA) // this is required to enable structured outputs feature
     .build();
 
@@ -451,7 +453,7 @@ ResponseFormat responseFormat = ResponseFormat.builder()
 
 ChatModel gemini = GoogleAiGeminiChatModel.builder()
         .apiKey(System.getenv("GEMINI_AI_KEY"))
-        .modelName("gemini-2.5-flash")
+        .modelName("gemini-3.8-flash")
         .responseFormat(responseFormat)
         .build();
 
@@ -469,7 +471,7 @@ Let's have a look at an example to define a JSON schema for a recipe when callin
 ```java
 ChatModel gemini = GoogleAiGeminiChatModel.builder()
         .apiKey(System.getenv("GEMINI_AI_KEY"))
-        .modelName("gemini-2.5-flash")
+        .modelName("gemini-3.8-flash")
         .build();
 
 ResponseFormat responseFormat = ...;
@@ -573,7 +575,7 @@ You can force Gemini to reply in JSON:
 ```java
 ChatModel gemini = GoogleAiGeminiChatModel.builder()
     .apiKey(System.getenv("GEMINI_AI_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .responseFormat(ResponseFormat.JSON)
     .build();
 
@@ -596,7 +598,7 @@ This is particularly interesting for situations where more advanced calculations
 ```java
 ChatModel gemini = GoogleAiGeminiChatModel.builder()
     .apiKey(System.getenv("GEMINI_AI_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .allowCodeExecution(true)
     .includeCodeExecutionOutput(true)
     .build();
@@ -677,18 +679,17 @@ In input, Gemini accepts:
 The example below shows how to mix a text prompt with an image:
 
 ```java
-// PNG of the cute colorful parrot mascot of the LangChain4j project
-String base64Img = b64encoder.encodeToString(readBytes(
-  "https://avatars.githubusercontent.com/u/132277850?v=4"));
+// PNG of the cute colorful parrot mascot of the LangChain4j project, read from a local file
+ImageContent logo = ImageContent.from(Path.of("langchain4j-parrot.png"), "image/png");
 
 ChatModel gemini = GoogleAiGeminiChatModel.builder()
     .apiKey(System.getenv("GEMINI_AI_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .build();
 
 ChatResponse response = gemini.chat(
     UserMessage.from(
-        ImageContent.from(base64Img, "image/png"),
+        logo,
         TextContent.from("""
             Do you think this logo fits well
             with the project description?
@@ -696,6 +697,13 @@ ChatResponse response = gemini.chat(
     )
 );
 ```
+
+Media can also be given by URL, for example with `ImageContent.from("https://example.com/cat.png")`.
+This integration passes media URLs on to Gemini as they are, and Gemini downloads the media itself.
+See the [Gemini API documentation](https://ai.google.dev/gemini-api/docs/file-input-methods) for the URLs it accepts,
+such as public `https` URLs, Files API URIs and YouTube URLs, and for its rules for media given by URL, such as the
+size of each file and the media types. A chat memory sends the media URLs of earlier messages again with every request.
+A `data:` URL, for example `data:image/png;base64,...`, is decoded and sent as content.
 
 ### Image Generation Output
 
@@ -742,7 +750,7 @@ To set the media resolution for all media parts in a request, use the `.mediaRes
 ```java
 ChatModel gemini = GoogleAiGeminiChatModel.builder()
     .apiKey(System.getenv("GEMINI_AI_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .mediaResolution(GeminiMediaResolutionLevel.MEDIA_RESOLUTION_LOW) // or MEDIUM, HIGH, ULTRA_HIGH, UNSPECIFIED
     .build();
 ```
@@ -755,7 +763,7 @@ First, enable this feature in the builder, then set the detail level on `ImageCo
 ```java
 ChatModel gemini = GoogleAiGeminiChatModel.builder()
     .apiKey(System.getenv("GEMINI_AI_KEY"))
-    .modelName("gemini-3-pro-preview")
+    .modelName("gemini-3.1-pro-preview")
     .mediaResolutionPerPartEnabled(true)
     .build();
 
@@ -805,7 +813,7 @@ GeminiThinkingConfig thinkingConfig = GeminiThinkingConfig.builder()
 
 ChatModel model = GoogleAiGeminiChatModel.builder()
         .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-        .modelName("gemini-2.5-flash")
+        .modelName("gemini-3.8-flash")
         .thinkingConfig(thinkingConfig)
         .returnThinking(true)
         .sendThinking(true)
@@ -818,7 +826,7 @@ With Gemini 3 Pro, the thinking configuration introduces a _thinking level_, eit
 It's possible to set the level within the thinking configuration:
 ```java
 GoogleAiGeminiChatModel modelHigh = GoogleAiGeminiChatModel.builder()
-        .modelName("gemini-3-pro-preview")
+        .modelName("gemini-3.1-pro-preview")
         .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
         .thinkingConfig(GeminiThinkingConfig.builder()
                 .thinkingLevel(LOW) // or HIGH
@@ -932,7 +940,7 @@ GeminiCaches caches = GeminiCaches.builder()
 
 // Cache a large, reusable context (a system instruction plus a long document)
 GeminiCachedContent cache = caches.createCache(
-    "gemini-2.5-flash",
+    "gemini-3.8-flash",
     List.of(
         SystemMessage.from("You are a precise assistant answering questions about the attached document."),
         UserMessage.from(longDocumentText)),
@@ -941,7 +949,7 @@ GeminiCachedContent cache = caches.createCache(
 // Reuse it across many requests via cachedContentName
 ChatModel gemini = GoogleAiGeminiChatModel.builder()
     .apiKey(System.getenv("GEMINI_AI_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .cachedContentName(cache.name())
     .build();
 
@@ -970,7 +978,7 @@ The `GoogleAiBatchChatModel` provides an interface for processing large volumes 
 ```java
 GoogleAiGeminiBatchChatModel batchModel = GoogleAiGeminiBatchChatModel.builder()
     .apiKey(System.getenv("GEMINI_AI_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .build();
 
 // Create batch requests
@@ -1222,7 +1230,7 @@ The `GoogleAiGeminiBatchChatModel` supports the same configuration options as `G
 ```java
 GoogleAiGeminiBatchChatModel batchModel = GoogleAiGeminiBatchChatModel.builder()
     .apiKey(System.getenv("GEMINI_AI_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .temperature(0.7)
     .topP(0.95)
     .topK(40)
@@ -1247,7 +1255,7 @@ GoogleAiGeminiBatchChatModel batchModel = GoogleAiGeminiBatchChatModel.builder()
 ```java
 GoogleAiGeminiBatchChatModel batchModel = GoogleAiGeminiBatchChatModel.builder()
     .apiKey(System.getenv("GEMINI_AI_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .build();
 
 // Prepare batch requests

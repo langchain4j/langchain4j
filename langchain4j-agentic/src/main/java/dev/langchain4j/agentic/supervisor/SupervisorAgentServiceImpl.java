@@ -13,6 +13,7 @@ import dev.langchain4j.agentic.declarative.SupervisorRequest;
 import dev.langchain4j.agentic.internal.AbstractServiceBuilder;
 import dev.langchain4j.agentic.internal.AgentHelpers;
 import dev.langchain4j.agentic.internal.Context;
+import dev.langchain4j.agentic.internal.CurrentPlanningContext;
 import dev.langchain4j.agentic.internal.ResolvedParameters;
 import dev.langchain4j.agentic.planner.AgenticService;
 import dev.langchain4j.agentic.scope.AgenticScope;
@@ -47,7 +48,10 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
     }
 
     public SupervisorAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod, ChatModel chatModel) {
-        this(agentServiceClass, agenticMethod, chatModel, List.of());
+        super(agentServiceClass, agenticMethod);
+        if (!configureSupervisor(AgentHelpers.staticOnly(agentServiceClass))) {
+            this.chatModel(chatModel);
+        }
     }
 
     /**
@@ -57,10 +61,13 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
      */
     public SupervisorAgentServiceImpl(
             Class<T> agentServiceClass, Method agenticMethod, ChatModel chatModel, List<Object> helperObjects) {
-        super(agentServiceClass, agenticMethod);
-        if (!configureSupervisor(AgentHelpers.of(agentServiceClass, helperObjects))) {
-            this.chatModel(chatModel);
-        }
+        this(agentServiceClass, agenticMethod, chatModel);
+        helperObjects(helperObjects);
+    }
+
+    @Override
+    protected void applyHelperObjects(List<Object> helperObjects) {
+        configureSupervisor(AgentHelpers.instanceOnly(agentServiceClass, helperObjects));
     }
 
     public T build() {
@@ -154,7 +161,7 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
                         "A ChatModel is required to summarize context for a supervisor agent.");
             }
             contextSummarizerModel = chatModel;
-            contextSummarizer = Context.createSummarizer(chatModel);
+            contextSummarizer = Context.createSummarizer(chatModel, CurrentPlanningContext::reportChatModelResponse);
         }
         return contextSummarizer;
     }

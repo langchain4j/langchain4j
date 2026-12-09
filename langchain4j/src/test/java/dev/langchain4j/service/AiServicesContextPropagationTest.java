@@ -3,24 +3,34 @@ package dev.langchain4j.service;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolInputGuardrailResult;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
+import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.invocation.CapturedContextSupport;
 import dev.langchain4j.invocation.InvocationContext;
-import dev.langchain4j.model.chat.mock.ChatModelMock;
-import dev.langchain4j.model.chat.mock.StreamingChatModelMock;
+import dev.langchain4j.test.mock.MockChatModel;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.model.chat.response.ChatResponse;
-import dev.langchain4j.model.embedding.mock.EmbeddingModelMock;
+import dev.langchain4j.test.mock.MockEmbeddingModel;
 import dev.langchain4j.model.embedding.request.EmbeddingRequest;
 import dev.langchain4j.model.embedding.response.EmbeddingResponse;
 import dev.langchain4j.model.moderation.Moderation;
 import dev.langchain4j.model.moderation.ModerationRequest;
 import dev.langchain4j.model.moderation.ModerationResponse;
-import dev.langchain4j.model.moderation.mock.ModerationModelMock;
+import dev.langchain4j.test.mock.MockModerationModel;
 import dev.langchain4j.rag.DefaultRetrievalAugmentor;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
@@ -63,6 +73,8 @@ class AiServicesContextPropagationTest {
 
     private static final String USER_MESSAGE = "What is the capital of Germany?";
 
+    private static final String GUARDRAIL_THREAD = "guardrail-thread";
+
     private final ExecutorService executor = Executors.newCachedThreadPool();
 
     @AfterEach
@@ -92,10 +104,12 @@ class AiServicesContextPropagationTest {
     static class Tools {
 
         final List<String> requestIdsSeen = new CopyOnWriteArrayList<>();
+        final List<String> threadsSeen = new CopyOnWriteArrayList<>();
 
         @Tool
         String capitalOfGermany() {
             requestIdsSeen.add(String.valueOf(REQUEST_ID.get()));
+            threadsSeen.add(Thread.currentThread().getName());
             return "Berlin";
         }
     }
@@ -108,7 +122,7 @@ class AiServicesContextPropagationTest {
         ExecutorProvider.set(executorProvider);
         Tools tools = new Tools();
         Assistant assistant = AiServices.builder(Assistant.class)
-                .chatModel(ChatModelMock.thatAlwaysResponds(toolCall("1"), toolCall("2"), AiMessage.from("Berlin")))
+                .chatModel(MockChatModel.thatResponds(toolCall("1"), toolCall("2"), AiMessage.from("Berlin")))
                 .tools(tools)
                 .build();
 
@@ -124,13 +138,126 @@ class AiServicesContextPropagationTest {
     }
 
     @Test
+    void should_run_a_tool_with_the_captured_context_when_its_input_guardrail_completes_on_another_thread()
+            throws Exception {
+
+        // given: an input guardrail whose validation completes on a thread of its own, with another request ID
+        ExecutorProvider.set(new CapturingExecutorProvider(executor));
+        Tools tools = new Tools();
+        ToolInputGuardrail guardrail = new ToolInputGuardrail() {
+            @Override
+            public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
+                return success();
+            }
+
+            @Override
+            public CompletableFuture<ToolInputGuardrailResult> validateAsync(ToolInputGuardrailRequest request) {
+                return completedOnTheGuardrailThread(success());
+            }
+        };
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(MockChatModel.thatResponds(toolCall("1"), AiMessage.from("Berlin")))
+                .tools(tools)
+                .toolInputGuardrails(guardrail)
+                .build();
+
+        // when
+        String answer = withRequestId("request-42", () -> assistant.chatAsync(USER_MESSAGE)).get(10, SECONDS);
+
+        // then: the tool moved off the thread of the guardrail, onto the tool executor with the captured context
+        assertThat(answer).isEqualTo("Berlin");
+        assertThat(tools.requestIdsSeen).containsExactly("request-42");
+        assertThat(tools.threadsSeen).singleElement().isNotEqualTo(GUARDRAIL_THREAD);
+    }
+
+    @Test
+    void should_continue_with_the_captured_context_when_an_output_guardrail_completes_on_another_thread()
+            throws Exception {
+
+        // given: an output guardrail whose validation completes on a thread of its own, with another request ID
+        ExecutorProvider.set(new CapturingExecutorProvider(executor));
+        Tools tools = new Tools();
+        List<String> requestIdsAfterTheTool = new CopyOnWriteArrayList<>();
+        List<String> threadsAfterTheTool = new CopyOnWriteArrayList<>();
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(MockChatModel.thatResponds(toolCall("1"), AiMessage.from("Berlin")))
+                .tools(tools)
+                .toolOutputGuardrails(outputGuardrailCompletingOnItsOwnThread())
+                .afterToolExecution(execution -> {
+                    requestIdsAfterTheTool.add(String.valueOf(REQUEST_ID.get()));
+                    threadsAfterTheTool.add(Thread.currentThread().getName());
+                })
+                .build();
+
+        // when
+        String answer = withRequestId("request-42", () -> assistant.chatAsync(USER_MESSAGE)).get(10, SECONDS);
+
+        // then: what follows the call moved off the thread of the guardrail, back to the tool executor with the
+        // captured context
+        assertThat(answer).isEqualTo("Berlin");
+        assertThat(requestIdsAfterTheTool).containsExactly("request-42");
+        assertThat(threadsAfterTheTool).singleElement().isNotEqualTo(GUARDRAIL_THREAD);
+    }
+
+    @Test
+    void should_continue_a_reactive_invocation_with_the_captured_context_when_an_output_guardrail_completes_on_another_thread()
+            throws Exception {
+
+        // given
+        ExecutorProvider.set(new CapturingExecutorProvider(executor));
+        Tools tools = new Tools();
+        List<String> requestIdsAfterTheTool = new CopyOnWriteArrayList<>();
+        List<String> threadsAfterTheTool = new CopyOnWriteArrayList<>();
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(MockStreamingChatModel.thatResponds(toolCall("1"), AiMessage.from("Berlin")))
+                .tools(tools)
+                .toolOutputGuardrails(outputGuardrailCompletingOnItsOwnThread())
+                .afterToolExecution(execution -> {
+                    requestIdsAfterTheTool.add(String.valueOf(REQUEST_ID.get()));
+                    threadsAfterTheTool.add(Thread.currentThread().getName());
+                })
+                .build();
+        Flow.Publisher<AiServiceStreamingEvent> events =
+                withRequestId("request-42", () -> assistant.chatEvents(USER_MESSAGE));
+
+        // when
+        CompletableFuture<Void> completed = new CompletableFuture<>();
+        events.subscribe(new Flow.Subscriber<>() {
+
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                subscription.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(AiServiceStreamingEvent event) {}
+
+            @Override
+            public void onError(Throwable throwable) {
+                completed.completeExceptionally(throwable);
+            }
+
+            @Override
+            public void onComplete() {
+                completed.complete(null);
+            }
+        });
+        completed.get(10, SECONDS);
+
+        // then
+        assertThat(tools.requestIdsSeen).containsExactly("request-42");
+        assertThat(requestIdsAfterTheTool).containsExactly("request-42");
+        assertThat(threadsAfterTheTool).singleElement().isNotEqualTo(GUARDRAIL_THREAD);
+    }
+
+    @Test
     void should_capture_context_with_a_provider_that_keeps_the_built_in_executor() throws Exception {
 
         // given: a provider that only captures context, and returns null to keep the built-in executor
         ExecutorProvider.set(new CapturingExecutorProvider(null));
         Tools tools = new Tools();
         Assistant assistant = AiServices.builder(Assistant.class)
-                .chatModel(ChatModelMock.thatAlwaysResponds(toolCall("1"), AiMessage.from("Berlin")))
+                .chatModel(MockChatModel.thatResponds(toolCall("1"), AiMessage.from("Berlin")))
                 .tools(tools)
                 .build();
 
@@ -154,7 +281,7 @@ class AiServicesContextPropagationTest {
         // model's own thread rather than continued on the caller's thread
         CountDownLatch invocationReturned = new CountDownLatch(1);
         AtomicInteger modelCalls = new AtomicInteger();
-        ChatModelMock chatModel = new ChatModelMock(request -> {
+        MockChatModel chatModel = MockChatModel.thatResponds(request -> {
             if (modelCalls.incrementAndGet() > 1) {
                 return AiMessage.from("Berlin");
             }
@@ -164,7 +291,7 @@ class AiServicesContextPropagationTest {
                 Thread.currentThread().interrupt();
             }
             return toolCall("1");
-        });
+        }).thenRepeats();
         Tools tools = new Tools();
         Assistant assistant = AiServices.builder(Assistant.class)
                 .chatModel(chatModel)
@@ -188,7 +315,7 @@ class AiServicesContextPropagationTest {
         ExecutorProvider.set(new CapturingExecutorProvider(executor));
         Tools tools = new Tools();
         Assistant assistant = AiServices.builder(Assistant.class)
-                .streamingChatModel(StreamingChatModelMock.thatAlwaysStreams(toolCall("1"), AiMessage.from("Berlin")))
+                .streamingChatModel(MockStreamingChatModel.thatResponds(toolCall("1"), AiMessage.from("Berlin")))
                 .tools(tools)
                 .build();
         Flow.Publisher<AiServiceStreamingEvent> events =
@@ -225,11 +352,11 @@ class AiServicesContextPropagationTest {
     @Test
     void should_run_tools_of_a_token_stream_with_the_captured_context() throws Exception {
 
-        // given: StreamingChatModelMock streams on a thread of its own
+        // given: MockStreamingChatModel streams on a thread of its own
         ExecutorProvider.set(new CapturingExecutorProvider(executor));
         Tools tools = new Tools();
         Assistant assistant = AiServices.builder(Assistant.class)
-                .streamingChatModel(StreamingChatModelMock.thatAlwaysStreams(toolCall("1"), AiMessage.from("Berlin")))
+                .streamingChatModel(MockStreamingChatModel.thatResponds(toolCall("1"), AiMessage.from("Berlin")))
                 .tools(tools)
                 .executeToolsConcurrently(executor)
                 .build();
@@ -255,7 +382,7 @@ class AiServicesContextPropagationTest {
         Tools tools = new Tools();
         AiServiceContext context = AiServiceContext.create(Assistant.class);
         context.streamingChatModel =
-                StreamingChatModelMock.thatAlwaysStreams(toolCall("1"), AiMessage.from("Berlin"));
+                MockStreamingChatModel.thatResponds(toolCall("1"), AiMessage.from("Berlin"));
         context.toolService.tools(List.of(tools));
         UserMessage userMessage = UserMessage.from(USER_MESSAGE);
         InvocationContext invocationContext = withRequestId("request-42", () -> CapturedContextSupport.captureInto(
@@ -294,7 +421,7 @@ class AiServicesContextPropagationTest {
         // two tool calls in one response, so that they run concurrently
         AiMessage twoToolCalls = AiMessage.from(toolRequest("1"), toolRequest("2"));
         Assistant assistant = AiServices.builder(Assistant.class)
-                .chatModel(ChatModelMock.thatAlwaysResponds(twoToolCalls, AiMessage.from("Berlin")))
+                .chatModel(MockChatModel.thatResponds(twoToolCalls, AiMessage.from("Berlin")))
                 .tools(tools)
                 .executeToolsConcurrently(executor)
                 .build();
@@ -330,7 +457,7 @@ class AiServicesContextPropagationTest {
             return List.of(Content.from("Berlin is the capital of Germany"));
         };
         Assistant assistant = AiServices.builder(Assistant.class)
-                .chatModel(ChatModelMock.thatAlwaysResponds("Berlin"))
+                .chatModel(MockChatModel.thatResponds("Berlin"))
                 .retrievalAugmentor(DefaultRetrievalAugmentor.builder()
                         .queryTransformer(asyncQueryTransformer)
                         .contentRetriever(blockingRetriever)
@@ -349,23 +476,23 @@ class AiServicesContextPropagationTest {
     @Test
     void should_run_offloaded_embedding_of_the_content_retriever_with_the_captured_context() throws Exception {
 
-        // given: EmbeddingModelMock is blocking only, so the retriever offloads the embedding of the query
+        // given: MockEmbeddingModel is blocking only, so the retriever offloads the embedding of the query
         ExecutorProvider.set(new CapturingExecutorProvider(executor));
         List<String> requestIdsSeen = new CopyOnWriteArrayList<>();
-        EmbeddingModelMock embeddingModel = new EmbeddingModelMock() {
-
-            @Override
-            public EmbeddingResponse doEmbed(EmbeddingRequest request) {
-                requestIdsSeen.add(String.valueOf(REQUEST_ID.get()));
-                return super.doEmbed(request);
-            }
-        };
+        MockEmbeddingModel embeddingModel = spy(MockEmbeddingModel.thatEmbeds(text -> {
+                    requestIdsSeen.add(String.valueOf(REQUEST_ID.get()));
+                    return new float[] {1f, 2f, 3f};
+                })
+                .thenRepeats()); // blocking only, without asynchronous support
+        doAnswer(invocation -> AsyncNotSupported.failedFuture(MockEmbeddingModel.class, "doEmbedAsync"))
+                .when(embeddingModel)
+                .doEmbedAsync(any());
         InMemoryEmbeddingStore<TextSegment> embeddingStore = new InMemoryEmbeddingStore<>();
         TextSegment segment = TextSegment.from("Berlin is the capital of Germany");
         embeddingStore.add(embeddingModel.embed(segment).content(), segment);
         requestIdsSeen.clear();
         Assistant assistant = AiServices.builder(Assistant.class)
-                .chatModel(ChatModelMock.thatAlwaysResponds("Berlin"))
+                .chatModel(MockChatModel.thatResponds("Berlin"))
                 .contentRetriever(EmbeddingStoreContentRetriever.builder()
                         .embeddingStore(embeddingStore)
                         .embeddingModel(embeddingModel)
@@ -387,16 +514,12 @@ class AiServicesContextPropagationTest {
         // given: moderation is only supported for blocking methods, and runs on the executor
         ExecutorProvider.set(new CapturingExecutorProvider(executor));
         List<String> requestIdsSeen = new CopyOnWriteArrayList<>();
-        ModerationModelMock moderationModel = new ModerationModelMock(Moderation.notFlagged()) {
-
-            @Override
-            public ModerationResponse doModerate(ModerationRequest moderationRequest) {
-                requestIdsSeen.add(String.valueOf(REQUEST_ID.get()));
-                return super.doModerate(moderationRequest);
-            }
-        };
+        MockModerationModel moderationModel = MockModerationModel.thatModerates(request -> {
+            requestIdsSeen.add(String.valueOf(REQUEST_ID.get()));
+            return Moderation.notFlagged();
+        });
         ModeratedAssistant assistant = AiServices.builder(ModeratedAssistant.class)
-                .chatModel(ChatModelMock.thatAlwaysResponds("Berlin"))
+                .chatModel(MockChatModel.thatResponds("Berlin"))
                 .moderationModel(moderationModel)
                 .build();
 
@@ -415,10 +538,10 @@ class AiServicesContextPropagationTest {
         ExecutorProvider.set(new CapturingExecutorProvider(executor));
         Tools tools = new Tools();
         Assistant assistant = AiServices.builder(Assistant.class)
-                .chatModel(ChatModelMock.thatResponds(request -> request.messages().get(request.messages().size() - 1)
+                .chatModel(MockChatModel.thatResponds(request -> request.messages().get(request.messages().size() - 1)
                                 instanceof dev.langchain4j.data.message.ToolExecutionResultMessage
                         ? AiMessage.from("Berlin")
-                        : toolCall("1")))
+                        : toolCall("1")).thenRepeats())
                 .tools(tools)
                 .build();
 
@@ -442,7 +565,7 @@ class AiServicesContextPropagationTest {
             return List.of(Content.from("Berlin is the capital of Germany"));
         };
         Assistant assistant = AiServices.builder(Assistant.class)
-                .chatModel(ChatModelMock.thatAlwaysResponds("Berlin"))
+                .chatModel(MockChatModel.thatResponds("Berlin"))
                 .retrievalAugmentor(DefaultRetrievalAugmentor.builder()
                         .queryRouter(query -> List.of(retriever, retriever))
                         .executor(executor)
@@ -462,7 +585,7 @@ class AiServicesContextPropagationTest {
 
         // given
         ExecutorProvider.set(new FailingExecutorProvider());
-        ChatModelMock chatModel = ChatModelMock.thatAlwaysResponds("Berlin");
+        MockChatModel chatModel = MockChatModel.thatResponds("Berlin");
         Assistant assistant = AiServices.builder(Assistant.class).chatModel(chatModel).build();
 
         // when
@@ -479,7 +602,7 @@ class AiServicesContextPropagationTest {
 
         // given
         ExecutorProvider.set(new FailingExecutorProvider());
-        ChatModelMock chatModel = ChatModelMock.thatAlwaysResponds("Berlin");
+        MockChatModel chatModel = MockChatModel.thatResponds("Berlin");
         Assistant assistant = AiServices.builder(Assistant.class).chatModel(chatModel).build();
 
         // when-then
@@ -494,7 +617,7 @@ class AiServicesContextPropagationTest {
         ExecutorProvider.set(() -> Runnable::run);
         Tools tools = new Tools();
         Assistant assistant = AiServices.builder(Assistant.class)
-                .chatModel(ChatModelMock.thatAlwaysResponds(toolCall("1"), AiMessage.from("Berlin")))
+                .chatModel(MockChatModel.thatResponds(toolCall("1"), AiMessage.from("Berlin")))
                 .tools(tools)
                 .build();
 
@@ -514,7 +637,7 @@ class AiServicesContextPropagationTest {
         ExecutorProvider.set(new CapturingExecutorProvider(executor));
         InnerTools innerTools = new InnerTools();
         Assistant inner = AiServices.builder(Assistant.class)
-                .chatModel(ChatModelMock.thatAlwaysResponds(
+                .chatModel(MockChatModel.thatResponds(
                         AiMessage.from(ToolExecutionRequest.builder()
                                 .id("1")
                                 .name("recordInner")
@@ -525,7 +648,7 @@ class AiServicesContextPropagationTest {
                 .build();
         OuterTools outerTools = new OuterTools(inner);
         Assistant outer = AiServices.builder(Assistant.class)
-                .chatModel(ChatModelMock.thatAlwaysResponds(
+                .chatModel(MockChatModel.thatResponds(
                         AiMessage.from(ToolExecutionRequest.builder()
                                 .id("1")
                                 .name("askInner")
@@ -586,6 +709,40 @@ class AiServicesContextPropagationTest {
                 .name("capitalOfGermany")
                 .arguments("{}")
                 .build();
+    }
+
+    private static ToolOutputGuardrail outputGuardrailCompletingOnItsOwnThread() {
+        return new ToolOutputGuardrail() {
+            @Override
+            public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+                return success();
+            }
+
+            @Override
+            public CompletableFuture<ToolOutputGuardrailResult> validateAsync(ToolOutputGuardrailRequest request) {
+                return completedOnTheGuardrailThread(success());
+            }
+        };
+    }
+
+    /**
+     * A future that a thread of its own completes, with another request ID, once the AI Service waits for it: the AI
+     * Service would continue on that thread unless it moves back to the tool executor.
+     */
+    private static <R> CompletableFuture<R> completedOnTheGuardrailThread(R result) {
+        CompletableFuture<R> future = new CompletableFuture<>();
+        Thread thread = new Thread(
+                () -> runWithRequestId("guardrail", () -> {
+                    long deadline = System.nanoTime() + SECONDS.toNanos(10);
+                    while ((future.getNumberOfDependents() == 0) && (System.nanoTime() < deadline)) {
+                        Thread.onSpinWait();
+                    }
+                    future.complete(result);
+                }),
+                GUARDRAIL_THREAD);
+        thread.setDaemon(true);
+        thread.start();
+        return future;
     }
 
     private static <T> T withRequestId(String requestId, Supplier<T> call) {

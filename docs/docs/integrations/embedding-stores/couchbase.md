@@ -13,7 +13,7 @@ https://www.couchbase.com/
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-couchbase</artifactId>
-    <version>1.23.0-beta33</version>
+    <version>1.24.1-beta34</version>
 </dependency>
 ```
 
@@ -24,14 +24,14 @@ https://www.couchbase.com/
 
 ## Examples
 
-- [CouchbaseEmbeddingStoreExample](https://github.com/langchain4j/langchain4j-examples/blob/main/couchbase-example/src/main/java/CouchbaseEmbeddingStoreExample.java)
+- [CouchbaseEmbeddingSearchExample](https://github.com/langchain4j/langchain4j-examples/blob/main/couchbase-example/src/main/java/CouchbaseEmbeddingSearchExample.java)
 
 ## Couchbase Embedding Store
 Couchbase langchain4j integration stores each embedding in a separate document and uses an FTS vector index to perform
 queries against stored vectors. Currently, it supports storing embeddings and their metadata, as well as removing
-embeddings. Filtering selected by vector search embeddings by their metadata was not supported at the moment of writing
-this tutorial. Please note that the embedding store integration is still under active development and the default
-configurations it comes with are not recommended for production usage.
+embeddings. Filtering search results by metadata is not supported: passing a filter in `EmbeddingSearchRequest`
+throws `UnsupportedFeatureException`. Please note that the embedding store integration is still under active
+development and the default configurations it comes with are not recommended for production usage.
 
 ### Connecting To Couchbase Cluster
 A builder class can be used to initialize couchbase embedding store. The following parameters are required for

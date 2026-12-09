@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import dev.langchain4j.data.message.CustomMessage;
 import dev.langchain4j.data.message.AudioContent;
 import dev.langchain4j.data.message.ImageContent;
+import dev.langchain4j.data.message.PdfFileContent;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.exception.HttpException;
 import dev.langchain4j.exception.InternalServerException;
@@ -47,6 +48,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -54,6 +56,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class OllamaDecisionModelTest {
 
@@ -602,7 +605,7 @@ class OllamaDecisionModelTest {
     }
 
     @Test
-    void should_read_images_from_file_urls(@TempDir Path tempDir) throws Exception {
+    void should_send_images_read_from_local_files(@TempDir Path tempDir) throws Exception {
 
         // given
         Path image = tempDir.resolve("photo.png");
@@ -615,7 +618,7 @@ class OllamaDecisionModelTest {
         // when
         model(httpClient)
                 .decide(DecisionRequest.builder()
-                        .inputContents(List.of(ImageContent.from(image.toUri())))
+                        .inputContents(List.of(ImageContent.from(image, "image/png")))
                         .question("damaged", YesNoQuestion.from("Is the phone damaged?"))
                         .build());
 
@@ -626,6 +629,129 @@ class OllamaDecisionModelTest {
                 .isEqualTo(List.of(Base64.getEncoder().encodeToString(new byte[] {1, 2, 3})));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"https://example.com/photo.png", "http://localhost/photo.png", "file:///etc/hosts"})
+    void should_reject_images_given_by_url_without_calling_ollama(String url) {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+        DecisionRequest request = DecisionRequest.builder()
+                .inputContents(List.of(TextContent.from("A photo."), ImageContent.from(url)))
+                .question("damaged", YesNoQuestion.from("Is the phone damaged?"))
+                .build();
+
+        // when-then
+        assertThatThrownBy(() -> model(httpClient).decide(request))
+                .isExactlyInstanceOf(UnsupportedFeatureException.class)
+                .hasMessage(ImageUtils.IMAGE_URL_NOT_SUPPORTED)
+                .hasMessageNotContaining(url);
+        assertThat(model(httpClient).decideAsync(request))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(UnsupportedFeatureException.class);
+        assertThat(httpClient.requests()).isEmpty();
+    }
+
+    @Test
+    void should_add_request_instructions_in_front_of_each_question_and_keep_the_input() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(answers(
+                "\"refund\": {\"type\": \"noul\", \"noul\": 0.9}",
+                "\"team\": {\"type\": \"choice\", \"choice\": \"billing\"}",
+                "\"severity\": {\"type\": \"score\", \"score\": 0.2}")));
+        DecisionRequest request = DecisionRequest.builder()
+                .instructions("Any message that asks for money back is a refund request, also a partial refund.")
+                .input("I want 20 euros back.")
+                .question(
+                        "refund",
+                        YesNoQuestion.builder()
+                                .text("Is this a refund request?")
+                                .yesWhen("They ask for money back")
+                                .build())
+                .question(
+                        "team",
+                        ChoiceQuestion.builder()
+                                .text("Which team should handle this?")
+                                .option("billing", "Payments and refunds")
+                                .option("support", "Problems using the product")
+                                .build())
+                .question(
+                        "severity",
+                        ScaleQuestion.builder()
+                                .text("How severe is it?")
+                                .level("Minor")
+                                .level("Major")
+                                .build())
+                .build();
+
+        // when
+        model(httpClient).decide(request);
+
+        // then
+        Map<?, ?> body = Json.fromJson(httpClient.request().body(), Map.class);
+        assertThat(body.get("state")).isEqualTo("I want 20 euros back.");
+        Map<?, ?> questions = (Map<?, ?>) body.get("questions");
+        assertThat(((Map<?, ?>) questions.get("refund")).get("instructions"))
+                .isEqualTo("Any message that asks for money back is a refund request, also a partial refund.\n\nIs this a refund request?\nAnswer yes when: They ask for money back");
+        assertThat(((Map<?, ?>) questions.get("team")).get("instructions"))
+                .isEqualTo("Any message that asks for money back is a refund request, also a partial refund.\n\nWhich team should handle this?");
+        assertThat(((Map<?, ?>) questions.get("severity")).get("instructions"))
+                .isEqualTo("Any message that asks for money back is a refund request, also a partial refund.\n\nHow severe is it?");
+    }
+
+
+    @Test
+    void should_reject_instructions_together_with_custom_questions_without_calling_the_api() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+        DecisionRequest request = REQUEST.toBuilder()
+                .instructions("Any message that asks for money back is a refund request.")
+                .parameters(OllamaDecisionRequestParameters.builder()
+                        .customParameters(Map.of("questions", Map.of()))
+                        .build())
+                .build();
+
+        // when-then
+        assertThatThrownBy(() -> model(httpClient).decide(request))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("custom parameter 'questions'");
+        assertThat(model(httpClient).decideAsync(request))
+                .failsWithin(Duration.ZERO)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(IllegalArgumentException.class);
+        assertThat(httpClient.requests()).isEmpty();
+    }
+
+    @Test
+    void should_add_no_when_criterion_after_request_instructions() {
+
+        // given
+        MockHttpClient httpClient =
+                MockHttpClient.thatAlwaysResponds(ok(answers("\"refund\": {\"type\": \"noul\", \"noul\": 0.1}")));
+
+        // when
+        model(httpClient)
+                .decide(DecisionRequest.builder()
+                        .instructions("Any message that asks for money back is a refund request.")
+                        .input("Where is my parcel?")
+                        .question(
+                                "refund",
+                                YesNoQuestion.builder()
+                                        .text("Is this a refund request?")
+                                        .noWhen("They only ask about a delivery")
+                                        .build())
+                        .build());
+
+        // then
+        Map<?, ?> body = Json.fromJson(httpClient.request().body(), Map.class);
+        Map<?, ?> refund = (Map<?, ?>) ((Map<?, ?>) body.get("questions")).get("refund");
+        assertThat(refund.get("instructions"))
+                .isEqualTo("Any message that asks for money back is a refund request.\n\n"
+                        + "Is this a refund request?\nAnswer no when: They only ask about a delivery");
+        assertThat(refund.get("criteria")).isNull();
+    }
     @Test
     void should_send_levels_without_descriptions_as_their_labels() {
 
@@ -950,6 +1076,66 @@ class OllamaDecisionModelTest {
 
     private static String answers(String... answers) {
         return "{\"model\": \"nimble\", \"answers\": {" + String.join(", ", answers) + "}}";
+    }
+
+    @Test
+    void should_reject_audio_and_pdf_in_conversation_without_calling_the_api() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+        OllamaDecisionModel model = model(httpClient);
+
+        List.of(AudioContent.from("YXVkaW8=", "audio/wav"), PdfFileContent.from("JVBERi0=", "application/pdf"))
+                .forEach(content -> {
+                    DecisionRequest request = DecisionRequest.builder()
+                            .inputMessages(UserMessage.from(TextContent.from("See attached."), content))
+                            .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                            .build();
+
+                    // when-then
+                    assertThatThrownBy(() -> model.decide(request))
+                            .isInstanceOf(UnsupportedFeatureException.class)
+                            .hasMessage("The Ollama decision model supports only text and images in a conversation, but it "
+                                    + "contains " + content.type());
+                    assertThat(model.decideAsync(request))
+                            .failsWithin(Duration.ZERO)
+                            .withThrowableOfType(ExecutionException.class)
+                            .withCauseInstanceOf(UnsupportedFeatureException.class);
+                });
+        assertThat(httpClient.requests()).isEmpty();
+    }
+
+    @Test
+    void do_decide_async_should_return_failed_future_instead_of_throwing() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+        OllamaDecisionModel model = model(httpClient);
+        // doDecideAsync is called directly, so the model name of the builder is not applied
+        DecisionRequest withoutModelName = DecisionRequest.builder()
+                .input("Hi")
+                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                .build();
+        DecisionRequest withCustomInput = DecisionRequest.builder()
+                .input(() -> DecisionInputType.TEXT)
+                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                .parameters(DecisionRequestParameters.builder().modelName("nimble").build())
+                .build();
+
+        // when
+        CompletableFuture<DecisionResponse> missingModelName = model.doDecideAsync(withoutModelName);
+        CompletableFuture<DecisionResponse> customInput = model.doDecideAsync(withCustomInput);
+
+        // then
+        assertThat(missingModelName)
+                .failsWithin(Duration.ZERO)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(IllegalArgumentException.class);
+        assertThat(customInput)
+                .failsWithin(Duration.ZERO)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseInstanceOf(UnsupportedFeatureException.class);
+        assertThat(httpClient.requests()).isEmpty();
     }
 
     private static OllamaDecisionModel model(MockHttpClient httpClient) {

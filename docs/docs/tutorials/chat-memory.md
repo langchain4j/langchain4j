@@ -1,5 +1,6 @@
 ---
 sidebar_position: 3
+description: "Keep the context of a conversation with ChatMemory: message window and token window eviction, and persistence in a ChatMemoryStore."
 ---
 
 # Chat Memory

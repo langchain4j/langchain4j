@@ -1,5 +1,6 @@
 ---
 sidebar_position: 11
+description: "Get structured data from an LLM as Java objects using JSON schema, JSON mode or prompting, with ChatModel or with AI Services."
 ---
 
 # Structured Outputs
@@ -80,7 +81,7 @@ ChatRequest chatRequest = ChatRequest.builder()
 
 ChatModel chatModel = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .logRequests(true)
         .logResponses(true)
         .build();
@@ -88,13 +89,13 @@ ChatModel chatModel = OpenAiChatModel.builder()
 ChatModel chatModel = AzureOpenAiChatModel.builder()
         .endpoint(System.getenv("AZURE_OPENAI_URL"))
         .apiKey(System.getenv("AZURE_OPENAI_API_KEY"))
-        .deploymentName("gpt-4o-mini")
+        .deploymentName("gpt-6-luna")
         .logRequestsAndResponses(true)
         .build();
 // OR
 ChatModel chatModel = GoogleAiGeminiChatModel.builder()
         .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-        .modelName("gemini-1.5-flash")
+        .modelName("gemini-3.8-flash")
         .logRequestsAndResponses(true)
         .build();
 // OR
@@ -371,7 +372,7 @@ JsonRawSchema schema = JsonRawSchema.from(rawSchema);
 
 :::note
 The `JsonRawSchema` is currently supported only by Amazon Bedrock, Azure OpenAI, Mistral, Ollama, OpenAI, OpenAI Official and Google AI Gemini.
-For Google AI Gemini specifically, see the example in the [Response JSON Schema](/integrations/language-models/google-ai-gemini/#response-json-schema).
+For Google AI Gemini specifically, see the example in the [Raw Response Schema](/integrations/language-models/google-ai-gemini/#raw-response-schema).
 :::
 
 
@@ -389,7 +390,7 @@ JsonSchemaElement stringSchema = JsonStringSchema.builder()
 #### Limitations
 
 When using JSON Schema with `ChatModel`, there are some limitations:
-- It works only with supported Amazon Bedrock, Azure OpenAI, Google AI Gemini, Mistral, Ollama and OpenAI models.
+- It works only with models and integrations that support it: see the JSON Schema column of the [comparison table](/integrations/language-models/).
 - It does not work in the [streaming mode](/tutorials/ai-services#streaming) for OpenAI yet.
 For Google AI Gemini, Mistral and Ollama, JSON Schema can be specified via `responseSchema(...)` when creating/building the model.
 - `JsonReferenceSchema` and `JsonAnyOfSchema` are currently supported only by Azure OpenAI, Mistral and OpenAI.
@@ -406,7 +407,7 @@ interface PersonExtractor {
 
 ChatModel chatModel = OpenAiChatModel.builder() // see [1] below
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA) // see [2] below
         .strictJsonSchema(true) // see [2] below
         .logRequests(true)
@@ -416,7 +417,7 @@ ChatModel chatModel = OpenAiChatModel.builder() // see [1] below
 ChatModel chatModel = AzureOpenAiChatModel.builder() // see [1] below
         .endpoint(System.getenv("AZURE_OPENAI_URL"))
         .apiKey(System.getenv("AZURE_OPENAI_API_KEY"))
-        .deploymentName("gpt-4o-mini")
+        .deploymentName("gpt-6-luna")
         .strictJsonSchema(true)
         .supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA) // see [3] below
         .logRequestsAndResponses(true)
@@ -424,7 +425,7 @@ ChatModel chatModel = AzureOpenAiChatModel.builder() // see [1] below
 // OR
 ChatModel chatModel = GoogleAiGeminiChatModel.builder() // see [1] below
         .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-        .modelName("gemini-1.5-flash")
+        .modelName("gemini-3.8-flash")
         .supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA) // see [4] below
         .logRequestsAndResponses(true)
         .build();
@@ -506,7 +507,7 @@ in this case: "Person".
 Once LLM responds, the output is parsed into an object and returned from the AI Service method.
 
 You can find many examples of supported use cases
-[here](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/test/java/dev/langchain4j/service/AiServicesWithJsonSchemaIT.java)
+[here](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/test/java/dev/langchain4j/service/common/AbstractAiServiceWithJsonSchemaIT.java)
 and [here](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/test/java/dev/langchain4j/service/AiServicesWithJsonSchemaWithDescriptionsIT.java).
 
 #### Required and Optional
@@ -757,7 +758,7 @@ on a sealed-only base), schema generation fails with a clear message. Fix option
 #### Limitations
 
 When using JSON Schema with AI Services, there are some limitations:
-- It works only with supported Amazon Bedrock, Azure OpenAI, Google AI Gemini, Mistral, Ollama and OpenAI models.
+- It works only with models and integrations that support it: see the JSON Schema column of the [comparison table](/integrations/language-models/).
 - Support for JSON Schema needs to be enabled explicitly when configuring `ChatModel`.
 - It does not work in the [streaming mode](/tutorials/ai-services#streaming).
 - Not all types are supported. See the list of supported types [here](/tutorials/structured-outputs#supported-types).

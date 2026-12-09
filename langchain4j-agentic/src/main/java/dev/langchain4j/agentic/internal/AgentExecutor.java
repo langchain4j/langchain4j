@@ -60,7 +60,7 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
                 ActivationConditions.clearActivation(this, agenticScope);
                 throw e;
             }
-            case RETRY -> internalExecute(agenticScope, invokedAgent, planner, false);
+            case RETRY -> internalExecute(agenticScope, invokedAgent, plannerAlreadyNotified ? null : planner, false);
             case RETURN_RESULT -> {
                 if (plannerAlreadyNotified) {
                     yield recoveryResult.result();
@@ -202,7 +202,24 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
 
         Object response = agentInvoker.invoke(agenticScope, invokedAgent, args);
         if (planner != null && response instanceof TokenStream tokenStream) {
-            return planner.propagateStreaming() ? tokenStream : new StreamingResponse(tokenStream);
+            if (planner.propagateStreaming()) {
+                return tokenStream;
+            }
+            // The supervisor (and any non-streaming planner) reads the invocation output
+            // immediately. Resolving the stream here yields the completed text instead of
+            // DelayedResponse.PENDING ("<pending>") for the next planning turn and LAST result.
+            // Wrap a stream failure so handleAgentFailure can recover it, just like a
+            // synchronous sub-agent exception.
+            try {
+                return new StreamingResponse(tokenStream).blockingGet();
+            } catch (AgentInvocationException e) {
+                throw e;
+            } catch (Exception e) {
+                AgentInvocationException failure =
+                        new AgentInvocationException("Failed to consume TokenStream of agent '" + name() + "'", e);
+                agentError(agentInvoker.listener(), agenticScope, agentInvoker, args.namedArgs(), failure);
+                throw failure;
+            }
         }
         return response;
     }

@@ -69,8 +69,8 @@ class OpenAiOfficialResponsesStreamingChatModelThinkingIT {
                 .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName("gpt-5-mini")
-                .reasoningEffort(ReasoningEffort.MEDIUM)
+                .modelName("gpt-6.1-terra")
+                .reasoningEffort(ReasoningEffort.XHIGH) // gpt-6.1-terra often returns no summary at lower efforts
                 .reasoningSummary(reasoningSummary)
                 .build();
 
@@ -113,7 +113,7 @@ class OpenAiOfficialResponsesStreamingChatModelThinkingIT {
                 .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName("gpt-5-mini")
+                .modelName("gpt-6.1-terra")
                 .reasoningEffort(ReasoningEffort.MEDIUM)
                 .build();
 
@@ -143,12 +143,15 @@ class OpenAiOfficialResponsesStreamingChatModelThinkingIT {
 
         StreamingChatModel model = OpenAiOfficialResponsesStreamingChatModel.builder()
                 .client(spyingOpenAIClient(spyingHttpClient))
-                .modelName("gpt-5-mini")
+                .modelName("gpt-6.1-terra")
                 .reasoningEffort(ReasoningEffort.MEDIUM)
                 .include(include)
                 .build();
 
-        UserMessage userMessage = UserMessage.from("What is the weather in Munich?");
+        // the question needs a thinking step: gpt-6 models do not reason before an obvious tool call,
+        // so there would be no reasoning to encrypt
+        UserMessage userMessage =
+                UserMessage.from("What is the weather in the German city that hosted the 1972 Summer Olympics?");
 
         ChatRequest chatRequest = ChatRequest.builder()
                 .messages(userMessage)
@@ -205,13 +208,15 @@ class OpenAiOfficialResponsesStreamingChatModelThinkingIT {
 
         StreamingChatModel model = OpenAiOfficialResponsesStreamingChatModel.builder()
                 .client(spyingOpenAIClient(spyingHttpClient))
-                .modelName("gpt-5-mini")
+                .modelName("gpt-6.1-terra")
                 .reasoningEffort(ReasoningEffort.MEDIUM)
                 .include(include)
                 .build();
 
+        // the question needs a thinking step, as in the single tool call test
         UserMessage userMessage = UserMessage.from(
-                "What is the weather in Munich and the current time in France? Call both tools in parallel.");
+                "What is the weather in the German city that hosted the 1972 Summer Olympics, and the current time "
+                        + "in the country that hosted the 1924 Summer Olympics? Call both tools in parallel.");
 
         ChatRequest chatRequest = ChatRequest.builder()
                 .messages(userMessage)

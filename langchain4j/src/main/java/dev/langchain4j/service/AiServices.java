@@ -1,5 +1,6 @@
 package dev.langchain4j.service;
 
+import static dev.langchain4j.internal.ValidationUtils.ensureNoNullElements;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.IllegalConfigurationException.illegalConfiguration;
 import static dev.langchain4j.spi.ServiceHelper.loadFactory;
@@ -8,6 +9,7 @@ import static java.util.stream.Collectors.toList;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.Internal;
+import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -19,8 +21,12 @@ import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.exception.ToolExecutionException;
 import dev.langchain4j.guardrail.InputGuardrail;
 import dev.langchain4j.guardrail.OutputGuardrail;
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
 import dev.langchain4j.guardrail.config.InputGuardrailsConfig;
 import dev.langchain4j.guardrail.config.OutputGuardrailsConfig;
+import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
+import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
@@ -43,6 +49,10 @@ import dev.langchain4j.rag.RetrievalAugmentor;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.rag.content.retriever.EmbeddingStoreContentRetriever;
+import dev.langchain4j.service.guardrail.InputGuardrails;
+import dev.langchain4j.service.guardrail.OutputGuardrails;
+import dev.langchain4j.service.guardrail.ToolInputGuardrails;
+import dev.langchain4j.service.guardrail.ToolOutputGuardrails;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.DefaultToolExecutor;
@@ -62,10 +72,12 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import org.jspecify.annotations.Nullable;
 
 /**
  * AI Services is a high-level API of LangChain4j to interact with {@link ChatModel} and {@link StreamingChatModel}.
@@ -678,6 +690,13 @@ public abstract class AiServices<T> {
      * are then submitted in request order and executed serially, while still being kept off the
      * model-response thread. (The synchronous and {@link TokenStream} modes already execute tools sequentially
      * by default.)
+     * <p>
+     * <b>Rejected tool calls.</b> When the {@code executor} rejects a tool call (it throws a
+     * {@link RejectedExecutionException}), the rejected tool call counts as a tool call that failed: the other tool
+     * calls of the same response still run, also the ones requested after the rejected one, the AI Service waits for
+     * all of them, and then fails with the rejection (or with the error of a tool call requested before the rejected
+     * one, when that error ends the call). With {@link #compensateOnToolErrors(boolean)} enabled, the tool calls that
+     * succeeded, also the ones that ran after the rejected one, are rolled back first.
      *
      * @param executor The {@link Executor} to be used to execute tools.
      * @return builder
@@ -1017,6 +1036,10 @@ public abstract class AiServices<T> {
 
     /**
      * Configures the input guardrails for the AI service context by setting the provided InputGuardrailsConfig.
+     * <p>
+     *     The configuration set this way applies to every method of the AI service, including methods whose input
+     *     guardrails are declared in an {@link InputGuardrails} annotation.
+     * </p>
      *
      * @param inputGuardrailsConfig the configuration object that defines input guardrails for the AI service
      * @return the current instance of {@link AiServices} to allow method chaining
@@ -1028,6 +1051,11 @@ public abstract class AiServices<T> {
 
     /**
      * Configures the output guardrails for AI services.
+     * <p>
+     *     The configuration set this way applies to every method of the AI service and takes precedence over the
+     *     configuration declared in any {@link OutputGuardrails} annotation on the AI service methods or class, such
+     *     as its {@link OutputGuardrails#maxRetries() maxRetries}.
+     * </p>
      *
      * @param outputGuardrailsConfig the configuration object specifying the output guardrails
      * @return the current instance of {@link AiServices} to allow for method chaining
@@ -1040,8 +1068,8 @@ public abstract class AiServices<T> {
     /**
      * Configures the input guardrail classes for the AI services.
      * <p>
-     *     Configuring this way is exactly the same as using the {@link dev.langchain4j.service.guardrail.InputGuardrails InptputGuardrails}
-     *     annotation at the class level. Using the annotation takes precedence.
+     *     Input guardrails set this way replace the ones declared in {@link InputGuardrails} annotations, for every
+     *     method of the AI service. See {@link InputGuardrails} for the exact rules.
      * </p>
      * <p>
      *     An input guardrail is a rule that is applied to the input of the model (essentially the user message) to ensure
@@ -1057,8 +1085,8 @@ public abstract class AiServices<T> {
      *     they are listed.
      * </p>
      *
-     * @param guardrailClasses A list of {@link InputGuardrailsConfig} classes, which will be used for input validation.
-     *                         The list can be {@code null} if no guardrails are to be applied.
+     * @param guardrailClasses A list of {@link InputGuardrail} classes, which will be used for input validation.
+     *                         Can be {@code null}.
      * @param <I> The type of {@link InputGuardrail}
      * @return The instance of {@link AiServices} to allow method chaining.
      */
@@ -1070,8 +1098,8 @@ public abstract class AiServices<T> {
     /**
      * Configures input guardrail classes for the AI service.
      * <p>
-     *     Configuring this way is exactly the same as using the {@link dev.langchain4j.service.guardrail.InputGuardrails InptputGuardrails}
-     *     annotation at the class level. Using the annotation takes precedence.
+     *     Input guardrails set this way replace the ones declared in {@link InputGuardrails} annotations, for every
+     *     method of the AI service. See {@link InputGuardrails} for the exact rules.
      * </p>
      * <p>
      *     An input guardrail is a rule that is applied to the input of the model (essentially the user message) to ensure
@@ -1087,8 +1115,8 @@ public abstract class AiServices<T> {
      *     they are listed.
      * </p>
      *
-     * @param guardrailClasses A list of {@link InputGuardrail} classes, which
-     *                         can include {@code null} to indicate no guardrails or optional configurations.
+     * @param guardrailClasses The {@link InputGuardrail} classes, which will be used for input validation.
+     *                         Can be {@code null}.
      * @param <I> The type of {@link InputGuardrail}
      * @return the current instance of {@link AiServices} for chaining further configurations.
      */
@@ -1100,8 +1128,8 @@ public abstract class AiServices<T> {
     /**
      * Sets the input guardrails to be used by the guardrail service builder in the current context.
      * <p>
-     *     Configuring this way is exactly the same as using the {@link dev.langchain4j.service.guardrail.InputGuardrails InptputGuardrails}
-     *     annotation at the class level. Using the annotation takes precedence.
+     *     Input guardrails set this way replace the ones declared in {@link InputGuardrails} annotations, for every
+     *     method of the AI service. See {@link InputGuardrails} for the exact rules.
      * </p>
      * <p>
      *     An input guardrail is a rule that is applied to the input of the model (essentially the user message) to ensure
@@ -1126,10 +1154,10 @@ public abstract class AiServices<T> {
     }
 
     /**
-     * Adds the specified input guardrails to the context's guardrail service builder.
+     * Sets the specified input guardrails on the context's guardrail service builder.
      * <p>
-     *     Configuring this way is exactly the same as using the {@link dev.langchain4j.service.guardrail.InputGuardrails InptputGuardrails}
-     *     annotation at the class level. Using the annotation takes precedence.
+     *     Input guardrails set this way replace the ones declared in {@link InputGuardrails} annotations, for every
+     *     method of the AI service. See {@link InputGuardrails} for the exact rules.
      * </p>
      * <p>
      *     An input guardrail is a rule that is applied to the input of the model (essentially the user message) to ensure
@@ -1156,11 +1184,12 @@ public abstract class AiServices<T> {
     /**
      * Configures the output guardrail classes for the AI services.
      * <p>
-     *     Configuring this way is exactly the same as using the {@link dev.langchain4j.service.guardrail.OutputGuardrails OutputGuardrails}
-     *     annotation at the class level. Using the annotation takes precedence.
+     *     Output guardrails set this way replace the ones declared in {@link OutputGuardrails} annotations, for every
+     *     method of the AI service. See {@link OutputGuardrails} for the exact rules, including which
+     *     {@code maxRetries} applies.
      * </p>
      * <p>
-     *     Am output guardrail is a rule that is applied to the output of the model to ensure that the output is safe and meets
+     *     An output guardrail is a rule that is applied to the output of the model to ensure that the output is safe and meets
      *     certain expectations.
      * </p>
      * <p>
@@ -1192,11 +1221,12 @@ public abstract class AiServices<T> {
     /**
      * Sets the output guardrail classes to be used in the guardrail service.
      * <p>
-     *     Configuring this way is exactly the same as using the {@link dev.langchain4j.service.guardrail.OutputGuardrails OutputGuardrails}
-     *     annotation at the class level. Using the annotation takes precedence.
+     *     Output guardrails set this way replace the ones declared in {@link OutputGuardrails} annotations, for every
+     *     method of the AI service. See {@link OutputGuardrails} for the exact rules, including which
+     *     {@code maxRetries} applies.
      * </p>
      * <p>
-     *     Am output guardrail is a rule that is applied to the output of the model to ensure that the output is safe and meets
+     *     An output guardrail is a rule that is applied to the output of the model to ensure that the output is safe and meets
      *     certain expectations.
      * </p>
      * <p>
@@ -1229,11 +1259,12 @@ public abstract class AiServices<T> {
     /**
      * Configures the output guardrails for the AI service.
      * <p>
-     *     Configuring this way is exactly the same as using the {@link dev.langchain4j.service.guardrail.OutputGuardrails OutputGuardrails}
-     *     annotation at the class level. Using the annotation takes precedence.
+     *     Output guardrails set this way replace the ones declared in {@link OutputGuardrails} annotations, for every
+     *     method of the AI service. See {@link OutputGuardrails} for the exact rules, including which
+     *     {@code maxRetries} applies.
      * </p>
      * <p>
-     *     Am output guardrail is a rule that is applied to the output of the model to ensure that the output is safe and meets
+     *     An output guardrail is a rule that is applied to the output of the model to ensure that the output is safe and meets
      *     certain expectations.
      * </p>
      * <p>
@@ -1263,11 +1294,12 @@ public abstract class AiServices<T> {
     /**
      * Configures output guardrails for the AI services.
      * <p>
-     *     Configuring this way is exactly the same as using the {@link dev.langchain4j.service.guardrail.OutputGuardrails OutputGuardrails}
-     *     annotation at the class level. Using the annotation takes precedence.
+     *     Output guardrails set this way replace the ones declared in {@link OutputGuardrails} annotations, for every
+     *     method of the AI service. See {@link OutputGuardrails} for the exact rules, including which
+     *     {@code maxRetries} applies.
      * </p>
      * <p>
-     *     Am output guardrail is a rule that is applied to the output of the model to ensure that the output is safe and meets
+     *     An output guardrail is a rule that is applied to the output of the model to ensure that the output is safe and meets
      *     certain expectations.
      * </p>
      * <p>
@@ -1296,6 +1328,290 @@ public abstract class AiServices<T> {
     }
 
     /**
+     * Configures the input guardrail executors of every tool by setting the provided
+     * {@link ToolInputGuardrailsConfig}.
+     * <p>
+     *     The configuration set this way applies to every tool, including the ones whose guardrails are declared in a
+     *     {@link ToolInputGuardrails} annotation or on an {@link AiServiceTool}.
+     *     It sets the arguments rewrite note: when an input guardrail changes the arguments of a tool call, the tool
+     *     result that the LLM gets carries a note that says so, since the chat memory keeps the call as the LLM made
+     *     it. {@link ToolInputGuardrailsConfig#isArgumentsRewriteNoteEnabled()} turns the note on or off (it is on by
+     *     default), and {@link ToolInputGuardrailsConfig#argumentsRewriteNoteTemplate()} is its text.
+     * </p>
+     *
+     * @param config the configuration. Must not be null.
+     * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
+     * @since 1.25.0
+     */
+    @Experimental
+    public AiServices<T> toolInputGuardrailsConfig(ToolInputGuardrailsConfig config) {
+        ensureToolGuardrailsCanChange();
+        context.toolGuardrailServiceBuilder.inputGuardrailsConfig(config);
+        return this;
+    }
+
+    /**
+     * Configures the output guardrail executors of every tool by setting the provided
+     * {@link ToolOutputGuardrailsConfig}.
+     * <p>
+     *     The configuration set this way applies to every tool, including the ones whose guardrails are declared in a
+     *     {@link ToolOutputGuardrails} annotation or on an {@link AiServiceTool}.
+     *     The default configuration has no settings; a framework that provides its own implementation sets it here.
+     * </p>
+     *
+     * @param config the configuration. Must not be null.
+     * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
+     * @since 1.25.0
+     */
+    @Experimental
+    public AiServices<T> toolOutputGuardrailsConfig(ToolOutputGuardrailsConfig config) {
+        ensureToolGuardrailsCanChange();
+        context.toolGuardrailServiceBuilder.outputGuardrailsConfig(config);
+        return this;
+    }
+
+    /**
+     * Sets the {@link ToolInputGuardrail} instances that apply to every tool. Replaces the ones set previously; {@code null} clears them.
+     * <p>
+     *     These guardrails apply to <strong>every</strong> tool of the AI service, including tools without a method
+     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>first</strong>,
+     *     followed by the guardrails of the class annotation, the method annotation and the
+     *     {@link AiServiceTool} of each tool
+     *     (see {@link ToolInputGuardrails} and {@link ToolOutputGuardrails}). This <strong>differs</strong> from
+     *     {@link #inputGuardrails(List)} and {@link #outputGuardrails(List)}, where the guardrails set on the
+     *     builder replace the ones of the annotations. A guardrail that must not apply to some tools can skip them by
+     *     checking {@code toolName()} or {@code toolSource()} of its request.
+     * </p>
+     *
+     * @param guardrails the tool input guardrails, or {@code null} to clear them
+     * @param <I>        the type of the guardrails
+     * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
+     * @since 1.25.0
+     */
+    @Experimental
+    public <I extends ToolInputGuardrail> AiServices<T> toolInputGuardrails(@Nullable List<I> guardrails) {
+        ensureNoNullElements(guardrails, "toolInputGuardrails");
+        ensureToolGuardrailsCanChange();
+        context.toolGuardrailServiceBuilder.inputGuardrails(guardrails);
+        return this;
+    }
+
+    /**
+     * Sets the {@link ToolInputGuardrail} instances that apply to every tool. Replaces the ones set previously.
+     * <p>
+     *     These guardrails apply to <strong>every</strong> tool of the AI service, including tools without a method
+     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>first</strong>,
+     *     followed by the guardrails of the class annotation, the method annotation and the
+     *     {@link AiServiceTool} of each tool
+     *     (see {@link ToolInputGuardrails} and {@link ToolOutputGuardrails}). This <strong>differs</strong> from
+     *     {@link #inputGuardrails(List)} and {@link #outputGuardrails(List)}, where the guardrails set on the
+     *     builder replace the ones of the annotations. A guardrail that must not apply to some tools can skip them by
+     *     checking {@code toolName()} or {@code toolSource()} of its request.
+     * </p>
+     *
+     * @param guardrails the tool input guardrails
+     * @param <I>        the type of the guardrails
+     * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
+     * @since 1.25.0
+     */
+    @Experimental
+    @SuppressWarnings("unchecked")
+    public <I extends ToolInputGuardrail> AiServices<T> toolInputGuardrails(I... guardrails) {
+        ensureNoNullElements(guardrails, "toolInputGuardrails");
+        ensureToolGuardrailsCanChange();
+        context.toolGuardrailServiceBuilder.inputGuardrails(guardrails);
+        return this;
+    }
+
+    /**
+     * Sets the classes of the {@link ToolInputGuardrail}s that apply to every tool. They are instantiated the way the
+     * classes of {@link #inputGuardrailClasses(List)} are, and run after the instances set with
+     * {@link #toolInputGuardrails(List)}.
+     * <p>
+     *     These guardrails apply to <strong>every</strong> tool of the AI service, including tools without a method
+     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>first</strong>,
+     *     followed by the guardrails of the class annotation, the method annotation and the
+     *     {@link AiServiceTool} of each tool
+     *     (see {@link ToolInputGuardrails} and {@link ToolOutputGuardrails}). This <strong>differs</strong> from
+     *     {@link #inputGuardrails(List)} and {@link #outputGuardrails(List)}, where the guardrails set on the
+     *     builder replace the ones of the annotations. A guardrail that must not apply to some tools can skip them by
+     *     checking {@code toolName()} or {@code toolSource()} of its request.
+     * </p>
+     *
+     * @param guardrailClasses the classes of the tool input guardrails, or {@code null} to clear them
+     * @param <I>              the type of the guardrails
+     * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
+     * @since 1.25.0
+     */
+    @Experimental
+    public <I extends ToolInputGuardrail> AiServices<T> toolInputGuardrailClasses(
+            @Nullable List<Class<? extends I>> guardrailClasses) {
+        ensureNoNullElements(guardrailClasses, "toolInputGuardrailClasses");
+        ensureToolGuardrailsCanChange();
+        context.toolGuardrailServiceBuilder.inputGuardrailClasses(guardrailClasses);
+        return this;
+    }
+
+    /**
+     * Sets the classes of the {@link ToolInputGuardrail}s that apply to every tool.
+     * <p>
+     *     These guardrails apply to <strong>every</strong> tool of the AI service, including tools without a method
+     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>first</strong>,
+     *     followed by the guardrails of the class annotation, the method annotation and the
+     *     {@link AiServiceTool} of each tool
+     *     (see {@link ToolInputGuardrails} and {@link ToolOutputGuardrails}). This <strong>differs</strong> from
+     *     {@link #inputGuardrails(List)} and {@link #outputGuardrails(List)}, where the guardrails set on the
+     *     builder replace the ones of the annotations. A guardrail that must not apply to some tools can skip them by
+     *     checking {@code toolName()} or {@code toolSource()} of its request.
+     * </p>
+     *
+     * @param guardrailClasses the classes of the tool input guardrails
+     * @param <I>              the type of the guardrails
+     * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
+     * @since 1.25.0
+     */
+    @Experimental
+    @SuppressWarnings("unchecked")
+    public <I extends ToolInputGuardrail> AiServices<T> toolInputGuardrailClasses(
+            Class<? extends I>... guardrailClasses) {
+        ensureNoNullElements(guardrailClasses, "toolInputGuardrailClasses");
+        ensureToolGuardrailsCanChange();
+        context.toolGuardrailServiceBuilder.inputGuardrailClasses(guardrailClasses);
+        return this;
+    }
+
+    /**
+     * Sets the {@link ToolOutputGuardrail} instances that apply to every tool. Replaces the ones set previously; {@code null} clears them.
+     * <p>
+     *     These guardrails apply to <strong>every</strong> tool of the AI service, including tools without a method
+     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>last</strong>,
+     *     after the guardrails of the {@link AiServiceTool}, the method annotation and the class annotation of each
+     *     tool, so that they check what the LLM gets
+     *     (see {@link ToolInputGuardrails} and {@link ToolOutputGuardrails}). This <strong>differs</strong> from
+     *     {@link #inputGuardrails(List)} and {@link #outputGuardrails(List)}, where the guardrails set on the
+     *     builder replace the ones of the annotations. A guardrail that must not apply to some tools can skip them by
+     *     checking {@code toolName()} or {@code toolSource()} of its request.
+     * </p>
+     *
+     * @param guardrails the tool output guardrails, or {@code null} to clear them
+     * @param <O>        the type of the guardrails
+     * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
+     * @since 1.25.0
+     */
+    @Experimental
+    public <O extends ToolOutputGuardrail> AiServices<T> toolOutputGuardrails(@Nullable List<O> guardrails) {
+        ensureNoNullElements(guardrails, "toolOutputGuardrails");
+        ensureToolGuardrailsCanChange();
+        context.toolGuardrailServiceBuilder.outputGuardrails(guardrails);
+        return this;
+    }
+
+    /**
+     * Sets the {@link ToolOutputGuardrail} instances that apply to every tool. Replaces the ones set previously.
+     * <p>
+     *     These guardrails apply to <strong>every</strong> tool of the AI service, including tools without a method
+     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>last</strong>,
+     *     after the guardrails of the {@link AiServiceTool}, the method annotation and the class annotation of each
+     *     tool, so that they check what the LLM gets
+     *     (see {@link ToolInputGuardrails} and {@link ToolOutputGuardrails}). This <strong>differs</strong> from
+     *     {@link #inputGuardrails(List)} and {@link #outputGuardrails(List)}, where the guardrails set on the
+     *     builder replace the ones of the annotations. A guardrail that must not apply to some tools can skip them by
+     *     checking {@code toolName()} or {@code toolSource()} of its request.
+     * </p>
+     *
+     * @param guardrails the tool output guardrails
+     * @param <O>        the type of the guardrails
+     * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
+     * @since 1.25.0
+     */
+    @Experimental
+    @SuppressWarnings("unchecked")
+    public <O extends ToolOutputGuardrail> AiServices<T> toolOutputGuardrails(O... guardrails) {
+        ensureNoNullElements(guardrails, "toolOutputGuardrails");
+        ensureToolGuardrailsCanChange();
+        context.toolGuardrailServiceBuilder.outputGuardrails(guardrails);
+        return this;
+    }
+
+    /**
+     * Sets the classes of the {@link ToolOutputGuardrail}s that apply to every tool. They are instantiated the way the
+     * classes of {@link #outputGuardrailClasses(List)} are, and run after the instances set with
+     * {@link #toolOutputGuardrails(List)}.
+     * <p>
+     *     These guardrails apply to <strong>every</strong> tool of the AI service, including tools without a method
+     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>last</strong>,
+     *     after the guardrails of the {@link AiServiceTool}, the method annotation and the class annotation of each
+     *     tool, so that they check what the LLM gets
+     *     (see {@link ToolInputGuardrails} and {@link ToolOutputGuardrails}). This <strong>differs</strong> from
+     *     {@link #inputGuardrails(List)} and {@link #outputGuardrails(List)}, where the guardrails set on the
+     *     builder replace the ones of the annotations. A guardrail that must not apply to some tools can skip them by
+     *     checking {@code toolName()} or {@code toolSource()} of its request.
+     * </p>
+     *
+     * @param guardrailClasses the classes of the tool output guardrails, or {@code null} to clear them
+     * @param <O>              the type of the guardrails
+     * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
+     * @since 1.25.0
+     */
+    @Experimental
+    public <O extends ToolOutputGuardrail> AiServices<T> toolOutputGuardrailClasses(
+            @Nullable List<Class<? extends O>> guardrailClasses) {
+        ensureNoNullElements(guardrailClasses, "toolOutputGuardrailClasses");
+        ensureToolGuardrailsCanChange();
+        context.toolGuardrailServiceBuilder.outputGuardrailClasses(guardrailClasses);
+        return this;
+    }
+
+    /**
+     * Sets the classes of the {@link ToolOutputGuardrail}s that apply to every tool.
+     * <p>
+     *     These guardrails apply to <strong>every</strong> tool of the AI service, including tools without a method
+     *     (MCP, {@link ToolProvider}) and the built-in tool search tool, and run <strong>last</strong>,
+     *     after the guardrails of the {@link AiServiceTool}, the method annotation and the class annotation of each
+     *     tool, so that they check what the LLM gets
+     *     (see {@link ToolInputGuardrails} and {@link ToolOutputGuardrails}). This <strong>differs</strong> from
+     *     {@link #inputGuardrails(List)} and {@link #outputGuardrails(List)}, where the guardrails set on the
+     *     builder replace the ones of the annotations. A guardrail that must not apply to some tools can skip them by
+     *     checking {@code toolName()} or {@code toolSource()} of its request.
+     * </p>
+     *
+     * @param guardrailClasses the classes of the tool output guardrails
+     * @param <O>              the type of the guardrails
+     * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if called after {@link #build()}: create a new builder instead
+     * @since 1.25.0
+     */
+    @Experimental
+    @SuppressWarnings("unchecked")
+    public <O extends ToolOutputGuardrail> AiServices<T> toolOutputGuardrailClasses(
+            Class<? extends O>... guardrailClasses) {
+        ensureNoNullElements(guardrailClasses, "toolOutputGuardrailClasses");
+        ensureToolGuardrailsCanChange();
+        context.toolGuardrailServiceBuilder.outputGuardrailClasses(guardrailClasses);
+        return this;
+    }
+
+    /**
+     * The AI services built from this builder share one tool guardrail service, created by the first {@link #build()}:
+     * a change after that would not reach them, nor the AI services built later.
+     */
+    private void ensureToolGuardrailsCanChange() {
+        if (context.isToolGuardrailServiceBuilt()) {
+            throw new IllegalStateException("The tool guardrails of an AiServices builder cannot be changed after"
+                    + " build(): the AI services built from it already use them. Create a new builder instead.");
+        }
+    }
+
+    /**
      * Configures whether user messages that were augmented with retrieved content
      * (RAG) should be stored in {@link ChatMemory}.
      * <p>
@@ -1318,12 +1634,17 @@ public abstract class AiServices<T> {
     }
 
     /**
-     * Enables or disables compensating actions on tool errors.
-     * When enabled, if any tool execution fails, all previously executed tools'
-     * compensating actions (declared via {@link dev.langchain4j.agent.tool.CompensateFor}) are called
-     * in reverse order to undo the effects of the successful tool calls.
+     * Enables or disables compensating actions on tool errors and on cancellation.
+     * When enabled, if a tool fails or the invocation is cancelled, the compensating actions (declared with
+     * {@link CompensateFor}) of the tool calls that succeeded in the same invocation are called in reverse order, to
+     * undo their effects.
+     * A tool error starts the rollback also when it ends the invocation (for example when the
+     * {@link ToolExecutionErrorHandler} or the {@link ToolArgumentsErrorHandler} rethrows it, or when the LLM calls a
+     * tool that does not exist): the tool calls are rolled back before the error reaches the caller.
+     * A tool guardrail that rejects a call or turns a result into an error result starts the rollback too.
      *
-     * @param compensateOnToolErrors whether to run compensating actions on tool errors
+     * @param compensateOnToolErrors whether to run compensating actions when a tool fails or the invocation is
+     *                               cancelled
      * @return builder
      */
     public AiServices<T> compensateOnToolErrors(boolean compensateOnToolErrors) {

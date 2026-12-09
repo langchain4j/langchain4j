@@ -94,6 +94,12 @@ public class DefaultAgenticScope implements AgenticScope {
      */
     private final transient Map<CompletableFuture<Void>, String> runningAsyncAgents = new ConcurrentHashMap<>();
 
+    /**
+     * The output keys of the asynchronous agents submitted on this instance of the scope, see
+     * {@link #asyncResponseLost(String)}.
+     */
+    private final transient Set<String> asyncOutputKeysSubmitted = ConcurrentHashMap.newKeySet();
+
     private transient boolean evicted;
 
     private static Predicate<Object> serializableStateFilter = Predicate.not(DefaultAgenticScope::isProxy)
@@ -339,19 +345,23 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
-     * Suspends the root call, which returns to its caller to be resumed by a later call on this scope. As after a
-     * completed call, the failure of an asynchronous agent completing afterwards is reported, and a persistent scope
-     * is saved again with its result. The suspension of an agent already completed is not reported: it is among
-     * the pending responses the root call just notified.
+     * Suspends the root call, which returns to its caller to be resumed by a later call on this scope, and notifies
+     * the listener of the suspension. As after a completed call, the failure of an asynchronous agent completing
+     * afterwards is reported, and a persistent scope is saved again with its result. The suspension of an asynchronous
+     * agent is reported only when the scope then has a pending response that was not pending yet when the root call
+     * notified its suspension: an agent leaves its pending response just before it completes, so the root call may
+     * have suspended on it, and notified it, while the agent was still running. The pending responses are taken
+     * before notifying, so that one left while the listener runs is notified again rather than never.
      */
     public void rootCallSuspended(AgenticScopeRegistry registry, AgentListener agentListener) {
+        Set<String> notifiedResponseIds = pendingResponseIds();
+        onAgenticSystemSuspended(agentListener, this);
         Map.copyOf(state).forEach((key, value) -> {
             if (value instanceof AsyncResponse<?> unread) {
-                if (unread.isDone()) {
-                    reportUnreadFailure(key, unread, null, false);
-                } else {
-                    unread.onComplete(completed -> reportUnreadFailure(key, completed, agentListener, false));
-                }
+                unread.onComplete(completed -> {
+                    boolean leftNewPendingResponse = !notifiedResponseIds.containsAll(pendingResponseIds());
+                    reportUnreadFailure(key, completed, leftNewPendingResponse ? agentListener : null, false);
+                });
             }
         });
         if (kind == Kind.PERSISTENT) {
@@ -439,6 +449,9 @@ public class DefaultAgenticScope implements AgenticScope {
      * settled anyway.
      */
     public void asyncPending(String agentName, String outputKey, AsyncResponse<?> response) {
+        if (outputKey != null && !outputKey.isBlank()) {
+            asyncOutputKeysSubmitted.add(outputKey);
+        }
         CompletableFuture<Void> ended = new CompletableFuture<>();
         runningAsyncAgents.put(ended, agentName);
         response.onComplete(completed -> {
@@ -449,6 +462,17 @@ public class DefaultAgenticScope implements AgenticScope {
                 ended.complete(null);
             }
         });
+    }
+
+    /**
+     * Tells whether the response of an asynchronous agent writing to the given output key, which was pending when
+     * this scope was saved, was lost with the instance of the scope that held it. That is the case when this
+     * instance was loaded from the store afterwards: it does not hold that response, which a saved copy never
+     * contains, and it has not seen that agent submitted. An instance that submitted the agent itself still holds
+     * its response or its result, or dropped its failure.
+     */
+    public boolean asyncResponseLost(String outputKey) {
+        return !state.containsKey(outputKey) && !asyncOutputKeysSubmitted.contains(outputKey);
     }
 
     /**

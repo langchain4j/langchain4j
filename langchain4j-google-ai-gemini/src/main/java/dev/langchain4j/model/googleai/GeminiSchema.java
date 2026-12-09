@@ -21,6 +21,7 @@ class GeminiSchema {
     private List<String> required;
     private GeminiSchema items;
     private List<GeminiSchema> anyOf;
+    private List<String> propertyOrdering;
 
     GeminiSchema(
             GeminiType type,
@@ -32,7 +33,8 @@ class GeminiSchema {
             Map<String, GeminiSchema> properties,
             List<String> required,
             GeminiSchema items,
-            List<GeminiSchema> anyOf) {
+            List<GeminiSchema> anyOf,
+            List<String> propertyOrdering) {
         this.type = type;
         this.format = format;
         this.description = description;
@@ -43,6 +45,7 @@ class GeminiSchema {
         this.required = required;
         this.items = items;
         this.anyOf = anyOf;
+        this.propertyOrdering = propertyOrdering;
     }
 
     public static GeminiSchemaBuilder builder() {
@@ -90,6 +93,10 @@ class GeminiSchema {
         return this.anyOf;
     }
 
+    public List<String> getPropertyOrdering() {
+        return this.propertyOrdering;
+    }
+
     public void setType(GeminiType type) {
         this.type = type;
     }
@@ -130,6 +137,10 @@ class GeminiSchema {
         this.anyOf = anyOf;
     }
 
+    public void setPropertyOrdering(List<String> propertyOrdering) {
+        this.propertyOrdering = propertyOrdering;
+    }
+
     public boolean equals(final Object o) {
         if (o == this) return true;
         if (!(o instanceof GeminiSchema)) return false;
@@ -168,6 +179,11 @@ class GeminiSchema {
         final Object this$anyOf = this.getAnyOf();
         final Object other$anyOf = other.getAnyOf();
         if (this$anyOf == null ? other$anyOf != null : !this$anyOf.equals(other$anyOf)) return false;
+        final Object this$propertyOrdering = this.getPropertyOrdering();
+        final Object other$propertyOrdering = other.getPropertyOrdering();
+        if (this$propertyOrdering == null
+                ? other$propertyOrdering != null
+                : !this$propertyOrdering.equals(other$propertyOrdering)) return false;
 
         return true;
     }
@@ -199,6 +215,8 @@ class GeminiSchema {
         result = result * PRIME + ($items == null ? 43 : $items.hashCode());
         final Object $anyOf = this.getAnyOf();
         result = result * PRIME + ($anyOf == null ? 43 : $anyOf.hashCode());
+        final Object $propertyOrdering = this.getPropertyOrdering();
+        result = result * PRIME + ($propertyOrdering == null ? 43 : $propertyOrdering.hashCode());
         return result;
     }
 
@@ -206,7 +224,8 @@ class GeminiSchema {
         return "GeminiSchema(type=" + this.getType() + ", format=" + this.getFormat() + ", description="
                 + this.getDescription() + ", nullable=" + this.getNullable() + ", enumeration=" + this.getEnumeration()
                 + ", maxItems=" + this.getMaxItems() + ", properties=" + this.getProperties() + ", required="
-                + this.getRequired() + ", items=" + this.getItems() + ", anyOf=" + this.getAnyOf() + ")";
+                + this.getRequired() + ", items=" + this.getItems() + ", anyOf=" + this.getAnyOf()
+                + ", propertyOrdering=" + this.getPropertyOrdering() + ")";
     }
 
     public static class GeminiSchemaBuilder {
@@ -220,6 +239,7 @@ class GeminiSchema {
         private List<String> required;
         private GeminiSchema items;
         private List<GeminiSchema> anyOf;
+        private List<String> propertyOrdering;
 
         GeminiSchemaBuilder() {}
 
@@ -273,6 +293,11 @@ class GeminiSchema {
             return this;
         }
 
+        public GeminiSchemaBuilder propertyOrdering(List<String> propertyOrdering) {
+            this.propertyOrdering = propertyOrdering;
+            return this;
+        }
+
         public GeminiSchema build() {
             return new GeminiSchema(
                     this.type,
@@ -284,14 +309,16 @@ class GeminiSchema {
                     this.properties,
                     this.required,
                     this.items,
-                    this.anyOf);
+                    this.anyOf,
+                    this.propertyOrdering);
         }
 
         public String toString() {
             return "GeminiSchema.GeminiSchemaBuilder(type=" + this.type + ", format=" + this.format + ", description="
                     + this.description + ", nullable=" + this.nullable + ", enumeration=" + this.enumeration
                     + ", maxItems=" + this.maxItems + ", properties=" + this.properties + ", required=" + this.required
-                    + ", items=" + this.items + ", anyOf=" + this.anyOf + ")";
+                    + ", items=" + this.items + ", anyOf=" + this.anyOf + ", propertyOrdering=" + this.propertyOrdering
+                    + ")";
         }
     }
 }

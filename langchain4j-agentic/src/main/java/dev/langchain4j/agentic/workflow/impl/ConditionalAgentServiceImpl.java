@@ -25,7 +25,8 @@ public class ConditionalAgentServiceImpl<T> extends AbstractServiceBuilder<T, Co
     protected final List<ConditionalAgent> conditionalAgents = new ArrayList<>();
 
     public ConditionalAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod) {
-        this(agentServiceClass, agenticMethod, List.of());
+        super(agentServiceClass, agenticMethod);
+        configureConditional(AgentHelpers.staticOnly(agentServiceClass));
     }
 
     /**
@@ -33,8 +34,13 @@ public class ConditionalAgentServiceImpl<T> extends AbstractServiceBuilder<T, Co
      *        with the static methods of its type
      */
     public ConditionalAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod, List<Object> helperObjects) {
-        super(agentServiceClass, agenticMethod);
-        configureConditional(AgentHelpers.of(agentServiceClass, helperObjects));
+        this(agentServiceClass, agenticMethod);
+        helperObjects(helperObjects);
+    }
+
+    @Override
+    protected void applyHelperObjects(List<Object> helperObjects) {
+        configureConditional(AgentHelpers.instanceOnly(agentServiceClass, helperObjects));
     }
 
     @Override
