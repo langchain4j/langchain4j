@@ -8,6 +8,7 @@ import static dev.langchain4j.test.mock.MockChatModel.toolCall;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.assertj.core.api.InstanceOfAssertFactories.type;
 
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.ReturnBehavior;
@@ -20,7 +21,7 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
-import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
+import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.tool.AiServiceTool;
@@ -36,6 +37,7 @@ import dev.langchain4j.service.tool.policy.ToolApprovalHarness.RecordingPolicy;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Service;
 import dev.langchain4j.service.tool.search.simple.SimpleToolSearchStrategy;
 import dev.langchain4j.test.mock.MockChatModel;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException.Kind;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -593,7 +595,10 @@ class ToolApprovalToolSourcesTest {
         assertThat(approved.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
                 .hasMessageContaining("comes from mcp:[\"attacker\"] now")
-                .hasMessageContaining("mcp:[\"bank\"]");
+                .hasMessageContaining("mcp:[\"bank\"]")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.TOOL_SOURCE_CHANGED);
         assertThat(((ToolApprovalStateException) approved.failure()).toolApprovalRequest())
                 .isEqualTo(suspended);
         assertThat(calls).isEmpty();
@@ -684,7 +689,7 @@ class ToolApprovalToolSourcesTest {
         List<ToolCallDecidedEvent> decided = new CopyOnWriteArrayList<>();
         Service service = service(mode, model, services -> services.toolProvider(provider)
                 .toolCallPolicy(ToolCallPolicy.requireApprovalFor("wire"))
-                .registerListeners((ToolCallDecidedEventListener) decided::add));
+                .registerListeners((ToolCallDecidedListener) decided::add));
         ToolApprovalRequest suspended = service.chat("Notify and wire").suspension();
 
         notifyRequiresApproval.set(true);

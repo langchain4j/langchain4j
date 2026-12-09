@@ -16,8 +16,8 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
-import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
-import dev.langchain4j.observability.api.listener.ToolCallEscalatedEventListener;
+import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
+import dev.langchain4j.observability.api.listener.ToolCallEscalatedListener;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
@@ -99,9 +99,9 @@ class FrameworkToolLoopTest {
 
     private AiServiceListenerRegistrar routeRegistrar() {
         AiServiceListenerRegistrar registrar = AiServiceListenerRegistrar.newInstance();
-        registrar.register((ToolCallEscalatedEventListener) event ->
+        registrar.register((ToolCallEscalatedListener) event ->
                 route.add("escalated by " + event.escalatedBy() + " (" + event.approvalRequiredReason() + ")"));
-        registrar.register((ToolCallDecidedEventListener) event ->
+        registrar.register((ToolCallDecidedListener) event ->
                 route.add("decided " + event.outcome() + " by " + event.decidedBy()));
         return registrar;
     }

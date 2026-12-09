@@ -15,7 +15,7 @@ import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent.DecidedBy;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent.Outcome;
-import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
+import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.Result;
@@ -105,7 +105,7 @@ class ToolApprovalAutoApprovalTest {
                 .tools(bank)
                 .toolCallPolicy(policy)
                 .toolCallApprover(approver)
-                .registerListeners((ToolCallDecidedEventListener) events::add)
+                .registerListeners((ToolCallDecidedListener) events::add)
                 .build();
     }
 

@@ -18,8 +18,8 @@ import dev.langchain4j.observability.api.event.ToolExecutedEvent;
 import dev.langchain4j.observability.api.listener.AiServiceCompletedListener;
 import dev.langchain4j.observability.api.listener.AiServiceErrorListener;
 import dev.langchain4j.observability.api.listener.AiServiceStartedListener;
-import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
-import dev.langchain4j.observability.api.listener.ToolCallEscalatedEventListener;
+import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
+import dev.langchain4j.observability.api.listener.ToolCallEscalatedListener;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
 import dev.langchain4j.service.AiServiceStreamingEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.AfterToolExecutionEvent;
@@ -95,8 +95,8 @@ class ToolApprovalEventsTest {
                 .toolCallPolicy(policy)
                 .toolCallApprover(approver)
                 .registerListeners(
-                        (ToolCallDecidedEventListener) decided::add,
-                        (ToolCallEscalatedEventListener) escalated::add,
+                        (ToolCallDecidedListener) decided::add,
+                        (ToolCallEscalatedListener) escalated::add,
                         (ToolExecutedEventListener) executed::add,
                         (AiServiceStartedListener) started::add,
                         (AiServiceCompletedListener) completed::add,
@@ -273,11 +273,11 @@ class ToolApprovalEventsTest {
                 .toolCallPolicy(policy)
                 .toolCallApprover(approver)
                 .registerListeners(
-                        (ToolCallEscalatedEventListener) event -> {
+                        (ToolCallEscalatedListener) event -> {
                             escalated.add(event);
                             route.add("escalated by " + event.escalatedBy() + " (" + event.approvalRequiredReason() + ")");
                         },
-                        (ToolCallDecidedEventListener) event -> {
+                        (ToolCallDecidedListener) event -> {
                             decided.add(event);
                             route.add("decided " + event.outcome() + " by " + event.decidedBy()
                                     + (event.toolResultText() == null ? "" : " (" + event.toolResultText() + ")"));

@@ -22,7 +22,7 @@ import dev.langchain4j.guardrail.ToolInputGuardrailException;
 import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolInputGuardrailResult;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
-import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
+import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
@@ -98,7 +98,7 @@ class ToolApprovalInputGuardrailsTest {
         return ToolApprovalHarness.service(mode, model, services -> services.tools(bank)
                 .toolCallApprover(approver)
                 .toolInputGuardrails(guardrails)
-                .registerListeners((ToolCallDecidedEventListener) decidedEvents::add));
+                .registerListeners((ToolCallDecidedListener) decidedEvents::add));
     }
 
     Service service(
@@ -111,7 +111,7 @@ class ToolApprovalInputGuardrailsTest {
             services.tools(bank)
                     .toolCallPolicy(policy)
                     .toolInputGuardrails(guardrails)
-                    .registerListeners((ToolCallDecidedEventListener) decidedEvents::add);
+                    .registerListeners((ToolCallDecidedListener) decidedEvents::add);
             if (argumentsErrorHandler != null) {
                 services.toolArgumentsErrorHandler(argumentsErrorHandler);
             }

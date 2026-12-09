@@ -5,6 +5,7 @@ import static dev.langchain4j.test.mock.MockChatModel.toolCall;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.InstanceOfAssertFactories.type;
 
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
@@ -30,6 +31,7 @@ import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException.Kind;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -234,7 +236,10 @@ class ToolApprovalHardeningTest {
 
         assertThatThrownBy(() -> assistant.resume(request.approveAll()))
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("not the calls of the suspended LLM response");
+                .hasMessageContaining("not the calls of the suspended LLM response")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.CHAT_MEMORY_CHANGED);
         assertThat(bank.calls).isEmpty();
     }
 
@@ -254,7 +259,10 @@ class ToolApprovalHardeningTest {
         assertThatThrownBy(() -> assistant.chat("Hello?"))
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
                 .hasMessageContaining("cannot be read")
-                .hasMessageContaining("clear the chat memory");
+                .hasMessageContaining("clear the chat memory")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.SUSPENSION_UNREADABLE);
     }
 
     @Test

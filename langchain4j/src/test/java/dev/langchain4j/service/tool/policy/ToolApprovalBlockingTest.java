@@ -4,6 +4,7 @@ import static dev.langchain4j.model.output.FinishReason.TOOL_EXECUTION;
 import static dev.langchain4j.test.mock.MockChatModel.toolCall;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.InstanceOfAssertFactories.type;
 
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.ReturnBehavior;
@@ -14,12 +15,13 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
 import dev.langchain4j.observability.api.event.ToolExecutedEvent;
-import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
+import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.test.mock.MockChatModel;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException.Kind;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -69,7 +71,7 @@ class ToolApprovalBlockingTest {
                 .tools(bank)
                 .toolCallPolicy(policy)
                 .registerListeners(
-                        (ToolCallDecidedEventListener) decidedEvents::add,
+                        (ToolCallDecidedListener) decidedEvents::add,
                         (ToolExecutedEventListener) executedEvents::add)
                 .build();
     }
@@ -186,7 +188,10 @@ class ToolApprovalBlockingTest {
 
         assertThatThrownBy(() -> assistant.chat("Hello?"))
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("wait for approval");
+                .hasMessageContaining("wait for approval")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.CALLS_WAIT_FOR_APPROVAL);
 
         assertThat(memory.messages()).isEqualTo(before);
         assertThat(model.requests()).hasSize(1);
@@ -201,7 +206,10 @@ class ToolApprovalBlockingTest {
 
         assertThatThrownBy(() -> assistant.resume(response))
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("Nothing to resume");
+                .hasMessageContaining("Nothing to resume")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.NOTHING_TO_RESUME);
         assertThat(bank.calls).containsExactly("balance", "transfer Bob 5");
     }
 
@@ -215,7 +223,10 @@ class ToolApprovalBlockingTest {
 
         assertThatThrownBy(() -> assistant.resume(ToolApprovalRequest.fromJson(forged).approveAll()))
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("does not answer");
+                .hasMessageContaining("does not answer")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.RESPONSE_DOES_NOT_MATCH);
         assertThat(bank.calls).isEmpty();
     }
 

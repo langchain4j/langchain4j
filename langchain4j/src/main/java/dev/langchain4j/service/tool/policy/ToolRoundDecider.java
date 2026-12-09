@@ -18,6 +18,7 @@ import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException.Kind;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -535,8 +536,11 @@ public final class ToolRoundDecider {
 
     private static void claim(ToolApprovalResponse response) {
         if (!RESUMING_SUSPENSIONS.add(response.toolApprovalRequest().suspensionId())) {
-            throw new ToolApprovalStateException("Another resume of the suspended invocation is running: the tool calls"
-                    + " that wait for approval can be resumed only once");
+            throw new ToolApprovalStateException(
+                    Kind.RESUME_IN_PROGRESS,
+                    "Another resume of the suspended invocation is running: the tool calls that wait for approval can"
+                            + " be resumed only once",
+                    null);
         }
     }
 
@@ -565,6 +569,7 @@ public final class ToolRoundDecider {
             String currentSource = toolSourceId(tools.get(call.toolName()));
             if (suspendedSource != null && !suspendedSource.equals(currentSource)) {
                 throw new ToolApprovalStateException(
+                        Kind.TOOL_SOURCE_CHANGED,
                         ("The suspended invocation cannot be resumed as answered: the tool '%s' comes from %s now, but"
                                         + " it came from %s when the invocation was suspended, so the call would run another"
                                         + " tool. Reject the call instead, for example with"

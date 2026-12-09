@@ -7,7 +7,7 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent.DecidedBy;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent.Outcome;
-import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
+import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -126,7 +126,7 @@ class ToolCallDecidedEventTests {
 
     @Test
     void listener_is_registered_for_this_event() {
-        ToolCallDecidedEventListener listener = event -> {};
+        ToolCallDecidedListener listener = event -> {};
 
         assertThat(listener.getEventClass()).isEqualTo(ToolCallDecidedEvent.class);
     }

@@ -11,8 +11,8 @@ import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
 import dev.langchain4j.observability.api.event.ToolCallEscalatedEvent;
-import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
-import dev.langchain4j.observability.api.listener.ToolCallEscalatedEventListener;
+import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
+import dev.langchain4j.observability.api.listener.ToolCallEscalatedListener;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.Result;
@@ -102,7 +102,7 @@ class ToolApprovalApplicationOnlyTest {
                 .toolCallPolicy(policy)
                 .toolCallApprover(approver)
                 .registerListeners(
-                        (ToolCallEscalatedEventListener) escalated::add, (ToolCallDecidedEventListener) decided::add));
+                        (ToolCallEscalatedListener) escalated::add, (ToolCallDecidedListener) decided::add));
     }
 
     static Model deleteModel(Mode mode) {

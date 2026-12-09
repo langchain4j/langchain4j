@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.observability.api.event.ToolCallEscalatedEvent.EscalatedBy;
-import dev.langchain4j.observability.api.listener.ToolCallEscalatedEventListener;
+import dev.langchain4j.observability.api.listener.ToolCallEscalatedListener;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -102,7 +102,7 @@ class ToolCallEscalatedEventTests {
 
     @Test
     void listener_is_registered_for_this_event() {
-        ToolCallEscalatedEventListener listener = event -> {};
+        ToolCallEscalatedListener listener = event -> {};
 
         assertThat(listener.getEventClass()).isEqualTo(ToolCallEscalatedEvent.class);
     }

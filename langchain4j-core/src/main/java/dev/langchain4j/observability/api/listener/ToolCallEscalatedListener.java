@@ -15,7 +15,7 @@ import dev.langchain4j.observability.api.event.ToolCallEscalatedEvent;
  */
 @FunctionalInterface
 @Experimental
-public interface ToolCallEscalatedEventListener extends AiServiceListener<ToolCallEscalatedEvent> {
+public interface ToolCallEscalatedListener extends AiServiceListener<ToolCallEscalatedEvent> {
     @Override
     default Class<ToolCallEscalatedEvent> getEventClass() {
         return ToolCallEscalatedEvent.class;

@@ -6,6 +6,7 @@ import static dev.langchain4j.test.mock.MockChatModel.toolCall;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.assertj.core.api.InstanceOfAssertFactories.type;
 
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
@@ -26,6 +27,7 @@ import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Model;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Service;
 import dev.langchain4j.store.memory.chat.InMemoryChatMemoryStore;
 import dev.langchain4j.test.mock.MockChatModel;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException.Kind;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -100,7 +102,10 @@ class ToolApprovalIntegrityTest {
 
         assertThat(end.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("wait for approval");
+                .hasMessageContaining("wait for approval")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.CALLS_WAIT_FOR_APPROVAL);
         assertThat(end.failedOnCall()).isEqualTo(mode.isBlocking());
         assertThat(service.memory()).isEqualTo(before);
         assertThat(model.requests()).hasSize(1);
@@ -197,7 +202,10 @@ class ToolApprovalIntegrityTest {
 
         assertThat(second.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("Another resume");
+                .hasMessageContaining("Another resume")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.RESUME_IN_PROGRESS);
         assertThat(first.get(10, SECONDS).answer()).isEqualTo("Done.");
         assertThat(bank.calls).containsExactlyInAnyOrder("balance", "transfer Bob 5");
         assertThat(model.requests()).hasSize(2);
@@ -215,7 +223,10 @@ class ToolApprovalIntegrityTest {
 
         assertThat(second.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("Nothing to resume");
+                .hasMessageContaining("Nothing to resume")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.NOTHING_TO_RESUME);
         assertThat(second.failedOnCall()).isEqualTo(mode.isBlocking());
         assertThat(bank.calls).containsExactlyInAnyOrder("balance", "transfer Bob 5");
         assertThat(model.requests()).hasSize(2);
@@ -234,7 +245,10 @@ class ToolApprovalIntegrityTest {
 
         assertThat(end.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("does not answer");
+                .hasMessageContaining("does not answer")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.RESPONSE_DOES_NOT_MATCH);
         assertThat(bank.calls).isEmpty();
         // the conversation still waits for the real answer
         assertThat(ToolApprovalMarker.suspendedRound(service.memory())).contains(suspended);
@@ -259,10 +273,16 @@ class ToolApprovalIntegrityTest {
 
         assertThat(editedEnd.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("does not answer");
+                .hasMessageContaining("does not answer")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.RESPONSE_DOES_NOT_MATCH);
         assertThat(removedEnd.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("does not answer");
+                .hasMessageContaining("does not answer")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.RESPONSE_DOES_NOT_MATCH);
         assertThat(bank.calls).isEmpty();
         assertThat(ToolApprovalMarker.suspendedRound(service.memory())).contains(suspended);
 
@@ -319,10 +339,16 @@ class ToolApprovalIntegrityTest {
 
         assertThat(wrongConversation.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("does not answer");
+                .hasMessageContaining("does not answer")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.RESPONSE_DOES_NOT_MATCH);
         assertThat(nothingSuspended.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("Nothing to resume");
+                .hasMessageContaining("Nothing to resume")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.NOTHING_TO_RESUME);
         assertThat(bank.calls).isEmpty();
         assertThat(model.requests()).hasSize(2);
 
@@ -346,7 +372,10 @@ class ToolApprovalIntegrityTest {
 
         assertThat(end.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("does not answer");
+                .hasMessageContaining("does not answer")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.RESPONSE_DOES_NOT_MATCH);
         assertThat(((ToolApprovalStateException) end.failure()).toolApprovalRequest()).isEqualTo(suspended);
         assertThat(end.failedOnCall()).isEqualTo(mode.isBlocking());
         assertThat(bank.calls).isEmpty();

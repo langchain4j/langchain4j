@@ -4,6 +4,7 @@ import static dev.langchain4j.service.tool.policy.ToolApprovalHarness.TIMEOUT;
 import static dev.langchain4j.test.mock.MockChatModel.toolCall;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.InstanceOfAssertFactories.type;
 import static org.awaitility.Awaitility.await;
 
 import dev.langchain4j.agent.tool.P;
@@ -23,6 +24,7 @@ import dev.langchain4j.service.Result;
 import dev.langchain4j.store.memory.chat.InMemoryChatMemoryStore;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException.Kind;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -273,7 +275,10 @@ class ToolApprovalCancellationTest {
         assertThat(ToolApprovalHarness.async(() -> assistant.resume("default", approval, new InvocationParameters()))
                         .failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("Another resume");
+                .hasMessageContaining("Another resume")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.RESUME_IN_PROGRESS);
         resume.cancel(true);
         release.complete(null);
 
@@ -304,7 +309,10 @@ class ToolApprovalCancellationTest {
                                 () -> assistant.resume("default", approval, new InvocationParameters()))
                         .failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
-                .hasMessageContaining("Another resume");
+                .hasMessageContaining("Another resume")
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.RESUME_IN_PROGRESS);
         subscription.get().cancel();
         release.complete(null);
 

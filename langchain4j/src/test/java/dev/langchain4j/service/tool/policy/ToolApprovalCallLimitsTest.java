@@ -13,7 +13,7 @@ import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
-import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
+import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.TokenStream;
@@ -109,7 +109,7 @@ class ToolApprovalCallLimitsTest {
                 .chatMemory(memory)
                 .tools(tools)
                 .toolCallPolicy(policy)
-                .registerListeners((ToolCallDecidedEventListener) events::add)
+                .registerListeners((ToolCallDecidedListener) events::add)
                 .build();
     }
 
@@ -231,7 +231,7 @@ class ToolApprovalCallLimitsTest {
                 .tools(tools)
                 .toolCallPolicy(policy)
                 .toolCallApprover(ToolCallApprover.forEachToolCall((call, request) -> ToolCallApproverDecision.approve()))
-                .registerListeners((ToolCallDecidedEventListener) events::add)
+                .registerListeners((ToolCallDecidedListener) events::add)
                 .build();
 
         Result<String> result = assistant.chat("Search and email");

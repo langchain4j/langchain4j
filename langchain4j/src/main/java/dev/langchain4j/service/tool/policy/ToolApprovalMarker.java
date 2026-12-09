@@ -12,6 +12,7 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.internal.Json;
 import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException.Kind;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -112,6 +113,7 @@ public final class ToolApprovalMarker {
     public static void ensureNoSuspendedRound(List<ChatMessage> messages, Object memoryId) {
         readableSuspendedRound(messages, memoryId).ifPresent(suspended -> {
             throw new ToolApprovalStateException(
+                    Kind.CALLS_WAIT_FOR_APPROVAL,
                     ("%s tool call(s) of the conversation '%s' wait for approval. Resume the suspended invocation with"
                                     + " the AI Service method that takes a ToolApprovalResponse before sending a new"
                                     + " message; to drop the suspension, resume it with ToolApprovalRequest.rejectAll(...)."
@@ -132,12 +134,16 @@ public final class ToolApprovalMarker {
     public static AiMessage suspendedReplyAnsweredBy(
             ToolApprovalResponse response, List<ChatMessage> messages, Object memoryId) {
         ToolApprovalRequest suspended = readableSuspendedRound(messages, memoryId)
-                .orElseThrow(() -> new ToolApprovalStateException(("Nothing to resume in the conversation '%s': it"
+                .orElseThrow(() -> new ToolApprovalStateException(
+                        Kind.NOTHING_TO_RESUME,
+                        ("Nothing to resume in the conversation '%s': it"
                                 + " does not end with tool calls that wait for approval (it may have been resumed"
                                 + " already, or the resume uses another memory id than the suspended invocation)")
-                        .formatted(memoryId)));
+                                .formatted(memoryId),
+                        null));
         if (!suspended.equals(response.toolApprovalRequest())) {
             throw new ToolApprovalStateException(
+                    Kind.RESPONSE_DOES_NOT_MATCH,
                     ("The ToolApprovalResponse does not answer the tool calls that wait for approval in the"
                                     + " conversation '%s': resume with the ToolApprovalRequest of the suspended"
                                     + " invocation, unchanged. The suspended calls are in toolApprovalRequest() of this"
@@ -155,9 +161,12 @@ public final class ToolApprovalMarker {
                     && Objects.equals(calls.get(i).id(), pending.id());
         }
         if (!matches) {
-            throw new ToolApprovalStateException(("The tool calls that wait for approval in the conversation '%s' are"
-                            + " not the calls of the suspended LLM response: the chat memory was changed")
-                    .formatted(memoryId));
+            throw new ToolApprovalStateException(
+                    Kind.CHAT_MEMORY_CHANGED,
+                    ("The tool calls that wait for approval in the conversation '%s' are not the calls of the"
+                                    + " suspended LLM response: the chat memory was changed")
+                            .formatted(memoryId),
+                    null);
         }
         return reply;
     }
@@ -301,11 +310,14 @@ public final class ToolApprovalMarker {
         try {
             return suspendedRound(messages);
         } catch (IllegalArgumentException e) {
-            ToolApprovalStateException failure = new ToolApprovalStateException(("The conversation '%s' ends with tool"
+            ToolApprovalStateException failure = new ToolApprovalStateException(
+                    Kind.SUSPENSION_UNREADABLE,
+                    ("The conversation '%s' ends with tool"
                             + " calls that wait for approval, but they cannot be read, for example because another"
                             + " version of LangChain4j wrote them: %s. To go on with the conversation, remove its last"
                             + " message from the chat memory, or clear the chat memory")
-                    .formatted(memoryId, e.getMessage()));
+                            .formatted(memoryId, e.getMessage()),
+                    null);
             failure.initCause(e);
             throw failure;
         }

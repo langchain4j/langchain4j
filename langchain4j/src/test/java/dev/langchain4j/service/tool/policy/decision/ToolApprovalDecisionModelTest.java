@@ -10,7 +10,7 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
-import dev.langchain4j.observability.api.listener.ToolCallDecidedEventListener;
+import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
 import dev.langchain4j.service.AiServiceStreamingEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.FinalResponseEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.ToolApprovalRequestedEvent;
@@ -121,7 +121,7 @@ class ToolApprovalDecisionModelTest {
                 .tools(bank)
                 .toolCallPolicy(policy)
                 .toolCallApprover(approver)
-                .registerListeners((ToolCallDecidedEventListener) events::add)
+                .registerListeners((ToolCallDecidedListener) events::add)
                 .build();
     }
 
