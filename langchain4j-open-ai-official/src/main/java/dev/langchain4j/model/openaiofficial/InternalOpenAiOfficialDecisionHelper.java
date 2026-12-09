@@ -45,6 +45,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Converts between the {@link dev.langchain4j.model.decision.DecisionModel} API and the OpenAI Decisions API of the
@@ -62,35 +63,53 @@ class InternalOpenAiOfficialDecisionHelper {
                     + "with modelName(...) or on the request with DecisionRequestParameters.builder().modelName(...)");
         }
         DecisionCreateParams.Builder params = DecisionCreateParams.builder().model(request.modelName());
-        addInput(params, request.input());
+        addInput(params, request.input(), request.instructions());
         request.questions().forEach((name, question) -> addQuestion(params, name, question));
         if (request.parameters() instanceof OpenAiOfficialDecisionRequestParameters parameters) {
             if (parameters.promptCacheKey() != null) {
                 params.promptCacheKey(parameters.promptCacheKey());
+            }
+            if (parameters.customParameters().containsKey("input") && request.instructions() != null) {
+                throw new IllegalArgumentException("The instructions of the DecisionRequest cannot be combined with "
+                        + "the custom parameter 'input': they are sent as a developer message inside 'input'. "
+                        + "Either add a developer message with the instructions to the custom 'input', "
+                        + "or remove the custom 'input'");
             }
             parameters.customParameters().forEach((name, value) -> addCustomParameter(params, name, value));
         }
         return params.build();
     }
 
-    private static void addInput(DecisionCreateParams.Builder params, DecisionInput input) {
-        if (input instanceof TextInput text) {
+    private static void addInput(
+            DecisionCreateParams.Builder params, DecisionInput input, @Nullable String instructions) {
+        if (instructions == null && input instanceof TextInput text) {
             params.input(text.text());
-        } else if (input instanceof FieldsInput fields) {
-            params.inputOfDecisionInputItems(List.of(userMessage(toLabeledParts(fields.fields()))));
-        } else if (input instanceof ContentsInput contents) {
-            params.inputOfDecisionInputItems(List.of(userMessage(toInputParts(contents.contents()))));
-        } else if (input instanceof MessagesInput messages) {
-            params.inputOfDecisionInputItems(List.of(userMessage(toTranscriptParts(messages.messages()))));
-        } else {
-            throw new UnsupportedFeatureException(
-                    "The OpenAI Decisions API does not support " + input.getClass().getName() + " as input");
+            return;
         }
+        DecisionInputItem user = DecisionInputItem.ofDecisionInputMessage(DecisionInputMessage.ofUser(
+                DecisionInputMessage.User.builder().contentOfParts(toUserParts(input)).build()));
+        params.inputOfDecisionInputItems(instructions == null ? List.of(user) : List.of(developer(instructions), user));
     }
 
-    private static DecisionInputItem userMessage(List<DecisionInputPart> parts) {
-        return DecisionInputItem.ofDecisionInputMessage(DecisionInputMessage.ofUser(
-                DecisionInputMessage.User.builder().contentOfParts(parts).build()));
+    private static DecisionInputItem developer(String instructions) {
+        return DecisionInputItem.ofDecisionInputMessage(DecisionInputMessage.ofDeveloper(DecisionInputMessage.Developer
+                .builder()
+                .contentOfParts(List.of(DecisionInputText.builder().text(instructions).build()))
+                .build()));
+    }
+
+    private static List<DecisionInputPart> toUserParts(DecisionInput input) {
+        if (input instanceof TextInput text) {
+            return List.of(textPart(text.text()));
+        } else if (input instanceof FieldsInput fields) {
+            return toLabeledParts(fields.fields());
+        } else if (input instanceof ContentsInput contents) {
+            return toInputParts(contents.contents());
+        } else if (input instanceof MessagesInput messages) {
+            return toTranscriptParts(messages.messages());
+        }
+        throw new UnsupportedFeatureException(
+                "The OpenAI Decisions API does not support " + input.getClass().getName() + " as input");
     }
 
     /**

@@ -417,12 +417,15 @@ public class AgentUtil {
      * {@link Map}. The map is a filtered copy rather than the state itself: a copy so that the recorded
      * {@link dev.langchain4j.agentic.scope.AgentInvocation#input()} keeps the state as it was at invocation time
      * instead of following later writes, and filtered so that values which cannot be serialized never reach the
-     * agent or the persisted invocation.
+     * agent or the persisted invocation. The execution states of the planners, which the framework keeps in the
+     * scope for itself, are left out too: they are no input of an agent, and they would otherwise be recorded again
+     * with each invocation, and stay in the scope after the call that they belong to.
      */
     public static AgentInvocationArguments untypedAgentInvocationArguments(AgenticScope agenticScope) {
         Map<String, Object> args = new HashMap<>();
         for (var entry : agenticScope.state().entrySet()) {
-            if (isSerializable(entry.getValue())) {
+            if (!entry.getKey().startsWith(PlannerBasedInvocationHandler.EXECUTION_STATE_PREFIX)
+                    && isSerializable(entry.getValue())) {
                 args.put(entry.getKey(), entry.getValue());
             }
         }

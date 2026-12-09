@@ -14,6 +14,7 @@ import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.model.decision.request.DecisionRequest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -23,6 +24,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Converts chat messages into the input of a {@link dev.langchain4j.model.decision.DecisionModel}, the same way for
@@ -32,6 +34,18 @@ import java.util.function.Predicate;
 public class DecisionModelInputUtils {
 
     private DecisionModelInputUtils() {}
+
+    /**
+     * The text of a question for a decision model whose API has no separate place for the
+     * {@link DecisionRequest#instructions() instructions of the request}: the instructions of the request, if any,
+     * then a blank line, then the text of the question.
+     *
+     * @param requestInstructions the instructions of the request, or {@code null} if there are none
+     * @param questionText        the text of the question
+     */
+    public static String questionInstructions(@Nullable String requestInstructions, String questionText) {
+        return requestInstructions == null ? questionText : requestInstructions + "\n\n" + questionText;
+    }
 
     /**
      * The text of a user or assistant message. Content of a user message other than text is represented by a marker,

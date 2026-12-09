@@ -555,7 +555,7 @@ but now we have the JSON mode feature, which is more suitable for this purpose.
 Here is how to enable JSON mode:
 
 - For OpenAI:
-  - For newer models that support [Structured Outputs](https://openai.com/index/introducing-structured-outputs-in-the-api/) (e.g., `gpt-4o-mini`, `gpt-4o-2024-08-06`):
+  - For newer models that support [Structured Outputs](https://openai.com/index/introducing-structured-outputs-in-the-api/) (e.g., `gpt-6-luna`):
     ```java
     OpenAiChatModel.builder()
         ...
@@ -564,7 +564,7 @@ Here is how to enable JSON mode:
         .build();
     ```
     See more details [here](/integrations/language-models/open-ai#structured-outputs).
-  - For older models (e.g. gpt-3.5-turbo, gpt-4):
+  - For older models without Structured Outputs support:
     ```java
     OpenAiChatModel.builder()
         ...

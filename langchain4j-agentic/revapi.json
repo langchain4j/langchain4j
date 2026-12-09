@@ -289,6 +289,20 @@
           "code": "java.method.addedToInterface",
           "new": "method dev.langchain4j.agentic.supervisor.SupervisorAgentService<T> dev.langchain4j.agentic.supervisor.SupervisorAgentService<T>::agenticScopeStore(dev.langchain4j.agentic.scope.AgenticScopeStore)",
           "justification": "Lets a supervisor persist its AgenticScopes in its own store instead of the global one. SupervisorAgentService is a builder interface obtained via AgenticServices.supervisorBuilder() and not meant to be implemented by users."
+        },
+        {
+          "ignore": true,
+          "code": "java.class.kindChanged",
+          "old": "class dev.langchain4j.agentic.workflow.impl.ConditionalPlanner",
+          "new": "class dev.langchain4j.agentic.workflow.impl.ConditionalPlanner",
+          "justification": "ConditionalPlanner changed from a record to a regular final class to keep the agents it selected, which it saves in its execution state so that a conditional workflow resumed after one of them completed does not evaluate its conditions again. The constructor and the conditionalSubagents() accessor are preserved; the class belongs to an impl package and is created by the conditional builder."
+        },
+        {
+          "ignore": true,
+          "code": "java.class.noLongerInheritsFromClass",
+          "old": "class dev.langchain4j.agentic.workflow.impl.ConditionalPlanner",
+          "new": "class dev.langchain4j.agentic.workflow.impl.ConditionalPlanner",
+          "justification": "Consequence of converting ConditionalPlanner from a record (which implicitly extends java.lang.Record) to a regular final class in order to keep the agents it selected. The constructor and the accessor are preserved."
         }
       ]
     }

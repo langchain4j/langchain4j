@@ -42,7 +42,7 @@ import dev.langchain4j.model.vertexai.VertexAiEmbeddingModel;
 public class VertexAiEmbeddingModelExample {
     
     private static final String PROJECT_ID = "YOUR-PROJECT-ID";
-    private static final String MODEL_NAME = "textembedding-gecko@latest";
+    private static final String MODEL_NAME = "text-embedding-005";
 
     public static void main(String[] args) {
 
@@ -71,8 +71,7 @@ public class VertexAiEmbeddingModelExample {
 
 |English models|Multilingual models|
 |---|---|
-|`textembedding-gecko@001`|`textembedding-gecko-multilingual@001`|
-|`textembedding-gecko@003`|`text-multilingual-embedding-002`|
+|`text-embedding-005`|`text-multilingual-embedding-002`|
 |`text-embedding-004`|   |
 
 [List of supported languages for multi lingual model](https://cloud.google.com/vertex-ai/generative-ai/docs/embeddings/get-text-embeddings#language_coverage_for_textembedding-gecko-multilingual_models)
