@@ -87,11 +87,15 @@ public class SearchApiWebSearchEngine implements WebSearchEngine {
                 .additionalRequestParameters(webSearchRequest.additionalParams())
                 .build();
         SearchApiWebSearchResponse response = client.search(request);
-        return toWebSearchResults(response);
+        return toWebSearchResults(response, webSearchRequest.maxResults());
     }
 
-    private WebSearchResults toWebSearchResults(SearchApiWebSearchResponse response) {
+    private WebSearchResults toWebSearchResults(SearchApiWebSearchResponse response, Integer maxResults) {
         List<OrganicResult> organicResults = response.getOrganicResults();
+        if (maxResults != null && organicResults != null && organicResults.size() > maxResults) {
+            // SearchApi returns a whole page of results, so keep only the requested number
+            organicResults = organicResults.subList(0, maxResults);
+        }
         Long totalResults = getTotalResults(response.getSearchInformation());
         WebSearchInformationResult searchInformation =
                 WebSearchInformationResult.from(totalResults, getCurrentPage(response.getPagination()), null);
@@ -199,7 +203,8 @@ public class SearchApiWebSearchEngine implements WebSearchEngine {
         }
 
         public String toString() {
-            return "SearchApiWebSearchEngine.SearchApiWebSearchEngineBuilder(apiKey=" + (this.apiKey == null ? null : "********") + ", baseUrl="
+            return "SearchApiWebSearchEngine.SearchApiWebSearchEngineBuilder(apiKey="
+                    + (this.apiKey == null ? null : "********") + ", baseUrl="
                     + this.baseUrl + ", timeout=" + this.timeout + ", engine=" + this.engine + ", optionalParameters="
                     + this.optionalParameters + ")";
         }
