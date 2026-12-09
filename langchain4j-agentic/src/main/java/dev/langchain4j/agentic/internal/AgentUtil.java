@@ -14,6 +14,7 @@ import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.AgenticServices.AgenticScopeFunction;
 import dev.langchain4j.agentic.UntypedAgent;
+import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.MissingArgumentException;
 import dev.langchain4j.agentic.declarative.HumanInTheLoop;
 import dev.langchain4j.agentic.declarative.K;
@@ -43,11 +44,13 @@ import java.lang.reflect.Parameter;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.Type;
+import java.lang.reflect.WildcardType;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -480,7 +483,7 @@ public class AgentUtil {
             }
             if (additionalArgs.containsKey(argName)) {
                 // converted like a value read from the scope, but not written to it
-                Object argValue = adaptValueToType(additionalArgs.get(argName), arg.rawType(), argName);
+                Object argValue = adaptValueToType(additionalArgs.get(argName), arg.type(), argName);
                 positionalArgs[i++] = argValue;
                 namedArgs.put(argName, argValue);
                 continue;
@@ -505,16 +508,37 @@ public class AgentUtil {
                 throw new MissingArgumentException(arg.name());
             }
         }
-        Object parsedArgument = adaptValueToType(argValue, arg.rawType(), arg.name());
+        Object parsedArgument = adaptValueToType(argValue, arg.type(), arg.name());
         if (writeConvertedValue && argValue != parsedArgument) {
             agenticScope.writeState(arg.name(), parsedArgument);
         }
         return parsedArgument;
     }
 
-    private static Object adaptValueToType(Object value, Class<?> type, String argumentName) {
+    /**
+     * Converts the value to the declared type of the argument. A value that can't be converted fails with an
+     * {@link AgentInvocationException}, like a missing argument and a failed invocation do, so that it reaches the
+     * error handler of the agentic system, which can fix the value in the scope and retry, or provide a result.
+     */
+    private static Object adaptValueToType(Object value, Type declaredType, String argumentName) {
+        try {
+            return convertValueToType(value, declaredType, argumentName);
+        } catch (AgentInvocationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            // any other failure, like a text that is not a number for an int argument
+            throw new AgentInvocationException(
+                    "Cannot read agent argument '" + argumentName + "' as " + declaredType.getTypeName() + ".", e);
+        }
+    }
+
+    private static Object convertValueToType(Object value, Type declaredType, String argumentName) {
+        Class<?> type = rawType(declaredType);
         if (type.isInstance(value)) {
-            return value;
+            // a planner reads a JSON array of objects as a List of maps, which is a List but not a List<Person>
+            return hasElementsOfDeclaredType(value, declaredType)
+                    ? value
+                    : readArgument(Json.toJson(value), declaredType, argumentName);
         }
         if (value instanceof String s) {
             return switch (type.getName()) {
@@ -524,7 +548,10 @@ public class AgentUtil {
                 case "double", "java.lang.Double" -> Double.parseDouble(s);
                 case "float", "java.lang.Float" -> Float.parseFloat(s);
                 case "boolean", "java.lang.Boolean" -> Boolean.parseBoolean(s);
-                default -> type.isEnum() ? enumConstant(s, type, argumentName) : readArgument(s, type, argumentName);
+                default ->
+                    type.isEnum()
+                            ? enumConstant(s, type, argumentName)
+                            : readArgument(s, declaredType, argumentName);
             };
         }
         if (value instanceof Number n) {
@@ -544,11 +571,20 @@ public class AgentUtil {
             };
         }
         if (value instanceof Map && !Map.class.isAssignableFrom(type)) {
-            return readArgument(Json.toJson(value), type, argumentName);
+            return readArgument(Json.toJson(value), declaredType, argumentName);
         }
         // a planner reads a JSON array as a List, so it is converted to the array or the collection that is declared
-        if (value instanceof Collection && (type.isArray() || Collection.class.isAssignableFrom(type))) {
-            return readArgument(Json.toJson(value), type, argumentName);
+        if (value instanceof Collection<?> collection && (type.isArray() || Collection.class.isAssignableFrom(type))) {
+            // elements that are already of the declared type are copied as they are, instead of read through JSON
+            if (hasElementsOfDeclaredType(value, declaredType)) {
+                if (type == Set.class) {
+                    return new LinkedHashSet<>(collection);
+                }
+                if (type == List.class) {
+                    return new ArrayList<>(collection);
+                }
+            }
+            return readArgument(Json.toJson(value), declaredType, argumentName);
         }
         if (value instanceof Image image && type == ImageContent.class) {
             return ImageContent.from(image);
@@ -557,6 +593,46 @@ public class AgentUtil {
             return imageContent.image();
         }
         return value;
+    }
+
+    /**
+     * Whether the elements of a collection, or the values of a map, are of the type declared for them, like the
+     * {@code Person} of a {@code List<Person>}. A value that is an instance of the raw class of an argument can
+     * still hold elements of another type: a planner reads a JSON array of objects as a {@code List} of maps, which
+     * passes as a {@code List<Person>} until the agent reads one of its elements. Nested collections and maps are
+     * checked too, the keys of a map are not, and what can't be checked, like a type variable, is taken as right.
+     */
+    private static boolean hasElementsOfDeclaredType(Object value, Type declaredType) {
+        if (declaredType instanceof ParameterizedType parameterizedType) {
+            Class<?> rawClass = (Class<?>) parameterizedType.getRawType();
+            Type[] typeArguments = parameterizedType.getActualTypeArguments();
+            if (value instanceof Collection<?> collection
+                    && Collection.class.isAssignableFrom(rawClass)
+                    && typeArguments.length == 1) {
+                return collection.stream().allMatch(element -> isOfDeclaredType(element, typeArguments[0]));
+            }
+            if (value instanceof Map<?, ?> map && Map.class.isAssignableFrom(rawClass) && typeArguments.length == 2) {
+                return map.values().stream().allMatch(mapValue -> isOfDeclaredType(mapValue, typeArguments[1]));
+            }
+        }
+        return true;
+    }
+
+    private static boolean isOfDeclaredType(Object value, Type declaredType) {
+        if (value == null) {
+            return true;
+        }
+        if (declaredType instanceof WildcardType wildcardType) {
+            return isOfDeclaredType(value, wildcardType.getUpperBounds()[0]);
+        }
+        if (declaredType instanceof Class<?> clazz) {
+            return clazz.isInstance(value);
+        }
+        if (declaredType instanceof ParameterizedType parameterizedType) {
+            return ((Class<?>) parameterizedType.getRawType()).isInstance(value)
+                    && hasElementsOfDeclaredType(value, declaredType);
+        }
+        return true;
     }
 
     /**
@@ -578,7 +654,7 @@ public class AgentUtil {
             List<String> names = Arrays.stream(type.getEnumConstants())
                     .map(constant -> ((Enum<?>) constant).name())
                     .toList();
-            throw new IllegalArgumentException(
+            throw new AgentInvocationException(
                     "Cannot read agent argument '" + argumentName + "' as " + type.getName()
                             + ". It must be the name of one of its constants: " + String.join(", ", names) + ".",
                     e);
@@ -590,14 +666,16 @@ public class AgentUtil {
      * JSON library can build: a record, a type with a no-arg constructor, or one whose constructor
      * carries {@code @JsonCreator}. Saying that is more use than the JSON library's own message,
      * which names neither the argument nor what to do about it. The value itself is left out: it
-     * came from a model and can carry anything the prompt did.
+     * came from a model and can carry anything the prompt did. The JSON is read as the declared type
+     * and not as its raw class, so that the elements of a {@code Set<Person>} are read as
+     * {@code Person} and one that can't be built fails here, not later in the agent.
      */
-    private static <T> T readArgument(String json, Class<T> type, String argumentName) {
+    private static Object readArgument(String json, Type type, String argumentName) {
         try {
             return Json.fromJson(json, type);
         } catch (Exception e) {
-            throw new IllegalArgumentException(
-                    "Cannot read agent argument '" + argumentName + "' as " + type.getName()
+            throw new AgentInvocationException(
+                    "Cannot read agent argument '" + argumentName + "' as " + type.getTypeName()
                             + ". A type used as an agent argument must be a record, have a no-arg"
                             + " constructor, or have a constructor annotated with @JsonCreator.",
                     e);
