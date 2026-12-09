@@ -104,10 +104,10 @@ class StreamableHttpMcpTransportModernHeadersTest {
                 .containsEntry("mcp-method", "tasks/get")
                 .containsEntry("mcp-name", "task id/1");
 
-        send(new McpUpdateTaskRequest(2L, "task id/1", Map.of("key", Map.of())));
+        send(new McpUpdateTaskRequest(1L, "task id/1", Map.of("key", Map.of())));
         assertThat(headers).containsEntry("mcp-method", "tasks/update").containsEntry("mcp-name", "task id/1");
 
-        send(new McpCancelTaskRequest(3L, "task id/1"));
+        send(new McpCancelTaskRequest(1L, "task id/1"));
         assertThat(headers).containsEntry("mcp-method", "tasks/cancel").containsEntry("mcp-name", "task id/1");
     }
 
@@ -126,6 +126,7 @@ class StreamableHttpMcpTransportModernHeadersTest {
                     () -> {},
                     null,
                     () -> {},
+                    null,
                     null,
                     null,
                     null,
