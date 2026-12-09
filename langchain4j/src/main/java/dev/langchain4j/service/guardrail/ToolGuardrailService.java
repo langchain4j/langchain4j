@@ -348,7 +348,7 @@ public interface ToolGuardrailService {
      *     arguments as the guardrails before the failure left them, for the output stage as the tool ran with
      *     it.</li>
      *     <li>A {@link ToolArgumentsException} thrown by an input guardrail, for example by
-     *     {@link ToolInputGuardrailRequest#argumentsAsMap()} for arguments that cannot be parsed, is not a guardrail
+     *     {@link ToolInputGuardrailRequest#toolArgumentsAsMap()} for arguments that cannot be parsed, is not a guardrail
      *     failure: {@code tool} does not run, and the exception is thrown as is, so that the caller handles it like an
      *     arguments error of the tool.</li>
      * </ul>

@@ -173,7 +173,7 @@ class ToolApprovalInputGuardrailsTest {
         Model model = model(
                 mode, calls(toolCall("transfer", Map.of("to", "Bob", "amount", 5000))), AiMessage.from("Sent 50."));
         ToolInputGuardrail capAmount = inputGuardrail(request -> {
-            Map<String, Object> arguments = new HashMap<>(request.argumentsAsMap());
+            Map<String, Object> arguments = new HashMap<>(request.toolArgumentsAsMap());
             arguments.put("amount", 50);
             return INPUT.successWithArguments(arguments);
         });
@@ -344,7 +344,7 @@ class ToolApprovalInputGuardrailsTest {
                 calls(toolCall("transfer", "{\"to\": \"Eve\", "), toolCall("transfer", Map.of("to", "Bob", "amount", 5))),
                 AiMessage.from("Bob is paid."));
         ToolInputGuardrail parsing = inputGuardrail(request -> {
-            request.argumentsAsMap();
+            request.toolArgumentsAsMap();
             return INPUT.success();
         });
         RecordingPolicy policy = loggingAllowAll();
@@ -373,7 +373,7 @@ class ToolApprovalInputGuardrailsTest {
     void arguments_an_input_guardrail_cannot_parse_fail_the_invocation_when_arguments_errors_fail_it(Mode mode) {
         Model model = model(mode, calls(toolCall("balance", Map.of()), toolCall("transfer", "{\"to\": \"Eve\", ")));
         ToolInputGuardrail parsing = inputGuardrail(request -> {
-            request.argumentsAsMap();
+            request.toolArgumentsAsMap();
             return INPUT.success();
         });
         RecordingPolicy policy = loggingAllowAll();
@@ -465,7 +465,7 @@ class ToolApprovalInputGuardrailsTest {
         Model model = model(mode, calls(toolCall("transfer", Map.of("to", "Bob", "amount", 5))), AiMessage.from("Done."));
         // the guardrail resolves the recipient into an object with values that no model may see
         ToolInputGuardrail resolveRecipient = inputGuardrail(request -> {
-            Map<String, Object> arguments = new HashMap<>(request.argumentsAsMap());
+            Map<String, Object> arguments = new HashMap<>(request.toolArgumentsAsMap());
             arguments.put("to", Map.of("name", "Bob", "token", "tok_9f"));
             return INPUT.successWithArguments(arguments);
         });
@@ -491,7 +491,7 @@ class ToolApprovalInputGuardrailsTest {
     void an_approver_approves_a_call_when_a_guardrail_only_added_a_value_next_to_its_arguments(Mode mode) {
         Model model = model(mode, calls(toolCall("transfer", Map.of("to", "Bob", "amount", 5))), AiMessage.from("Done."));
         ToolInputGuardrail addSender = inputGuardrail(request -> {
-            Map<String, Object> arguments = new HashMap<>(request.argumentsAsMap());
+            Map<String, Object> arguments = new HashMap<>(request.toolArgumentsAsMap());
             arguments.put("senderId", "u-42");
             return INPUT.successWithArguments(arguments);
         });
@@ -527,7 +527,7 @@ class ToolApprovalInputGuardrailsTest {
                     // completes after the round started waiting for it, on a thread of the guardrail
                     return CompletableFuture.supplyAsync(
                             () -> {
-                                request.argumentsAsMap();
+                                request.toolArgumentsAsMap();
                                 return success();
                             },
                             CompletableFuture.delayedExecutor(200, MILLISECONDS, guardrailExecutor));

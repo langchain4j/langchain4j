@@ -179,7 +179,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
         var seenByOutput = new ArrayList<String>();
         ToolInputGuardrail rewrite = request -> ToolInputGuardrailResult.successWith(REWRITTEN);
         ToolOutputGuardrail output = request -> {
-            seenByOutput.add(request.arguments());
+            seenByOutput.add(request.toolArguments());
             return ToolOutputGuardrailResult.success();
         };
         var tool = new Tool(toolResult(false));

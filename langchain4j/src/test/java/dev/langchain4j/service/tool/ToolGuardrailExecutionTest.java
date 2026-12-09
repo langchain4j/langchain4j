@@ -219,7 +219,7 @@ class ToolGuardrailExecutionTest {
             ToolInputGuardrail lowercasing = new ToolInputGuardrail() {
                 @Override
                 public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
-                    return successWith(request.arguments().toLowerCase(Locale.ROOT));
+                    return successWith(request.toolArguments().toLowerCase(Locale.ROOT));
                 }
 
                 @Override
@@ -445,7 +445,7 @@ class ToolGuardrailExecutionTest {
         var seenArguments = new ArrayList<String>();
         ToolInputGuardrail rewrite = request -> ToolInputGuardrailResult.successWith(REWRITTEN_ARGUMENTS);
         ToolOutputGuardrail output = request -> {
-            seenArguments.add(request.arguments());
+            seenArguments.add(request.toolArguments());
             return ToolOutputGuardrailResult.success();
         };
 
@@ -478,7 +478,7 @@ class ToolGuardrailExecutionTest {
     @Test
     void arguments_an_input_guardrail_cannot_parse_go_to_the_arguments_error_handler() {
         ToolInputGuardrail parsing = request -> {
-            request.argumentsAsMap();
+            request.toolArgumentsAsMap();
             return ToolInputGuardrailResult.success();
         };
         var argumentsErrors = new CopyOnWriteArrayList<Throwable>();
@@ -509,7 +509,7 @@ class ToolGuardrailExecutionTest {
     @Test
     void arguments_an_input_guardrail_cannot_parse_fail_the_invocation_as_the_arguments_error_handler_decides() {
         ToolInputGuardrail parsing = request -> {
-            request.argumentsAsMap();
+            request.toolArgumentsAsMap();
             return ToolInputGuardrailResult.success();
         };
         var tool = new RecordingTool(false);

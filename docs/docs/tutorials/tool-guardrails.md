@@ -91,7 +91,7 @@ public class ToolGuardrailsExample {
                 return success(); // this guardrail only guards one tool
             }
 
-            String url = String.valueOf(request.argumentsAsMap().get("url"));
+            String url = String.valueOf(request.toolArgumentsAsMap().get("url"));
             return url.startsWith("https://docs.example.com/")
                     ? success()
                     : failure("Only pages of https://docs.example.com can be fetched. Do not retry with another host.");
@@ -155,7 +155,7 @@ public class AllowedHostsInputGuardrail implements ToolInputGuardrail {
             return success(); // this guardrail only guards one tool
         }
 
-        String url = String.valueOf(request.argumentsAsMap().get("url"));
+        String url = String.valueOf(request.toolArgumentsAsMap().get("url"));
         return url.startsWith("https://docs.example.com/")
                 ? success()
                 : failure("Only pages of https://docs.example.com can be fetched. Do not retry with another host.");
@@ -172,7 +172,7 @@ The request gives access to:
 | Accessor                                  | Description                                                                                                                                                                      |
 |:------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `toolName()`                              | The name of the tool, as the LLM sees it.                                                                                                                                        |
-| `arguments()` / `argumentsAsMap()`        | The arguments the LLM chose, as the raw JSON string or as a read-only map. They are **untrusted**. For a call without arguments, `arguments()` is `null` and `argumentsAsMap()` an empty map. |
+| `toolArguments()` / `toolArgumentsAsMap()` | The arguments the LLM chose, as the raw JSON string or as a read-only map. They are **untrusted**. For a call without arguments, `toolArguments()` is `null` and `toolArgumentsAsMap()` an empty map. |
 | `toolExecutionRequest()`                  | The whole tool execution request.                                                                                                                                                |
 | `toolSpecification()`                     | The specification of the tool, as the LLM sees it. Never `null`: for a tool that LangChain4j knows only by its name (a tool that a framework runs without its specification), it holds only the name. |
 | `toolSource()`                            | Where the tool comes from. See [Telling the tools apart](#telling-the-tools-apart-toolsource).                                                                                    |
@@ -187,7 +187,7 @@ There are helper methods on the `ToolInputGuardrail` interface for the outcomes:
 |:--------------------------------|:-----------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **_success_**                   | `success()`                                    | - The arguments are valid.<br/> - The next guardrail in the chain is executed, then the tool.                                                                                                                                                                                                 |
 | **_success with rewrite_**      | `successWith(String)`                          | - The argument is a JSON object, the new arguments of the tool call. `null` means no rewrite (a plain success). Anything else (malformed JSON, an array, a number) is treated as a fatal failure of the guardrail: the invocation is aborted with a `ToolInputGuardrailException` before the tool runs.<br/> - The following guardrails and the tool receive the rewritten arguments, and so do the output guardrails, the `afterToolExecution` callback and the [events](#observability). `beforeToolExecution` runs before the guardrails and sees the original arguments.<br/> - The chat memory keeps the tool call as the LLM made it: the memory is the conversation as the LLM said it, and the events are what was executed. The tool result the LLM gets starts with a note that the arguments were changed (see [What the LLM is told about a rewrite](#what-the-llm-is-told-about-a-rewrite)). The tool call is stored before the tool runs, so an [AI Service output guardrail](/tutorials/guardrails#output-guardrails), which checks the final answer, cannot keep it out of the stored history: to filter what is stored, use a custom `ChatMemory` / `ChatMemoryStore`. Put values that only the tool needs in [`InvocationParameters`](/tutorials/tools#invocationparameters), not in the arguments. |
-| **_success with rewritten arguments_** | `successWithArguments(Map<String, ?>)` | - Like **_success with rewrite_**, with the new arguments given as a map of argument names to values. The map is serialized to a JSON object with the same JSON codec `argumentsAsMap()` parses with, so quotes and other special characters need no escaping (see [Rewriting the arguments](#rewriting-the-arguments)).<br/> - Unlike `successWith(String)`, `null` is **not** a plain success: a `null` map, or a value that has no JSON representation, is a fatal failure of the guardrail, so a redacting guardrail that returns `null` by mistake never lets the original arguments through. |
+| **_success with rewritten arguments_** | `successWithArguments(Map<String, ?>)` | - Like **_success with rewrite_**, with the new arguments given as a map of argument names to values. The map is serialized to a JSON object with the same JSON codec `toolArgumentsAsMap()` parses with, so quotes and other special characters need no escaping (see [Rewriting the arguments](#rewriting-the-arguments)).<br/> - Unlike `successWith(String)`, `null` is **not** a plain success: a `null` map, or a value that has no JSON representation, is a fatal failure of the guardrail, so a redacting guardrail that returns `null` by mistake never lets the original arguments through. |
 | **_failure_**                   | `failure(String)` or `failure(String, Throwable)` | - The call is rejected and **the tool is not executed**.<br/> - The remaining guardrails of the chain still run, to accumulate all the failures.<br/> - The message is sent to the LLM as an error tool result. See [Failures](#failures-are-error-results-for-the-llm).                       |
 | **_fatal_**                     | `fatal(String)` or `fatal(String, Throwable)`  | - The call is rejected, **the tool is not executed**, the remaining guardrails do not run, and the AI Service invocation is aborted with a `ToolInputGuardrailException`. See [Fatal failures](#fatal-failures).                                                                                |
 
@@ -203,7 +203,7 @@ public class EmailMaskingInputGuardrail implements ToolInputGuardrail {
 
     @Override
     public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
-        var arguments = new HashMap<>(request.argumentsAsMap());
+        var arguments = new HashMap<>(request.toolArgumentsAsMap());
         arguments.computeIfPresent("query", (name, query) -> EMAIL.matcher(query.toString()).replaceAll("<email>"));
         return successWithArguments(arguments);
     }
@@ -296,7 +296,7 @@ normalizing values and for redacting data.
 
 ### Arguments that cannot be parsed
 
-The LLM sometimes produces arguments that are not valid JSON. `argumentsAsMap()` then throws a
+The LLM sometimes produces arguments that are not valid JSON. `toolArgumentsAsMap()` then throws a
 `ToolArgumentsException`. A guardrail does not need to catch it: the tool is not executed, and the call is handled
 like any other arguments error, by the
 [`ToolArgumentsErrorHandler`](/tutorials/tools#handling-tool-arguments-errors) of the AI Service. The handler decides
@@ -335,8 +335,8 @@ public class InjectionOutputGuardrail implements ToolOutputGuardrail {
 }
 ```
 
-The output request has the same accessors as the input request (`toolName()`, `arguments()`, `toolSource()`, ...),
-where `arguments()` are the arguments the tool was executed with, and adds:
+The output request has the same accessors as the input request (`toolName()`, `toolArguments()`, `toolSource()`, ...),
+where `toolArguments()` are the arguments the tool was executed with, and adds:
 
 | Accessor           | Description                                                                                                                                                                                      |
 |:-------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -571,7 +571,7 @@ return.
 
 `@P(name = "url")` gives the parameter a fixed name. Without it, the name comes from the compiled class, and it is
 `arg0` unless the code is compiled with the `-parameters` option of `javac`. A guardrail that reads
-`argumentsAsMap().get("url")` needs that name.
+`toolArgumentsAsMap().get("url")` needs that name.
 
 The methods are `toolInputGuardrails(...)`, `toolInputGuardrailClasses(...)`, `toolOutputGuardrails(...)`,
 `toolOutputGuardrailClasses(...)`, and `toolInputGuardrailsConfig(...)` / `toolOutputGuardrailsConfig(...)`.
