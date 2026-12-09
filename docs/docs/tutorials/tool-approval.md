@@ -1341,7 +1341,9 @@ by HTTP session, or use a lock. Otherwise, two instances can run the same approv
 
 ## Observability
 
-Two events report what happens to the tool calls, so that an audit log gets the whole route of each call:
+Two events report what happens to the tool calls, so that an audit log gets the whole route of each call. Each step
+that decides about a call (the policy, the approver, your application) fires one of them: a `ToolCallEscalatedEvent`
+when it passes the call on to the next, a `ToolCallDecidedEvent` when it settles the call.
 
 - A `ToolCallEscalatedEvent` is fired when a call is not settled yet and goes on to the next to decide: the policy
   requires approval for it (also for a tool marked with `@Tool(requiresApproval = true)`, even when the AI Service has

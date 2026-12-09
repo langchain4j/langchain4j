@@ -11,9 +11,10 @@ import org.jspecify.annotations.Nullable;
  * Invoked when it is settled whether a tool call the LLM made runs: a tool call policy allowed or denied it, or the
  * tool call approver or your application approved or rejected a call that had to be approved.
  * <p>
- * Only final decisions are reported here. A {@link ToolCallEscalatedEvent} reports the steps before: a policy that
- * requires approval, and an approver that escalates a call. Together, the two events give an audit log the whole route
- * of a call.
+ * Only final decisions are reported here. Each step that decides about a call (the policy, the approver, your
+ * application) fires one event: this event when it settles the call, a {@link ToolCallEscalatedEvent} when it passes
+ * the call on to the next (a policy that requires approval, an approver that escalates the call). So the two events
+ * give an audit log the whole route of a call: none, one or two escalations, then the final decision.
  * <p>
  * A call that must be approved gets its event only once it is approved or rejected, when your application resumes
  * the suspended invocation. The suspension itself ends the invocation with an {@link AiServiceCompletedEvent}, whose result is

@@ -13,9 +13,12 @@ import org.jspecify.annotations.Nullable;
  * <p>
  * A call is escalated in two cases: the tool call policy requires approval for it (also the built-in requirement of a
  * tool marked with {@code @Tool(requiresApproval = true)}), or the tool call approver escalates it, to have a person
- * decide. The final decision about the call is reported later by a {@link ToolCallDecidedEvent}. Together, the two
- * events give an audit log the whole route of a call, for example: the policy required approval, the approver
- * escalated the call, and your application approved it.
+ * decide. The final decision about the call is reported later by a {@link ToolCallDecidedEvent}.
+ * <p>
+ * Each step that decides about a call (the policy, the approver, your application) fires one event: this event when it
+ * passes the call on to the next, a {@link ToolCallDecidedEvent} when it settles the call. So the two events give an
+ * audit log the whole route of a call: none, one or two escalations, then the final decision. For example: the policy
+ * required approval, the approver escalated the call, and your application approved it.
  * <p>
  * Like {@link ToolCallDecidedEvent}, it can be invoked multiple times within a single AI Service invocation, and it is
  * invoked in the invocation that suspends, when the call is escalated. An event means that the call was escalated, not
