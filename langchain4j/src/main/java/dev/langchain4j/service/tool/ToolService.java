@@ -122,6 +122,13 @@ public class ToolService {
     private static final ToolExecutionErrorHandler DEFAULT_ASYNC_TOOL_EXECUTION_ERROR_HANDLER =
             ToolExecutionErrorHandler.failInvocationUnlessVisibleToLlm();
 
+    /**
+     * The result text of a tool call that was not executed because another tool call of the same response failed.
+     * The request still gets a result, so a failed round does not leave an unanswered tool call in the chat memory.
+     */
+    private static final String TOOL_CALL_NOT_EXECUTED =
+            "The tool was not executed because another tool call of the same response failed.";
+
     static String errorText(Throwable error) {
         return ToolErrors.errorText(error);
     }
@@ -1105,7 +1112,26 @@ public class ToolService {
                             if (compensationError != null) {
                                 firstError.addSuppressed(unwrapCompletionException(compensationError));
                             }
-                            return CompletableFuture.<ToolServiceResult>failedFuture(firstError);
+                            if (compensateOnToolErrors) {
+                                return CompletableFuture.<ToolServiceResult>failedFuture(firstError);
+                            }
+                            // As in the blocking modes: the AiMessage of the failed round is already stored, so its
+                            // tool calls must leave their results before the invocation fails.
+                            return persistResultsOfFailedRoundAsync(
+                                            context,
+                                            chatMemory,
+                                            accumulator,
+                                            outcome.resultMessages(),
+                                            invocationContext,
+                                            () -> {})
+                                    .handle((ignoredPersistence, persistenceError) -> {
+                                        if (persistenceError != null) {
+                                            firstError.addSuppressed(unwrapCompletionException(persistenceError));
+                                        }
+                                        return (Void) null;
+                                    })
+                                    .thenCompose(ignoredPersistence ->
+                                            CompletableFuture.<ToolServiceResult>failedFuture(firstError));
                         }
                         if (compensationError != null) {
                             return CompletableFuture.<ToolServiceResult>failedFuture(
@@ -2028,6 +2054,71 @@ public class ToolService {
                 }
             }
         }
+
+        // The AiMessage of this round (the one carrying the tool calls) is already in the chat memory: whatever
+        // fails the invocation, each call of the round must leave a result there, otherwise the history keeps an
+        // unanswered tool call and the next request of that conversation is rejected by most providers.
+        persistResultsOfFailedRound(outcome, chatMemory, messages, errorToRethrow);
+    }
+
+    /**
+     * Persists a result for every call of a round whose failure ends the invocation, so the chat memory is not left
+     * with an unanswered tool call. A call that ran keeps its own result, as rewritten by the compensation when it
+     * ran; a call that never ran gets an error result saying so. Failing to persist is added as suppressed to
+     * {@code errorToRethrow}, so the tool error stays the one the caller sees.
+     */
+    private void persistResultsOfFailedRound(
+            ToolExecutionRound.Outcome outcome,
+            @Nullable ChatMemory chatMemory,
+            @Nullable List<ChatMessage> messages,
+            Throwable errorToRethrow) {
+        if (compensateOnToolErrors || (chatMemory == null && messages == null)) {
+            // a rolled-back round keeps nothing in the memory: its results would describe effects that were undone
+            return;
+        }
+        List<ToolExecutionResultMessage> resultMessages = new ArrayList<>();
+        for (ToolExecutionRoundCall call : ToolExecutionRound.callsOf(outcome)) {
+            ToolExecutionResult result = call.result() != null
+                    ? call.result()
+                    : ToolExecutionResult.builder()
+                            .isError(true)
+                            .resultText(TOOL_CALL_NOT_EXECUTED)
+                            .build();
+            resultMessages.add(toResultMessage(call.request(), result));
+        }
+        try {
+            if (chatMemory != null) {
+                resultMessages.forEach(chatMemory::add);
+            } else {
+                messages.addAll(resultMessages);
+            }
+        } catch (RuntimeException persistenceError) {
+            errorToRethrow.addSuppressed(persistenceError);
+        }
+    }
+
+    /**
+     * Non-blocking counterpart of {@link #persistResultsOfFailedRound(ToolExecutionRound.Outcome, ChatMemory, List,
+     * Throwable)}, for the {@code CompletableFuture}, reactive and streaming modes. Completes without persisting
+     * anything when the failed round is rolled back, or when there is neither a chat memory nor a message accumulator
+     * to persist into.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public CompletionStage<Void> persistResultsOfFailedRoundAsync(
+            AiServiceContext context,
+            @Nullable ChatMemory chatMemory,
+            @Nullable List<ChatMessage> accumulator,
+            List<ToolExecutionResultMessage> resultMessages,
+            InvocationContext invocationContext,
+            Runnable onSaved) {
+        if (compensateOnToolErrors || (chatMemory == null && accumulator == null)) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return persistToolResultsAndResolveMessages(
+                        context, chatMemory, accumulator, resultMessages, invocationContext, onSaved)
+                .thenApply(ignored -> (Void) null);
     }
 
     /**
