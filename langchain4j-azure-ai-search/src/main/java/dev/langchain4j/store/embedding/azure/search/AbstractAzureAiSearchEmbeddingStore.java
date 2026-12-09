@@ -23,6 +23,7 @@ import dev.langchain4j.store.embedding.*;
 import dev.langchain4j.store.embedding.filter.Filter;
 import java.util.*;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -60,6 +61,8 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
 
     protected AzureAiSearchFilterMapper filterMapper;
 
+    private boolean defaultIndex;
+
     protected void initialize(
             String endpoint,
             AzureKeyCredential keyCredential,
@@ -76,6 +79,7 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
         } else {
             this.filterMapper = filterMapper;
         }
+        this.defaultIndex = index == null;
         if (index != null && isNotNullOrBlank(indexName)) {
             // if an index is provided, it has its own name already configured
             // if the indexName is provided, it will be used when creating the default index
@@ -285,13 +289,18 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
     @Override
     public void removeAll(Filter filter) {
         ensureNotNull(filter, "filter");
+        NumberFilterRecheck recheck = numberFilterRecheck(filter);
         SearchOptions searchOptions = new SearchOptions()
                 .setSearchText("*")
-                .setSelect(DEFAULT_FIELD_ID)
+                .setSelect(
+                        recheck == null
+                                ? new String[] {DEFAULT_FIELD_ID}
+                                : new String[] {DEFAULT_FIELD_ID, DEFAULT_FIELD_METADATA})
                 .setFilter(filterMapper.map(filter));
         SearchPagedIterable searchResults = searchClient.search(searchOptions);
         List<String> ids = searchResults.stream()
                 .map(SearchResult::getAdditionalProperties)
+                .filter(doc -> recheck == null || recheck.matches(metadataFrom(doc.get(DEFAULT_FIELD_METADATA))))
                 .map(doc -> (String) doc.get(DEFAULT_FIELD_ID))
                 .collect(Collectors.toList());
         removeAll(ids);
@@ -309,12 +318,60 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
                 .setFilter(filterMapper.map(request.filter()))
                 .setVectorQueries(vectorizedQuery));
 
-        return new EmbeddingSearchResult<>(
-                getEmbeddingMatches(searchResults, request.minScore(), AzureAiSearchQueryType.VECTOR));
+        return new EmbeddingSearchResult<>(getEmbeddingMatches(
+                searchResults, request.minScore(), AzureAiSearchQueryType.VECTOR, request.filter()));
     }
 
+    /**
+     * Converts the results of a search into embedding matches, in the order Azure AI Search returned them.
+     * This method never checks the results against a filter.
+     *
+     * @deprecated Use {@link #getEmbeddingMatches(SearchPagedIterable, Double, AzureAiSearchQueryType, Filter)}.
+     * It is called by this class and by {@code AzureAiSearchContentRetriever} for every search, and it calls this
+     * method only when the results need no check against the filter. So an override of this method is not called
+     * for a search whose filter compares numbers.
+     */
+    @Deprecated(since = "1.19.8")
     protected List<EmbeddingMatch<TextSegment>> getEmbeddingMatches(
             SearchPagedIterable searchResults, Double minScore, AzureAiSearchQueryType azureAiSearchQueryType) {
+        return toEmbeddingMatches(searchResults, minScore, azureAiSearchQueryType, null);
+    }
+
+    /**
+     * Converts the results of a search into embedding matches, in the order Azure AI Search returned them.
+     * <p>
+     * With the default index and the default filter mapper, all metadata values are stored as text, so Azure AI
+     * Search compares numbers as text. When the filter compares numbers, each result is checked again against the
+     * filter with the number semantics of {@link Filter#test(Object)}, and a result that does not satisfy it is
+     * dropped. So fewer matches than requested can be returned.
+     * In all other cases, this method calls
+     * {@link #getEmbeddingMatches(SearchPagedIterable, Double, AzureAiSearchQueryType)}.
+     *
+     * @param searchResults          The results of the search.
+     * @param minScore               The minimum relevance score of a returned match.
+     * @param azureAiSearchQueryType The type of the query that was made.
+     * @param filter                 The filter the search was made with; {@code null} means the search had no
+     *                               filter.
+     * @return The embedding matches.
+     */
+    @SuppressWarnings("deprecation")
+    protected List<EmbeddingMatch<TextSegment>> getEmbeddingMatches(
+            SearchPagedIterable searchResults,
+            Double minScore,
+            AzureAiSearchQueryType azureAiSearchQueryType,
+            @Nullable Filter filter) {
+        NumberFilterRecheck recheck = numberFilterRecheck(filter);
+        if (recheck == null) {
+            return getEmbeddingMatches(searchResults, minScore, azureAiSearchQueryType);
+        }
+        return toEmbeddingMatches(searchResults, minScore, azureAiSearchQueryType, recheck);
+    }
+
+    private List<EmbeddingMatch<TextSegment>> toEmbeddingMatches(
+            SearchPagedIterable searchResults,
+            Double minScore,
+            AzureAiSearchQueryType azureAiSearchQueryType,
+            @Nullable NumberFilterRecheck recheck) {
         List<EmbeddingMatch<TextSegment>> result = new ArrayList<>();
         for (SearchResult searchResult : searchResults) {
             Double score = fromAzureScoreToRelevanceScore(searchResult, azureAiSearchQueryType);
@@ -322,6 +379,9 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
                 continue;
             }
             Map<String, Object> searchDocument = searchResult.getAdditionalProperties();
+            if (recheck != null && !recheck.matches(metadataFrom(searchDocument.get(DEFAULT_FIELD_METADATA)))) {
+                continue;
+            }
             String embeddingId = (String) searchDocument.get(DEFAULT_FIELD_ID);
             List<Double> embeddingList = (List<Double>) searchDocument.get(DEFAULT_FIELD_CONTENT_VECTOR);
             Embedding embedding = null;
@@ -341,6 +401,11 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
             result.add(embeddingMatch);
         }
         return result;
+    }
+
+    private @Nullable NumberFilterRecheck numberFilterRecheck(@Nullable Filter filter) {
+        boolean defaultFilterLayout = defaultIndex && filterMapper.getClass() == DefaultAzureAiSearchFilterMapper.class;
+        return defaultFilterLayout ? NumberFilterRecheck.from(filter) : null;
     }
 
     static Metadata metadataFrom(Object rawMetadata) {

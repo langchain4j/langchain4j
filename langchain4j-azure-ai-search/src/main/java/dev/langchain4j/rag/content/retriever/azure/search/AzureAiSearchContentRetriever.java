@@ -262,7 +262,7 @@ public class AzureAiSearchContentRetriever extends AbstractAzureAiSearchEmbeddin
     private List<Content> mapResultsToContentList(
             SearchPagedIterable searchResults, AzureAiSearchQueryType azureAiSearchQueryType, double minScore) {
         List<Content> result = new ArrayList<>();
-        getEmbeddingMatches(searchResults, minScore, azureAiSearchQueryType).forEach(embeddingMatch -> {
+        getEmbeddingMatches(searchResults, minScore, azureAiSearchQueryType, filter).forEach(embeddingMatch -> {
             Content content = Content.from(
                     embeddingMatch.embedded(),
                     Map.of(
@@ -431,6 +431,10 @@ public class AzureAiSearchContentRetriever extends AbstractAzureAiSearchEmbeddin
 
         /**
          * Sets the filter to be applied to the search query.
+         * <p>
+         * With the default index, metadata values are stored as text. When the filter compares numbers, the results
+         * of Azure AI Search are checked again with number semantics, so fewer than {@code maxResults} contents can
+         * be returned. See the Azure AI Search page of the documentation.
          *
          * @param filter The filter to be applied to the search query.
          * @return builder
