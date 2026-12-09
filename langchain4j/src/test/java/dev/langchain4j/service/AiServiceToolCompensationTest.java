@@ -4,6 +4,7 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
@@ -39,6 +40,7 @@ import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.exception.ToolExecutionException;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
@@ -1847,6 +1849,71 @@ class AiServiceToolCompensationTest {
         assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLED_BACK_ON_CANCELLATION);
         assertThat(model.requests()).hasSize(2);
         assertThat(completed).isNotDone();
+    }
+
+    @Test
+    void token_stream_should_roll_back_each_of_two_equal_tool_calls_that_run_when_cancelled() throws Exception {
+
+        List<String> calls = new CopyOnWriteArrayList<>();
+        CountDownLatch bothStarted = new CountDownLatch(2);
+        CountDownLatch release = new CountDownLatch(1);
+
+        class SlowBank {
+
+            @Tool
+            String credit(String name) throws InterruptedException {
+                calls.add("credit");
+                bothStarted.countDown();
+                release.await(10, SECONDS);
+                return "credited";
+            }
+
+            @CompensateFor("credit")
+            void uncredit(String name) {
+                calls.add("uncredit");
+            }
+        }
+
+        // two equal calls without ids, as a provider that sends no tool call ids makes them
+        ToolExecutionRequest credit = MockChatModel.toolCall("credit", Map.of("name", "Mario"));
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            TokenStreamAssistant assistant = AiServices.builder(TokenStreamAssistant.class)
+                    .streamingChatModel(MockStreamingChatModel.thatResponds(
+                                    AiMessage.from("Crediting", List.of(credit, credit)), AiMessage.from("unreachable"))
+                            .withToolCallIdsAsGiven())
+                    .chatMemory(memory)
+                    .tools(new SlowBank())
+                    .executeToolsConcurrently(executor)
+                    .compensateOnToolErrors(true)
+                    .registerListener((ToolCompensatedEventListener) compensatedEvents::add)
+                    .build();
+
+            AtomicReference<StreamingHandle> streamingHandle = new AtomicReference<>();
+            assistant
+                    .chat("transfer")
+                    .onPartialResponseWithContext(
+                            (partialResponse, context) -> streamingHandle.set(context.streamingHandle()))
+                    .onError(ignored -> {})
+                    .start();
+
+            assertThat(bothStarted.await(10, SECONDS)).isTrue();
+            streamingHandle.get().cancel();
+            release.countDown();
+
+            await().atMost(Duration.ofSeconds(10)).until(() -> compensatedEvents.size() == 2);
+            assertThat(calls).containsExactly("credit", "credit", "uncredit", "uncredit");
+            assertThat(compensatedEvents)
+                    .extracting(ToolCompensatedEvent::reason)
+                    .containsOnly(CompensationReason.INVOCATION_CANCELLED);
+            await().atMost(Duration.ofSeconds(10))
+                    .untilAsserted(() -> assertThat(toolResultTexts(memory, "credit"))
+                            .containsExactly(CREDIT_ROLLED_BACK_ON_CANCELLATION, CREDIT_ROLLED_BACK_ON_CANCELLATION));
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test
