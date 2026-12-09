@@ -930,6 +930,8 @@ UntypedAgent novelCreator = AgenticServices.sequenceBuilder()
         .build();
 ```
 
+The error handler is also invoked when an argument is available but cannot be converted to the declared type of the parameter of the agent, for instance when a supervisor passes a text where a number is expected, or an object that cannot be read as the declared record. In this case the exception of the `ErrorContext` is an `AgentInvocationException` whose message names the argument, like `Cannot read agent argument 'tags' as java.util.Set<com.example.Tag>`, and whose cause is the failure of the conversion. As for a missing argument, the handler can write a corrected value to the `AgenticScope` and retry, or return a result in place of the one of the failing agent.
+
 ## Cross-agent compensation
 
 When an agentic system performs side effects through tools (e.g., database writes, API calls, financial transactions), a failure partway through the workflow can leave the system in an inconsistent state. Cross-agent compensation tries to solve, or at least mitigate, this problem: if any agent in the hierarchy fails, all previously successful tool invocations with `@CompensateFor` actions are compensated in reverse order.

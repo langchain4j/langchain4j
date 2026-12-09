@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.agent.AgentInvocationException;
+import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.service.V;
 import dev.langchain4j.test.mock.MockChatModel;
@@ -13,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class SupervisorCollectionArgumentTest {
@@ -90,12 +93,33 @@ class SupervisorCollectionArgumentTest {
         assertThat(supervisor(new RecordMapTagger(), tags).invoke("tag it")).isEqualTo("tagged [urgent, legal]");
     }
 
+    @Test
+    void the_error_handler_of_a_supervisor_recovers_a_set_element_that_the_planner_got_wrong() {
+        AtomicReference<AgentInvocationException> failure = new AtomicReference<>();
+        // the name of a tag is a text, not an object
+        String tags = """
+                [{"name": {"first": "urgent"}}]""";
+        SupervisorAgent supervisor = supervisorBuilder(new RecordSetTagger(), tags)
+                .errorHandler(errorContext -> {
+                    failure.set(errorContext.exception());
+                    return ErrorRecoveryResult.result("not tagged");
+                })
+                .build();
+
+        assertThat(supervisor.invoke("tag it")).isEqualTo("not tagged");
+        assertThat(failure.get()).hasMessageContaining("Cannot read agent argument 'tags'");
+    }
+
     private static SupervisorAgent supervisor(Object tagger) {
         return supervisor(tagger, """
                 ["urgent", "legal"]""");
     }
 
     private static SupervisorAgent supervisor(Object tagger, String tags) {
+        return supervisorBuilder(tagger, tags).build();
+    }
+
+    private static SupervisorAgentService<SupervisorAgent> supervisorBuilder(Object tagger, String tags) {
         MockChatModel plannerModel = MockChatModel.thatResponds(AiMessage.from("""
                 {"agentName": "tag", "arguments": {"tags": %s}}
                 """.formatted(tags)), AiMessage.from("""
@@ -105,7 +129,6 @@ class SupervisorCollectionArgumentTest {
         return AgenticServices.supervisorBuilder()
                 .chatModel(plannerModel)
                 .responseStrategy(SupervisorResponseStrategy.LAST)
-                .subAgents(tagger)
-                .build();
+                .subAgents(tagger);
     }
 }

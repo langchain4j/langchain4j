@@ -14,6 +14,7 @@ import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.AgenticServices.AgenticScopeFunction;
 import dev.langchain4j.agentic.UntypedAgent;
+import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.MissingArgumentException;
 import dev.langchain4j.agentic.declarative.HumanInTheLoop;
 import dev.langchain4j.agentic.declarative.K;
@@ -514,7 +515,24 @@ public class AgentUtil {
         return parsedArgument;
     }
 
+    /**
+     * Converts the value to the declared type of the argument. A value that can't be converted fails with an
+     * {@link AgentInvocationException}, like a missing argument and a failed invocation do, so that it reaches the
+     * error handler of the agentic system, which can fix the value in the scope and retry, or provide a result.
+     */
     private static Object adaptValueToType(Object value, Type declaredType, String argumentName) {
+        try {
+            return convertValueToType(value, declaredType, argumentName);
+        } catch (AgentInvocationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            // any other failure, like a text that is not a number for an int argument
+            throw new AgentInvocationException(
+                    "Cannot read agent argument '" + argumentName + "' as " + declaredType.getTypeName() + ".", e);
+        }
+    }
+
+    private static Object convertValueToType(Object value, Type declaredType, String argumentName) {
         Class<?> type = rawType(declaredType);
         if (type.isInstance(value)) {
             // a planner reads a JSON array of objects as a List of maps, which is a List but not a List<Person>
@@ -636,7 +654,7 @@ public class AgentUtil {
             List<String> names = Arrays.stream(type.getEnumConstants())
                     .map(constant -> ((Enum<?>) constant).name())
                     .toList();
-            throw new IllegalArgumentException(
+            throw new AgentInvocationException(
                     "Cannot read agent argument '" + argumentName + "' as " + type.getName()
                             + ". It must be the name of one of its constants: " + String.join(", ", names) + ".",
                     e);
@@ -656,7 +674,7 @@ public class AgentUtil {
         try {
             return Json.fromJson(json, type);
         } catch (Exception e) {
-            throw new IllegalArgumentException(
+            throw new AgentInvocationException(
                     "Cannot read agent argument '" + argumentName + "' as " + type.getTypeName()
                             + ". A type used as an agent argument must be a record, have a no-arg"
                             + " constructor, or have a constructor annotated with @JsonCreator.",

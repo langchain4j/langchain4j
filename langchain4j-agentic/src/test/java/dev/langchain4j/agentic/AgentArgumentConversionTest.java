@@ -3,6 +3,8 @@ package dev.langchain4j.agentic;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.agentic.agent.AgentInvocationException;
+import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.internal.AgentUtil;
 import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
@@ -14,6 +16,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -124,6 +127,11 @@ class AgentArgumentConversionTest {
         String count(@V("doc") List<Long> counts);
     }
 
+    interface AgeAgent {
+        @Agent("checks an age")
+        String check(@V("doc") int age);
+    }
+
     @Test
     void a_list_from_the_planner_is_converted_to_an_array_argument() {
         assertThat(arguments(TaggingAgent.class, List.of("urgent", "legal")))
@@ -147,7 +155,7 @@ class AgentArgumentConversionTest {
     @Test
     void a_list_whose_elements_cannot_be_read_as_the_declared_element_type_names_the_argument() {
         assertThatThrownBy(() -> arguments(NotConstructibleSetAgent.class, List.of(Map.of("author", "Mario"))))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(AgentInvocationException.class)
                 .hasMessageContaining("Cannot read agent argument 'doc'")
                 .hasMessageContaining("Set<" + NotConstructible.class.getName() + ">");
     }
@@ -225,7 +233,7 @@ class AgentArgumentConversionTest {
     @Test
     void a_list_of_maps_that_cannot_be_read_as_the_declared_element_type_names_the_argument() {
         assertThatThrownBy(() -> arguments(NotConstructibleListAgent.class, List.of(Map.of("author", "Mario"))))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(AgentInvocationException.class)
                 .hasMessageContaining("Cannot read agent argument 'doc'")
                 .hasMessageContaining("List<" + NotConstructible.class.getName() + ">");
     }
@@ -233,7 +241,7 @@ class AgentArgumentConversionTest {
     @Test
     void a_list_that_cannot_be_read_as_the_array_names_the_argument() {
         assertThatThrownBy(() -> arguments(ScoringAgent.class, List.of(Map.of("score", 1))))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(AgentInvocationException.class)
                 .hasMessageContaining("Cannot read agent argument 'doc'");
     }
 
@@ -252,6 +260,57 @@ class AgentArgumentConversionTest {
                 .build();
 
         assertThat(agent.invoke(Map.of("tags", List.of("urgent", "legal")))).isEqualTo("tagged [urgent, legal]");
+    }
+
+    @Test
+    void a_text_that_is_not_a_number_names_the_argument() {
+        assertThatThrownBy(() -> arguments(AgeAgent.class, "forty"))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc' as int")
+                .hasCauseInstanceOf(NumberFormatException.class);
+    }
+
+    @Test
+    void the_error_handler_can_fix_an_argument_that_cannot_be_converted_and_retry() {
+        AtomicReference<AgentInvocationException> failure = new AtomicReference<>();
+        UntypedAgent agent = AgenticServices.sequenceBuilder()
+                .subAgents(new Tagger())
+                .errorHandler(errorContext -> {
+                    if (errorContext.agentName().equals("tag") && failure.compareAndSet(null, errorContext.exception())) {
+                        errorContext.agenticScope().writeState("tags", List.of("urgent", "legal"));
+                        return ErrorRecoveryResult.retry();
+                    }
+                    return ErrorRecoveryResult.throwException();
+                })
+                .outputKey("tagged")
+                .build();
+
+        assertThat(agent.invoke(Map.of("tags", List.of(Map.of("name", "urgent")))))
+                .isEqualTo("tagged [urgent, legal]");
+        assertThat(failure.get()).hasMessageContaining("Cannot read agent argument 'tags'");
+    }
+
+    @Test
+    void the_error_handler_can_replace_the_result_of_an_agent_whose_argument_cannot_be_converted() {
+        UntypedAgent agent = AgenticServices.sequenceBuilder()
+                .subAgents(new Tagger())
+                .errorHandler(errorContext -> ErrorRecoveryResult.result("not tagged"))
+                .outputKey("tagged")
+                .build();
+
+        assertThat(agent.invoke(Map.of("tags", List.of(Map.of("name", "urgent"))))).isEqualTo("not tagged");
+    }
+
+    @Test
+    void an_argument_that_cannot_be_converted_fails_the_invocation_without_an_error_handler() {
+        UntypedAgent agent = AgenticServices.sequenceBuilder()
+                .subAgents(new Tagger())
+                .outputKey("tagged")
+                .build();
+
+        assertThatThrownBy(() -> agent.invoke(Map.of("tags", List.of(Map.of("name", "urgent")))))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'tags'");
     }
 
     @Test
@@ -297,7 +356,7 @@ class AgentArgumentConversionTest {
     @Test
     void a_type_the_planner_cannot_build_names_the_argument_and_the_remedy() {
         assertThatThrownBy(() -> arguments(RegistrationAgent.class, Map.of("author", "Mario")))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(AgentInvocationException.class)
                 .hasMessageContaining("doc")
                 .hasMessageContaining(NotConstructible.class.getName())
                 .hasMessageContaining("@JsonCreator")
