@@ -248,7 +248,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
     @Override
     public void onCompleteToolCall(CompleteToolCall completeToolCall) {
-        if (toolExecutor != null) {
+        // The complete-response handler reports exhausted budgets; do not dispatch tools before that check.
+        if (toolExecutor != null && toolCallingRoundTripsLeft > 0) {
             ToolExecutionRequest toolRequest = completeToolCall.toolExecutionRequest();
             if (compensableExecutions == null) {
                 startedTools.add(new StartedTool(toolRequest, startTool(toolRequest)));
@@ -534,7 +535,9 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                     methodKey,
                     compensableExecutions);
 
-            CurrentInvocation.runWith(invocationContext, () -> context.streamingChatModel.chat(next.chatRequest(), HandlerWithoutInvocation.wrap(handler)));
+            CurrentInvocation.runWith(
+                    invocationContext,
+                    () -> context.streamingChatModel.chat(next.chatRequest(), HandlerWithoutInvocation.wrap(handler)));
         } else {
             ChatResponse finalChatResponse = finalResponse(chatResponse, aiMessage);
 
