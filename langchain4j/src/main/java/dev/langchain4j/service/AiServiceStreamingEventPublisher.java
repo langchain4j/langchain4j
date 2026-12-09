@@ -64,9 +64,7 @@ import dev.langchain4j.service.tool.ToolExecutionRound;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -320,12 +318,11 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 } else if (startedRound != null && !startedRound.tools().isEmpty()) {
                     // the tools registered for the round may not have started in the round yet, so they are waited
                     // for before the round is settled
-                    CompletableFuture.allOf(startedRound.tools().values().toArray(CompletableFuture[]::new))
+                    CompletableFuture.allOf(startedRound.tools().stream()
+                                    .map(StartedTool::result)
+                                    .toArray(CompletableFuture[]::new))
                             .handle((ignored, ignoredError) -> null)
-                            .thenCompose(ignored -> startedRound
-                                    .round()
-                                    .completeAsync(
-                                            new ArrayList<>(startedRound.tools().keySet())))
+                            .thenCompose(ignored -> startedRound.round().completeAsync(startedRound.requests()))
                             .whenComplete((outcome, error) -> compensateCanceledRound(outcome)
                                     .whenComplete((ignored, compensationError) -> storeMissingResultsAfterCancel()));
                 } else {
@@ -385,7 +382,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 return;
             }
 
-            Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> startedTools = new LinkedHashMap<>();
+            List<StartedTool> startedTools = new ArrayList<>();
             // a tool call policy decides about all calls of the response at once: no tool starts before it is complete
             boolean decidesToolCalls = (currentToolContext != null)
                     && context.toolService.toolCallPolicy(currentToolContext).isPresent();
@@ -453,7 +450,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                             boolean isCurrentRound =
                                     !tube.cancelled() && (startedRoundTools.get() == startedRound);
                             if (isCurrentRound) {
-                                startedTools.put(toolRequest, startedTool);
+                                startedTools.add(new StartedTool(toolRequest, startedTool));
                             }
                             return isCurrentRound;
                         });
@@ -682,7 +679,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                                             invocationContext,
                                             context.eventListenerRegistrar,
                                             cancellation),
-                                    new LinkedHashMap<>());
+                                    List.of());
                             underAccumulatorLock(() -> {
                                 startedRoundTools.set(startedRound);
                                 return null;
@@ -860,8 +857,18 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
          * The round of a model response, and the tools started for it as their {@code CompleteToolCall} arrived, in
          * the order they were announced.
          */
-        private record StartedRound(
-                ToolExecutionRound round, Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tools) {}
+        /**
+         * The round of a response and the tools started eagerly for it, in the order they were announced; equal calls
+         * are separate entries.
+         */
+        private record StartedRound(ToolExecutionRound round, List<StartedTool> tools) {
+
+            List<ToolExecutionRequest> requests() {
+                return tools.stream().map(StartedTool::request).toList();
+            }
+        }
+
+        private record StartedTool(ToolExecutionRequest request, CompletableFuture<ToolExecutionResult> result) {}
 
         /**
          * Completes the round of {@code aiMessage} once the tools that were already started eagerly (on their
@@ -880,9 +887,10 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 AiMessage aiMessage, StartedRound startedRound) {
 
             List<ToolExecutionRequest> toolRequests = aiMessage.toolExecutionRequests();
-            Map<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> startedTools = startedRound.tools();
-            List<ToolExecutionRequest> startedInAnnouncedOrder = new ArrayList<>(startedTools.keySet());
+            List<ToolExecutionRequest> startedInAnnouncedOrder = startedRound.requests();
             boolean everyToolCallWasAnnounced = startedInAnnouncedOrder.size() == toolRequests.size();
+            // started calls not matched to a request yet; an equal call started twice is matched twice
+            List<ToolExecutionRequest> notMatchedYet = new ArrayList<>(startedInAnnouncedOrder);
 
             // each call as it was started, in request order
             List<ToolExecutionRequest> calls = new ArrayList<>();
@@ -891,7 +899,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 if (everyToolCallWasAnnounced) {
                     calls.add(startedInAnnouncedOrder.get(i));
                 } else {
-                    if (!startedTools.containsKey(toolRequest)) {
+                    if (!notMatchedYet.remove(toolRequest)) {
                         startedRound
                                 .round()
                                 .startTool(
