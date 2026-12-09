@@ -16,7 +16,7 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.observability.api.event.ToolCompensatedEvent;
 import dev.langchain4j.observability.api.listener.ToolCompensatedEventListener;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
-import dev.langchain4j.service.tool.ToolCompensatingAction;
+import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolExecution;
@@ -89,7 +89,7 @@ class ToolApprovalCompensationTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void approved_executor_supplied_tools_are_compensated_but_denied_calls_are_not(Mode mode) {
+    void approved_programmatic_tools_are_compensated_but_denied_calls_are_not(Mode mode) {
         ToolExecutor credit = new ToolExecutor() {
             @Override
             public String execute(ToolExecutionRequest request, Object memoryId) {
@@ -107,21 +107,22 @@ class ToolApprovalCompensationTest {
                 }
             }
 
-            @Override
-            public ToolCompensatingAction compensatingAction() {
-                return execution -> {
+        };
+        AiServiceTool creditTool = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("credit").build())
+                .toolExecutor(credit)
+                .compensatingAction(execution -> {
                     bank.log.add("uncredit " + execution.request().arguments());
                     return CompletableFuture.completedFuture(null);
-                };
-            }
-        };
+                })
+                .build();
         Model model = model(
                 mode,
                 AiMessage.from(toolCall("credit", Map.of("amount", 10)), toolCall("credit", Map.of("amount", 1000))),
                 AiMessage.from(toolCall("withdraw", Map.of())),
                 AiMessage.from("Something failed."));
         Service service = ToolApprovalHarness.service(mode, model, services -> services
-                .tools(Map.of(ToolSpecification.builder().name("credit").build(), credit))
+                .tools(List.<AiServiceTool>of(creditTool))
                 .tools(new Object() {
                     @Tool
                     String withdraw() {

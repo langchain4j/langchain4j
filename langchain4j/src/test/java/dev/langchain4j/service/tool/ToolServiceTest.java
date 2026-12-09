@@ -6,6 +6,7 @@ import static dev.langchain4j.service.tool.ToolService.shouldReturnImmediately;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 
+import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -375,28 +376,22 @@ class ToolServiceTest {
     }
 
     @Test
-    void should_report_a_call_as_compensable_when_its_executor_supplies_the_compensating_action() {
+    void should_report_a_call_as_compensable_when_it_has_a_programmatic_compensating_action() {
         List<String> calls = new ArrayList<>();
-        ToolExecutor credit = new ToolExecutor() {
-
-            @Override
-            public String execute(ToolExecutionRequest request, Object memoryId) {
-                calls.add("credit");
-                return "credited";
-            }
-
-            @Override
-            public ToolCompensatingAction compensatingAction() {
-                return toolExecution -> {
+        AiServiceTool credit = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("credit").build())
+                .toolExecutor((request, memoryId) -> {
+                    calls.add("credit");
+                    return "credited";
+                })
+                .compensatingAction(toolExecution -> {
                     calls.add("uncredit:" + toolExecution.result());
                     return CompletableFuture.completedFuture(null);
-                };
-            }
-        };
+                })
+                .build();
         ToolService toolService = new ToolService();
-        toolService.tools(Map.of(
-                ToolSpecification.builder().name("credit").build(), credit,
-                ToolSpecification.builder().name("balance").build(), (request, memoryId) -> "42"));
+        toolService.tools(List.<AiServiceTool>of(credit));
+        toolService.tools(Map.of(ToolSpecification.builder().name("balance").build(), (request, memoryId) -> "42"));
         List<ToolExecution> compensableExecutions = new ArrayList<>();
         List<Consumer<ToolExecution>> compensatingActions = new ArrayList<>();
         toolService.onCompensableToolExecution((toolExecution, compensatingAction) -> {
@@ -428,45 +423,69 @@ class ToolServiceTest {
         assertThat(calls).containsExactly("credit", "uncredit:credited");
     }
 
+    @Test
+    void annotated_compensating_method_takes_precedence_over_programmatic_action() {
+        List<String> calls = new ArrayList<>();
+        Object bank = new Object() {
+            @Tool
+            String credit() {
+                return "credited";
+            }
+
+            @CompensateFor("credit")
+            void uncredit(ToolExecution execution) {
+                calls.add("annotated:" + execution.result());
+            }
+        };
+        ToolService toolService = new ToolService();
+        toolService.tools(List.<Object>of(bank));
+        UserMessage userMessage = UserMessage.from("transfer");
+        ToolServiceContext context = toolService.createContext(DUMMY_CONTEXT, userMessage, List.of(userMessage));
+        AiServiceTool credit = context.tools().get("credit").toBuilder()
+                .compensatingAction(execution -> {
+                    calls.add("programmatic");
+                    return CompletableFuture.completedFuture(null);
+                })
+                .build();
+        ToolServiceContext roundContext = context.toBuilder().tools(Map.of("credit", credit)).build();
+        List<Runnable> compensations = new ArrayList<>();
+        toolService.onCompensableToolExecution((execution, action) -> compensations.add(() -> action.accept(execution)));
+        AiServiceContext serviceContext = AiServiceContext.create(ToolServiceTest.class);
+        ToolExecutionRound round =
+                toolService.startRound(roundContext, DUMMY_CONTEXT, serviceContext.eventListenerRegistrar);
+        round.executeTool(0, ToolExecutionRequest.builder().id("1").name("credit").arguments("{}").build(), null, null);
+        toolService.processToolResults(
+                serviceContext, round.complete(), new ArrayList<>(), DUMMY_CONTEXT, roundContext);
+
+        assertThat(compensations).singleElement().satisfies(Runnable::run);
+        assertThat(calls).containsExactly("annotated:credited");
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void cross_agent_compensation_should_wrap_a_thrown_error_or_null_future(boolean throwsError) {
         List<String> calls = new ArrayList<>();
         AssertionError failure = new AssertionError("cannot compensate");
-        ToolExecutor failing = new ToolExecutor() {
-            @Override
-            public String execute(ToolExecutionRequest request, Object memoryId) {
-                return "ok";
-            }
-
-            @Override
-            public ToolCompensatingAction compensatingAction() {
-                return execution -> {
+        AiServiceTool failing = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("second").build())
+                .toolExecutor((request, memoryId) -> "ok")
+                .compensatingAction(execution -> {
                     if (throwsError) {
                         throw failure;
                     }
                     return null;
-                };
-            }
-        };
-        ToolExecutor succeeding = new ToolExecutor() {
-            @Override
-            public String execute(ToolExecutionRequest request, Object memoryId) {
-                return "ok";
-            }
-
-            @Override
-            public ToolCompensatingAction compensatingAction() {
-                return execution -> {
+                })
+                .build();
+        AiServiceTool succeeding = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("first").build())
+                .toolExecutor((request, memoryId) -> "ok")
+                .compensatingAction(execution -> {
                     calls.add("compensated");
                     return CompletableFuture.completedFuture(null);
-                };
-            }
-        };
+                })
+                .build();
         ToolService toolService = new ToolService();
-        toolService.tools(Map.of(
-                ToolSpecification.builder().name("first").build(), succeeding,
-                ToolSpecification.builder().name("second").build(), failing));
+        toolService.tools(List.<AiServiceTool>of(succeeding, failing));
         List<Runnable> compensations = new ArrayList<>();
         toolService.onCompensableToolExecution((execution, action) -> compensations.add(() -> action.accept(execution)));
         UserMessage userMessage = UserMessage.from("transfer");

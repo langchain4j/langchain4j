@@ -6,6 +6,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNoNullElements;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
+import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolSource;
@@ -42,6 +43,7 @@ public class AiServiceTool {
     private final List<ToolInputGuardrail> toolInputGuardrails;
     private final List<ToolOutputGuardrail> toolOutputGuardrails;
     private final boolean requiresApproval;
+    private final @Nullable ToolCompensatingAction compensatingAction;
 
     private AiServiceTool(Builder builder) {
         this.toolSpecification = ensureNotNull(builder.toolSpecification, "toolSpecification");
@@ -52,6 +54,7 @@ public class AiServiceTool {
         this.toolInputGuardrails = copy(builder.toolInputGuardrails);
         this.toolOutputGuardrails = copy(builder.toolOutputGuardrails);
         this.requiresApproval = builder.requiresApproval || annotatedAsRequiringApproval(builder.toolExecutor);
+        this.compensatingAction = builder.compensatingAction;
     }
 
     /**
@@ -156,6 +159,21 @@ public class AiServiceTool {
     }
 
     /**
+     * Returns the action that undoes one successful execution of this tool. When the AI Service is built with
+     * {@link AiServices#compensateOnToolErrors(boolean) compensateOnToolErrors(true)}, this action runs during
+     * rollback when a tool fails or the invocation is cancelled. It is also reported to cross-agent compensation
+     * enabled with {@code compensateOnError(true)} in langchain4j-agentic.
+     * A {@link Tool @Tool} method declares its compensating action with {@link CompensateFor @CompensateFor} instead.
+     *
+     * @return the compensating action, or {@code null} if this tool has none
+     * @since 1.25.0
+     */
+    @Experimental
+    public @Nullable ToolCompensatingAction compensatingAction() {
+        return compensatingAction;
+    }
+
+    /**
      * @deprecated use {@link #returnBehavior()} instead
      */
     @Deprecated(since = "1.14.0")
@@ -173,7 +191,8 @@ public class AiServiceTool {
                 && Objects.equals(toolSource, that.toolSource)
                 && Objects.equals(toolInputGuardrails, that.toolInputGuardrails)
                 && Objects.equals(toolOutputGuardrails, that.toolOutputGuardrails)
-                && requiresApproval == that.requiresApproval;
+                && requiresApproval == that.requiresApproval
+                && Objects.equals(compensatingAction, that.compensatingAction);
     }
 
     @Override
@@ -185,17 +204,19 @@ public class AiServiceTool {
                 toolSource,
                 toolInputGuardrails,
                 toolOutputGuardrails,
-                requiresApproval);
+                requiresApproval,
+                compensatingAction);
     }
 
     /**
-     * The guardrails are shown by their class names, not by their own {@code toString}, which may print what they
-     * hold (a token, an API key).
+     * The guardrails and the compensating action are shown by their class names, not by their own {@code toString},
+     * which may print what they hold (a token, an API key).
      */
     @Override
     public String toString() {
         return ("AiServiceTool{toolSpecification=%s, toolExecutor=%s, returnBehavior=%s, toolSource=%s, "
-                        + "toolInputGuardrails=%s, toolOutputGuardrails=%s, requiresApproval=%s}")
+                        + "toolInputGuardrails=%s, toolOutputGuardrails=%s, requiresApproval=%s, "
+                        + "compensatingAction=%s}")
                 .formatted(
                         toolSpecification,
                         toolExecutor,
@@ -203,7 +224,8 @@ public class AiServiceTool {
                         toolSource,
                         classNames(toolInputGuardrails),
                         classNames(toolOutputGuardrails),
-                        requiresApproval);
+                        requiresApproval,
+                        compensatingAction == null ? null : compensatingAction.getClass().getName());
     }
 
     private static List<String> classNames(List<?> guardrails) {
@@ -220,7 +242,8 @@ public class AiServiceTool {
                 .toolSource(explicitToolSource)
                 .toolInputGuardrails(toolInputGuardrails)
                 .toolOutputGuardrails(toolOutputGuardrails)
-                .requiresApproval(requiresApproval);
+                .requiresApproval(requiresApproval)
+                .compensatingAction(compensatingAction);
     }
 
     public static Builder builder() {
@@ -236,6 +259,7 @@ public class AiServiceTool {
         private List<ToolInputGuardrail> toolInputGuardrails;
         private List<ToolOutputGuardrail> toolOutputGuardrails;
         private boolean requiresApproval;
+        private @Nullable ToolCompensatingAction compensatingAction;
 
         public Builder toolSpecification(ToolSpecification toolSpecification) {
             this.toolSpecification = toolSpecification;
@@ -347,6 +371,20 @@ public class AiServiceTool {
         @Experimental
         public Builder requiresApproval(boolean requiresApproval) {
             this.requiresApproval = requiresApproval;
+            return this;
+        }
+
+        /**
+         * Sets the action that undoes a successful execution of this tool (see
+         * {@link AiServiceTool#compensatingAction()}). Default: none.
+         *
+         * @param compensatingAction the compensating action; {@code null} means none
+         * @return this builder
+         * @since 1.25.0
+         */
+        @Experimental
+        public Builder compensatingAction(@Nullable ToolCompensatingAction compensatingAction) {
+            this.compensatingAction = compensatingAction;
             return this;
         }
 

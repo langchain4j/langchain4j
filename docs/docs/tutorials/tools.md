@@ -2220,8 +2220,8 @@ rollback, or the thread that completes the asynchronous result of the compensati
 #### Compensating Actions of Programmatically Defined Tools
 
 `@CompensateFor` applies to `@Tool`-annotated methods. A tool that is configured with a `ToolSpecification` and a
-`ToolExecutor`, or that a `ToolProvider` supplies, gets its compensating action from its executor:
-override `ToolExecutor.compensatingAction()` and return the `ToolCompensatingAction` that undoes an execution of the tool.
+`ToolExecutor` gets its compensating action from its `AiServiceTool`: set a `ToolCompensatingAction` that undoes an
+execution of the tool, and register the tool with `tools(List<AiServiceTool>)`:
 
 ```java
 class CreditToolExecutor implements ToolExecutor {
@@ -2230,38 +2230,43 @@ class CreditToolExecutor implements ToolExecutor {
     public String execute(ToolExecutionRequest request, Object memoryId) {
         return credit(request.arguments()); // application method returning a transaction id, e.g. "TX-42"
     }
-
-    @Override
-    public ToolCompensatingAction compensatingAction() {
-        return toolExecution -> {
-            String transactionId = toolExecution.result(); // "TX-42"
-            try {
-                reverseTransaction(transactionId); // application method
-                return CompletableFuture.completedFuture(null);
-            } catch (Exception e) {
-                return CompletableFuture.failedFuture(e);
-            }
-        };
-    }
 }
-```
 
-The action gets the `ToolExecution` to undo, with the request and the result of the tool and the
-`InvocationContext` of the call to the AI Service (`toolExecution.invocationContext()`). It returns a `CompletableFuture`:
-the rollback waits until it completes before it runs the next compensating action.
-Report a failure by returning a failed future; a thrown exception is treated the same way
-(see the notes below).
-An executor that does not override `compensatingAction()` has no compensating action, so its tool is never undone.
+AiServiceTool creditTool = AiServiceTool.builder()
+        .toolSpecification(creditToolSpecification)
+        .toolExecutor(new CreditToolExecutor())
+        .compensatingAction(ToolCompensatingAction.from(toolExecution -> {
+            String transactionId = toolExecution.result(); // "TX-42"
+            reverseTransaction(transactionId); // application method
+        }))
+        .build();
 
-Register the executor with its tool specification and enable compensation:
+List<AiServiceTool> tools = List.of(creditTool);
 
-```java
 Bank bank = AiServices.builder(Bank.class)
         .chatModel(chatModel)
-        .tools(Map.of(creditToolSpecification, new CreditToolExecutor()))
+        .tools(tools)
         .compensateOnToolErrors(true)
         .build();
 ```
+
+The action gets the `ToolExecution` to undo, with the request and the result of the tool and the
+`InvocationContext` of the call to the AI Service (`toolExecution.invocationContext()`).
+`ToolCompensatingAction.from(...)` runs the code on the thread of the rollback and blocks it until the code returns,
+like a `void` `@CompensateFor` method; if the code throws, the compensation fails (see the notes below).
+In the non-blocking AI Service modes (`CompletableFuture`, `Flow.Publisher`), that is the thread that delivers the
+response of the model, so an action that does blocking I/O there should return a `CompletableFuture` instead.
+The rollback waits until it completes before it runs the next compensating action, and a failed future is a failed
+compensation:
+
+```java
+.compensatingAction(toolExecution -> bankClient.reverseTransactionAsync(toolExecution.result())) // a CompletableFuture<Void>
+```
+
+A tool registered with `tools(Map<ToolSpecification, ToolExecutor>)` has no compensating action, so it is never undone.
+A `ToolProvider` can return `AiServiceTool`s with a compensating action in its `ToolProviderResult`.
+This also works for MCP tools: provide them as `AiServiceTool`s (see [MCP](/tutorials/mcp)), and set the compensating
+action of each tool that can be undone (`tool.toBuilder().compensatingAction(...).build()` for a tool you already have).
 
 Everything else in this section applies to these compensating actions as it does to `@CompensateFor` methods.
 
@@ -2432,9 +2437,9 @@ execution is configured to run in parallel via `.executeToolsConcurrently()`.
 :::note
 `@CompensateFor` only works with `@Tool`-annotated methods. A programmatically or
 dynamically defined tool (e.g. a tool registered via `ToolSpecification`) has a compensating action
-when its `ToolExecutor` supplies one
+when its `AiServiceTool` has one
 (see [Compensating Actions of Programmatically Defined Tools](#compensating-actions-of-programmatically-defined-tools)).
-The executors of MCP tools supply none, so MCP tools are not undone.
+This also applies to MCP tools provided as `AiServiceTool`s.
 :::
 
 :::note

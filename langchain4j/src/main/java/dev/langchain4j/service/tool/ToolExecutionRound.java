@@ -37,7 +37,6 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -128,10 +127,6 @@ public final class ToolExecutionRound {
         private final AtomicBoolean claimed = new AtomicBoolean();
         /** Set when the call did not start because the round was canceled: it ran nothing and reported nothing. */
         private volatile boolean skipped;
-        /** Guarded by this call: a call can be reported in more than one outcome, its action is resolved once. */
-        private boolean compensatingActionResolved;
-
-        private @Nullable BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction;
 
         private Call(int index, ToolExecutionRequest request) {
             this.index = index;
@@ -1147,21 +1142,11 @@ public final class ToolExecutionRound {
                 call.notRun,
                 call.error != null,
                 null);
-        return roundCall.hasRunSuccessfully() ? roundCall.withCompensatingAction(compensatingActionOf(call)) : roundCall;
-    }
-
-    /** The compensating action of a call that ran successfully, or {@code null} when its tool has none. */
-    private @Nullable BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingActionOf(
-            Call call) {
-        synchronized (call) {
-            if (!call.compensatingActionResolved) {
-                String toolName = call.request().name();
-                call.compensatingAction =
-                        toolService.compensatingActionOf(toolName, toolExecutors().get(toolName), invocationContext);
-                call.compensatingActionResolved = true;
-            }
-            return call.compensatingAction;
+        if (!roundCall.hasRunSuccessfully()) {
+            return roundCall;
         }
+        String toolName = call.request().name();
+        return roundCall.withCompensatingAction(toolService.compensatingActionOf(toolName, tools().get(toolName)));
     }
 
     /**

@@ -25,9 +25,9 @@ import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
-import dev.langchain4j.service.tool.ToolCompensatingAction;
+import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
-import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.test.mock.MockChatModel;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -331,28 +331,23 @@ public class CrossAgentCompensationTest {
     }
 
     @Test
-    void should_compensate_a_tool_whose_executor_supplies_the_compensating_action() {
+    void should_compensate_a_tool_with_a_programmatic_compensating_action() {
         compensationLog.clear();
-        ToolExecutor credit = new ToolExecutor() {
-
-            @Override
-            public String execute(ToolExecutionRequest request, Object memoryId) {
-                compensationLog.add("credit");
-                return "credited";
-            }
-
-            @Override
-            public ToolCompensatingAction compensatingAction() {
-                return toolExecution -> {
+        AiServiceTool credit = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("credit").build())
+                .toolExecutor((request, memoryId) -> {
+                    compensationLog.add("credit");
+                    return "credited";
+                })
+                .compensatingAction(toolExecution -> {
                     compensationLog.add("uncredit:" + toolExecution.result());
                     return CompletableFuture.completedFuture(null);
-                };
-            }
-        };
+                })
+                .build();
 
         var creditAgent = AgenticServices.agentBuilder(CreditAgentService.class)
                 .chatModel(modelThatCallsTool("credit", "{\"amount\": 100}"))
-                .tools(Map.of(ToolSpecification.builder().name("credit").build(), credit))
+                .toolProvider(request -> ToolProviderResult.builder().add(credit).build())
                 .name("creditAgent")
                 .build();
 

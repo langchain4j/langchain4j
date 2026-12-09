@@ -79,7 +79,7 @@ public @interface LoopAgent {
     /**
      * When true, if any agent in the hierarchy fails, all previously successful tool
      * executions with a compensating action (a {@code @CompensateFor} method
-     * or one supplied by the tool's {@code ToolExecutor}) are compensated in reverse order.
+     * or one set on the tool's {@code AiServiceTool}) are compensated in reverse order.
      *
      * @return whether to enable cross-agent compensation on error.
      */

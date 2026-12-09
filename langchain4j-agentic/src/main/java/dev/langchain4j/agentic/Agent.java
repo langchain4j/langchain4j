@@ -173,7 +173,7 @@ public @interface Agent {
 
     /**
      * If true, all previously successful tool invocations with a compensating action (a {@code @CompensateFor} method
-     * or one supplied by the tool's {@code ToolExecutor}) will be
+     * or one set on the tool's {@code AiServiceTool}) will be
      * compensated in reverse order when any tool in this agent fails.
      *
      * @return true if cross-agent compensation should be enabled, false otherwise.

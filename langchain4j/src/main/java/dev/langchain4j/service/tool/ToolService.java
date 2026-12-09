@@ -1003,7 +1003,8 @@ public class ToolService {
                     compensatingToolMisconfiguration = illegalConfiguration(
                             "@CompensateFor(\"%s\") on method '%s.%s' references tool '%s' which is not a @Tool-annotated method."
                                     + " @CompensateFor only applies to @Tool-annotated methods: the compensating action"
-                                    + " of another tool is supplied by its ToolExecutor.compensatingAction()",
+                                    + " of another tool is set with"
+                                    + " AiServiceTool.Builder.compensatingAction(ToolCompensatingAction)",
                             toolName, objectWithTools.getClass().getName(), method.getName(), toolName);
                     if (compensateOnToolErrors) {
                         throw compensatingToolMisconfiguration;
@@ -2243,8 +2244,9 @@ public class ToolService {
      * responses are likewise left to each mode.
      * <p>
      * The calls are known by their requests and results only, so a tool is compensable here when it has a
-     * {@code @CompensateFor} method: the compensating action that a {@link ToolExecutor} supplies
-     * ({@link ToolExecutor#compensatingAction()}) needs the overload that takes the {@link ToolExecutionRound.Outcome}.
+     * {@code @CompensateFor} method: the compensating action of an {@link AiServiceTool}
+     * ({@link AiServiceTool#compensatingAction()}) needs the overload that takes the
+     * {@link ToolExecutionRound.Outcome}.
      *
      * @since 1.20.0
      * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make,
@@ -2423,29 +2425,23 @@ public class ToolService {
 
     /**
      * Resolves the action of a successful call, or returns {@code null} when its tool has none.
-     * The annotated method takes precedence; a null executor means only annotated methods are available.
+     * The annotated method takes precedence; a null tool means only annotated methods are available.
      */
     @Nullable BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingActionOf(
-            String toolName, @Nullable ToolExecutor executor, InvocationContext invocationContext) {
+            String toolName, @Nullable AiServiceTool tool) {
         BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> ofCompensatingMethod =
                 compensatingExecutors.get(toolName);
-        if (ofCompensatingMethod != null || executor == null) {
+        if (ofCompensatingMethod != null) {
             return ofCompensatingMethod;
         }
-        ToolCompensatingAction ofExecutor;
-        try {
-            ofExecutor = CurrentInvocation.callWith(invocationContext, executor::compensatingAction);
-        } catch (Throwable error) {
-            restoreInterruptIfInterrupted(error);
-            return (toolExecution, ctx) -> CompletableFuture.failedFuture(error);
-        }
-        if (ofExecutor == null) {
+        ToolCompensatingAction action = tool == null ? null : tool.compensatingAction();
+        if (action == null) {
             return null;
         }
         return (toolExecution, ctx) -> failOnThrow(
-                ofExecutor,
+                action,
                 "compensate(ToolExecution)",
-                () -> CurrentInvocation.callWith(ctx, () -> ofExecutor.compensate(toolExecution)));
+                () -> CurrentInvocation.callWith(ctx, () -> action.compensate(toolExecution)));
     }
 
     private List<ToolExecutionRoundCall> unguardedCalls(
@@ -2712,8 +2708,9 @@ public class ToolService {
      * when compensation is disabled.
      * <p>
      * The calls are known by their requests and results only, so a tool is compensable here when it has a
-     * {@code @CompensateFor} method: the compensating action that a {@link ToolExecutor} supplies
-     * ({@link ToolExecutor#compensatingAction()}) needs the overload that takes the {@link ToolExecutionRound.Outcome}.
+     * {@code @CompensateFor} method: the compensating action of an {@link AiServiceTool}
+     * ({@link AiServiceTool#compensatingAction()}) needs the overload that takes the
+     * {@link ToolExecutionRound.Outcome}.
      *
      * @since 1.20.0
      * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make,
@@ -3390,8 +3387,9 @@ public class ToolService {
      * path; the result messages are derived the same way as the cancellation path ({@link #toResultMessage}).
      * <p>
      * The calls are known by their requests and results only, so a tool is compensable here when it has a
-     * {@code @CompensateFor} method: the compensating action that a {@link ToolExecutor} supplies
-     * ({@link ToolExecutor#compensatingAction()}) needs the overload that takes the {@link ToolExecutionRound.Outcome}.
+     * {@code @CompensateFor} method: the compensating action of an {@link AiServiceTool}
+     * ({@link AiServiceTool#compensatingAction()}) needs the overload that takes the
+     * {@link ToolExecutionRound.Outcome}.
      *
      * @since 1.20.0
      * @deprecated Of calls executed with equal requests, which a model that sends no tool call ids can make,
@@ -3729,8 +3727,8 @@ public class ToolService {
      *                             that replaces the result (see
      *                             {@link GuardedToolExecution#resultContentsForLlm(List)})
      * @param compensatingAction   the compensating action resolved after the tool executed: the
-     *                             {@code @CompensateFor} method of its tool, or the action its executor supplied (see
-     *                             {@link ToolExecutor#compensatingAction()})
+     *                             {@code @CompensateFor} method of its tool, or the action of its
+     *                             {@link AiServiceTool} (see {@link AiServiceTool#compensatingAction()})
      */
     @Internal
     public record CompensableToolExecution(
