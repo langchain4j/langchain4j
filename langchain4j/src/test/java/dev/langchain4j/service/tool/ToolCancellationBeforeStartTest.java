@@ -10,6 +10,7 @@ import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.response.StreamingHandle;
 import dev.langchain4j.observability.api.event.ToolCompensatedEvent;
 import dev.langchain4j.observability.api.event.ToolExecutedEvent;
+import dev.langchain4j.observability.api.listener.AiServiceCancelledListener;
 import dev.langchain4j.observability.api.listener.ToolCompensatedEventListener;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
 import dev.langchain4j.service.AiServiceStreamingEvent;
@@ -123,6 +124,8 @@ class ToolCancellationBeforeStartTest {
      */
     private final CompletableFuture<ToolCompensatedEvent> firstCompensatedEvent = new CompletableFuture<>();
     private final List<String> callbacks = new CopyOnWriteArrayList<>();
+    private boolean compensateOnToolErrors = true;
+    private AiServiceCancelledListener cancelledListener = event -> {};
 
     @BeforeEach
     void createExecutor() {
@@ -205,11 +208,12 @@ class ToolCancellationBeforeStartTest {
     private <T> AiServices<T> configure(AiServices<T> services, Bank bank) {
         return services.chatMemory(MessageWindowChatMemory.withMaxMessages(20))
                 .tools(bank)
-                .compensateOnToolErrors(true)
+                .compensateOnToolErrors(compensateOnToolErrors)
                 .executeToolsConcurrently(executor)
                 .beforeToolExecution(before -> callbacks.add("before " + before.request().name()))
                 .afterToolExecution(after -> callbacks.add("after " + after.request().name()))
                 .registerListener((ToolExecutedEventListener) executedEvents::add)
+                .registerListener((AiServiceCancelledListener) event -> cancelledListener.onEvent(event))
                 .registerListener((ToolCompensatedEventListener) event -> {
                     compensatedEvents.add(event);
                     firstCompensatedEvent.complete(event);
@@ -220,6 +224,46 @@ class ToolCancellationBeforeStartTest {
     @EnumSource(Mode.class)
     void a_call_still_queued_on_the_executor_when_the_invocation_is_canceled_does_not_start(Mode mode)
             throws Exception {
+        assertQueuedCallDoesNotStart(mode);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_call_still_queued_on_the_executor_when_the_invocation_is_canceled_does_not_start_without_compensation(
+            Mode mode) throws Exception {
+        compensateOnToolErrors = false;
+
+        assertQueuedCallDoesNotStart(mode);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_call_still_queued_on_the_executor_does_not_start_while_the_cancellation_listeners_run(Mode mode)
+            throws Exception {
+        var bank = new Bank(false);
+        var blocker = new CountDownLatch(1);
+        executor.execute(() -> awaitQuietly(blocker));
+        var toolCallQueued = executor.nextTask();
+        cancelledListener = event -> {
+            // lets the executor run the queued call while this listener still runs
+            blocker.countDown();
+            CompletableFuture.runAsync(() -> {}, executor)
+                    .orTimeout(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)
+                    .join();
+        };
+        BooleanSupplier[] modelCalled = new BooleanSupplier[1];
+
+        Runnable cancel = start(mode, bank, modelCalled);
+        assertThat(toolCallQueued).succeedsWithin(TIMEOUT);
+        cancel.run();
+        drainExecutor();
+
+        assertThat(bank.log).isEmpty();
+        assertThat(callbacks).isEmpty();
+        assertThat(executedEvents).isEmpty();
+    }
+
+    private void assertQueuedCallDoesNotStart(Mode mode) throws Exception {
         var bank = new Bank(false);
         var blocker = new CountDownLatch(1);
         // the only thread of the executor waits, so the call of the tool stays in the queue

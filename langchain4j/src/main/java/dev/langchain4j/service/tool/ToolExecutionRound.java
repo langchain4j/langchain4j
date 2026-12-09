@@ -597,17 +597,16 @@ public final class ToolExecutionRound {
         return result;
     }
 
-    /**
-     * Whether the invocation of this round was canceled, so that no call of it starts any more.
-     */
-    public boolean isCancelled() {
+    boolean isCancelled() {
         return (cancellation != null) && cancellation.isCancelled();
     }
 
     /**
-     * The calls that did not start because the round was canceled, for a caller that executes the calls itself and
-     * has to tell them apart from the calls that ran and failed: a call that is in here ran nothing, fired no event
-     * and called no callback, and the round failed it with a {@link CancellationException}.
+     * The calls of {@link #executeToolAsync(ToolExecutionRequest, Consumer, Consumer, Executor)} that did not start
+     * because the round was canceled, for a caller that executes the calls itself and has to tell them apart from the
+     * calls that ran and failed: a call that is in here ran nothing, fired no event and called no callback, and the
+     * round failed it with a {@link CancellationException}. A call of
+     * {@link #startTool(ToolExecutionRequest, Consumer, Consumer, Executor)} is never in here.
      */
     public Set<ToolExecutionRequest> skippedOnCancellation() {
         return Set.copyOf(skippedCalls);

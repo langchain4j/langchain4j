@@ -319,10 +319,12 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         public void cancel() {
             delegate.cancel();
             if (terminated.compareAndSet(false, true)) {
+                // before the listeners, so that no tool call starts while they run
+                List<StartedTool> toRollBack = stopStartingTools();
                 try {
                     TerminalEvents.fireCancelled(context.eventListenerRegistrar, invocationContext);
                 } finally {
-                    onCancelled();
+                    rollBackOnCancellation(toRollBack);
                 }
             }
         }
@@ -412,9 +414,12 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             List<ToolExecutionRequest> calls = aiMessage.toolExecutionRequests();
             // the calls that did not start because the invocation was cancelled, in the order of the LLM
             List<ToolExecutionRequest> skippedCalls = List.of();
+            // every call of the response, skipped or not, in the order of the LLM
+            List<ToolExecutionRequest> responseCalls = calls;
             if (toolExecutor != null) {
                 calls = new ArrayList<>();
                 skippedCalls = new ArrayList<>();
+                responseCalls = startedTools.stream().map(StartedTool::request).toList();
                 // The round records the failure of every call (ToolExecutionRound#executeToolAsync), and reports each
                 // one with its own ToolExecutedEvent (ToolExecutionRound#failBeforeRethrow). Only the first failure, in
                 // the order of the calls, is rethrown; the others are not attached to it.
@@ -477,12 +482,15 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 int saved = 0;
                 try {
                     ChatMemory memory = getMemory();
-                    for (ToolExecutionResultMessage resultMessage : outcome.resultMessages()) {
-                        memory.add(resultMessage);
-                        saved++;
-                    }
-                    for (ToolExecutionRequest skippedCall : skippedCalls) {
-                        memory.add(ToolService.cancelledResultMessage(skippedCall));
+                    // in the order of the LLM: some providers match the results to the tool calls by position
+                    List<ToolExecutionResultMessage> resultMessages = outcome.resultMessages();
+                    for (ToolExecutionRequest startedCall : responseCalls) {
+                        if (skippedCalls.contains(startedCall)) {
+                            memory.add(ToolService.cancelledResultMessage(startedCall));
+                        } else {
+                            memory.add(resultMessages.get(saved));
+                            saved++;
+                        }
                     }
                 } finally {
                     List<ToolExecutionRequest> requests = round.requests();
@@ -662,38 +670,43 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
      * start any more, whether it was announced after the cancellation or is still waiting for a thread of the tool
      * executor. A tool that has started is never interrupted.
      *
-     * <p>
-     * Then, when compensation is enabled, the compensable tools are rolled back: the tools of this round that had
-     * already started are drained first, and then every compensable tool that succeeded, in this round and in the
-     * earlier ones, is rolled back. The thread that cancels does not wait for the running tools: the rollback runs on
-     * the {@code completeResponseProcessingExecutor} when it is set, otherwise on the thread that cancels (when no
-     * tool is running) or on the one that finishes the last running tool. A failure is logged, as the invocation was
-     * cancelled and there is nobody to report it to. Nothing to roll back here when the processing of the response
-     * claimed it first: it runs the tools that started to the end, saves their results and then rolls back, or
-     * delivers the final answer.
+     * @return the tools of this round that had already started, to roll back once they have ended, or {@code null}
+     * when there is nothing to roll back here: compensation is disabled, or the processing of the response claimed it
+     * first, and then it runs the tools that started to the end, saves their results and then rolls back, or delivers
+     * the final answer
      */
-    private void onCancelled() {
-        List<StartedTool> drained = List.of();
-        boolean isResponseClaimed;
-        boolean isCompensating = compensableExecutions != null;
+    private @Nullable List<StartedTool> stopStartingTools() {
+        List<StartedTool> drained = null;
         synchronized (cancellationLock) {
             cancelled = true;
-            isResponseClaimed = responseClaimed;
-            if (!isResponseClaimed && isCompensating) {
+            if (!responseClaimed && (compensableExecutions != null)) {
                 drained = new ArrayList<>(startedTools);
             }
         }
         // after the flag, so that a call announced concurrently is either registered or skipped, never both
         cancellation.cancel(false);
-        if (!isResponseClaimed && isCompensating) {
-            List<ToolExecutionRequest> calls =
-                    drained.stream().map(StartedTool::request).toList();
-            CompletableFuture.allOf(drained.stream().map(StartedTool::execution).toArray(CompletableFuture<?>[]::new))
-                    .handle((ignored, ignoredError) -> null)
-                    .thenCompose(ignored -> toolRound.completeAsync(calls))
-                    .whenComplete((round, error) -> runRollback(
-                            () -> compensateOnCancellation(round, (round != null) ? round.requests() : null)));
+        return drained;
+    }
+
+    /**
+     * Rolls back the compensable tools on cancellation: once the {@code drained} tools of this round have ended, every
+     * compensable tool that succeeded, in this round and in the earlier ones, is rolled back. The thread that cancels
+     * does not wait for the running tools: the rollback runs on the {@code completeResponseProcessingExecutor} when it
+     * is set, otherwise on the thread that cancels (when no tool is running) or on the one that finishes the last
+     * running tool. A failure is logged, as the invocation was cancelled and there is nobody to report it to.
+     *
+     * @param drained what {@link #stopStartingTools()} returned
+     */
+    private void rollBackOnCancellation(@Nullable List<StartedTool> drained) {
+        if (drained == null) {
+            return;
         }
+        List<ToolExecutionRequest> calls = drained.stream().map(StartedTool::request).toList();
+        CompletableFuture.allOf(drained.stream().map(StartedTool::execution).toArray(CompletableFuture<?>[]::new))
+                .handle((ignored, ignoredError) -> null)
+                .thenCompose(ignored -> toolRound.completeAsync(calls))
+                .whenComplete((round, error) -> runRollback(
+                        () -> compensateOnCancellation(round, (round != null) ? round.requests() : null)));
     }
 
     /**

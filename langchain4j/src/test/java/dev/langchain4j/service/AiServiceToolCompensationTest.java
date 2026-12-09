@@ -2112,6 +2112,8 @@ class AiServiceToolCompensationTest {
         streamingThread.start();
 
         assertThat(responseReceived.await(10, SECONDS)).isTrue();
+        // claiming the response does not mean that a thread of the executor has started credit yet
+        assertThat(bank.started.await(10, SECONDS)).isTrue();
         streamingHandle.get().cancel();
         bank.release.countDown();
         streamingThread.join(10_000);
@@ -2193,6 +2195,15 @@ class AiServiceToolCompensationTest {
         assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLED_BACK_ON_CANCELLATION);
         assertThat(toolResultTexts(memory, "withdraw"))
                 .containsExactly("The invocation was cancelled before this tool was executed");
+        // in the order of the tool calls, each answering its own call, both as errors
+        assertThat(memory.messages())
+                .filteredOn(ToolExecutionResultMessage.class::isInstance)
+                .map(ToolExecutionResultMessage.class::cast)
+                .extracting(
+                        ToolExecutionResultMessage::id,
+                        ToolExecutionResultMessage::toolName,
+                        ToolExecutionResultMessage::isError)
+                .containsExactly(tuple("1", "credit", true), tuple("2", "withdraw", true));
         assertThat(model.requests()).hasSize(1);
         assertThat(completed).isNotDone();
     }
