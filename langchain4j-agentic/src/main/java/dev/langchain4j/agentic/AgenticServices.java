@@ -727,12 +727,26 @@ public class AgenticServices {
 
     private static void setAgentInstanceFactory(Object builder, AgentConfigurator agentConfigurator) {
         if (agentConfigurator.agentInstanceFactory() != null) {
-            ((AbstractServiceBuilder<?, ?>) builder).agentInstanceFactory(agentConfigurator.agentInstanceFactory());
+            serviceBuilder(builder, "agent instance factory").agentInstanceFactory(agentConfigurator.agentInstanceFactory());
         }
         if (agentConfigurator.defaultMemoryIdSupplier() != null) {
-            ((AbstractServiceBuilder<?, ?>) builder)
+            serviceBuilder(builder, "default memory id supplier")
                     .defaultMemoryIdSupplier(agentConfigurator.defaultMemoryIdSupplier());
         }
+    }
+
+    /**
+     * @throws AgenticSystemConfigurationException if the given builder, returned by the {@link WorkflowAgentsBuilder},
+     *         does not extend {@link AbstractServiceBuilder}, so it cannot get the given configuration of the agent
+     */
+    private static AbstractServiceBuilder<?, ?> serviceBuilder(Object builder, String configuration) {
+        if (builder instanceof AbstractServiceBuilder<?, ?> serviceBuilder) {
+            return serviceBuilder;
+        }
+        throw new AgenticSystemConfigurationException("The builder " + builder.getClass().getName()
+                + " returned by the WorkflowAgentsBuilder cannot get the " + configuration + " of the agent: it has to"
+                + " extend " + AbstractServiceBuilder.class.getName() + ", typically through the default builder of"
+                + " its kind, like SequentialAgentServiceImpl.");
     }
 
     /**
@@ -742,7 +756,7 @@ public class AgenticServices {
      */
     private static void setHelperObjects(Object builder, List<Object> helperObjects) {
         if (!helperObjects.isEmpty()) {
-            ((AbstractServiceBuilder<?, ?>) builder).helperObjects(helperObjects);
+            serviceBuilder(builder, "helper objects").helperObjects(helperObjects);
         }
     }
 
@@ -781,11 +795,11 @@ public class AgenticServices {
     private static <T> T buildSequentialAgent(
             Class<T> agentServiceClass, Method agentMethod, ChatModel chatModel, AgentConfigurator agentConfigurator) {
         SequenceAgent annotation = agentMethod.getAnnotation(SequenceAgent.class);
-        var builder = sequenceBuilder(agentServiceClass)
-                .subAgents(createSubagents(annotation.subAgents(), chatModel, agentConfigurator));
+        var builder = sequenceBuilder(agentServiceClass);
+        setHelperObjects(builder, agentConfigurator.helperObjects(agentServiceClass));
+        builder.subAgents(createSubagents(annotation.subAgents(), chatModel, agentConfigurator));
 
         setAgentInstanceFactory(builder, agentConfigurator);
-        setHelperObjects(builder, agentConfigurator.helperObjects(agentServiceClass));
 
         buildAgentSpecs(
                 agentMethod,
@@ -802,12 +816,12 @@ public class AgenticServices {
     private static <T> T buildLoopAgent(
             Class<T> agentServiceClass, Method agentMethod, ChatModel chatModel, AgentConfigurator agentConfigurator) {
         LoopAgent annotation = agentMethod.getAnnotation(LoopAgent.class);
-        var builder = loopBuilder(agentServiceClass)
-                .subAgents(createSubagents(annotation.subAgents(), chatModel, agentConfigurator))
+        var builder = loopBuilder(agentServiceClass);
+        setHelperObjects(builder, agentConfigurator.helperObjects(agentServiceClass));
+        builder.subAgents(createSubagents(annotation.subAgents(), chatModel, agentConfigurator))
                 .maxIterations(annotation.maxIterations());
 
         setAgentInstanceFactory(builder, agentConfigurator);
-        setHelperObjects(builder, agentConfigurator.helperObjects(agentServiceClass));
 
         buildAgentSpecs(
                 agentMethod,
@@ -826,9 +840,9 @@ public class AgenticServices {
         ConditionalAgent annotation = agentMethod.getAnnotation(ConditionalAgent.class);
         var builder = conditionalBuilder(agentServiceClass);
         List<Object> helperObjects = agentConfigurator.helperObjects(agentServiceClass);
+        setHelperObjects(builder, helperObjects);
 
         setAgentInstanceFactory(builder, agentConfigurator);
-        setHelperObjects(builder, helperObjects);
 
         buildAgentSpecs(
                 agentMethod,
@@ -871,11 +885,11 @@ public class AgenticServices {
     private static <T> T buildParallelAgent(
             Class<T> agentServiceClass, Method agentMethod, ChatModel chatModel, AgentConfigurator agentConfigurator) {
         ParallelAgent annotation = agentMethod.getAnnotation(ParallelAgent.class);
-        var builder = parallelBuilder(agentServiceClass)
-                .subAgents(createSubagents(annotation.subAgents(), chatModel, agentConfigurator));
+        var builder = parallelBuilder(agentServiceClass);
+        setHelperObjects(builder, agentConfigurator.helperObjects(agentServiceClass));
+        builder.subAgents(createSubagents(annotation.subAgents(), chatModel, agentConfigurator));
 
         setAgentInstanceFactory(builder, agentConfigurator);
-        setHelperObjects(builder, agentConfigurator.helperObjects(agentServiceClass));
 
         buildAgentSpecs(
                 agentMethod,
@@ -892,12 +906,12 @@ public class AgenticServices {
     private static <T> T buildParallelMapperAgent(
             Class<T> agentServiceClass, Method agentMethod, ChatModel chatModel, AgentConfigurator agentConfigurator) {
         ParallelMapperAgent annotation = agentMethod.getAnnotation(ParallelMapperAgent.class);
-        var builder = parallelMapperBuilder(agentServiceClass)
-                .subAgents(List.of(createSubagent(annotation.subAgent(), chatModel, agentConfigurator)))
+        var builder = parallelMapperBuilder(agentServiceClass);
+        setHelperObjects(builder, agentConfigurator.helperObjects(agentServiceClass));
+        builder.subAgents(List.of(createSubagent(annotation.subAgent(), chatModel, agentConfigurator)))
                 .itemsProvider(annotation.itemsProvider());
 
         setAgentInstanceFactory(builder, agentConfigurator);
-        setHelperObjects(builder, agentConfigurator.helperObjects(agentServiceClass));
 
         buildAgentSpecs(
                 agentMethod,

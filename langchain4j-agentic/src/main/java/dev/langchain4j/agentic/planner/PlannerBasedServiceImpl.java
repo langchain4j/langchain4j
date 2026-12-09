@@ -54,6 +54,8 @@ public class PlannerBasedServiceImpl<T> extends AbstractServiceBuilder<T, Planne
 
     @Override
     public T build() {
+        // before the missing planner: a non-static @PlannerSupplier without helper object is the likely cause
+        AgentHelpers.checkNonStaticHelpers(agentServiceClass, helperObjects);
         if (plannerSupplier == null) {
             throw new IllegalArgumentException(
                     "A planner agent requires a Planner, provided either via planner(...) or, for declarative agents, "

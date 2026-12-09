@@ -26,6 +26,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
@@ -67,6 +68,8 @@ public abstract class AbstractServiceBuilder<T, S> {
     protected @Nullable AgenticScopeStore agenticScopeStore;
 
     protected List<Object> helperObjects = List.of();
+
+    private boolean helperObjectsApplied;
 
     protected AbstractServiceBuilder(Class<T> agentServiceClass, Method agenticMethod) {
         this.agentServiceClass = agentServiceClass;
@@ -189,10 +192,22 @@ public abstract class AbstractServiceBuilder<T, S> {
      * constructor. Used by the declarative API with the helper objects returned by the {@code helperObjectsResolver}
      * of an {@link AgenticServices.AgentConfigurator}, also on the builders that a
      * {@link WorkflowAgentsBuilder} creates without knowing them.
+     * <p>
+     * It can be called only once: the helpers it applies cannot be removed afterwards. The builder keeps a copy of
+     * the given list, so changing the list afterwards has no effect.
+     *
+     * @throws IllegalStateException if the helper objects have already been applied to this builder
+     * @throws UnsupportedOperationException if this builder does not support helper objects, see
+     *         {@link #applyHelperObjects(List)}
      */
     public S helperObjects(List<Object> helperObjects) {
-        this.helperObjects = helperObjects;
-        applyHelperObjects(helperObjects);
+        if (helperObjectsApplied) {
+            throw new IllegalStateException(
+                    "The helper objects of the agent " + agentServiceClass.getName() + " have already been applied");
+        }
+        helperObjectsApplied = true;
+        this.helperObjects = Collections.unmodifiableList(new ArrayList<>(helperObjects));
+        applyHelperObjects(this.helperObjects);
         return (S) this;
     }
 
@@ -213,8 +228,6 @@ public abstract class AbstractServiceBuilder<T, S> {
     }
 
     public T build(Supplier<Planner> plannerSupplier) {
-        // the helper objects are all known only now: a non-static helper of the type needs one to be invoked on
-        AgentHelpers.checkNonStaticHelpers(agentServiceClass, helperObjects);
         AgentMonitor monitor = listenerOfType(agentListener, AgentMonitor.class);
         if (MonitoredAgent.class.isAssignableFrom(agentServiceClass) && monitor == null) {
             monitor = new AgentMonitor();
@@ -228,6 +241,8 @@ public abstract class AbstractServiceBuilder<T, S> {
     }
 
     public T build(InvocationHandler invocationHandler) {
+        // the helper objects are all known only now: a non-static helper of the type needs one to be invoked on
+        AgentHelpers.checkNonStaticHelpers(agentServiceClass, helperObjects);
         if (agentInstanceFactory != null) {
             return (T) agentInstanceFactory.apply((InternalAgent) invocationHandler);
         }

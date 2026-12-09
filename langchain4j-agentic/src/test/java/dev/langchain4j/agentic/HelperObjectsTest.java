@@ -54,6 +54,8 @@ import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.supervisor.SupervisorResponseStrategy;
 import dev.langchain4j.agentic.workflow.SequentialAgentService;
+import dev.langchain4j.agentic.workflow.impl.LoopAgentServiceImpl;
+import dev.langchain4j.agentic.workflow.impl.SequentialAgentServiceImpl;
 import dev.langchain4j.agentic.workflow.impl.SequentialPlanner;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -1947,5 +1949,68 @@ class HelperObjectsTest {
                 .hasMessageContaining(BareSequenceBuilder.class.getName())
                 .hasMessageContaining(Story.class.getName())
                 .hasMessageContaining("it has to override applyHelperObjects");
+    }
+
+    @Test
+    void helper_objects_are_applied_only_once() {
+        var builder = new SequentialAgentServiceImpl<>(
+                Story.class, validateAgentClass(Story.class, false, SequenceAgent.class));
+        builder.helperObjects(List.of(new StoryHelpers()));
+
+        // the helpers already applied could not be removed
+        assertThatThrownBy(() -> builder.helperObjects(List.of(new StoryHelpers())))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(Story.class.getName());
+    }
+
+    @Test
+    void helper_object_added_to_the_list_after_it_was_applied_is_ignored() {
+        List<Object> helperObjects = new ArrayList<>();
+        var builder = new LoopAgentServiceImpl<>(
+                        LoopWithDefaultExit.class,
+                        validateAgentClass(LoopWithDefaultExit.class, false, LoopAgent.class),
+                        helperObjects)
+                .subAgents(Counter.class);
+        helperObjects.add(new LoopWithDefaultExit() {
+            @Override
+            public int count(int count) {
+                return count;
+            }
+        });
+
+        // its @ExitCondition was never applied, so it must not satisfy the check either
+        assertThatThrownBy(builder::build)
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining("@ExitCondition");
+    }
+
+    @Test
+    void non_static_helper_without_helper_object_is_rejected_also_when_built_with_an_invocation_handler() {
+        var builder = new LoopAgentServiceImpl<>(
+                LoopWithDefaultExit.class, validateAgentClass(LoopWithDefaultExit.class, false, LoopAgent.class));
+        InvocationHandler invocationHandler = (proxy, method, args) -> null;
+
+        assertThatThrownBy(() -> builder.build(invocationHandler))
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining("@ExitCondition");
+    }
+
+    public interface PlannedStoryWithDefaultPlanner {
+
+        @PlannerAgent(outputKey = "story", subAgents = TopicWriter.class)
+        String write(@V("topic") String topic);
+
+        @PlannerSupplier
+        default Planner planner() {
+            return new SequentialPlanner();
+        }
+    }
+
+    @Test
+    void non_static_planner_supplier_without_helper_object_is_rejected_as_not_static_rather_than_missing() {
+        assertThatThrownBy(() -> AgenticServices.createAgenticSystem(PlannedStoryWithDefaultPlanner.class))
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining("@PlannerSupplier")
+                .hasMessageContaining("is not static");
     }
 }

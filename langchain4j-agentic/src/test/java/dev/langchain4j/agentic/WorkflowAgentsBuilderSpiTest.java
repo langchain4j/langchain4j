@@ -2,8 +2,11 @@ package dev.langchain4j.agentic;
 
 import static dev.langchain4j.agentic.internal.AgentUtil.validateAgentClass;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -19,12 +22,17 @@ import dev.langchain4j.agentic.declarative.Output;
 import dev.langchain4j.agentic.declarative.ParallelAgent;
 import dev.langchain4j.agentic.declarative.ParallelMapperAgent;
 import dev.langchain4j.agentic.declarative.SequenceAgent;
+import dev.langchain4j.agentic.internal.AbstractServiceBuilder;
+import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.workflow.SequentialAgentService;
 import dev.langchain4j.agentic.workflow.WorkflowAgentsBuilder;
 import dev.langchain4j.agentic.workflow.impl.SequentialAgentServiceImpl;
 import dev.langchain4j.agentic.workflow.impl.WorkflowAgentsBuilderImpl;
 import dev.langchain4j.service.V;
+import dev.langchain4j.test.mock.MockChatModel;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -339,5 +347,60 @@ class WorkflowAgentsBuilderSpiTest {
         inOrder.verify(builder).sequenceBuilder(TextSequence.class);
         inOrder.verify(builder).parallelBuilder();
         verifyNoMoreInteractions(builder);
+    }
+
+    // ── Helper objects and order ──
+
+    /** Helper objects of {@link TextMapper}, as an integration would provide them. */
+    public static class TextMapperHelpers {
+
+        @BeforeCall
+        void addText(AgenticScope agenticScope) {
+            List<String> texts = new ArrayList<>(agenticScope.readState("texts", List.<String>of()));
+            texts.add("c");
+            agenticScope.writeState("texts", texts);
+        }
+    }
+
+    @Test
+    void helper_objects_apply_to_a_parallel_mapper_agent_built_by_the_registered_builder() {
+        TextMapper agent = AgenticServices.createAgenticSystem(
+                TextMapper.class,
+                AgentConfigurator.builder()
+                        .helperObjectsResolver(
+                                type -> type == TextMapper.class ? List.of(new TextMapperHelpers()) : List.of())
+                        .build());
+
+        assertThat(agent.map(List.of("a", "b"))).containsExactly("A", "B", "C");
+        verify(builder).parallelMapperBuilder(TextMapper.class);
+    }
+
+    @Test
+    void helper_objects_of_a_workflow_agent_are_resolved_before_the_ones_of_its_subagents() {
+        List<Class<?>> resolvedTypes = new CopyOnWriteArrayList<>();
+        AgentConfigurator configurator = AgentConfigurator.builder()
+                .helperObjectsResolver(type -> {
+                    resolvedTypes.add(type);
+                    return List.of();
+                })
+                .build();
+
+        AgenticServices.createAgenticSystem(
+                SequenceOfParallel.class, MockChatModel.thatResponds("unused"), configurator);
+
+        assertThat(resolvedTypes).startsWith(SequenceOfParallel.class, TextParallel.class);
+    }
+
+    @Test
+    void builder_of_the_registered_builder_not_extending_abstract_service_builder_is_rejected_clearly() {
+        @SuppressWarnings("unchecked")
+        SequentialAgentService<TextSequence> foreignBuilder = mock(SequentialAgentService.class, RETURNS_SELF);
+        doReturn(foreignBuilder).when(builder).sequenceBuilder(TextSequence.class);
+
+        assertThatThrownBy(() -> AgenticServices.createAgenticSystem(TextSequence.class, textSequenceHelpers()))
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining(foreignBuilder.getClass().getName())
+                .hasMessageContaining("cannot get the helper objects of the agent")
+                .hasMessageContaining(AbstractServiceBuilder.class.getName());
     }
 }

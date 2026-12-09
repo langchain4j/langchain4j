@@ -14,10 +14,12 @@ import java.util.ServiceLoader;
  * like the interfaces with a {@code @SequenceAgent} method, at every level of nesting.
  * <p>
  * For a declarative agent the method taking the agent type is called, and the builder it returns is then configured
- * from the annotations of the type. When the agent has helper objects, they are applied to that builder through
- * {@link AbstractServiceBuilder#helperObjects}, so it has to extend that class,
- * typically through the default builder of its kind, like
- * {@link SequentialAgentServiceImpl}.
+ * from the annotations of the type. The helper objects, the agent instance factory and the default memory id
+ * supplier of an {@link AgenticServices.AgentConfigurator}, when there are any, are applied to that builder through
+ * {@link AbstractServiceBuilder}, like {@link AbstractServiceBuilder#helperObjects}, so it has to extend that class,
+ * typically through the default builder of its kind, like {@link SequentialAgentServiceImpl}, which applies the
+ * static helper methods of the agent type in its constructor and the ones of the helper objects in
+ * {@code applyHelperObjects}. A builder extending {@link AbstractServiceBuilder} directly has to do both itself.
  */
 public interface WorkflowAgentsBuilder {
     SequentialAgentService<UntypedAgent> sequenceBuilder();
