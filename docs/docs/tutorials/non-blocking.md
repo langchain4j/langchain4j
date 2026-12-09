@@ -410,8 +410,8 @@ Beyond chat models: OpenAI implements asynchronous embeddings (`embedAsync`), Co
 Ollama, TypeSafe, Google AI Gemini and Google GenAI implement asynchronous decisions (`decideAsync`).
 
 A provider that has not opted in is unaffected on the synchronous and `TokenStream` APIs — those keep working
-exactly as before. One exception: a `TokenStream` AI Service with a [tool call policy](/tutorials/tool-approval)
-decides about the tool calls without blocking (see below).
+exactly as before. One exception: a `TokenStream` AI Service with a [tool call policy](/tutorials/tool-approval), or
+with a tool that requires approval, decides about the tool calls without blocking (see below).
 
 ### The same applies to everything else in the call
 
@@ -429,7 +429,8 @@ interaction fails the call the same way. In practice that means:
 | [Tool call policy](/tutorials/tool-approval) | `decideAsync` | the built-in policies do; `DecisionModelToolCallPolicy` if its decision model supports `decideAsync`, and `ChatModelToolCallPolicy` if its chat model supports `chatAsync` |
 | [Tool call approver](/tutorials/tool-approval#tool-call-approvers) | `decideAsync` | `ToolCallApprover.forEachToolCall(...)` does; `DecisionModelToolCallApprover` if its decision model supports `decideAsync`, and `ChatModelToolCallApprover` if its chat model supports `chatAsync` |
 
-A `TokenStream` AI Service with a tool call policy decides about the tool calls of each response in the same way,
+A `TokenStream` AI Service with a tool call policy, or with a tool that requires approval, decides about the tool
+calls of each response in the same way,
 without blocking the thread that streams the response of the model: its policy and its approver must implement
 `decideAsync`, and its tool input guardrails `validateAsync`, as in the table above. Its tools and its other guardrails run as usual for a
 `TokenStream`.

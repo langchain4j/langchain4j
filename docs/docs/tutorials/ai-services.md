@@ -719,6 +719,10 @@ tool calls wait for approval, which `start()` throws),
 and after a failure of the model call no other callback is called,
 so code that waits for `onCompleteResponse` (like the `futureResponse.join()` above) would wait forever.
 
+When tool calls can wait for [tool approval](/tutorials/tool-approval), also register `onToolApprovalRequested(...)`:
+it is called instead of `onCompleteResponse(...)` when the invocation suspends. See
+[Streaming and asynchronous AI Services](/tutorials/tool-approval#streaming-and-asynchronous-ai-services).
+
 ### Streaming Cancellation
 
 If you wish to cancel the streaming, you can do so from one of the following callbacks:

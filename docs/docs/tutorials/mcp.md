@@ -568,8 +568,16 @@ McpClient trustedClient = DefaultMcpClient.builder()
         .build();
 ```
 
+Give the client to the `McpToolProvider` of the AI Service, for example
+`McpToolProvider.builder().mcpClients(trustedClient).build()`. The explicit `key(...)` stays the same across restarts:
+a tool approval that waits across a restart can then still tell this server apart from others (a client without a
+key gets a random one at each start, see [Guarding MCP tools](#guarding-mcp-tools)).
+
 Every call of a tool of any other server waits for approval, whatever its hints say. The hints stay in the metadata of
 the tools in both cases (see [above](#mcp-tool-metadata)).
+A client of your own that wraps another `McpClient`, for example to add logging or metrics, must delegate
+`trustsToolHints()` and `hasExplicitKey()` to the wrapped client. Otherwise their default values apply: the hints of
+the server are not trusted (`false`), and the key counts as chosen by the application (`true`), even when it is a random one.
 A hint that the server does not send counts as its default in the MCP specification: `readOnlyHint: false`,
 `destructiveHint: true` and `openWorldHint: true`, so a tool without hints waits for approval. A hint that is not in the
 tool annotations but is in the `_meta` field of the tool, with the value `true` or `false`, is used like an annotation.
@@ -1078,6 +1086,17 @@ ToolExecutionRequest request = ToolExecutionRequest.builder()
                 .build();
 String toolResult = mcpClient.executeTool(request);
 ```
+
+When your own code runs the tool calls of the LLM, as above, no [tool call policy](/tutorials/tool-approval) runs.
+To decide which calls must be approved by the same rule as `McpToolCallPolicy.requireApprovalForSideEffects()`, use
+the hints of the tool only when its client trusts them:
+
+```java
+boolean approvalRequired = !mcpClient.trustsToolHints()
+        || McpToolCallPolicy.hasSideEffectsToApprove(toolSpecification);
+```
+
+`toolSpecification` is the specification of the called tool, from `mcpClient.listTools()`.
 
 :::note
 An MCP client can execute tools without blocking a thread via `executeToolAsync(...)`, used by the asynchronous
