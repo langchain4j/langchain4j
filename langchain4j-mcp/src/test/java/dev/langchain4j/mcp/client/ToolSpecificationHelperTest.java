@@ -1951,7 +1951,9 @@ class ToolSpecificationHelperTest {
     }
 
     @Test
-    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    // takes under a second on an idle machine and about 10 s on a busy CI runner; copying the inherited
+    // definitions for every inlined leaf takes more than 2 minutes
+    @Timeout(value = 60, unit = TimeUnit.SECONDS)
     void definitionsDeclaredInsideAnInlinedDefinitionDoNotCopyTheInheritedOnes() {
         // The leaf definition declares its own '$defs' and is inlined 2^14 times, next to 100,000 unused
         // definitions on the root: copying the inherited definitions for every inlined leaf would copy
