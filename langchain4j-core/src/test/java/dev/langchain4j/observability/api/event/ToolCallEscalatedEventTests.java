@@ -28,14 +28,14 @@ class ToolCallEscalatedEventTests {
     void holds_what_it_was_built_with() {
         ToolCallEscalatedEvent event = ToolCallEscalatedEvent.builder()
                 .invocationContext(INVOCATION_CONTEXT)
-                .request(TOOL_EXECUTION_REQUEST)
+                .toolExecutionRequest(TOOL_EXECUTION_REQUEST)
                 .escalatedBy(EscalatedBy.APPROVER)
                 .approvalRequiredReason("Amount over 500")
                 .attributes(Map.of("score", 0.7))
                 .build();
 
         assertThat(event.invocationContext()).isSameAs(INVOCATION_CONTEXT);
-        assertThat(event.request()).isSameAs(TOOL_EXECUTION_REQUEST);
+        assertThat(event.toolExecutionRequest()).isSameAs(TOOL_EXECUTION_REQUEST);
         assertThat(event.escalatedBy()).isEqualTo(EscalatedBy.APPROVER);
         assertThat(event.approvalRequiredReason()).isEqualTo("Amount over 500");
         assertThat(event.attributes()).containsExactly(Map.entry("score", 0.7));
@@ -47,7 +47,7 @@ class ToolCallEscalatedEventTests {
         Map<String, Object> attributes = new HashMap<>(Map.of("ticket", "OPS-1"));
         ToolCallEscalatedEvent event = ToolCallEscalatedEvent.builder()
                 .invocationContext(INVOCATION_CONTEXT)
-                .request(TOOL_EXECUTION_REQUEST)
+                .toolExecutionRequest(TOOL_EXECUTION_REQUEST)
                 .escalatedBy(EscalatedBy.POLICY)
                 .attributes(attributes)
                 .build();
@@ -63,7 +63,7 @@ class ToolCallEscalatedEventTests {
     void to_builder_round_trips_every_field() {
         ToolCallEscalatedEvent event = ToolCallEscalatedEvent.builder()
                 .invocationContext(INVOCATION_CONTEXT)
-                .request(TOOL_EXECUTION_REQUEST)
+                .toolExecutionRequest(TOOL_EXECUTION_REQUEST)
                 .escalatedBy(EscalatedBy.POLICY)
                 .approvalRequiredReason("A payment")
                 .attributes(Map.of("rule", "payments"))
@@ -72,7 +72,7 @@ class ToolCallEscalatedEventTests {
         ToolCallEscalatedEvent copy = event.toBuilder().build();
 
         assertThat(copy.invocationContext()).isSameAs(INVOCATION_CONTEXT);
-        assertThat(copy.request()).isSameAs(TOOL_EXECUTION_REQUEST);
+        assertThat(copy.toolExecutionRequest()).isSameAs(TOOL_EXECUTION_REQUEST);
         assertThat(copy.escalatedBy()).isEqualTo(EscalatedBy.POLICY);
         assertThat(copy.approvalRequiredReason()).isEqualTo("A payment");
         assertThat(copy.attributes()).containsExactly(Map.entry("rule", "payments"));
@@ -85,15 +85,15 @@ class ToolCallEscalatedEventTests {
                         .escalatedBy(EscalatedBy.POLICY)
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("request cannot be null");
+                .hasMessage("toolExecutionRequest cannot be null");
         assertThatThrownBy(() -> ToolCallEscalatedEvent.builder()
                         .invocationContext(INVOCATION_CONTEXT)
-                        .request(TOOL_EXECUTION_REQUEST)
+                        .toolExecutionRequest(TOOL_EXECUTION_REQUEST)
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessage("escalatedBy cannot be null");
         assertThatThrownBy(() -> ToolCallEscalatedEvent.builder()
-                        .request(TOOL_EXECUTION_REQUEST)
+                        .toolExecutionRequest(TOOL_EXECUTION_REQUEST)
                         .escalatedBy(EscalatedBy.POLICY)
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)

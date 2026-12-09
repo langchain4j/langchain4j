@@ -35,7 +35,7 @@ class ToolCallDecidedEventTests {
     void holds_what_it_was_built_with() {
         ToolCallDecidedEvent event = ToolCallDecidedEvent.builder()
                 .invocationContext(INVOCATION_CONTEXT)
-                .request(TOOL_EXECUTION_REQUEST)
+                .toolExecutionRequest(TOOL_EXECUTION_REQUEST)
                 .outcome(Outcome.APPROVED)
                 .approvalRequiredReason("Amount over 500")
                 .decidedBy(DecidedBy.APPLICATION)
@@ -43,7 +43,7 @@ class ToolCallDecidedEventTests {
                 .build();
 
         assertThat(event.invocationContext()).isSameAs(INVOCATION_CONTEXT);
-        assertThat(event.request()).isSameAs(TOOL_EXECUTION_REQUEST);
+        assertThat(event.toolExecutionRequest()).isSameAs(TOOL_EXECUTION_REQUEST);
         assertThat(event.outcome()).isEqualTo(Outcome.APPROVED);
         assertThat(event.approvalRequiredReason()).isEqualTo("Amount over 500");
         assertThat(event.toolResultText()).isNull();
@@ -57,7 +57,7 @@ class ToolCallDecidedEventTests {
         Map<String, Object> attributes = new HashMap<>(Map.of("ticket", "OPS-1"));
         ToolCallDecidedEvent event = ToolCallDecidedEvent.builder()
                 .invocationContext(INVOCATION_CONTEXT)
-                .request(TOOL_EXECUTION_REQUEST)
+                .toolExecutionRequest(TOOL_EXECUTION_REQUEST)
                 .outcome(Outcome.ALLOWED)
                 .decidedBy(DecidedBy.POLICY)
                 .attributes(attributes)
@@ -73,7 +73,7 @@ class ToolCallDecidedEventTests {
     void to_builder_round_trips_every_field() {
         ToolCallDecidedEvent event = ToolCallDecidedEvent.builder()
                 .invocationContext(INVOCATION_CONTEXT)
-                .request(TOOL_EXECUTION_REQUEST)
+                .toolExecutionRequest(TOOL_EXECUTION_REQUEST)
                 .outcome(Outcome.REJECTED)
                 .toolResultText("The user said no.")
                 .approvalRequiredReason("Amount over 500")
@@ -84,7 +84,7 @@ class ToolCallDecidedEventTests {
         ToolCallDecidedEvent copy = event.toBuilder().build();
 
         assertThat(copy.invocationContext()).isSameAs(INVOCATION_CONTEXT);
-        assertThat(copy.request()).isSameAs(TOOL_EXECUTION_REQUEST);
+        assertThat(copy.toolExecutionRequest()).isSameAs(TOOL_EXECUTION_REQUEST);
         assertThat(copy.outcome()).isEqualTo(Outcome.REJECTED);
         assertThat(copy.toolResultText()).isEqualTo("The user said no.");
         assertThat(copy.approvalRequiredReason()).isEqualTo("Amount over 500");
@@ -100,23 +100,23 @@ class ToolCallDecidedEventTests {
                         .decidedBy(DecidedBy.POLICY)
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("request cannot be null");
+                .hasMessage("toolExecutionRequest cannot be null");
         assertThatThrownBy(() -> ToolCallDecidedEvent.builder()
                         .invocationContext(INVOCATION_CONTEXT)
-                        .request(TOOL_EXECUTION_REQUEST)
+                        .toolExecutionRequest(TOOL_EXECUTION_REQUEST)
                         .decidedBy(DecidedBy.POLICY)
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessage("outcome cannot be null");
         assertThatThrownBy(() -> ToolCallDecidedEvent.builder()
                         .invocationContext(INVOCATION_CONTEXT)
-                        .request(TOOL_EXECUTION_REQUEST)
+                        .toolExecutionRequest(TOOL_EXECUTION_REQUEST)
                         .outcome(Outcome.ALLOWED)
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessage("decidedBy cannot be null");
         assertThatThrownBy(() -> ToolCallDecidedEvent.builder()
-                        .request(TOOL_EXECUTION_REQUEST)
+                        .toolExecutionRequest(TOOL_EXECUTION_REQUEST)
                         .outcome(Outcome.ALLOWED)
                         .decidedBy(DecidedBy.POLICY)
                         .build())

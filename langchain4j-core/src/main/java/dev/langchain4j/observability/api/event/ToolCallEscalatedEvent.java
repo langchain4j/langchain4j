@@ -34,7 +34,7 @@ public interface ToolCallEscalatedEvent extends AiServiceEvent {
      * Gets the {@link ToolExecutionRequest} of the tool call that was escalated, with its arguments as the tool input
      * guardrails left them.
      */
-    ToolExecutionRequest request();
+    ToolExecutionRequest toolExecutionRequest();
 
     /**
      * Returns who escalated the call: the tool call policy, or the tool call approver.
@@ -108,7 +108,7 @@ public interface ToolCallEscalatedEvent extends AiServiceEvent {
     @Experimental
     class ToolCallEscalatedEventBuilder extends Builder<ToolCallEscalatedEvent> {
 
-        private ToolExecutionRequest request;
+        private ToolExecutionRequest toolExecutionRequest;
         private EscalatedBy escalatedBy;
         private @Nullable String approvalRequiredReason;
         private @Nullable Map<String, Object> attributes;
@@ -120,7 +120,7 @@ public interface ToolCallEscalatedEvent extends AiServiceEvent {
          */
         protected ToolCallEscalatedEventBuilder(ToolCallEscalatedEvent src) {
             super(src);
-            request(src.request());
+            toolExecutionRequest(src.toolExecutionRequest());
             escalatedBy(src.escalatedBy());
             approvalRequiredReason(src.approvalRequiredReason());
             attributes(src.attributes());
@@ -129,8 +129,8 @@ public interface ToolCallEscalatedEvent extends AiServiceEvent {
         /**
          * Sets the tool call that was escalated. Required.
          */
-        public ToolCallEscalatedEventBuilder request(ToolExecutionRequest request) {
-            this.request = request;
+        public ToolCallEscalatedEventBuilder toolExecutionRequest(ToolExecutionRequest toolExecutionRequest) {
+            this.toolExecutionRequest = toolExecutionRequest;
             return this;
         }
 
@@ -158,8 +158,8 @@ public interface ToolCallEscalatedEvent extends AiServiceEvent {
             return this;
         }
 
-        public ToolExecutionRequest request() {
-            return request;
+        public ToolExecutionRequest toolExecutionRequest() {
+            return toolExecutionRequest;
         }
 
         public EscalatedBy escalatedBy() {
@@ -185,8 +185,8 @@ public interface ToolCallEscalatedEvent extends AiServiceEvent {
         /**
          * Builds a {@link ToolCallEscalatedEvent}.
          *
-         * @throws IllegalArgumentException if {@code invocationContext}, {@code request} or {@code escalatedBy} is
-         *                                  not set.
+         * @throws IllegalArgumentException if {@code invocationContext}, {@code toolExecutionRequest} or
+         *                                  {@code escalatedBy} is not set.
          */
         public ToolCallEscalatedEvent build() {
             return new DefaultToolCallEscalatedEvent(this);

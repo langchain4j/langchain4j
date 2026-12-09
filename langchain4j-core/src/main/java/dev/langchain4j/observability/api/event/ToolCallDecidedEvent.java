@@ -44,7 +44,7 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
      * Gets the {@link ToolExecutionRequest} of the tool call that was decided, with its arguments as the tool input
      * guardrails left them.
      */
-    ToolExecutionRequest request();
+    ToolExecutionRequest toolExecutionRequest();
 
     /**
      * Returns what was decided.
@@ -175,7 +175,7 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
     @Experimental
     class ToolCallDecidedEventBuilder extends Builder<ToolCallDecidedEvent> {
 
-        private ToolExecutionRequest request;
+        private ToolExecutionRequest toolExecutionRequest;
         private Outcome outcome;
         private @Nullable String toolResultText;
         private @Nullable String approvalRequiredReason;
@@ -189,7 +189,7 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
          */
         protected ToolCallDecidedEventBuilder(ToolCallDecidedEvent src) {
             super(src);
-            request(src.request());
+            toolExecutionRequest(src.toolExecutionRequest());
             outcome(src.outcome());
             toolResultText(src.toolResultText());
             approvalRequiredReason(src.approvalRequiredReason());
@@ -200,8 +200,8 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
         /**
          * Sets the tool call that was decided. Required.
          */
-        public ToolCallDecidedEventBuilder request(ToolExecutionRequest request) {
-            this.request = request;
+        public ToolCallDecidedEventBuilder toolExecutionRequest(ToolExecutionRequest toolExecutionRequest) {
+            this.toolExecutionRequest = toolExecutionRequest;
             return this;
         }
 
@@ -247,8 +247,8 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
             return this;
         }
 
-        public ToolExecutionRequest request() {
-            return request;
+        public ToolExecutionRequest toolExecutionRequest() {
+            return toolExecutionRequest;
         }
 
         public Outcome outcome() {
@@ -285,8 +285,8 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
         /**
          * Builds a {@link ToolCallDecidedEvent}.
          *
-         * @throws IllegalArgumentException if {@code invocationContext}, {@code request}, {@code outcome} or
-         *                                  {@code decidedBy} is not set.
+         * @throws IllegalArgumentException if {@code invocationContext}, {@code toolExecutionRequest},
+         *                                  {@code outcome} or {@code decidedBy} is not set.
          */
         public ToolCallDecidedEvent build() {
             return new DefaultToolCallDecidedEvent(this);

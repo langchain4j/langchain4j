@@ -247,7 +247,7 @@ class ToolApprovalInputGuardrailsTest {
         assertThat(results.get(0).isError()).isTrue();
         // a call a guardrail blocked was not decided: no event for it
         assertThat(decidedEvents)
-                .extracting(event -> event.request().name(), ToolCallDecidedEvent::outcome)
+                .extracting(event -> event.toolExecutionRequest().name(), ToolCallDecidedEvent::outcome)
                 .containsExactly(tuple("transfer", ToolCallDecidedEvent.Outcome.APPROVED));
     }
 

@@ -22,7 +22,7 @@ import java.util.stream.Stream;
  *                             value the LLM sent and the tool ran with it
  */
 record DefaultGuardedToolExecution(
-        ToolExecutionRequest request,
+        ToolExecutionRequest toolExecutionRequest,
         ToolExecutionResult result,
         Optional<ToolGuardrailStage> failedStage,
         boolean isResultReplaced,
@@ -30,7 +30,7 @@ record DefaultGuardedToolExecution(
         implements GuardedToolExecution {
 
     DefaultGuardedToolExecution {
-        ensureNotNull(request, "request");
+        ensureNotNull(toolExecutionRequest, "toolExecutionRequest");
         ensureNotNull(result, "result");
         ensureNotNull(failedStage, "failedStage");
         ensureNotNull(argumentsRewriteNote, "argumentsRewriteNote");
@@ -38,7 +38,7 @@ record DefaultGuardedToolExecution(
 
     DefaultGuardedToolExecution(GuardedToolExecution.Builder builder) {
         this(
-                builder.request,
+                builder.toolExecutionRequest,
                 builder.result,
                 Optional.ofNullable(builder.failedStage),
                 builder.resultReplaced,

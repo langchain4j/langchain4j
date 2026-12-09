@@ -1170,7 +1170,7 @@ ToolExecutionResultMessage resultMessage = ToolExecutionResultMessage.builder()
 
 // report the call, for example as a ToolExecution, without the note
 ToolExecution toolExecution = ToolExecution.builder()
-        .request(execution.request())
+        .request(execution.toolExecutionRequest())
         .result(execution.result())
         .invocationContext(invocationContext)
         .resultReplaced(execution.isResultReplaced())
@@ -1192,8 +1192,8 @@ ToolExecution toolExecution = ToolExecution.builder()
   not a `DefaultToolExecutor` gets `ToolSource.programmatic()`.
 - `requestParams` are the `GuardrailRequestParams` of the invocation, as for the AI Service guardrails.
 - The function given to `executeGuardrails(..)` runs the tool with the request it gets: the call as the input
-  guardrails left it. `execution.request()` holds that request. Report the call, in events for example, with
-  `execution.request()` and `execution.result()`, which hold no note.
+  guardrails left it. `execution.toolExecutionRequest()` holds that request. Report the call, in events for example,
+  with `execution.toolExecutionRequest()` and `execution.result()`, which hold no note.
 - `execution.isResultReplaced()` tells whether an output guardrail replaced the result of the tool, with a rewrite
   or with the message of a `failure(..)`. Copy it to the `ToolExecution` the framework reports, with
   `resultReplaced(..)` as above, so that `ToolExecution#isResultReplaced()` tells a replaced result apart from a tool

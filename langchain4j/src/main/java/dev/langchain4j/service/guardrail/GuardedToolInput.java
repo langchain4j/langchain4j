@@ -22,44 +22,45 @@ import org.jspecify.annotations.Nullable;
 @Experimental
 public final class GuardedToolInput {
 
-    private final ToolExecutionRequest request;
+    private final ToolExecutionRequest toolExecutionRequest;
     private final @Nullable GuardedToolExecution failure;
 
-    private GuardedToolInput(ToolExecutionRequest request, @Nullable GuardedToolExecution failure) {
-        this.request = request;
+    private GuardedToolInput(ToolExecutionRequest toolExecutionRequest, @Nullable GuardedToolExecution failure) {
+        this.toolExecutionRequest = toolExecutionRequest;
         this.failure = failure;
     }
 
     /**
      * A call that passed its input guardrails, so that its tool can run.
      *
-     * @param request the call as the input guardrails left it: the call of the LLM, with the arguments rewritten by the
-     *                input guardrails if they rewrote them. Must not be null.
+     * @param toolExecutionRequest the call as the input guardrails left it: the call of the LLM, with the arguments
+     *                             rewritten by the input guardrails if they rewrote them. Must not be null.
      * @return the outcome of the input guardrails
      */
-    public static GuardedToolInput passed(ToolExecutionRequest request) {
-        return new GuardedToolInput(ensureNotNull(request, "request"), null);
+    public static GuardedToolInput passed(ToolExecutionRequest toolExecutionRequest) {
+        return new GuardedToolInput(ensureNotNull(toolExecutionRequest, "toolExecutionRequest"), null);
     }
 
     /**
      * A call that the input guardrails rejected with a non-fatal failure: its tool does not run, and the result of the
      * call is the result of {@code failure}.
      *
-     * @param failure the execution to report: its {@link GuardedToolExecution#request() request} is the call as the
-     *                guardrails that ran before the rejection left it, and its result is the error result of the
-     *                failure. Must not be null.
+     * @param failure the execution to report: its {@link GuardedToolExecution#toolExecutionRequest() request} is the
+     *                call as the guardrails that ran before the rejection left it, and its result is the error result
+     *                of the failure. Must not be null.
      * @return the outcome of the input guardrails
      */
     public static GuardedToolInput rejected(GuardedToolExecution failure) {
         ensureNotNull(failure, "failure");
-        return new GuardedToolInput(ensureNotNull(failure.request(), "failure.request()"), failure);
+        return new GuardedToolInput(
+                ensureNotNull(failure.toolExecutionRequest(), "failure.toolExecutionRequest()"), failure);
     }
 
     /**
      * @return the call as the input guardrails left it; for a rejected call, the request of {@link #failure()}.
      */
-    public ToolExecutionRequest request() {
-        return request;
+    public ToolExecutionRequest toolExecutionRequest() {
+        return toolExecutionRequest;
     }
 
     /**
@@ -82,17 +83,17 @@ public final class GuardedToolInput {
             return true;
         }
         return o instanceof GuardedToolInput that
-                && request.equals(that.request)
+                && toolExecutionRequest.equals(that.toolExecutionRequest)
                 && Objects.equals(failure, that.failure);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(request, failure);
+        return Objects.hash(toolExecutionRequest, failure);
     }
 
     @Override
     public String toString() {
-        return "GuardedToolInput{request=" + request + ", failure=" + failure + "}";
+        return "GuardedToolInput{toolExecutionRequest=" + toolExecutionRequest + ", failure=" + failure + "}";
     }
 }

@@ -1374,10 +1374,10 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .tools(new BankTools())
         .registerListeners(
                 (ToolCallEscalatedEventListener) event -> System.out.println(
-                        event.request().name() + ": escalated by " + event.escalatedBy() + " because "
+                        event.toolExecutionRequest().name() + ": escalated by " + event.escalatedBy() + " because "
                                 + event.approvalRequiredReason() + " " + event.attributes()),
                 (ToolCallDecidedEventListener) event -> System.out.println(
-                        event.request().name() + ": " + event.outcome() + " by " + event.decidedBy() + " "
+                        event.toolExecutionRequest().name() + ": " + event.outcome() + " by " + event.decidedBy() + " "
                                 + event.attributes()))
         .build();
 ```

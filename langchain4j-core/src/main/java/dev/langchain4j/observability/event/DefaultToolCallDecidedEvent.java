@@ -17,7 +17,7 @@ import org.jspecify.annotations.Nullable;
 @Experimental
 public class DefaultToolCallDecidedEvent extends AbstractAiServiceEvent implements ToolCallDecidedEvent {
 
-    private final ToolExecutionRequest request;
+    private final ToolExecutionRequest toolExecutionRequest;
     private final Outcome outcome;
     private final @Nullable String toolResultText;
     private final @Nullable String approvalRequiredReason;
@@ -26,7 +26,7 @@ public class DefaultToolCallDecidedEvent extends AbstractAiServiceEvent implemen
 
     public DefaultToolCallDecidedEvent(ToolCallDecidedEventBuilder builder) {
         super(builder);
-        this.request = ensureNotNull(builder.request(), "request");
+        this.toolExecutionRequest = ensureNotNull(builder.toolExecutionRequest(), "toolExecutionRequest");
         this.outcome = ensureNotNull(builder.outcome(), "outcome");
         this.toolResultText = builder.toolResultText();
         this.approvalRequiredReason = builder.approvalRequiredReason();
@@ -35,8 +35,8 @@ public class DefaultToolCallDecidedEvent extends AbstractAiServiceEvent implemen
     }
 
     @Override
-    public ToolExecutionRequest request() {
-        return request;
+    public ToolExecutionRequest toolExecutionRequest() {
+        return toolExecutionRequest;
     }
 
     @Override

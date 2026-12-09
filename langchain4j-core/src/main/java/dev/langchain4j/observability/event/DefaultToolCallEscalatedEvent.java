@@ -17,22 +17,22 @@ import org.jspecify.annotations.Nullable;
 @Experimental
 public class DefaultToolCallEscalatedEvent extends AbstractAiServiceEvent implements ToolCallEscalatedEvent {
 
-    private final ToolExecutionRequest request;
+    private final ToolExecutionRequest toolExecutionRequest;
     private final EscalatedBy escalatedBy;
     private final @Nullable String approvalRequiredReason;
     private final Map<String, Object> attributes;
 
     public DefaultToolCallEscalatedEvent(ToolCallEscalatedEventBuilder builder) {
         super(builder);
-        this.request = ensureNotNull(builder.request(), "request");
+        this.toolExecutionRequest = ensureNotNull(builder.toolExecutionRequest(), "toolExecutionRequest");
         this.escalatedBy = ensureNotNull(builder.escalatedBy(), "escalatedBy");
         this.approvalRequiredReason = builder.approvalRequiredReason();
         this.attributes = copy(builder.attributes());
     }
 
     @Override
-    public ToolExecutionRequest request() {
-        return request;
+    public ToolExecutionRequest toolExecutionRequest() {
+        return toolExecutionRequest;
     }
 
     @Override

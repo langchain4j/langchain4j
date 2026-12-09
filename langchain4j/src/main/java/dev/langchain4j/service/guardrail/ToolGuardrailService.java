@@ -264,8 +264,8 @@ public interface ToolGuardrailService {
      *
      * @param key            The key {@link #bind(AiServiceTool)} returned for the tool. Must not be null.
      * @param request        The tool call of the LLM. Must not be null.
-     * @param guardedRequest The call as the input guardrails left it (see {@link GuardedToolInput#request()}). Must
-     *                       not be null.
+     * @param guardedRequest The call as the input guardrails left it (see
+     *                       {@link GuardedToolInput#toolExecutionRequest()}). Must not be null.
      * @param requestParams  The parameters of the guardrail requests. Must not be null.
      * @param tool           Executes the tool for the request it is given and returns its result. Must not be null.
      * @return The request the tool ran with, and the result to send to the LLM.
@@ -333,7 +333,7 @@ public interface ToolGuardrailService {
      *     <li>Without guardrails for the tool, {@code tool} runs with {@code request}, and its result is returned as
      *     is.</li>
      *     <li>An input guardrail that rewrites the arguments changes the request that {@code tool} runs with, and
-     *     {@link GuardedToolExecution#request()}.</li>
+     *     {@link GuardedToolExecution#toolExecutionRequest()}.</li>
      *     <li>A non-fatal input failure does not run {@code tool}: the result is an error result whose text is the
      *     failure message, verbatim, and the request carries the arguments as the guardrails that ran before the
      *     failure left them.</li>

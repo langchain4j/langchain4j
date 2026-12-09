@@ -186,7 +186,7 @@ public final class ToolRoundDecider {
         List<Integer> positions = new ArrayList<>();
         for (int i = 0; i < calls.size(); i++) {
             if (isAskedAbout(calls.get(i), inputs.get(i))) {
-                asked.add(inputs.get(i).request());
+                asked.add(inputs.get(i).toolExecutionRequest());
                 positions.add(i);
             }
         }
@@ -253,7 +253,7 @@ public final class ToolRoundDecider {
                         i,
                         input,
                         decidedCall(
-                                input.request(),
+                                input.toolExecutionRequest(),
                                 toolSource,
                                 ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL,
                                 textOf(input.failure().result())),
@@ -261,22 +261,28 @@ public final class ToolRoundDecider {
                         null));
             } else if (!isAskedAbout(call, input)) {
                 classified.add(new ClassifiedCall(
-                        i, input, decidedCall(input.request(), toolSource, ToolCallWithStatus.Status.ALLOWED, null),
-                        null, null));
+                        i,
+                        input,
+                        decidedCall(
+                                input.toolExecutionRequest(), toolSource, ToolCallWithStatus.Status.ALLOWED, null),
+                        null,
+                        null));
             } else {
                 int position = decision++;
                 ToolCallPolicyDecision policyDecision = policyResult.decisions().get(position);
                 ToolCallWithStatus soFar;
                 if (policyDecision.isAllowed()) {
-                    soFar = decidedCall(input.request(), toolSource, ToolCallWithStatus.Status.ALLOWED, null);
+                    soFar = decidedCall(
+                            input.toolExecutionRequest(), toolSource, ToolCallWithStatus.Status.ALLOWED, null);
                 } else if (policyDecision.isDenied()) {
                     soFar = decidedCall(
-                            input.request(),
+                            input.toolExecutionRequest(),
                             toolSource,
                             ToolCallWithStatus.Status.DENIED,
                             policyDecision.toolResultText());
                 } else {
-                    soFar = pendingCall(input.request(), toolSource, policyDecision.approvalRequiredReason());
+                    soFar = pendingCall(
+                            input.toolExecutionRequest(), toolSource, policyDecision.approvalRequiredReason());
                 }
                 classified.add(new ClassifiedCall(i, input, soFar, policyDecision, position));
             }
@@ -394,7 +400,7 @@ public final class ToolRoundDecider {
                             + " not built for suspended invocations")
                     .formatted(policyOfTheService, llmCall.name()));
         }
-        ToolExecutionRequest request = call.input().request();
+        ToolExecutionRequest request = call.input().toolExecutionRequest();
         String toolSource = ((PendingToolCall) call.soFar()).toolSource();
         fireEscalatedEvent(
                 request,
@@ -462,7 +468,7 @@ public final class ToolRoundDecider {
         if (listenerRegistrar != null) {
             listenerRegistrar.fireEvent(ToolCallDecidedEvent.builder()
                     .invocationContext(invocationContext)
-                    .request(call.toolExecutionRequest())
+                    .toolExecutionRequest(call.toolExecutionRequest())
                     .outcome(ToolCallDecidedEvent.Outcome.valueOf(call.status().name()))
                     .toolResultText(call.toolResultText())
                     .approvalRequiredReason(approvalRequiredReason)
@@ -481,7 +487,7 @@ public final class ToolRoundDecider {
         if (listenerRegistrar != null) {
             listenerRegistrar.fireEvent(ToolCallEscalatedEvent.builder()
                     .invocationContext(invocationContext)
-                    .request(request)
+                    .toolExecutionRequest(request)
                     .escalatedBy(escalatedBy)
                     .approvalRequiredReason(approvalRequiredReason)
                     .attributes(attributes)

@@ -62,7 +62,8 @@ public final class ToolGuardrailSteps {
             Function<ToolExecutionRequest, ToolExecutionResult> tool) {
         GuardedToolInput input = service.guardInput(key, request, requestParams);
         return input.passed()
-                ? service.executeToolAndOutputGuardrails(key, request, input.request(), requestParams, tool)
+                ? service.executeToolAndOutputGuardrails(
+                        key, request, input.toolExecutionRequest(), requestParams, tool)
                 : input.failure();
     }
 
@@ -97,7 +98,7 @@ public final class ToolGuardrailSteps {
                                 result,
                                 inFlight,
                                 () -> service.executeToolAndOutputGuardrailsAsync(
-                                        key, request, input.request(), requestParams, tool),
+                                        key, request, input.toolExecutionRequest(), requestParams, tool),
                                 service,
                                 "executeToolAndOutputGuardrailsAsync(ToolKey, ToolExecutionRequest,"
                                         + " ToolExecutionRequest, GuardrailRequestParams, Function)")
@@ -178,7 +179,8 @@ public final class ToolGuardrailSteps {
      * @param service        the service that bound the tool
      * @param key            the key of the tool
      * @param call           the call of the LLM, for the arguments rewrite note
-     * @param guardedRequest the call as the input guardrails left it (see {@link GuardedToolInput#request()})
+     * @param guardedRequest the call as the input guardrails left it (see
+     *                       {@link GuardedToolInput#toolExecutionRequest()})
      * @param requestParams  the parameters of the guardrail requests
      * @param tool           executes the tool for the request it is given and returns its result
      * @return the request the tool ran with, and the result to send to the LLM
@@ -391,7 +393,7 @@ public final class ToolGuardrailSteps {
         var config = service.toolInputGuardrailsConfig();
         return Optional.of(config)
                 .filter(ToolInputGuardrailsConfig::isArgumentsRewriteNoteEnabled)
-                .flatMap(enabled -> changedArguments(call, execution.request()))
+                .flatMap(enabled -> changedArguments(call, execution.toolExecutionRequest()))
                 .map(changedArguments -> execution
                         .toBuilder()
                         .argumentsRewriteNote(config.argumentsRewriteNoteTemplate(), changedArguments)
@@ -493,7 +495,7 @@ public final class ToolGuardrailSteps {
     private static GuardedToolExecution guardedExecution(
             ToolExecutionRequest request, ToolExecutionResult result, Optional<ToolGuardrailStage> failedStage) {
         return GuardedToolExecution.builder()
-                .request(request)
+                .toolExecutionRequest(request)
                 .result(result)
                 .failedStage(failedStage.orElse(null))
                 .build();
@@ -506,7 +508,7 @@ public final class ToolGuardrailSteps {
     private static GuardedToolExecution guardedExecution(
             ToolExecutionRequest request, ToolExecutionResult toolResult, ToolExecutionResult guardedResult) {
         return GuardedToolExecution.builder()
-                .request(request)
+                .toolExecutionRequest(request)
                 .result(guardedResult)
                 .failedStage(failedOutputStage(toolResult, guardedResult).orElse(null))
                 .resultReplaced(guardedResult != toolResult)

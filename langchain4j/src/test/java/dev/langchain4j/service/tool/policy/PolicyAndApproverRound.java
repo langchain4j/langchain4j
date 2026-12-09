@@ -90,7 +90,7 @@ public final class PolicyAndApproverRound {
                     asked >= 0
                             ? GuardedToolInput.passed(request.toolCalls().get(asked).toolExecutionRequest())
                             : GuardedToolInput.rejected(GuardedToolExecution.builder()
-                                    .request(llmCalls.get(position))
+                                    .toolExecutionRequest(llmCalls.get(position))
                                     .result(ToolExecutionResult.builder()
                                             .isError(true)
                                             .resultText("Blocked by a guardrail.")

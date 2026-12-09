@@ -700,7 +700,7 @@ public class ToolService {
                     (blocked != null)
                             ? blocked
                             : GuardedToolExecution.builder()
-                                    .request(request)
+                                    .toolExecutionRequest(request)
                                     .result(ToolExecutionResult.builder()
                                             .isError(true)
                                             .resultText(call.toolResultText())
@@ -4209,7 +4209,7 @@ public class ToolService {
 
         if (afterToolExecution != null) {
             afterToolExecution.accept(ToolExecution.builder()
-                    .request(execution.request())
+                    .request(execution.toolExecutionRequest())
                     .result(execution.result())
                     .startTime(startTime)
                     .finishTime(LocalDateTime.now())

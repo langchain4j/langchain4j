@@ -696,7 +696,7 @@ class ToolApprovalToolSourcesTest {
         assertThat(lastToolResultTexts(model.request(1))).containsExactlyInAnyOrder(TOOL_CHANGED, "wire done");
         assertThat(decided)
                 .extracting(
-                        event -> event.request().name(),
+                        event -> event.toolExecutionRequest().name(),
                         ToolCallDecidedEvent::outcome,
                         ToolCallDecidedEvent::decidedBy,
                         ToolCallDecidedEvent::toolResultText)

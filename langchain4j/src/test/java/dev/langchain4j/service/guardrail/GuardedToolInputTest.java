@@ -20,14 +20,14 @@ class GuardedToolInputTest {
         GuardedToolInput input = GuardedToolInput.passed(CALL);
 
         assertThat(input.passed()).isTrue();
-        assertThat(input.request()).isSameAs(CALL);
+        assertThat(input.toolExecutionRequest()).isSameAs(CALL);
         assertThat(input.failure()).isNull();
     }
 
     @Test
     void rejected_takes_the_request_of_the_failure() {
         GuardedToolExecution failure = GuardedToolExecution.builder()
-                .request(CALL)
+                .toolExecutionRequest(CALL)
                 .result(ToolExecutionResult.builder()
                         .isError(true)
                         .resultText("Not allowed")
@@ -37,7 +37,7 @@ class GuardedToolInputTest {
         GuardedToolInput input = GuardedToolInput.rejected(failure);
 
         assertThat(input.passed()).isFalse();
-        assertThat(input.request()).isSameAs(CALL);
+        assertThat(input.toolExecutionRequest()).isSameAs(CALL);
         assertThat(input.failure()).isSameAs(failure);
     }
 
@@ -45,7 +45,7 @@ class GuardedToolInputTest {
     void equal_when_the_request_and_the_failure_are_equal() {
         ToolExecutionRequest sameCall = CALL.toBuilder().build();
         GuardedToolExecution failure = GuardedToolExecution.builder()
-                .request(CALL)
+                .toolExecutionRequest(CALL)
                 .result(ToolExecutionResult.builder().isError(true).resultText("No").build())
                 .build();
 
@@ -60,7 +60,7 @@ class GuardedToolInputTest {
     void fails_on_null() {
         assertThatThrownBy(() -> GuardedToolInput.passed(null))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
-                .hasMessage("request cannot be null");
+                .hasMessage("toolExecutionRequest cannot be null");
         assertThatThrownBy(() -> GuardedToolInput.rejected(null))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessage("failure cannot be null");

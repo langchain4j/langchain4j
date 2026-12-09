@@ -862,7 +862,7 @@ public final class ToolExecutionRound {
         }
 
         static DecidedCall blocked(GuardedToolExecution blocked) {
-            return new DecidedCall(blocked.request(), blocked, null);
+            return new DecidedCall(blocked.toolExecutionRequest(), blocked, null);
         }
 
         static DecidedCall notRun(ToolExecutionRequest guardedRequest, String resultText) {
@@ -920,7 +920,7 @@ public final class ToolExecutionRound {
     }
 
     private static GuardedToolExecution unguarded(ToolExecutionRequest call, ToolExecutionResult result) {
-        return GuardedToolExecution.builder().request(call).result(result).build();
+        return GuardedToolExecution.builder().toolExecutionRequest(call).result(result).build();
     }
 
     /**
@@ -1115,7 +1115,7 @@ public final class ToolExecutionRound {
 
     ToolExecutionRequest reportedRequest(int position, ToolExecutionRequest call, @Nullable Throwable failure) {
         return Optional.ofNullable(executions.get(position))
-                .map(GuardedToolExecution::request)
+                .map(GuardedToolExecution::toolExecutionRequest)
                 .or(() -> Optional.ofNullable(startedRequests.get(position)))
                 .or(() -> Optional.ofNullable(failure != null ? failure : errors.get(position))
                         .filter(error -> isBound(call.name()))

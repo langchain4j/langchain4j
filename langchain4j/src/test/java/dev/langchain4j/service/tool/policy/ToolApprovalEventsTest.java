@@ -126,7 +126,7 @@ class ToolApprovalEventsTest {
         // the calls the policy settled are reported when it decides; the calls that wait, once they are answered
         assertThat(decided)
                 .extracting(
-                        event -> event.request().name(),
+                        event -> event.toolExecutionRequest().name(),
                         ToolCallDecidedEvent::outcome,
                         ToolCallDecidedEvent::toolResultText,
                         ToolCallDecidedEvent::approvalRequiredReason)
@@ -143,7 +143,7 @@ class ToolApprovalEventsTest {
 
         assertThat(decided.subList(2, decided.size()))
                 .extracting(
-                        event -> event.request().arguments(),
+                        event -> event.toolExecutionRequest().arguments(),
                         ToolCallDecidedEvent::outcome,
                         ToolCallDecidedEvent::toolResultText,
                         ToolCallDecidedEvent::approvalRequiredReason)
@@ -185,7 +185,7 @@ class ToolApprovalEventsTest {
 
         assertThat(decided)
                 .extracting(
-                        event -> event.request().name() + " " + event.request().arguments(),
+                        event -> event.toolExecutionRequest().name() + " " + event.toolExecutionRequest().arguments(),
                         ToolCallDecidedEvent::outcome,
                         ToolCallDecidedEvent::decidedBy,
                         ToolCallDecidedEvent::attributes)

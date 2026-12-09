@@ -136,7 +136,7 @@ class ToolApprovalApplicationOnlyTest {
         assertThat(bank.calls).isEmpty();
         assertThat(decided).isEmpty();
         assertThat(escalated)
-                .extracting(event -> event.request().name(), ToolCallEscalatedEvent::escalatedBy)
+                .extracting(event -> event.toolExecutionRequest().name(), ToolCallEscalatedEvent::escalatedBy)
                 .containsExactly(tuple("deleteAccount", ToolCallEscalatedEvent.EscalatedBy.POLICY));
 
         End resumed = service.resume(suspended.approveAll());
@@ -207,12 +207,12 @@ class ToolApprovalApplicationOnlyTest {
                 .containsExactly("deleteAccount");
         assertThat(bank.calls).isEmpty();
         assertThat(escalated)
-                .extracting(event -> event.request().name(), ToolCallEscalatedEvent::escalatedBy)
+                .extracting(event -> event.toolExecutionRequest().name(), ToolCallEscalatedEvent::escalatedBy)
                 .containsExactly(
                         tuple("transferMoney", ToolCallEscalatedEvent.EscalatedBy.POLICY),
                         tuple("deleteAccount", ToolCallEscalatedEvent.EscalatedBy.POLICY));
         assertThat(decided)
-                .extracting(event -> event.request().name(), ToolCallDecidedEvent::decidedBy)
+                .extracting(event -> event.toolExecutionRequest().name(), ToolCallDecidedEvent::decidedBy)
                 .containsExactly(
                         tuple("transferMoney", ToolCallDecidedEvent.DecidedBy.APPROVER),
                         tuple("balance", ToolCallDecidedEvent.DecidedBy.POLICY));
@@ -250,7 +250,9 @@ class ToolApprovalApplicationOnlyTest {
                 .hasMessageContaining("returned 2 decisions for 1 tool calls")
                 .hasMessageContaining("ToolCallApproverRequest.pendingToolCalls()");
         assertThat(bank.calls).isEmpty();
-        assertThat(decided.stream().filter(event -> event.request().name().equals("deleteAccount"))).isEmpty();
+        assertThat(decided.stream()
+                        .filter(event -> event.toolExecutionRequest().name().equals("deleteAccount")))
+                .isEmpty();
     }
 
     @ParameterizedTest
@@ -270,7 +272,7 @@ class ToolApprovalApplicationOnlyTest {
                 .extracting(ToolCallWithStatus::toolName)
                 .containsExactly("transferMoney", "deleteAccount");
         assertThat(escalated)
-                .extracting(event -> event.request().name(), ToolCallEscalatedEvent::escalatedBy)
+                .extracting(event -> event.toolExecutionRequest().name(), ToolCallEscalatedEvent::escalatedBy)
                 .containsExactly(
                         tuple("transferMoney", ToolCallEscalatedEvent.EscalatedBy.POLICY),
                         tuple("deleteAccount", ToolCallEscalatedEvent.EscalatedBy.POLICY));
