@@ -1,6 +1,7 @@
 package dev.langchain4j.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
@@ -18,15 +19,23 @@ import dev.langchain4j.model.chat.response.CompleteResponse;
 import dev.langchain4j.model.chat.response.CompleteToolCall;
 import dev.langchain4j.observability.api.event.ToolExecutedEvent;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import mutiny.zero.ZeroPublisher;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -226,6 +235,121 @@ class StreamingPublisherToolResultCorrelationTest {
                 .returns("{\"city\":\"Rome\",\"days\":1}", ToolExecutionRequest::arguments);
     }
 
+    /** A tool that returns a different result on every call, so two equal calls that collapsed are visible. */
+    static class CountingTools {
+
+        final AtomicInteger runs = new AtomicInteger();
+
+        @Tool
+        String roll() {
+            return "roll:" + runs.incrementAndGet();
+        }
+    }
+
+    @Test
+    void should_keep_tool_calls_apart_when_they_are_equal() throws Exception {
+
+        var call = ToolExecutionRequest.builder().name("roll").arguments("{}").build();
+        List<ToolExecutionRequest> announced = List.of(call, call);
+
+        var tools = new CountingTools();
+        var model = new ReformattingArgumentsModel(announced, announced);
+        var assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(model)
+                .tools(tools)
+                .build();
+
+        await(assistant.chat("Roll twice"));
+
+        assertThat(tools.runs).hasValue(2);
+        assertThat(resultMessagesOfSecondRequest(model))
+                .hasSize(2)
+                .extracting(ToolExecutionResultMessage::text)
+                .containsExactlyInAnyOrder("roll:1", "roll:2");
+    }
+
+    @Test
+    void should_start_a_tool_call_that_was_not_announced_at_its_position() throws Exception {
+
+        List<ToolExecutionRequest> announced = List.of(request("first", "{\"city\": \"Paris\", \"days\": 1}"));
+        List<ToolExecutionRequest> reported = List.of(
+                request("first", "{\"days\":1,\"city\":\"Paris\"}"), request("second", "{\"days\":2,\"city\":\"Rome\"}"));
+
+        Tools tools = new Tools();
+        ReformattingArgumentsModel model = new ReformattingArgumentsModel(announced, reported);
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(model)
+                .tools(tools)
+                .build();
+
+        await(assistant.chat("Look up Paris and Rome"));
+
+        assertThat(tools.calls).containsExactlyInAnyOrder("Paris", "Rome");
+        List<ToolExecutionResultMessage> results = resultMessagesOfSecondRequest(model);
+        assertThat(results).hasSize(2);
+        assertThat(results.get(0).text()).isEqualTo("Paris:1");
+        assertThat(results.get(1).text()).isEqualTo("Rome:2");
+    }
+
+    static Stream<Arguments> announcedPositions() {
+        return Stream.of(
+                Arguments.of(Named.of("from position 2", Map.of(0, 2, 1, 3))),
+                Arguments.of(Named.of("only the second one", Map.of(1, 1))),
+                Arguments.of(Named.of("none", Map.of())));
+    }
+
+    /**
+     * Each tool call is answered at its position in the response, whatever position it was announced at, also when it
+     * was not announced.
+     */
+    @ParameterizedTest(name = "announced {0}")
+    @MethodSource("announcedPositions")
+    void should_answer_each_tool_call_at_its_position_whatever_position_it_was_announced_at(
+            Map<Integer, Integer> announcedPositions) throws Exception {
+        var tools = new Tools();
+        var mock = MockStreamingChatModel.thatResponds(
+                AiMessage.from(
+                        request("first", "{\"city\": \"Paris\", \"days\": 1}"),
+                        request("second", "{\"city\": \"Rome\", \"days\": 2}")),
+                AiMessage.from("done"));
+        var assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(StreamingTestModels.announcingToolCallsAt(mock, announcedPositions))
+                .tools(tools)
+                .build();
+
+        await(assistant.chat("Look up Paris and Rome"));
+
+        assertThat(tools.calls).containsExactlyInAnyOrder("Paris", "Rome");
+        assertThat(mock.requests().get(1).messages().stream()
+                        .filter(ToolExecutionResultMessage.class::isInstance)
+                        .map(ToolExecutionResultMessage.class::cast))
+                .extracting(ToolExecutionResultMessage::id, ToolExecutionResultMessage::text)
+                .containsExactly(tuple("first", "Paris:1"), tuple("second", "Rome:2"));
+    }
+
+    @Test
+    void should_fail_when_a_tool_call_is_announced_at_a_position_the_response_does_not_have() {
+        var tools = new Tools();
+        var mock = MockStreamingChatModel.thatResponds(
+                AiMessage.from(
+                        request("first", "{\"city\": \"Paris\", \"days\": 1}"),
+                        request("second", "{\"city\": \"Rome\", \"days\": 2}")),
+                AiMessage.from("done"));
+        var assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(StreamingTestModels.announcingToolCallsAt(mock, Map.of(0, 5)))
+                .tools(tools)
+                .build();
+
+        assertThat(completionOf(assistant.chat("Look up Paris and Rome")))
+                .failsWithin(10, TimeUnit.SECONDS)
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isInstanceOf(IllegalStateException.class)
+                .withMessageContaining("announced a tool call at position 5, but its response has 2 tool calls");
+        assertThat(tools.calls).containsExactly("Paris");
+        assertThat(mock.requests()).hasSize(1);
+    }
+
     private static ToolExecutionRequest request(String id, String arguments) {
         return ToolExecutionRequest.builder()
                 .id(id)
@@ -243,6 +367,10 @@ class StreamingPublisherToolResultCorrelationTest {
     }
 
     private static void await(Flow.Publisher<String> publisher) throws Exception {
+        completionOf(publisher).get(10, TimeUnit.SECONDS);
+    }
+
+    private static CompletableFuture<Void> completionOf(Flow.Publisher<String> publisher) {
         CompletableFuture<Void> completion = new CompletableFuture<>();
         publisher.subscribe(new Flow.Subscriber<>() {
 
@@ -264,6 +392,6 @@ class StreamingPublisherToolResultCorrelationTest {
                 completion.complete(null);
             }
         });
-        completion.get(10, TimeUnit.SECONDS);
+        return completion;
     }
 }

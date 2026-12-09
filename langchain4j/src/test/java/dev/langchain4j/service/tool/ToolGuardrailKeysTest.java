@@ -54,7 +54,7 @@ class ToolGuardrailKeysTest {
     private static ToolExecutionResult execute(ToolServiceContext context) {
         return new ToolService()
                 .startRound(context, InvocationContext.builder().build(), null)
-                .executeTool(CALL, null, null)
+                .executeTool(0, CALL, null, null)
                 .result();
     }
 

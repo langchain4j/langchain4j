@@ -546,6 +546,10 @@ public class AgentUtil {
         if (value instanceof Map && !Map.class.isAssignableFrom(type)) {
             return readArgument(Json.toJson(value), type, argumentName);
         }
+        // a planner reads a JSON array as a List, so it is converted to the array or the collection that is declared
+        if (value instanceof Collection && (type.isArray() || Collection.class.isAssignableFrom(type))) {
+            return readArgument(Json.toJson(value), type, argumentName);
+        }
         if (value instanceof Image image && type == ImageContent.class) {
             return ImageContent.from(image);
         }

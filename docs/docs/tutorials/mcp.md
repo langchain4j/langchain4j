@@ -979,7 +979,8 @@ public static void main(String[] args) throws Exception {
 
     ChatModel model = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
+        .reasoningEffort("none") // gpt-6-luna accepts tools only without reasoning
         .logRequests(true)
         .logResponses(true)
         .build();

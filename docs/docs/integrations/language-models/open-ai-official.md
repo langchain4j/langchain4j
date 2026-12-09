@@ -390,7 +390,7 @@ You can also use `OpenAiOfficialResponsesChatRequestParameters` to configure def
 StreamingChatModel model = OpenAiOfficialResponsesStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
         .defaultRequestParameters(OpenAiOfficialResponsesChatRequestParameters.builder()
-                .modelName("gpt-4o-mini")
+                .modelName("gpt-6-luna")
                 .previousResponseId("resp_abc123")
                 .reasoningEffort("medium")
                 .store(true)
@@ -412,7 +412,7 @@ or passed per-request via `ChatRequest` (per-request parameters override the def
 ChatRequest chatRequest = ChatRequest.builder()
         .messages(UserMessage.from("Hello"))
         .parameters(OpenAiOfficialResponsesChatRequestParameters.builder()
-                .modelName("gpt-4o-mini")
+                .modelName("gpt-6-luna")
                 .previousResponseId("resp_abc123")
                 .store(true)
                 .build())
@@ -544,7 +544,7 @@ or failed.
 ```java
 OpenAiOfficialBatchChatModel batchModel = OpenAiOfficialBatchChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 
 BatchResponse<ChatResponse> submitted = batchModel.submit(new BatchRequest<>(List.of(
@@ -583,7 +583,7 @@ Batch-specific options can be set on the builder:
 ```java
 OpenAiOfficialBatchChatModel batchModel = OpenAiOfficialBatchChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .completionWindow("24h")                          // defaults to 24h
         .batchMetadata(Map.of("owner", "nightly-job"))    // attached to the batch itself
         .inputFileExpiresAfter(Duration.ofDays(14))

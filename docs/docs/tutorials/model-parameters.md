@@ -15,7 +15,7 @@ For example, OpenAI API's parameters can be found at https://platform.openai.com
 
 | Parameter          | Description                                                                                                                                                                                | Type      |
 |--------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------|
-| `modelName`        | The name of the model to use (e.g., gpt-4o, gpt-4o-mini, etc.)                                                                                                                             | `String`  |
+| `modelName`        | The name of the model to use (e.g., gpt-6-luna, gpt-6.2-sol, etc.)                                                                                                                         | `String`  |
 | `temperature`      | What sampling temperature to use, between 0 and 2. Higher values like 0.8 will make the output more random, while lower values like 0.2 will make it more focused and deterministic.       | `Double`  |
 | `maxTokens`        | The maximum number of tokens that can be generated in the chat completion.                                                                                                                 | `Integer` |
 | `frequencyPenalty` | Number between -2.0 and 2.0. Positive values penalize new tokens based on their existing frequency in the text so far, decreasing the model's likelihood to repeat the same line verbatim. | `Double`  |
@@ -36,7 +36,8 @@ We can set every available parameter of the model using the builder pattern as f
 ```java
 OpenAiChatModel model = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
+        .reasoningEffort("none") // gpt-6-luna accepts temperature only without reasoning
         .temperature(0.3)
         .timeout(ofSeconds(60))
         .logRequests(true)

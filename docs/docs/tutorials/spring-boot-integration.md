@@ -48,11 +48,16 @@ For example, for OpenAI (`langchain4j-open-ai`):
 Then, you can configure model parameters in the `application.properties` file as follows:
 ```
 langchain4j.open-ai.chat-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.chat-model.model-name=gpt-4o
+langchain4j.open-ai.chat-model.model-name=gpt-6-luna
+langchain4j.open-ai.chat-model.reasoning-effort=none
 langchain4j.open-ai.chat-model.log-requests=true
 langchain4j.open-ai.chat-model.log-responses=true
 ...
 ```
+
+`reasoning-effort=none` turns off the model's reasoning. You need it for the tools below:
+with `gpt-6-luna`, the OpenAI API that `OpenAiChatModel` uses (Chat Completions) accepts tools
+only without reasoning.
 
 In this case, an instance of `OpenAiChatModel` (an implementation of a `ChatModel`) will be automatically created,
 and you can autowire it where needed:
@@ -186,7 +191,7 @@ Let's say we have two `ChatModel`s configured:
 ```properties
 # OpenAI
 langchain4j.open-ai.chat-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.chat-model.model-name=gpt-4o-mini
+langchain4j.open-ai.chat-model.model-name=gpt-6-luna
 
 # Ollama
 langchain4j.ollama.chat-model.base-url=http://localhost:11434

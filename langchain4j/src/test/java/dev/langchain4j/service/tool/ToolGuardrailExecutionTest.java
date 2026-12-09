@@ -211,11 +211,22 @@ class ToolGuardrailExecutionTest {
         final List<ToolExecutedEvent> toolEvents = new CopyOnWriteArrayList<>();
         final List<ChatMessage> messages =
                 new ArrayList<>(List.of(dev.langchain4j.data.message.UserMessage.from("hello")));
-        final ChatResponse firstResponse = ChatResponse.builder()
-                .aiMessage(AiMessage.from(callWithoutId("{\"q\":\"A\"}"), callWithoutId("{\"q\":\"a\"}")))
-                .build();
+        final ChatResponse firstResponse;
 
-        EqualRequestsLoop() {
+        /** Two calls that an input guardrail rewrites into equal requests. */
+        static EqualRequestsLoop rewrittenToEqualCalls() {
+            return new EqualRequestsLoop(AiMessage.from(callWithoutId("{\"q\":\"A\"}"), callWithoutId("{\"q\":\"a\"}")));
+        }
+
+        /** Two calls that are already equal in the AI message, as a model that sends no ids can make them. */
+        static EqualRequestsLoop equalCalls() {
+            return new EqualRequestsLoop(
+                    AiMessage.from(callWithoutId(ORIGINAL_ARGUMENTS), callWithoutId(ORIGINAL_ARGUMENTS)));
+        }
+
+        private EqualRequestsLoop(AiMessage firstAiMessage) {
+            this.firstResponse =
+                    ChatResponse.builder().aiMessage(firstAiMessage).build();
             ToolInputGuardrail lowercasing = new ToolInputGuardrail() {
                 @Override
                 public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
@@ -293,7 +304,7 @@ class ToolGuardrailExecutionTest {
 
     @Test
     void calls_without_an_id_rewritten_to_the_same_arguments_keep_their_own_results() {
-        var loop = new EqualRequestsLoop();
+        var loop = EqualRequestsLoop.rewrittenToEqualCalls();
 
         var result = loop.context.toolService.executeInferenceAndToolsLoop(
                 loop.context,
@@ -311,7 +322,7 @@ class ToolGuardrailExecutionTest {
 
     @Test
     void calls_without_an_id_rewritten_to_the_same_arguments_keep_their_own_results_without_blocking() {
-        var loop = new EqualRequestsLoop();
+        var loop = EqualRequestsLoop.rewrittenToEqualCalls();
 
         var result = loop.context.toolService.executeInferenceAndToolsLoopAsync(
                 loop.context,
@@ -326,6 +337,45 @@ class ToolGuardrailExecutionTest {
 
         assertThat(result).succeedsWithin(Duration.ofSeconds(10));
         loop.assertEachCallKeptItsOwnResult(result.join());
+    }
+
+    @Test
+    void calls_that_are_already_equal_in_the_ai_message_keep_their_own_results() {
+        var loop = EqualRequestsLoop.equalCalls();
+
+        var result = loop.context.toolService.executeInferenceAndToolsLoop(
+                loop.context,
+                null,
+                loop.firstResponse,
+                ChatRequestParameters.builder().build(),
+                loop.messages,
+                null,
+                loop.invocationContext,
+                loop.toolServiceContext(),
+                false);
+
+        loop.assertEachCallKeptItsOwnResult(result);
+        assertThat(loop.runs).hasValue(2);
+    }
+
+    @Test
+    void calls_that_are_already_equal_in_the_ai_message_keep_their_own_results_without_blocking() {
+        var loop = EqualRequestsLoop.equalCalls();
+
+        var result = loop.context.toolService.executeInferenceAndToolsLoopAsync(
+                loop.context,
+                null,
+                loop.firstResponse,
+                ChatRequestParameters.builder().build(),
+                loop.messages,
+                null,
+                loop.invocationContext,
+                loop.toolServiceContext(),
+                null);
+
+        assertThat(result).succeedsWithin(Duration.ofSeconds(10));
+        loop.assertEachCallKeptItsOwnResult(result.join());
+        assertThat(loop.runs).hasValue(2);
     }
 
     // ---------- no guardrails ----------

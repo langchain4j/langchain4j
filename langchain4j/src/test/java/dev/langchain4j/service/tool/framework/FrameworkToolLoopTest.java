@@ -269,8 +269,8 @@ class FrameworkToolLoopTest {
         ToolExecutionRound round = toolService.startRound(context, INVOCATION, null);
         decide(toolService, round, toolService.toolCallPolicy(context).orElseThrow(), context, TRANSFER_CALL);
 
-        assertThat(round.isNotRun(TRANSFER_CALL)).isTrue();
-        assertThat(round.executeTool(TRANSFER_CALL, null, null).result().resultText())
+        assertThat(round.isNotRun(0)).isTrue();
+        assertThat(round.executeTool(0, TRANSFER_CALL, null, null).result().resultText())
                 .isEqualTo("Transfers are not allowed.");
         assertThat(executedTools).isEmpty();
     }
@@ -303,7 +303,7 @@ class FrameworkToolLoopTest {
                 .extracting(ToolCallWithStatus::status)
                 .containsExactly(ToolCallWithStatus.Status.ALLOWED, ToolCallWithStatus.Status.APPROVED);
         assertThat(askedCalls).containsExactly("transfer");
-        assertThat(round.isNotRun(TRANSFER_CALL)).isFalse();
+        assertThat(round.isNotRun(1)).isFalse();
     }
 
     @Test
@@ -341,7 +341,7 @@ class FrameworkToolLoopTest {
                 .asInstanceOf(InstanceOfAssertFactories.list(ToolCallWithStatus.class))
                 .extracting(ToolCallWithStatus::status)
                 .containsExactly(ToolCallWithStatus.Status.ALLOWED, ToolCallWithStatus.Status.REJECTED);
-        assertThat(round.isNotRun(TRANSFER_CALL)).isTrue();
+        assertThat(round.isNotRun(1)).isTrue();
     }
 
     @Test
@@ -355,11 +355,11 @@ class FrameworkToolLoopTest {
         ToolExecutionRound round = toolService.startRound(resumeContext, INVOCATION, null);
         toolService.applyApprovals(round, List.of(LOOKUP_CALL, TRANSFER_CALL), response, INVOCATION, null);
 
-        assertThat(round.isNotRun(LOOKUP_CALL)).isFalse();
-        assertThat(round.isNotRun(TRANSFER_CALL)).isTrue();
-        assertThat(round.executeTool(LOOKUP_CALL, null, null).result().resultText())
+        assertThat(round.isNotRun(0)).isFalse();
+        assertThat(round.isNotRun(1)).isTrue();
+        assertThat(round.executeTool(0, LOOKUP_CALL, null, null).result().resultText())
                 .isEqualTo("lookup done");
-        assertThat(round.executeTool(TRANSFER_CALL, null, null).result().resultText())
+        assertThat(round.executeTool(1, TRANSFER_CALL, null, null).result().resultText())
                 .isEqualTo("The user said no.");
         assertThat(executedTools).containsExactly("lookup");
     }
@@ -376,11 +376,11 @@ class FrameworkToolLoopTest {
         toolService.applyApprovals(
                 round, List.of(LOOKUP_CALL, TRANSFER_CALL), request.approveAll(), INVOCATION, null);
 
-        assertThat(round.isNotRun(LOOKUP_CALL)).isTrue();
-        assertThat(round.isNotRun(TRANSFER_CALL)).isFalse();
-        assertThat(round.executeTool(LOOKUP_CALL, null, null).result().resultText())
+        assertThat(round.isNotRun(0)).isTrue();
+        assertThat(round.isNotRun(1)).isFalse();
+        assertThat(round.executeTool(0, LOOKUP_CALL, null, null).result().resultText())
                 .contains("changed since the call was decided");
-        round.executeTool(TRANSFER_CALL, null, null);
+        round.executeTool(1, TRANSFER_CALL, null, null);
         assertThat(executedTools).containsExactly("transfer");
     }
 

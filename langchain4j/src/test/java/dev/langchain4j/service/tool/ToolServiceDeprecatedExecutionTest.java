@@ -246,10 +246,10 @@ class ToolServiceDeprecatedExecutionTest {
                 .build();
         ToolExecutionRound round = toolService.startRound(context, CONTEXT, null);
 
-        assertThatThrownBy(() -> round.executeTool(call("search"), null, null))
+        assertThatThrownBy(() -> round.executeTool(0, call("search"), null, null))
                 .isExactlyInstanceOf(UnsupportedFeatureException.class)
                 .hasMessageContaining("decideRound");
-        assertThat(round.startTool(call("search"), null, null, SAME_THREAD))
+        assertThat(round.startTool(1, call("search"), null, null, SAME_THREAD))
                 .failsWithin(5, SECONDS)
                 .withThrowableOfType(ExecutionException.class)
                 .havingRootCause()

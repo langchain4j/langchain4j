@@ -171,7 +171,7 @@ class ToolGuardrailStepsOverrideTest {
     void without_a_policy_the_steps_run() {
         ToolExecutionRound round = new ToolService().startRound(context(), INVOCATION, null);
 
-        GuardedToolExecution execution = round.executeTool(CALL, null, null);
+        GuardedToolExecution execution = round.executeTool(0, CALL, null, null);
 
         assertThat(execution.result().resultText()).isEqualTo("found");
         assertThat(service.steps).containsExactly("input", "tool and output");
@@ -181,7 +181,7 @@ class ToolGuardrailStepsOverrideTest {
     void without_a_policy_the_asynchronous_steps_run() {
         ToolExecutionRound round = new ToolService().startRound(context(), INVOCATION, null);
 
-        assertThat(round.startTool(CALL, null, null, Runnable::run))
+        assertThat(round.startTool(0, CALL, null, null, Runnable::run))
                 .succeedsWithin(Duration.ofSeconds(5))
                 .satisfies(result -> assertThat(result.resultText()).isEqualTo("found"));
         assertThat(service.steps).containsExactly("input async", "tool and output async");
@@ -202,7 +202,7 @@ class ToolGuardrailStepsOverrideTest {
                 context,
                 INVOCATION,
                 null);
-        GuardedToolExecution execution = round.executeTool(CALL, null, null);
+        GuardedToolExecution execution = round.executeTool(0, CALL, null, null);
 
         assertThat(execution.result().resultText()).isEqualTo("found");
         assertThat(service.steps).containsExactly("input", "tool and output");
