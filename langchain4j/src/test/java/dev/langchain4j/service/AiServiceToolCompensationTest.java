@@ -37,6 +37,7 @@ import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.exception.ToolExecutionException;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -2206,6 +2207,39 @@ class AiServiceToolCompensationTest {
                 .containsExactly(tuple("1", "credit", true), tuple("2", "withdraw", true));
         assertThat(model.requests()).hasSize(1);
         assertThat(completed).isNotDone();
+    }
+
+    @Test
+    void token_stream_should_save_a_skipped_call_before_a_later_call_that_ran() {
+        var bank = new CancellingBank();
+        var memory = MessageWindowChatMemory.withMaxMessages(20);
+        var queuedTools = new ArrayDeque<Runnable>();
+        var model = MockStreamingChatModel.thatResponds(AiMessage.from("Paying", List.of(WITHDRAW, CREDIT)));
+        var assistant = AiServices.builder(TokenStreamAssistant.class)
+                .streamingChatModel(StreamingTestModels.streamingOnCallingThread(model))
+                .chatMemory(memory)
+                .tools(bank)
+                .executeToolsConcurrently(queuedTools::addLast)
+                .build();
+
+        assistant
+                .chat("transfer")
+                .onPartialResponseWithContext((text, context) -> bank.streamingHandle = context.streamingHandle())
+                // Run credit after the response is claimed. It cancels while withdraw is still queued.
+                .onIntermediateResponse(response -> queuedTools.removeLast().run())
+                .onError(error -> {
+                    throw new AssertionError(error);
+                })
+                .start();
+
+        assertThat(bank.calls).containsExactly("credit:Mario", "credit finished");
+        assertThat(memory.messages())
+                .filteredOn(ToolExecutionResultMessage.class::isInstance)
+                .map(ToolExecutionResultMessage.class::cast)
+                .extracting(ToolExecutionResultMessage::id, ToolExecutionResultMessage::text)
+                .containsExactly(
+                        tuple(WITHDRAW.id(), "The invocation was cancelled before this tool was executed"),
+                        tuple(CREDIT.id(), "credited"));
     }
 
     @Test
