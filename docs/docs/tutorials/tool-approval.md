@@ -1544,10 +1544,11 @@ For MCP tools, `McpToolCallPolicy.hasSideEffectsToApprove(...)` tells whether a 
   guardrail added are left out, also inside objects, and a value a guardrail rewrote is sent as rewritten. A call whose
   arguments a guardrail restructured (a value became an object or a list, or a list got longer or shorter) is never
   put to the model as a call to judge: it waits for a person, so that an approval always covers the arguments that run.
-- The conversation that the model gets includes the LLM response with the calls. It holds the arguments the LLM sent
-  for every call of the response, also for a call that a tool input guardrail blocked, or whose arguments it changed
-  or restructured. If the reviewing model comes from another provider than the model of the AI Service, that provider
-  receives these arguments too. Do not rely on a guardrail to keep a value from the reviewing model.
+- The conversation that the model gets includes the earlier LLM responses with their calls, as the chat memory keeps
+  them: with the arguments the LLM sent, also where a tool input guardrail changed them. In the LLM response under
+  review, a call that a guardrail blocked or restructured also keeps the arguments the LLM sent. If the reviewing
+  model comes from another provider than the model of the AI Service, that provider receives these arguments too. Do
+  not rely on a guardrail to keep a value from the reviewing model.
 - MCP tool hints come from the MCP server: `McpToolCallPolicy` relies on them only for the servers whose client has
   `trustToolHints(true)`. Set it only for servers you control or trust.
 
