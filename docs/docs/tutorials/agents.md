@@ -3894,6 +3894,8 @@ All of this is kept in the state of the `AgenticScope`, under keys reserved to t
 
 Resuming is at-least-once: a subagent that was running when the scope was last saved runs again, so a subagent with side effects should be idempotent. The [compensating actions](#cross-agent-compensation) do not cover this case: the tool calls to compensate are kept in memory only, so after a restart the ones made before it are not compensated. The subagents that completed are not invoked again. What each pattern does when it is resumed in the middle of a run is the following:
 
+When several instances of an application share the store, two of them can resume the same call at once, for example after a redelivered message. Each saved scope has a version, and the registry saves it with `AgenticScopeStore.save(key, scope, expectedVersion)`: a store that saves the scope only when the copy it holds still has `expectedVersion`, and returns `false` otherwise, makes the first instance to save go on and the call of the other one fail with an `AgenticScopeConflictException`. The default implementation of that method ignores the version, so the last save wins.
+
 | Pattern | When resumed |
 |---|---|
 | Sequence, loop | Continues with the next subagent, in the same iteration for a loop. |

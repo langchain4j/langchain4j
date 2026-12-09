@@ -102,6 +102,12 @@ public class DefaultAgenticScope implements AgenticScope {
 
     private transient boolean evicted;
 
+    /**
+     * The version of the copy of this scope in the store that this instance was loaded from or last saved as, 0 when
+     * it was never saved: see {@link AgenticScopeStore#save(AgenticScopeKey, DefaultAgenticScope, long)}.
+     */
+    private volatile long version;
+
     private static Predicate<Object> serializableStateFilter = Predicate.not(DefaultAgenticScope::isProxy)
             .and(Predicate.not(DefaultAgenticScope::isTokenStream))
             .and(Predicate.not(DefaultAgenticScope::isFuture))
@@ -153,6 +159,7 @@ public class DefaultAgenticScope implements AgenticScope {
         });
         agentInvocations.forEach(invocation -> copy.agentInvocations.add(invocation.persistable()));
         copy.context.addAll(context);
+        copy.version = version;
         return copy;
     }
 
@@ -191,6 +198,18 @@ public class DefaultAgenticScope implements AgenticScope {
     @Override
     public Object memoryId() {
         return memoryId;
+    }
+
+    /**
+     * @return the version of the copy of this scope in the store that this instance was loaded from or last saved
+     *         as, 0 when it was never saved
+     */
+    public long version() {
+        return version;
+    }
+
+    void version(long version) {
+        this.version = version;
     }
 
     @Override
@@ -504,8 +523,9 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
-     * Called by the registry when it evicts this scope, before deleting it from the store, so that an asynchronous
-     * agent completing afterwards does not save it again.
+     * Called by the registry when it evicts this scope, before deleting it from the store, or when the store refused
+     * to save it because another instance saved it first, so that an asynchronous agent completing afterwards, or
+     * the end of the root call, does not save it again.
      */
     void markEvicted() {
         if (kind != Kind.PERSISTENT) {

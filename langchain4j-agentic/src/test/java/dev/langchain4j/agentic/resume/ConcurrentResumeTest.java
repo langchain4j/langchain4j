@@ -1,0 +1,144 @@
+package dev.langchain4j.agentic.resume;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import dev.langchain4j.agentic.Agent;
+import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.scope.AgenticScopeConflictException;
+import dev.langchain4j.agentic.scope.AgenticScopeKey;
+import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.V;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Two instances of the same agentic system share one store and resume the same saved call at once, for example
+ * after a redelivered message: the first one to save the scope goes on, the other one stops.
+ */
+class ConcurrentResumeTest {
+
+    public interface Workflow {
+        @Agent
+        String run(@MemoryId String memoryId, @V("input") String input);
+    }
+
+    /** Saves a scope only when the copy it holds still has the version the scope was loaded from. */
+    static class VersionedStore implements AgenticScopeStore {
+        final Map<AgenticScopeKey, String> json = new ConcurrentHashMap<>();
+
+        @Override
+        public boolean save(AgenticScopeKey key, DefaultAgenticScope scope) {
+            json.put(key, AgenticScopeSerializer.toJson(scope));
+            return true;
+        }
+
+        @Override
+        public boolean save(AgenticScopeKey key, DefaultAgenticScope scope, long expectedVersion) {
+            AtomicBoolean saved = new AtomicBoolean();
+            json.compute(key, (k, current) -> {
+                long currentVersion = current == null
+                        ? 0
+                        : AgenticScopeSerializer.fromJson(current).version();
+                if (currentVersion != expectedVersion) {
+                    return current;
+                }
+                saved.set(true);
+                return AgenticScopeSerializer.toJson(scope);
+            });
+            return saved.get();
+        }
+
+        @Override
+        public Optional<DefaultAgenticScope> load(AgenticScopeKey key) {
+            return Optional.ofNullable(json.get(key)).map(AgenticScopeSerializer::fromJson);
+        }
+
+        @Override
+        public boolean delete(AgenticScopeKey key) {
+            return json.remove(key) != null;
+        }
+
+        @Override
+        public Set<AgenticScopeKey> getAllKeys() {
+            return json.keySet();
+        }
+    }
+
+    @Test
+    void only_one_of_two_instances_resuming_the_same_call_goes_on() throws Exception {
+        VersionedStore store = new VersionedStore();
+
+        // a first instance runs the call to its end, and the store keeps the copy saved right after "validate", as
+        // if that instance died during "charge"
+        VersionedStore recording = new VersionedStore() {
+            @Override
+            public boolean save(AgenticScopeKey key, DefaultAgenticScope scope, long expectedVersion) {
+                String copy = AgenticScopeSerializer.toJson(scope);
+                if (!store.json.containsKey(key) && copy.contains("validated") && copy.contains("__planner_state_")) {
+                    store.json.put(key, copy);
+                }
+                return super.save(key, scope, expectedVersion);
+            }
+        };
+        AgenticServices.sequenceBuilder(Workflow.class)
+                .agenticScopeStore(recording)
+                .subAgents(
+                        AgenticServices.agentAction(s -> s.writeState("validated", true)),
+                        AgenticServices.agentAction(s -> s.writeState("charged", true)),
+                        AgenticServices.agentAction(s -> s.writeState("shipped", true)))
+                .output(s -> "done")
+                .build()
+                .run("order-1", "in");
+        assertThat(store.json).as("copy saved after validate").hasSize(1);
+        long savedVersion =
+                store.load(store.json.keySet().iterator().next()).orElseThrow().version();
+        assertThat(savedVersion).isPositive();
+
+        // two new instances resume the same call at the same time: both load the copy and run "charge", which was
+        // running when the first instance died (at-least-once), but only the first one saving goes on to "ship"
+        CountDownLatch bothCharging = new CountDownLatch(2);
+        AtomicInteger charged = new AtomicInteger();
+        AtomicInteger shipped = new AtomicInteger();
+        Runnable instance = () -> AgenticServices.sequenceBuilder(Workflow.class)
+                .agenticScopeStore(store)
+                .subAgents(
+                        AgenticServices.agentAction(s -> s.writeState("validated", true)),
+                        AgenticServices.agentAction(s -> {
+                            charged.incrementAndGet();
+                            bothCharging.countDown();
+                            try {
+                                bothCharging.await(5, TimeUnit.SECONDS);
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                            }
+                        }),
+                        AgenticServices.agentAction(s -> shipped.incrementAndGet()))
+                .output(s -> "done")
+                .build()
+                .run("order-1", "in");
+
+        List<CompletableFuture<Void>> instances =
+                List.of(CompletableFuture.runAsync(instance), CompletableFuture.runAsync(instance));
+        List<Throwable> failures = instances.stream()
+                .map(f -> f.handle((ok, e) -> e).join())
+                .filter(e -> e != null)
+                .toList();
+
+        assertThat(charged.get()).as("charge runs").isEqualTo(2);
+        assertThat(shipped.get()).as("ship runs").isEqualTo(1);
+        assertThat(failures).hasSize(1);
+        assertThat(failures.get(0)).hasRootCauseInstanceOf(AgenticScopeConflictException.class);
+    }
+}

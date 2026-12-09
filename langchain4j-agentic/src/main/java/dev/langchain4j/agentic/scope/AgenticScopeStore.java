@@ -25,9 +25,31 @@ public interface AgenticScopeStore {
      * Saves or updates a AgenticScope instance.
      *
      * @param agenticScope the AgenticScope to persist
-     * @return true if the operation was successful
+     * @return true if the operation was successful; when false, the call using the scope fails with an
+     *         {@link AgenticScopeConflictException}
      */
     boolean save(AgenticScopeKey key, DefaultAgenticScope agenticScope);
+
+    /**
+     * Saves or updates a AgenticScope instance only if the copy in the store still has the given version, so that two
+     * instances of an application resuming the same call do not both go on with it: the first one to save wins, and
+     * the call of the other one fails with an {@link AgenticScopeConflictException}.
+     * <p>
+     * The scope to save already carries its new version, {@link DefaultAgenticScope#version()}, which is
+     * {@code expectedVersion + 1}. A store supporting this check saves the scope, atomically, only when the copy it
+     * holds has {@code expectedVersion}, or when it holds none and {@code expectedVersion} is 0, and returns false
+     * otherwise. The default implementation does not check the version and calls
+     * {@link #save(AgenticScopeKey, DefaultAgenticScope)}, so the last save wins.
+     *
+     * @param key the key of the AgenticScope
+     * @param agenticScope the AgenticScope to persist
+     * @param expectedVersion the version of the copy in the store that this scope was loaded from or last saved as,
+     *        0 when it was never saved
+     * @return true if the operation was successful, false if the copy in the store has another version
+     */
+    default boolean save(AgenticScopeKey key, DefaultAgenticScope agenticScope, long expectedVersion) {
+        return save(key, agenticScope);
+    }
 
     /**
      * Loads a AgenticScope by its ID.

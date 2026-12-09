@@ -1,15 +1,14 @@
 package dev.langchain4j.agentic.scope;
 
+import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.beforeAgenticScopeDestroyed;
+import static dev.langchain4j.agentic.scope.DefaultAgenticScope.ephemeralAgenticScope;
+
 import dev.langchain4j.Internal;
 import dev.langchain4j.agentic.observability.AgentListener;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.jspecify.annotations.Nullable;
-
-import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.beforeAgenticScopeDestroyed;
-import static dev.langchain4j.agentic.scope.DefaultAgenticScope.ephemeralAgenticScope;
 
 /**
  * Singleton registry for managing AgenticScope instances.
@@ -43,9 +42,24 @@ public class AgenticScopeRegistry {
         return store != null;
     }
 
+    /**
+     * Saves the scope with the next version, expecting the store to still hold the version this instance was loaded
+     * from or last saved as. When the store refuses the save, another instance saved this scope in the meantime,
+     * for example by resuming the same call: this instance stops using the scope, which is dropped from memory
+     * without being saved again, and the call fails with an {@link AgenticScopeConflictException}.
+     */
     public void update(DefaultAgenticScope agenticScope) {
-        if (hasStore()) {
-            store.save(new AgenticScopeKey(agentId, agenticScope.memoryId()), agenticScope);
+        if (!hasStore()) {
+            return;
+        }
+        AgenticScopeKey key = new AgenticScopeKey(agentId, agenticScope.memoryId());
+        long expectedVersion = agenticScope.version();
+        agenticScope.version(expectedVersion + 1);
+        if (!store.save(key, agenticScope, expectedVersion)) {
+            agenticScope.version(expectedVersion);
+            agenticScope.markEvicted();
+            inMemoryAgenticScope.remove(key, agenticScope);
+            throw new AgenticScopeConflictException(key, expectedVersion);
         }
     }
 
@@ -57,7 +71,8 @@ public class AgenticScopeRegistry {
                     .map(loaded -> {
                         inMemoryAgenticScope.put(key, loaded);
                         return loaded;
-                    }).orElse(null);
+                    })
+                    .orElse(null);
         }
         return agenticScope;
     }
@@ -70,7 +85,8 @@ public class AgenticScopeRegistry {
     }
 
     public DefaultAgenticScope create(Object memoryId) {
-        DefaultAgenticScope agenticScope = new DefaultAgenticScope(memoryId, hasStore() ? DefaultAgenticScope.Kind.PERSISTENT : DefaultAgenticScope.Kind.REGISTERED);
+        DefaultAgenticScope agenticScope = new DefaultAgenticScope(
+                memoryId, hasStore() ? DefaultAgenticScope.Kind.PERSISTENT : DefaultAgenticScope.Kind.REGISTERED);
         register(agenticScope);
         return agenticScope;
     }
