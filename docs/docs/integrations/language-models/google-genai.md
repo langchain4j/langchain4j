@@ -13,18 +13,20 @@ https://github.com/googleapis/java-genai
 ## Table of Contents
 
 - [Maven Dependency](#maven-dependency)
-- [API Key](#api-key)
+- [Authentication](#authentication)
 - [Models Available](#models-available)
-- [GoogleGenAiChatModel](#googlegenAichatmodel)
+- [GoogleGenAiChatModel](#googlegenaichatmodel)
     - [Configuring](#configuring)
 - [GoogleGenAiStreamingChatModel](#googlegenaistreamingchatmodel)
     - [Executor](#executor)
 - [GoogleGenAiEmbeddingModel](#googlegenaiembeddingmodel)
 - [GoogleGenAiImageModel](#googlegenaiimagemodel)
 - [GoogleGenAiTextToSpeechModel](#googlegenaitexttospeechmodel)
+- [GoogleGenAiDecisionModel](#googlegenaidecisionmodel)
 - [Request & Response Logging](#request--response-logging)
 - [Batch API](#batch-api)
 - [Tools](#tools)
+    - [Combining your tools with built-in tools](#combining-your-tools-with-built-in-tools)
 - [Code Execution](#code-execution)
 - [JSON Schema / Structured Outputs](#json-schema--structured-outputs)
 - [Grounding Metadata](#grounding-metadata)
@@ -32,7 +34,7 @@ https://github.com/googleapis/java-genai
 - [File API](#file-api)
 - [Cached Content Support](#cached-content-support)
 - [Thinking Models (Gemini 3.0+)](#thinking-models-gemini-30)
-- [Token Usage](#token-usage)
+- [Token Usage & Automatic Continuation](#token-usage--automatic-continuation)
 - [Multimodality (Audio, Video, PDF)](#multimodality-audio-video-pdf)
 - [Audio Transcription](#audio-transcription)
 - [Image Generation Output](#image-generation-output)
@@ -45,7 +47,7 @@ https://github.com/googleapis/java-genai
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-google-genai</artifactId>
-    <version>1.23.0-beta33</version>
+    <version>1.24.1-beta34</version>
 </dependency>
 ```
 
@@ -67,6 +69,40 @@ ChatModel gemini = GoogleGenAiChatModel.builder()
     // .googleCredentials(...) // Optional: explicitly provide credentials
     .projectId("your-google-cloud-project-id")
     .location("us-central1")
+    .modelName("gemini-2.5-flash")
+    .build();
+```
+
+### API version
+
+The clients that LangChain4j builds call version `v1beta` of the Gemini Developer API. To call another version, set
+`apiVersion(...)` on the builder, or the `GOOGLE_GENAI_API_VERSION` environment variable:
+
+```java
+ChatModel gemini = GoogleGenAiChatModel.builder()
+    .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
+    .modelName("gemini-2.5-flash")
+    .apiVersion("v1")
+    .build();
+```
+
+Some features, such as speech generation and explicit context caching, and model aliases such as `gemini-flash-latest`,
+are available on `v1beta` only.
+
+### Using your own `Client`
+
+Every builder of this module also takes a preconfigured `com.google.genai.Client` with `.client(...)`. The API version
+is then the one of your client, and the Google GenAI SDK uses `v1` by default on the Gemini Developer API. To use the
+features that are available on `v1beta` only, set the API version on your client:
+
+```java
+Client client = Client.builder()
+    .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
+    .httpOptions(HttpOptions.builder().apiVersion("v1beta").build())
+    .build();
+
+ChatModel gemini = GoogleGenAiChatModel.builder()
+    .client(client)
     .modelName("gemini-2.5-flash")
     .build();
 ```
@@ -128,7 +164,7 @@ ChatModel gemini = GoogleGenAiChatModel.builder()
     .topK(64)
     .seed(42)
     .maxOutputTokens(8192)
-    .timeout(Duration.ofSeconds(60))
+    .timeout(Duration.ofSeconds(60)) // limits each HTTP request as a whole (when streaming: the complete stream); default: 20 minutes
     .maxRetries(2)
     .stopSequences(List.of(...))
     .safetySettings(List.of(...))
@@ -341,6 +377,35 @@ WeatherAssistant weatherAssistant = AiServices.builder(WeatherAssistant.class)
 String response = weatherAssistant.chat("What is the weather forecast for Tokyo?");
 ```
 
+### Combining your tools with built-in tools
+
+Your tools can be used in the same request as Google Search, Google Maps, URL context and code execution:
+the model can search the web or run code first, then call one of your tools with the result.
+
+```java
+ChatModel gemini = GoogleGenAiChatModel.builder()
+    .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
+    .modelName("gemini-3.8-flash")
+    .enableGoogleSearch(true)
+    .build();
+
+WeatherAssistant weatherAssistant = AiServices.builder(WeatherAssistant.class)
+    .chatModel(gemini)
+    .tools(weatherForecastService)
+    .build();
+
+String response = weatherAssistant.chat("Which city hosts the next Summer Olympics, and what is its weather forecast?");
+```
+
+- The Gemini API accepts this combination only from Gemini 3 models on, and lists it as a preview feature.
+- On Vertex AI, `gemini-3.8-flash` and `gemini-3.1-flash-lite` accept Google Search or code execution together with your tools.
+  Vertex AI does not return the `toolCall` and `toolResponse` parts of a search, so only the executed code is kept in the `AiMessage`.
+- The searches, page reads and code runs that the API returns are kept in the `AiMessage` and sent with it in the next request,
+  as the Gemini API requires. Without them, a model can run the search again or repeat the call to your tool,
+  so keep the `AiMessage` in the chat memory as it was returned.
+- They also count as input tokens in every later request of the conversation: from a few dozen tokens for a search
+  on `gemini-3.8-flash` to several thousand for Google Maps results on `gemini-4-argon`.
+
 ## Code Execution
 
 With `enableCodeExecution(true)`, Gemini can write Python code, run it in a sandbox hosted by Google, and use the result in its answer.
@@ -377,7 +442,10 @@ When the code fails or runs too long, the outcome (`OUTCOME_FAILED` or `OUTCOME_
 
 - Charts the code draws, for example with matplotlib, are returned as images: see `response.aiMessage().images()`.
 - The code is Python, runs for at most 30 seconds, and can only use the libraries of the sandbox, such as numpy, pandas and matplotlib.
-- The current Gemini models reject a request that combines code execution with your own tools. The same applies to Google Search.
+- The executed code and its output stay in the `AiMessage` (in its text with `includeCodeExecutionOutput(true)`, otherwise in its attributes)
+  and are sent back to the model in the next requests of the conversation, so the model knows what it already ran.
+  They count as input tokens in each of those requests.
+- Code execution can be used together with your own tools, see [Combining your tools with built-in tools](#combining-your-tools-with-built-in-tools).
 
 To read the code and its result as SDK objects, use the raw response:
 
@@ -491,7 +559,7 @@ caches.deleteCache(cache.name().orElseThrow());
 ## Thinking Models (Gemini 3.0+)
 
 Gemini 3.0 models (like `gemini-3.0-pro` and `gemini-3.0-flash`) support advanced reasoning (thinking) capabilities. 
-You can enable this by specifying a `thinkingLevel` during model configuration. The supported values are `"MINIMAL"`, `"LOW"`, `"MEDIUM"`, and `"HIGH"`:
+You can enable this by specifying a `thinkingLevel` during model configuration. The supported values are `"MINIMAL"`, `"LOW"`, `"MEDIUM"`, `"HIGH"`, and `"XHIGH"`:
 
 ```java
 ChatModel gemini = GoogleGenAiChatModel.builder()
@@ -672,6 +740,26 @@ A line that does not start with a speaker name belongs to the turn above it, so 
 
 To get the audio from a `ChatModel` instead, see [Speech / Audio Generation Output](#speech--audio-generation-output).
 
+## GoogleGenAiDecisionModel
+
+The `GoogleGenAiDecisionModel` evaluates yes/no, choice and scale questions against a shared multimodal or conversation input using Gemini decision models such as `gemini-decision-1`, returning calibrated probabilities.
+
+```java
+DecisionModel decisionModel = GoogleGenAiDecisionModel.builder()
+    .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
+    .modelName("gemini-decision-1")
+    .build();
+
+DecisionResponse response = decisionModel.decide(DecisionRequest.builder()
+    .input("Help! My payouts have been failing for 3 days.")
+    .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+    .build());
+
+double probability = response.yesNo("urgent").probability();
+```
+
+See [Google Gen AI Decision Models](/integrations/decision-models/google-genai) for full details.
+
 ## Batch API
 
 The Google Gen AI integration provides support for the Batch API, allowing you to run operations asynchronously in the background. The following batch models are supported:
@@ -803,6 +891,22 @@ ChatResponse response = gemini.chat(ChatRequest.builder()
     ))
     .build());
 ```
+
+This integration passes media given by a `gs://`, `http://` or `https://` URL on to Gemini as it is, and Gemini
+downloads the media itself. Any other URL, such as a `file:` URL, is rejected with an `UnsupportedFeatureException`.
+To send a local file, create the content from its path, with `ImageContent.from(Path, String)`,
+`PdfFileContent.from(Path)`, `AudioContent.from(Path, String)` or `VideoContent.from(Path, String)`.
+Media that has both content and a URL is sent as content.
+
+Gemini must be able to read the URL, for example a public `https` URL, and Gemini's rules for media given by URL
+apply, such as the size of each file, the media types and the number of files per request: see the
+[Gemini API documentation](https://ai.google.dev/gemini-api/docs/file-input-methods) and the
+[Vertex AI documentation](https://cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference).
+A chat memory sends the media URLs of earlier messages again with every request.
+Google reads a `gs://` URL with the permissions of your Google Cloud project, so pass on only `gs://` URLs that your
+application chose.
+The MIME type is taken from the file extension of the URL. When the URL has no known file extension, give the MIME
+type explicitly, for example `ImageContent.from(Image.builder().url(url).mimeType("image/jpeg").build())`.
 
 ## Audio Transcription
 

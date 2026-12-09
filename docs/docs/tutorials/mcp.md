@@ -1,11 +1,8 @@
+---
+description: "Connect to Model Context Protocol (MCP) servers over Streamable HTTP or stdio and use their tools, resources and prompts in LangChain4j."
+---
+
 # Model Context Protocol (MCP)
-
-:::note
-An MCP client can execute tools without blocking a thread via `executeToolAsync(...)`, used by the asynchronous
-and reactive AI Service modes.
-See [Non-blocking and Reactive](/tutorials/non-blocking).
-:::
-
 
 LangChain4j supports the Model Context Protocol (MCP) to communicate with
 MCP compliant servers that can provide and execute tools. General
@@ -141,12 +138,8 @@ Things to know when you use your own HTTP client:
 - **Error responses:** when the server answers with an error status, for example `404` for an expired
   session, the JDK, OkHttp and Apache clients report it as soon as the response headers arrive. The
   transport then fails the request with an `HttpException` that carries the status code, or starts a
-  new session, right away. Other clients may report the error only after they have read the whole
-  response body. With protocol `2026-07-28`, a server may also reject a request with a client error
-  status and a JSON-RPC error in a JSON body, for example `404` with error code `-32601` for a method
-  it does not know. For such a response, the transport reads the body, and the request fails with the
-  server's JSON-RPC error, the same as when the error comes with status `200`. This applies to every
-  `4xx` status except `401`, `403` and `429`, which always fail the request with their status code.
+  new session, right away, without reading the response body. Other clients may report the error only
+  after they have read the whole response body.
 
 Closing the transport cancels its open requests. A client built from `httpClientBuilder(...)` is
 closed with the transport if it implements `AutoCloseable` (the JDK client does). To share one client
@@ -265,6 +258,9 @@ arrive within `protocolDetectionTimeout`. A few error codes are handled differen
 server answers with an "unsupported protocol version" error (`-32022`), the client starts
 again with one of the versions that the error lists, and fails to start if it lists none. If
 the server answers with `-32020` or `-32021`, the client fails to start with that error.
+Over Streamable HTTP, these codes are only seen in an error sent with a successful status: an
+error status, such as `400`, makes the client treat the server as a legacy server, whatever the
+response body says.
 `protocolDetectionTimeout` defaults to `initializationTimeout` (30 seconds), because a server
 started as a subprocess needs time to boot before it can answer anything, and giving up too
 early would make a modern server look like a legacy one.
@@ -366,7 +362,133 @@ Bot bot = AiServices.builder(Bot.class)
     .build();
 ```
 
+Tools given as a `Map` have the source `ToolSource.programmatic()`, so [tool guardrails](#guarding-mcp-tools) cannot
+tell that they come from an MCP server. To give them their MCP source, provide them as `AiServiceTool`s instead:
+
+```java
+List<AiServiceTool> tools = mcpClient.listTools().stream()
+        .map(tool -> AiServiceTool.builder()
+                .toolSpecification(tool)
+                .toolExecutor(new McpToolExecutor(mcpClient))
+                .toolSource(ToolSource.mcp(mcpClient.key()))
+                .build())
+        .toList();
+
+Bot bot = AiServices.builder(Bot.class)
+    .chatModel(model)
+    .tools(tools)
+    .build();
+```
+
+`ToolSource.mcp(..)` requires a non-blank key. Set the key of the client with `DefaultMcpClient.Builder#key(..)`:
+without it, the key is a random UUID, which a guardrail cannot recognize the server by.
+
 More information on tool support in LangChain4j can be found [here](/tutorials/tools).
+
+### Guarding MCP tools
+
+The text that an MCP server returns, including the text of an error result (`isError: true`), reaches the LLM, and it
+may carry [indirect prompt injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/). Use
+[tool guardrails](/tutorials/tool-guardrails) to check it. They run for MCP tools like for any other tool, so
+there is no need to wrap the `ToolExecutor` of MCP tools to validate them. A `toolWrapper` set on the `McpToolProvider`
+builder runs inside the guardrails: the input guardrails run before it, and the output guardrails after it.
+
+Tool guardrails check the tool calls and their results. They do not check the tool names, descriptions and parameter
+schemas that an MCP server sends, which also reach the LLM. To vet those, use the `filter(..)` (see
+[MCP Tool Provider](#mcp-tool-provider)) or the `toolSpecificationMapper(..)` (see
+[MCP Tool Specification Mapping](#mcp-tool-specification-mapping)) of the `McpToolProvider` builder.
+
+:::caution
+In a Quarkus application, the tool guardrails described here are not applied yet, also to the AI Services that you
+build with `AiServices.builder(..)`: the Quarkus LangChain4j extension builds them, with its own tool loop and its
+own tool guardrails (see [Tool Guardrails](/tutorials/tool-guardrails)).
+:::
+
+Set the guardrails on the `AiServices` builder. They apply to every tool, so they tell the tools apart by the
+[`ToolSource`](/tutorials/tool-guardrails#telling-the-tools-apart-toolsource) of the request. For an MCP tool, the
+`McpToolProvider` sets it to a `ToolSource.Mcp` whose `serverKeys()` holds the `key` of the `McpClient` of the tool.
+
+For a security check, check every tool by default, and skip only the MCP servers that you list as trusted. A
+guardrail that checks only the servers it knows about would silently skip a server that you add later, or a client
+without a stable key (see the warning below):
+
+```java
+public class UntrustedContentOutputGuardrail implements ToolOutputGuardrail {
+
+    // the MCP servers you trust, by the key of their McpClient
+    private static final Set<String> TRUSTED_SERVERS = Set.of("internal-docs");
+
+    private static final Pattern INJECTION = Pattern.compile(
+            "ignore (all )?(previous|prior) instructions", Pattern.CASE_INSENSITIVE);
+
+    @Override
+    public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+        if (request.toolSource() instanceof ToolSource.Mcp mcp
+                && !mcp.serverKeys().isEmpty()
+                && TRUSTED_SERVERS.containsAll(mcp.serverKeys())) {
+            return success(); // every server of this tool is trusted
+        }
+
+        // the text is untrusted, also when request.isError() is true
+        return looksLikeAnInjection(request.text())
+                ? failure("The result of this tool was blocked. Do not call it again with the same arguments.")
+                : success();
+    }
+
+    private static boolean looksLikeAnInjection(String text) {
+        return INJECTION.matcher(text).find(); // a simple example: use the checks that fit your application
+    }
+}
+```
+
+`serverKeys()` holds only the keys that are known: a client without a key adds none, and neither do clients of one
+`McpToolProvider` that share a key (a warning is logged), since a guardrail could not tell their servers apart. So a
+trust decision must check that there is at least one key and that **all** of them are trusted. The key is the only
+thing that tells the servers apart: give each server its own key, chosen by your application (never taken from the
+server or from user input). Clients of different `McpToolProvider`s are not compared, so a client of an untrusted
+server that has the key of a trusted one in another provider is trusted too.
+
+Give each client a key, and set the guardrail on the AI Service:
+
+```java
+McpClient githubClient = DefaultMcpClient.builder()
+        .key("github") // set a key: see the warning below
+        .transport(githubTransport)
+        .build();
+
+McpClient docsClient = DefaultMcpClient.builder()
+        .key("internal-docs")
+        .transport(docsTransport)
+        .build();
+
+McpToolProvider toolProvider = McpToolProvider.builder()
+        .mcpClients(githubClient, docsClient)
+        .build();
+
+Bot bot = AiServices.builder(Bot.class)
+        .chatModel(model)
+        .toolProvider(toolProvider)
+        .toolOutputGuardrails(new UntrustedContentOutputGuardrail())
+        .build();
+```
+
+The results of the `github` tools are checked, and the results of the `internal-docs` tools are not.
+
+:::warning
+A `DefaultMcpClient` uses a **random UUID** as its key when you do not set one with
+`DefaultMcpClient.builder().key(...)`, and that key changes at every start. It is never in your list of trusted
+servers, so the tools of that client are checked, but a guardrail cannot recognize the server by it. **Set a stable
+`key(...)` on every client that a guardrail must recognize.** The tools of a client whose key is `null` or blank get
+a `ToolSource.Mcp` with no `serverKeys()`: `involves(...)` is `false` for them, the check above does not skip them,
+and a warning is logged once for that client.
+:::
+
+The source of the [resources as tools](#exposing-resources-automatically-via-synthetic-tools) (`list_resources` and
+`get_resource`, by default) holds the keys of all the clients of the call: one key with one client, several keys
+with several clients. If one of those clients has no key, it holds no key at all, since these tools also reach that
+client. With the check above, they are skipped only when all those servers are trusted. With a single
+client, their source is the same as the source of the regular tools of that client, so to treat them differently,
+check their `toolName()`.
 
 ### MCP Tool Name Mapping
 
@@ -617,6 +739,8 @@ the MCP tool provider will automatically add two synthetic tools to the result o
 along the 'regular' tools that are supported by the backing MCP servers. One tool should serve for obtaining
 a list of resources and the other for obtaining a particular resource. LangChain4j provides
 a default implementation named `DefaultMcpResourcesAsToolsPresenter` that adds these two tools:
+
+**_NOTE:_** `list_resources` and `get_resource` reach the MCP clients the tools were provided for: all the clients of the provider, unless a subclass passes a subset to one of the protected `provideTools(...)` overloads. They are not emitted when there is no client. They can be guarded like any other tool, see [Guarding MCP tools](#guarding-mcp-tools).
 
 **_NOTE:_** The rest of this section describes `DefaultMcpResourcesAsToolsPresenter`. You may plug in your own implementation
 that behaves differently.
@@ -894,6 +1018,12 @@ ToolExecutionRequest request = ToolExecutionRequest.builder()
 String toolResult = mcpClient.executeTool(request);
 ```
 
+:::note
+An MCP client can execute tools without blocking a thread via `executeToolAsync(...)`, used by the asynchronous
+and reactive AI Service modes.
+See [Non-blocking and Reactive](/tutorials/non-blocking).
+:::
+
 ## Notes about Tool Caching
 
 `DefaultMcpClient` maintains an internal cache of MCP tools. Once retrieved, the
@@ -909,6 +1039,31 @@ McpClient mcpClient = new DefaultMcpClient.Builder()
     .cacheToolList(false)
     .build();
 ```
+
+## Limit on Tool Input Schemas
+
+A tool input schema can use `allOf` with `$ref` to include a definition from `$defs`.
+`DefaultMcpClient` copies the referenced definition into the schema each time it is used,
+so a small schema that references the same definitions many times can grow very large.
+The copies are also sent to the model in every request that includes the tool.
+To protect your application from such schemas, the copies may add at most 10,000,000 characters
+(an estimate of their JSON size) to the tools of one tools/list response (one page of the tool list).
+The tools of a response share this limit, in the order the server lists them.
+A tool that goes over the limit is left out of the tool list, and the client logs a warning that names the tool.
+When the limit is used up, later tools in the same response that use `allOf` with `$ref` are also left out.
+If a server you trust has tools with very large schemas, you can raise the limit:
+
+```java
+McpClient mcpClient = new DefaultMcpClient.Builder()
+    .key("MyMCPClient")
+    .transport(transport)
+    .maxToolSchemaSize(50_000_000)
+    .build();
+```
+
+The client also leaves out a tool whose input schema nests more than 64 `$ref` definitions inside `allOf`,
+or is nested more than 500 levels deep while definitions are copied.
+These two limits are fixed. If a tool hits one of them, the warning says so, and the schema must be simplified on the server.
 
 ## MCP Registry client
 

@@ -24,6 +24,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.TextContent;
+import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.exception.ToolExecutionException;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.mcp.client.transport.McpOperationHandler;
@@ -51,6 +52,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -59,6 +61,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 
@@ -110,6 +114,54 @@ public class DefaultMcpClientTest {
 
         // then: the transport is closed
         verify(transport).close();
+    }
+
+    @Test
+    public void executeToolAsync_should_return_a_failed_future_when_the_client_is_closed() throws Exception {
+        // given
+        final McpTransport transport = getMinimalMcpTransportMock();
+        DefaultMcpClient client =
+                new DefaultMcpClient.Builder().transport(transport).build();
+        client.close();
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .id("1")
+                .name("echo")
+                .arguments("{}")
+                .build();
+
+        // when
+        CompletableFuture<ToolExecutionResult> future = client.executeToolAsync(request, null);
+
+        // then
+        assertThat(future)
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableThat()
+                .havingCause()
+                .isInstanceOf(IllegalStateException.class)
+                .withMessage("The client is closed");
+    }
+
+    @Test
+    public void executeToolAsync_should_return_a_failed_future_for_invalid_arguments() throws Exception {
+        // given
+        final McpTransport transport = getMinimalMcpTransportMock();
+        DefaultMcpClient client =
+                new DefaultMcpClient.Builder().transport(transport).build();
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .id("1")
+                .name("echo")
+                .arguments("{not json")
+                .build();
+
+        // when
+        CompletableFuture<ToolExecutionResult> future = client.executeToolAsync(request, null);
+
+        // then
+        assertThat(future)
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableThat()
+                .havingCause()
+                .isInstanceOf(ToolArgumentsException.class);
     }
 
     @Test
@@ -1903,6 +1955,115 @@ public class DefaultMcpClientTest {
         assertThatThrownBy(client::listTools)
                 .isInstanceOf(IllegalResponseException.class)
                 .hasMessage("Result does not contain 'tools' element");
+    }
+
+    @Test
+    public void concurrent_list_tools_caller_fails_when_the_running_fetch_fails_with_an_error() throws Exception {
+        McpTransport transport = getModernStdioTransportMock();
+        CountDownLatch fetchStarted = new CountDownLatch(1);
+        CountDownLatch releaseFetch = new CountDownLatch(1);
+        AtomicInteger toolListRequests = new AtomicInteger();
+        when(transport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> {
+            McpCallContext context = invocation.getArgument(0);
+            if (context.message() instanceof McpListToolsRequest) {
+                toolListRequests.incrementAndGet();
+                fetchStarted.countDown();
+                releaseFetch.await();
+                throw new StackOverflowError("simulated");
+            }
+            return CompletableFuture.completedFuture(getDiscoverResult().toString());
+        });
+        DefaultMcpClient client = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .protocolVersion("2026-07-28")
+                .subscribeToToolListChanges(false)
+                .subscribeToPromptListChanges(false)
+                .subscribeToResourceListChanges(false)
+                .build();
+        AtomicReference<Throwable> firstFailure = new AtomicReference<>();
+        AtomicReference<Throwable> secondFailure = new AtomicReference<>();
+        Thread first = listToolsInDaemonThread(client, firstFailure);
+        first.start();
+        assertThat(fetchStarted.await(5, TimeUnit.SECONDS)).isTrue();
+        Thread second = listToolsInDaemonThread(client, secondFailure);
+        second.start();
+        // wait until the second caller is parked on the fetch that the first caller is running
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (second.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertThat(second.getState()).isEqualTo(Thread.State.WAITING);
+
+        releaseFetch.countDown();
+        first.join(5_000);
+        // before the fix, the second caller waited forever for a result that never came
+        second.join(5_000);
+
+        assertThat(second.isAlive()).isFalse();
+        assertThat(firstFailure.get()).isInstanceOf(StackOverflowError.class);
+        assertThat(secondFailure.get()).isInstanceOf(StackOverflowError.class);
+        assertThat(toolListRequests).hasValue(1);
+    }
+
+    private static Thread listToolsInDaemonThread(DefaultMcpClient client, AtomicReference<Throwable> failure) {
+        Thread thread = new Thread(() -> {
+            try {
+                client.listTools();
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        });
+        thread.setDaemon(true);
+        return thread;
+    }
+
+    @Test
+    public void list_tools_excludes_a_tool_over_the_configured_max_tool_schema_size() {
+        String toolsList = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resultType\":\"complete\",\"tools\":["
+                + "{\"name\":\"with_ref\",\"inputSchema\":{\"type\":\"object\","
+                + "\"$defs\":{\"A\":{\"properties\":{\"x\":{\"type\":\"string\"}}}},"
+                + "\"allOf\":[{\"$ref\":\"#/$defs/A\"}]}},"
+                + "{\"name\":\"plain\",\"inputSchema\":{\"type\":\"object\"}}]}}";
+
+        assertThat(clientListingTools(toolsList, null).listTools())
+                .extracting(ToolSpecification::name)
+                .containsExactly("with_ref", "plain");
+        assertThat(clientListingTools(toolsList, 1).listTools())
+                .extracting(ToolSpecification::name)
+                .containsExactly("plain");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, -1})
+    public void max_tool_schema_size_must_be_greater_than_zero(int maxToolSchemaSize) {
+        McpTransport transport = getModernStdioTransportMock();
+        DefaultMcpClient.Builder builder =
+                new DefaultMcpClient.Builder().transport(transport).maxToolSchemaSize(maxToolSchemaSize);
+
+        assertThatThrownBy(builder::build)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("maxToolSchemaSize must be greater than zero, but is: " + maxToolSchemaSize);
+        verify(transport, never()).start(any());
+        verify(transport, never()).stop();
+    }
+
+    private static DefaultMcpClient clientListingTools(String toolsList, Integer maxToolSchemaSize) {
+        McpTransport transport = getModernStdioTransportMock();
+        when(transport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> {
+            McpCallContext context = invocation.getArgument(0);
+            if (context.message() instanceof McpListToolsRequest) {
+                return CompletableFuture.completedFuture(toolsList);
+            }
+            return CompletableFuture.completedFuture(getDiscoverResult().toString());
+        });
+        return new DefaultMcpClient.Builder()
+                .transport(transport)
+                .protocolVersion("2026-07-28")
+                .subscribeToToolListChanges(false)
+                .subscribeToPromptListChanges(false)
+                .subscribeToResourceListChanges(false)
+                .maxToolSchemaSize(maxToolSchemaSize)
+                .build();
     }
 
     private static McpTransport getMinimalMcpTransportMock() {

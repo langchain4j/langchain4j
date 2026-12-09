@@ -296,6 +296,46 @@ class DecisionRequestTest {
     }
 
     @Test
+    void should_have_no_instructions_by_default() {
+
+        DecisionRequest request =
+                DecisionRequest.builder().input("Buy now!").question("spam", QUESTION).build();
+
+        assertThat(request.instructions()).isNull();
+    }
+
+    @Test
+    void should_keep_instructions_in_copies_and_equality_but_not_in_to_string() {
+
+        DecisionRequest request = DecisionRequest.builder()
+                .instructions("Offers from known partners are not spam.")
+                .input("Buy now!")
+                .question("spam", QUESTION)
+                .build();
+        DecisionRequest withoutInstructions =
+                request.toBuilder().instructions(null).build();
+
+        assertThat(request.instructions()).isEqualTo("Offers from known partners are not spam.");
+        assertThat(request.toBuilder().build()).isEqualTo(request).hasSameHashCodeAs(request);
+        assertThat(withoutInstructions.instructions()).isNull();
+        assertThat(withoutInstructions).isNotEqualTo(request);
+        assertThat(request.toString()).doesNotContain("instructions").doesNotContain("known partners");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " "})
+    void should_reject_blank_instructions(String instructions) {
+
+        assertThatThrownBy(() -> DecisionRequest.builder()
+                        .instructions(instructions)
+                        .input("Buy now!")
+                        .question("spam", QUESTION)
+                        .build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("instructions");
+    }
+
+    @Test
     void should_default_to_empty_parameters() {
 
         DecisionRequest request =

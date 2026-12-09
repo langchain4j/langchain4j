@@ -216,8 +216,12 @@ jobs:
     needs: compile_and_unit_test
     runs-on: ubuntu-latest
     continue-on-error: true
+    permissions:
+      contents: read
+      id-token: write
     env:
       GCP_CREDENTIALS_JSON: ${{ secrets.GCP_CREDENTIALS_JSON }}
+      AWS_CI_ROLE_ARN: ${{ secrets.AWS_CI_ROLE_ARN }}
     strategy:
       fail-fast: false
       matrix:
@@ -239,6 +243,15 @@ jobs:
             git branch __branch_before "$BEFORE_SHA"
           elif [[ "$EVENT_NAME" == 'pull_request' ]]; then
             git branch __branch_before "$PR_BASE_SHA"
+          fi
+
+      - name: Skip the image generation ITs unless a Google module changed
+        # Image generation is expensive. Changes to the core modules or to the root POM select every module,
+        # so without this check each of them would generate images too. The JDK 21 nightly always runs them.
+        run: |
+          if git rev-parse --verify --quiet __branch_before > /dev/null \
+              && ! git diff --name-only __branch_before HEAD | grep -qE '^langchain4j-(google|vertex)-'; then
+            echo "LC4J_SKIP_IMAGE_GENERATION_ITS=true" >> "$GITHUB_ENV"
           fi
 
       - name: Set up JDK ${{ matrix.java_version }}
@@ -268,6 +281,18 @@ jobs:
           project_id: ${{ secrets.GCP_PROJECT_ID }}
           credentials_json: ${{ secrets.GCP_CREDENTIALS_JSON }}
 
+      - name: Authenticate to AWS
+        # Required for Bedrock module
+        # Skipped on pull requests: the IAM role trusts only main and release/**
+        # If this step fails or is skipped, only the Bedrock ITs are skipped
+        if: ${{ env.AWS_CI_ROLE_ARN != '' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) }}
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_CI_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 21600
+
       - name: Setup JBang
         # Required for MCP module
         uses: jbangdev/setup-jbang@2b1b465a7b75f4222b81426f23a01e013aa7b95c # v0.1.1
@@ -295,8 +320,6 @@ jobs:
           LC4J_GLOBAL_TEST_RETRY_ENABLED: true
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_CACHING_BASE_URL: ${{ secrets.ANTHROPIC_CACHING_BASE_URL }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AZURE_OPENAI_AUDIO_DEPLOYMENT_NAME: ${{ secrets.AZURE_OPENAI_AUDIO_DEPLOYMENT_NAME }}
           AZURE_OPENAI_AUDIO_ENDPOINT: ${{ secrets.AZURE_OPENAI_AUDIO_ENDPOINT }}
           AZURE_OPENAI_AUDIO_KEY: ${{ secrets.AZURE_OPENAI_AUDIO_KEY }}
@@ -442,6 +465,15 @@ jobs:
               | head -50
             echo '```'
           } >> $GITHUB_STEP_SUMMARY
+
+  # Artifacts are not masked like job logs and summaries, and anyone can download those of a public repository
+  artifact_upload_check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Check that no workflow uploads artifacts
+        run: python3 .github/scripts/check-artifact-uploads.py
 
   spotless:
     runs-on: ubuntu-latest

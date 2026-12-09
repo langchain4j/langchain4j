@@ -15,7 +15,7 @@ This integration communicates with a running [docling-serve](https://github.com/
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-document-parser-docling</artifactId>
-    <version>1.23.0-beta33</version>
+    <version>1.24.1-beta34</version>
 </dependency>
 ```
 
@@ -185,7 +185,8 @@ DoclingDocumentParser parser = DoclingDocumentParser.builder()
 ### Asynchronous / Reactive Parsing
 
 `DoclingDocumentParser.parse(InputStream)` satisfies the synchronous
-`DocumentParser` contract by blocking on the underlying asynchronous call. For
+`DocumentParser` contract by doing all of its work on the calling thread and
+blocking on the underlying asynchronous call. For
 reactive or non-blocking pipelines, use `parseAsync(InputStream)`, which returns a
 `CompletionStage<Document>`:
 
@@ -193,9 +194,9 @@ reactive or non-blocking pipelines, use `parseAsync(InputStream)`, which returns
 CompletionStage<Document> stage = parser.parseAsync(inputStream);
 ```
 
-`parseAsync` offloads reading the input stream and preparing the request onto a
-background thread (via `CompletableFuture.supplyAsync`, i.e. the common
-`ForkJoinPool`), so it returns without blocking the calling thread. The parsed
+`parseAsync` reads the input stream, calls Docling and builds the `Document` on
+an executor (see [Choosing the Threads](#choosing-the-threads)), so it returns
+without blocking the calling thread. The parsed
 `Document` — or any failure (a `null`/empty stream, a request-build error, or an
 error from the Docling call) — is delivered through the returned stage: it
 completes exceptionally rather than throwing, so reactive callers don't need a
@@ -207,7 +208,29 @@ This drops straight into a reactive type, for example Mutiny:
 Uni.createFrom().completionStage(() -> parser.parseAsync(inputStream));
 ```
 
-> **Threading note.** `parseAsync` controls only where the stream is read; the
+#### Choosing the Threads
+
+By default, `parseAsync` runs its work on the executor that LangChain4j uses for all
+of its background work: a new virtual thread per task on Java 21 or later, and an
+unbounded thread pool on Java 17 to 20. An application or a framework can replace this executor for all of LangChain4j with
+the `ExecutorProvider` SPI. To use a specific executor for this parser only, set it
+on the builder:
+
+```java
+Executor executor = Executors.newFixedThreadPool(4);
+
+DoclingDocumentParser parser = DoclingDocumentParser.builder()
+        .doclingClient(api)
+        .executor(executor)
+        .build();
+```
+
+The parser never shuts this executor down, so you own its lifecycle.
+
+The executor only applies to `parseAsync`. `parse` runs on the calling thread, so
+it is safe to call it from a thread of the parser's executor.
+
+> **Threading note.** The parser's executor runs the parser's own work. The
 > Docling network call itself runs on threads owned by the `DoclingServeApi`
 > implementation. The reference `docling-serve-client` submits the task, polls for
 > completion and fetches the result on `CompletableFuture`'s default async executor
@@ -231,8 +254,8 @@ DoclingServeApi api = DoclingServeApi.builder()
 By default the parser calls Docling's asynchronous convert/chunk endpoints
 matching the request type. Those endpoints already submit a task, poll for
 completion, and fetch the result on the Docling client's threads (see the
-threading note above), so there is no need for a custom executor just to get that
-task/queue behaviour or to choose the threads. Supply a `DoclingRequestExecutor`
+threading note above), so there is no need for a custom `DoclingRequestExecutor`
+just to get that task/queue behaviour or to choose the threads. Supply a `DoclingRequestExecutor`
 when you want to:
 
 - add **retry or backoff** around the Docling call; or
@@ -252,8 +275,8 @@ DoclingDocumentParser parser = DoclingDocumentParser.builder()
         .build();
 ```
 
-When a custom executor is supplied, the parser no longer restricts the request
-type or target (the executor owns those semantics), so operations such as
+When a custom `DoclingRequestExecutor` is supplied, the parser no longer restricts
+the request type or target (the request executor owns those semantics), so operations such as
 `BatchConvertDocumentRequest` or non-in-body targets become available.
 
 ## APIs

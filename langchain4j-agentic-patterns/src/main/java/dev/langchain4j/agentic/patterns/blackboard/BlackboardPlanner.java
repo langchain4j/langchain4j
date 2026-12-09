@@ -52,8 +52,13 @@ public class BlackboardPlanner implements Planner {
     private final ConflictResolutionStrategy conflictResolutionStrategy;
     private final int maxInvocations;
 
+    private static final String INVOCATION_COUNTER_KEY = "invocationCounter";
+    private static final String AGENTS_TO_RUN_KEY = "agentsToRun";
+
     private Map<String, AgentActivator> agentActivators;
     private int invocationCounter = 0;
+    // the agent selected for the current step, until it completes
+    private String selectedAgentId;
 
     public BlackboardPlanner() {
         this(null, DEFAULT_MAX_INVOCATIONS, ConflictResolutionStrategy.DECLARATION_ORDER);
@@ -115,6 +120,7 @@ public class BlackboardPlanner implements Planner {
     @Override
     public Action nextAction(PlanningContext planningContext) {
         AgenticScope scope = planningContext.agenticScope();
+        selectedAgentId = null;
 
         AgentInvocation lastInvocation = planningContext.previousAgentInvocation();
         AgentActivator lastExecutedAgent = agentActivators.get(lastInvocation.agentId());
@@ -153,6 +159,7 @@ public class BlackboardPlanner implements Planner {
             return done();
         }
         selected.markFired();
+        selectedAgentId = selected.agent.agentId();
         invocationCounter++;
 
         LOG.info("Activating agent '{}' (invocation #{})", selected.agent.name(), invocationCounter);
@@ -170,16 +177,36 @@ public class BlackboardPlanner implements Planner {
                         .orElseThrow(() -> new IllegalStateException("Agent not found in ready list"));
     }
 
+    /**
+     * The agents that have to run, which are the ones whose inputs changed since they fired and the one selected for
+     * the current step, which did not complete, and the invocations made by the agents that completed: the selected
+     * one is counted again when it is selected again.
+     */
     @Override
     public Map<String, Object> executionState() {
-        return Map.of("invocationCounter", invocationCounter);
+        if (agentActivators == null) {
+            return Map.of(INVOCATION_COUNTER_KEY, invocationCounter);
+        }
+        List<String> agentsToRun = agentActivators.entrySet().stream()
+                .filter(entry -> entry.getValue().shouldExecute || entry.getKey().equals(selectedAgentId))
+                .map(Map.Entry::getKey)
+                .toList();
+        return Map.of(
+                INVOCATION_COUNTER_KEY,
+                selectedAgentId == null ? invocationCounter : invocationCounter - 1,
+                AGENTS_TO_RUN_KEY,
+                agentsToRun);
     }
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        Object savedCounter = state.get("invocationCounter");
+        Object savedCounter = state.get(INVOCATION_COUNTER_KEY);
         if (savedCounter instanceof Number n) {
             this.invocationCounter = n.intValue();
+        }
+        if (state.get(AGENTS_TO_RUN_KEY) instanceof List<?> agentsToRun) {
+            agentActivators.forEach(
+                    (agentId, activator) -> activator.shouldExecute = agentsToRun.contains(agentId));
         }
     }
 

@@ -2,6 +2,7 @@ package dev.langchain4j.agentic.a2a;
 
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.compose;
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.composeWithInherited;
+import static dev.langchain4j.internal.SecretMasking.withoutCredentials;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 
@@ -31,6 +32,7 @@ import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.service.ParameterNameResolver;
 import dev.langchain4j.service.output.ServiceOutputParser;
+import dev.langchain4j.spi.ServiceHelper;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -41,6 +43,7 @@ import java.lang.reflect.Type;
 import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,8 +69,12 @@ import org.a2aproject.sdk.client.MessageEvent;
 import org.a2aproject.sdk.client.TaskEvent;
 import org.a2aproject.sdk.client.TaskUpdateEvent;
 import org.a2aproject.sdk.client.http.A2ACardResolver;
+import org.a2aproject.sdk.client.http.A2AHttpClient;
+import org.a2aproject.sdk.client.http.A2AHttpClientConfiguration;
+import org.a2aproject.sdk.client.http.A2AHttpClientFactory;
 import org.a2aproject.sdk.client.transport.jsonrpc.JSONRPCTransport;
 import org.a2aproject.sdk.client.transport.jsonrpc.JSONRPCTransportConfigBuilder;
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
 import org.a2aproject.sdk.spec.A2AClientError;
 import org.a2aproject.sdk.spec.A2AClientException;
 import org.a2aproject.sdk.spec.AgentCard;
@@ -79,6 +86,7 @@ import org.a2aproject.sdk.spec.Part;
 import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.TaskState;
 import org.a2aproject.sdk.spec.TextPart;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -108,6 +116,10 @@ public class DefaultA2AClientBuilder<T> implements A2AClientBuilder<T>, Internal
     Duration resolutionTimeout;
     private volatile Client a2aClient;
     private Consumer<ClientBuilder> clientCustomizer;
+    private Supplier<Map<String, String>> agentCardHeaders;
+    // Loaded once: every agent applies the same configurators
+    private static final Collection<A2AClientConfigurator> CONFIGURATORS =
+            ServiceHelper.loadFactories(A2AClientConfigurator.class);
 
     private String name;
     private String agentId;
@@ -122,6 +134,7 @@ public class DefaultA2AClientBuilder<T> implements A2AClientBuilder<T>, Internal
     private AgentListener agentListener;
     private A2AStreamingClientListener<TaskUpdateEvent> streamingClientListener;
     private AgentCondition activationCondition;
+    private @Nullable Function<InternalAgent, Object> agentInstanceFactory;
 
     DefaultA2AClientBuilder(String a2aServerUrl, Class<T> agentServiceClass) {
         this(a2aServerUrl, agentServiceClass, null);
@@ -133,8 +146,13 @@ public class DefaultA2AClientBuilder<T> implements A2AClientBuilder<T>, Internal
         this.tenant = (tenant != null && !tenant.isEmpty()) ? tenant : null;
         // The URL is validated now, so that a configuration error still fails when the agent is built,
         // but the card itself is fetched only when first needed
-        A2ACardResolver cardResolver = cardResolver(a2aServerUrl, this.tenant);
-        this.cardResolution = new LazyResolution<>(this::describeCard, cardResolver::getAgentCard);
+        String cardTenant = this.tenant;
+        A2AHttpClient httpClient = A2AHttpClientFactory.create(A2AHttpClientConfiguration.DEFAULT);
+        cardResolver(a2aServerUrl, cardTenant, null, httpClient);
+        this.cardResolution = new LazyResolution<>(
+                this::describeCard,
+                () -> cardResolver(a2aServerUrl, cardTenant, cardHeaders(), httpClient)
+                        .getAgentCard());
         this.clientFactory = this::buildClient;
     }
 
@@ -160,26 +178,75 @@ public class DefaultA2AClientBuilder<T> implements A2AClientBuilder<T>, Internal
         this.clientFactory = clientFactory != null ? clientFactory : this::buildClient;
     }
 
-    private static A2ACardResolver cardResolver(String a2aServerUrl, String tenant) {
+    private static A2ACardResolver cardResolver(
+            String a2aServerUrl, String tenant, Map<String, String> headers, A2AHttpClient httpClient) {
         A2ACardResolver cardResolver;
         try {
             cardResolver = A2ACardResolver.builder()
+                    .httpClient(httpClient)
                     .baseUrl(a2aServerUrl)
                     .agentCardPath(null)
                     .tenant(tenant)
-                    .authHeaders(null)
+                    .authHeaders(headers)
                     .build();
         } catch (A2AClientError | IllegalArgumentException e) {
-            String invalidValue = "A2A server URL '" + a2aServerUrl + "'" + (tenant != null ? " or tenant '" + tenant + "'" : "");
+            String invalidValue = "A2A server URL '" + withoutCredentials(a2aServerUrl) + "'"
+                    + (tenant != null ? " or tenant '" + tenant + "'" : "");
             throw new AgenticSystemConfigurationException("Invalid " + invalidValue + ": " + e.getMessage(), e);
         }
         URI uri = URI.create(a2aServerUrl);
         boolean httpScheme = "http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme());
         if (!httpScheme || uri.getHost() == null) {
-            throw new AgenticSystemConfigurationException("Invalid A2A server URL '" + a2aServerUrl
+            throw new AgenticSystemConfigurationException("Invalid A2A server URL '" + withoutCredentials(a2aServerUrl)
                     + "': it must be an absolute http or https URL, like http://localhost:8080");
         }
         return cardResolver;
+    }
+
+    private Map<String, String> cardHeaders() {
+        A2AClientContext context = context(tenant, null);
+        Map<String, String> headers = new HashMap<>();
+        for (A2AClientConfigurator configurator : CONFIGURATORS) {
+            Map<String, String> configured = configurator.agentCardHeaders(context);
+            if (configured != null) {
+                headers.putAll(configured);
+            }
+        }
+        Supplier<Map<String, String>> own = agentCardHeaders;
+        Map<String, String> ownHeaders = own == null ? null : own.get();
+        if (ownHeaders != null) {
+            headers.putAll(ownHeaders);
+        }
+        return headers.isEmpty() ? null : headers;
+    }
+
+    /**
+     * The headers of the configurators for one message, sent with the call so that every transport adds them and a
+     * client customizer cannot remove them.
+     */
+    private ClientCallContext callContext(String callTenant) {
+        if (CONFIGURATORS.isEmpty()) {
+            return null;
+        }
+        A2AClientContext context = context(callTenant, resolveAgentCard());
+        Map<String, String> headers = new HashMap<>();
+        for (A2AClientConfigurator configurator : CONFIGURATORS) {
+            Map<String, String> configured = configurator.messageHeaders(context);
+            if (configured != null) {
+                headers.putAll(configured);
+            }
+        }
+        return headers.isEmpty() ? null : new ClientCallContext(new HashMap<>(), headers);
+    }
+
+    private A2AClientContext context(String contextTenant, AgentCard card) {
+        return A2AClientContext.builder()
+                .a2aServerUrl(a2aServerUrl)
+                .tenant(contextTenant)
+                .agentName(name())
+                .agentInterface(agentServiceClass)
+                .agentCard(card)
+                .build();
     }
 
     private String describeCard() {
@@ -239,10 +306,15 @@ public class DefaultA2AClientBuilder<T> implements A2AClientBuilder<T>, Internal
     private Client buildClient(AgentCard card) {
         try {
             ClientBuilder cb = Client.builder(card);
+            if (clientCustomizer == null) {
+                cb.withTransport(JSONRPCTransport.class, new JSONRPCTransportConfigBuilder());
+            }
+            A2AClientContext context = context(tenant, card);
+            for (A2AClientConfigurator configurator : CONFIGURATORS) {
+                configurator.customize(context, cb);
+            }
             if (clientCustomizer != null) {
                 clientCustomizer.accept(cb);
-            } else {
-                cb.withTransport(JSONRPCTransport.class, new JSONRPCTransportConfigBuilder());
             }
             return cb.build();
         } catch (A2AClientException e) {
@@ -252,6 +324,11 @@ public class DefaultA2AClientBuilder<T> implements A2AClientBuilder<T>, Internal
 
     @Override
     public T build() {
+        // A JDK proxy cannot extend a class: the agent is then the object that the factory of an integration creates
+        if (!agentServiceClass.isInterface() && agentInstanceFactory == null) {
+            throw new IllegalArgumentException("An A2A client agent must be defined by an interface, but "
+                    + agentServiceClass.getName() + " is a class");
+        }
         if (agentServiceClass == UntypedAgent.class && inputKeys == null) {
             throw new IllegalArgumentException("Input names must be provided for UntypedAgent.");
         }
@@ -259,13 +336,28 @@ public class DefaultA2AClientBuilder<T> implements A2AClientBuilder<T>, Internal
         resolutionTimeout = getOrDefault(resolutionTimeout, DEFAULT_RESOLUTION_TIMEOUT);
 
         if (description == null) {
-            description = agentMethod().map(DefaultA2AClientBuilder::annotatedDescription).orElse(null);
+            description = agentMethod()
+                    .map(DefaultA2AClientBuilder::annotatedDescription)
+                    .orElse(null);
         }
-        // The local name, and the agent id derived from it, are fixed before the proxy is handed out
+        // The local name, and the agent id derived from it, are fixed before the agent is handed out
         agentId();
 
-        Object agent = Proxy.newProxyInstance(
-                agentServiceClass.getClassLoader(), new Class<?>[] {agentServiceClass, A2AClientInstance.class}, this);
+        Object agent;
+        if (agentInstanceFactory == null) {
+            agent = Proxy.newProxyInstance(
+                    agentServiceClass.getClassLoader(),
+                    new Class<?>[] {agentServiceClass, A2AClientInstance.class},
+                    this);
+        } else {
+            agent = agentInstanceFactory.apply(this);
+            if (!agentServiceClass.isInstance(agent) || !(agent instanceof A2AClientInstance)) {
+                throw new AgenticSystemConfigurationException("The agent instance factory of the A2A client agent '"
+                        + name() + "' must return an instance of " + agentServiceClass.getName()
+                        + " implementing " + A2AClientInstance.class.getName() + ", but it returned "
+                        + (agent == null ? "null" : "an instance of " + agent.getClass().getName()));
+            }
+        }
 
         return (T) agent;
     }
@@ -274,7 +366,7 @@ public class DefaultA2AClientBuilder<T> implements A2AClientBuilder<T>, Internal
     public Object invoke(Object proxy, Method method, Object[] args) throws Exception {
         if (method.getDeclaringClass() == AgentInstance.class || method.getDeclaringClass() == InternalAgent.class) {
             try {
-                return method.invoke(Proxy.getInvocationHandler(proxy), args);
+                return method.invoke(this, args);
             } catch (InvocationTargetException e) {
                 if (e.getCause() instanceof Error error) {
                     throw error;
@@ -292,6 +384,24 @@ public class DefaultA2AClientBuilder<T> implements A2AClientBuilder<T>, Internal
                     throw new UnsupportedOperationException(
                             "Unknown method on A2AClientInstance class : " + method.getName());
             };
+        }
+
+        if (method.getDeclaringClass() == Object.class) {
+            return switch (method.getName()) {
+                case "equals" -> proxy == args[0];
+                case "toString" -> toString();
+                case "hashCode" -> System.identityHashCode(this);
+                default ->
+                    throw new UnsupportedOperationException("Unknown method on Object class : " + method.getName());
+            };
+        }
+
+        // Only the agent method invokes the remote agent: any other method would send it arguments that are not a
+        // request, like a method of the interfaces above passed as the override of a generated subclass
+        if (!isAgentMethod(method)) {
+            throw new UnsupportedOperationException(
+                    "Method '" + method.getName() + "' of " + method.getDeclaringClass().getName()
+                            + " is not the agent method of the A2A client agent '" + name() + "'");
         }
 
         boolean wrapWithScope = method.getReturnType() == ResultWithAgenticScope.class;
@@ -319,6 +429,25 @@ public class DefaultA2AClientBuilder<T> implements A2AClientBuilder<T>, Internal
         return method.getReturnType() == ResultWithAgenticScope.class
                 ? new ResultWithAgenticScope<>(scope, result.parsedResult)
                 : result.parsedResult;
+    }
+
+    /**
+     * Whether the given method is the one invoking the remote agent: the agent method of a typed agent, or one of the
+     * methods that {@link UntypedAgent} declares for an untyped one. A typed agent whose agent method cannot be told,
+     * having neither an annotated method nor a single abstract one, has it among the methods of its type.
+     */
+    private boolean isAgentMethod(Method method) {
+        if (agentServiceClass == UntypedAgent.class) {
+            return method.getDeclaringClass() == UntypedAgent.class;
+        }
+        return agentMethod()
+                .map(method::equals)
+                .orElseGet(() -> method.getDeclaringClass().isAssignableFrom(agentServiceClass));
+    }
+
+    @Override
+    public String toString() {
+        return "A2AClientAgent<" + agentServiceClass.getSimpleName() + ">";
     }
 
     private static Type getReturnType(Method method) {
@@ -464,6 +593,7 @@ public class DefaultA2AClientBuilder<T> implements A2AClientBuilder<T>, Internal
                 getEventConsumers(responseContextId, openTaskId, messageResponse);
         Consumer<Throwable> streamingErrorHandler = error -> handleStreamEnd(error, messageResponse);
         Client client = client();
+        ClientCallContext callContext = callContext(callTenant);
         if (callTenant != null) {
             client.sendMessage(
                     MessageSendParams.builder()
@@ -472,9 +602,9 @@ public class DefaultA2AClientBuilder<T> implements A2AClientBuilder<T>, Internal
                             .build(),
                     consumers,
                     streamingErrorHandler,
-                    null);
+                    callContext);
         } else {
-            client.sendMessage(message, consumers, streamingErrorHandler, null);
+            client.sendMessage(message, consumers, streamingErrorHandler, callContext);
         }
 
         try {
@@ -698,12 +828,24 @@ public class DefaultA2AClientBuilder<T> implements A2AClientBuilder<T>, Internal
     }
 
     @Override
+    public DefaultA2AClientBuilder<T> agentCardHeaders(Supplier<Map<String, String>> headers) {
+        this.agentCardHeaders = headers;
+        return this;
+    }
+
+    @Override
     public DefaultA2AClientBuilder<T> resolutionTimeout(Duration resolutionTimeout) {
         if (resolutionTimeout != null && resolutionTimeout.isNegative()) {
             throw new IllegalArgumentException(
                     "The resolution timeout of an A2A client agent must not be negative: " + resolutionTimeout);
         }
         this.resolutionTimeout = resolutionTimeout;
+        return this;
+    }
+
+    @Override
+    public DefaultA2AClientBuilder<T> agentInstanceFactory(@Nullable Function<InternalAgent, Object> factory) {
+        this.agentInstanceFactory = factory;
         return this;
     }
 
@@ -832,7 +974,7 @@ public class DefaultA2AClientBuilder<T> implements A2AClientBuilder<T>, Internal
                     return placeholder.toString();
                 }
             } catch (IllegalArgumentException e) {
-                LOG.debug("Cannot derive a name from the A2A server URL {}", a2aServerUrl, e);
+                LOG.debug("Cannot derive a name from the A2A server URL {}", withoutCredentials(a2aServerUrl));
             }
         }
         return "a2a-agent";
