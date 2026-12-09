@@ -409,7 +409,8 @@ Always assist with care, respect, and truth. Respond with utmost utility yet sec
 
 ### Per-Request Parameters
 
-The Mistral-specific options (`safePrompt`, `randomSeed`, `sendThinking` and `returnThinking`) can also be
+The Mistral-specific options (`safePrompt`, `randomSeed`, `sendThinking`, `returnThinking`, `reasoningEffort`
+and `customParameters`) can also be
 set per request via `MistralAiChatRequestParameters`, overriding the values configured on the model builder.
 This lets a single shared model instance vary these options from one call to the next — for example, enabling
 `safePrompt` for one request but not another, or setting a `randomSeed` for a reproducible completion, without
@@ -437,9 +438,15 @@ ChatResponse chatResponse = model.chat(chatRequest);
 ## Thinking / Reasoning
 
 Both `MistralAiChatModel` and `MistralAiStreamingChatModel` support
-reasoning with [Magistral reasoning models](https://docs.mistral.ai/capabilities/reasoning/).
+[reasoning](https://docs.mistral.ai/capabilities/reasoning/) with Mistral models that can think before they answer,
+for example `mistral-medium-3-5`.
 
 Configured with the following parameters:
+- `reasoningEffort`: how much the model reasons before it answers, for example `"high"`.
+  It is sent as the `reasoning_effort` request parameter.
+  The supported values depend on the model; see the
+  [Mistral reasoning documentation](https://docs.mistral.ai/capabilities/reasoning/).
+  Not set by default: the parameter is not sent, and the model uses its own default.
 - `returnThinking`: when enabled, reasoning text produced by the model will be parsed from the API response
   and stored in `AiMessage.thinking()`. For streaming, `StreamingChatResponseHandler.onPartialThinking()`
   and `TokenStream.onPartialThinking()` callbacks will also be invoked.
@@ -452,11 +459,28 @@ Here is an example of how to configure reasoning:
 ```java
 ChatModel model = MistralAiChatModel.builder()
         .apiKey(System.getenv("MISTRAL_AI_API_KEY"))
-        .modelName(MistralAiChatModelName.MAGISTRAL_MEDIUM_LATEST)
+        .modelName("mistral-medium-3-5")
+        .reasoningEffort("high")
         .returnThinking(true)
         .sendThinking(true)
         .build();
 ```
+
+## Custom Parameters
+
+Use `customParameters` to send Mistral request parameters that LangChain4j does not support yet.
+Each entry is added as a top-level field to the JSON body of the chat completion request:
+
+```java
+ChatModel model = MistralAiChatModel.builder()
+        .apiKey(System.getenv("MISTRAL_AI_API_KEY"))
+        .modelName("mistral-small-latest")
+        .customParameters(Map.of("parallel_tool_calls", false))
+        .build();
+```
+
+`customParameters` can also be set per request with `MistralAiChatRequestParameters`.
+Per-request custom parameters replace the ones set on the model builder; the two maps are not merged.
 
 ## Moderation
 
