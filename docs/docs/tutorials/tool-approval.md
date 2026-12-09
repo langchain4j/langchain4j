@@ -25,8 +25,14 @@ example by the user:
 - Or configure a [**tool call policy**](#tool-call-policies) that decides for each call, for example by tool name,
   by argument, by how often a tool was called, or with a [model](#letting-a-model-decide).
 
-When a call must be approved, the [AI Service](/tutorials/ai-services) does not run any call of that LLM response.
-It **suspends**: the invocation ends and returns a `ToolApprovalRequest` with the calls to approve. Your application
+A call can be approved in two places:
+
+- automatically, by a [**tool call approver**](#tool-call-approvers): an automatic approver, where your code or a
+  model approves or rejects the call without a person, inside the invocation, or escalates it to your application;
+- by **your application**, for example by asking the user.
+
+Only approval by your application suspends the invocation. When a call must be approved by your application, the
+[AI Service](/tutorials/ai-services) does not run any call of that LLM response. It **suspends**: the invocation ends and returns a `ToolApprovalRequest` with the calls to approve. Your application
 shows them to the user (or decides itself), then **resumes** the invocation with the answers. The approved calls run,
 the rejected ones do not, and the conversation continues as if it had never stopped.
 
@@ -115,7 +121,7 @@ To try this without a real model, see [Testing](#testing): it has a runnable exa
 
 ## How a suspension works
 
-![Tool approval in an AI Service. The tool calls of an LLM response go through the tool input guardrails (pass or block), the tool call policy (allow, deny, require approval, or require approval by the application, which skips the approver) and the tool call approver (approve, reject or escalate). Blocked, denied and rejected calls do not run: the LLM gets the reason as the tool result. Allowed and approved calls can run, but only when no call of the LLM response waits for a person. If a call waits for a person, the invocation suspends and no call runs yet; your application asks a person, who approves or rejects. Then the calls run, and the next request to the LLM has the output of each call that ran and the reason for each call that did not. The LLM answers, or calls more tools](/img/tool-approval.svg)
+![Tool approval in an AI Service. The tool calls of an LLM response go through the tool input guardrails (pass or block), the tool call policy (allow, deny, require approval, or require approval by the application, which skips the approver) and the tool call approver, an automatic approver (approve, reject or escalate, without a person and without suspending). Blocked, denied and rejected calls do not run: the LLM gets the reason as the tool result. Allowed and approved calls can run, but only when no call of the LLM response waits for a person. If a call waits for a person, the invocation suspends and no call runs yet; your application asks a person, who approves or rejects. Then the calls run, and the next request to the LLM has the output of each call that ran and the reason for each call that did not. The LLM answers, or calls more tools](/img/tool-approval.svg)
 
 When the LLM responds with tool calls, the AI Service decides about **all calls of that response at once**, before
 any of them runs:
@@ -125,8 +131,8 @@ any of them runs:
    with `requiresApproval = true` must be approved, unless the policy denies them. The policy can also leave a call to
    [your application alone](#only-the-application-decides), which skips the approver. Calls of a
    [tool search](/tutorials/tools#tool-search)'s own search tool are not decided; the tools it finds are.
-3. If you set a [tool call approver](#tool-call-approvers), it approves or rejects the calls that must be approved on
-   behalf of a person, or leaves them to a person. It does not decide about the calls that the policy leaves to your
+3. If you set a [tool call approver](#tool-call-approvers), an automatic approver, it approves or rejects the calls
+   that must be approved, without a person and without suspending, or escalates them to a person. It does not decide about the calls that the policy leaves to your
    application alone.
 4. If no call waits for a person, the calls run as usual. Otherwise, the invocation suspends: **no call of the response
    runs**, not even the ones that need no approval, so the user can see and judge the whole plan.
@@ -137,7 +143,7 @@ What each step sees and decides:
 |---|---|---|---|
 | Tool input guardrails | One call at a time, with its arguments | That call | Let it through (also with changed arguments), or block it |
 | Tool call policy | Every call of the LLM response, except the calls a guardrail blocked and the calls of a tool search's own search tool | Every call it sees | Allow, deny, or require approval (also by your application alone, which skips the approver) |
-| Tool call approver | Every call of the LLM response, with what was decided about it so far (also the calls a guardrail blocked) | Only the calls that must be approved | Approve, reject, or escalate to a person |
+| Tool call approver (automatic) | Every call of the LLM response, with what was decided about it so far (also the calls a guardrail blocked) | Only the calls that must be approved | Approve, reject, or escalate to a person |
 | Your application (for example, a person) | Every call of the LLM response, with what was decided about it so far | Only the calls that are still waiting | Approve or reject |
 
 Section [Policies or approvers?](#policies-or-approvers) explains when to use which, with examples.
@@ -429,8 +435,9 @@ ToolCallPolicyDecision.deny("Only administrators can delete accounts.").withAttr
 
 ## Tool call approvers
 
-A `ToolCallApprover` approves or rejects, on behalf of a person, the calls that must be approved, before the AI
-Service suspends for them. It decides only about these calls: the calls the policy requires approval for (except the
+A `ToolCallApprover` is an automatic approver: your code or a model approves or rejects the calls that must be
+approved, without a person and without suspending the invocation, or escalates them to your application. Only a call
+that it escalates goes to your application, and then the AI Service suspends. It decides only about these calls: the calls the policy requires approval for (except the
 calls it leaves to [your application alone](#only-the-application-decides)), and the calls of marked tools. To let it decide every call, set `ToolCallPolicy.requireApprovalForAll()` as the policy. An approver
 that no call can ever reach fails the build of the AI Service: without a tool provider, a policy and the marked tools
 must leave at least one call to it, not only to your application alone. For each call, it returns one of three `ToolCallApproverDecision`s:

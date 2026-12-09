@@ -8,7 +8,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 
 /**
- * Approves or rejects tool calls on behalf of a person, before the AI Service suspends for them.
+ * An automatic approver: your code or a model approves or rejects the tool calls that must be approved, without a
+ * person and without suspending the AI Service, or escalates them to your application. Only a call that it escalates
+ * goes to your application, and then the AI Service suspends.
  * <p>
  * The calls of an LLM response go through these steps, always in this order:
  * <ol>

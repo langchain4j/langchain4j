@@ -963,14 +963,17 @@ public abstract class AiServices<T> {
     }
 
     /**
-     * Configures a tool call approver, which approves or rejects, on behalf of a person, the tool calls that must be
-     * approved, before the invocation suspends for them. It decides only about the calls that the
-     * {@link #toolCallPolicy(ToolCallPolicy) tool call policy} requires approval for, and the calls of tools that
-     * require approval ({@code @Tool(requiresApproval = true)}), except the calls that the policy leaves to your
-     * application alone ({@link ToolCallPolicy#requireApplicationApprovalFor(String...)}). It also sees the other calls
-     * of the LLM response, with what was decided about them (allowed, denied, blocked by a tool input guardrail, or
-     * left to your application alone). The calls it escalates go to your application, as without an approver. To let
-     * it decide every call, set {@link ToolCallPolicy#requireApprovalForAll()} as the tool call policy.
+     * Configures a tool call approver: an automatic approver, where your code or a model approves or rejects the tool
+     * calls that must be approved, without a person and without suspending the invocation, or escalates them to your
+     * application. Only a call that it escalates goes to your application, and then the invocation suspends.
+     * <p>
+     * It decides only about the calls that the {@link #toolCallPolicy(ToolCallPolicy) tool call policy} requires
+     * approval for, and the calls of tools that require approval ({@code @Tool(requiresApproval = true)}), except the
+     * calls that the policy leaves to your application alone
+     * ({@link ToolCallPolicy#requireApplicationApprovalFor(String...)}). It also sees the other calls of the LLM
+     * response, with what was decided about them (allowed, denied, blocked by a tool input guardrail, or left to your
+     * application alone). To let it decide every call, set {@link ToolCallPolicy#requireApprovalForAll()} as the tool
+     * call policy.
      * <p>
      * The order is always: tool input guardrails, then the tool call policy, then the approver, then your application.
      * <p>
