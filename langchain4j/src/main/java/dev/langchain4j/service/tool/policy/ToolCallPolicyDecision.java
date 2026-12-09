@@ -210,7 +210,8 @@ public final class ToolCallPolicyDecision {
     /**
      * Returns the same decision with the given attributes instead of the current ones, for audits: for example the
      * rule that decided or a model's probability. The {@code ToolCallDecidedEvent} of an allowed or denied call
-     * carries them; the attributes of a decision that requires approval are not kept while the invocation waits.
+     * carries them, and the {@code ToolCallEscalatedEvent} of a decision that requires approval. They are not kept
+     * while the invocation waits for approval.
      * <pre>{@code
      * return ToolCallPolicyDecision.deny("Not allowed").withAttributes(Map.of("rule", "no admin accounts"));
      * }</pre>

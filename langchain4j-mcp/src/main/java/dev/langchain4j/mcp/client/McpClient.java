@@ -36,6 +36,9 @@ public interface McpClient extends AutoCloseable {
      * Returns whether the {@link #key() key} of this client was chosen by the application, so that it stays the same
      * across restarts and instances. {@link McpToolProvider} stamps only such a key onto the {@link ToolSource} of the
      * tools of this client: the tools of a client with a generated key get an MCP source without server keys.
+     * <p>
+     * A client that wraps another client (to add logging or metrics, for example) must delegate this method to the
+     * wrapped client: otherwise the default value is used, whatever the wrapped client returns.
      *
      * @return {@code true} by default; {@link DefaultMcpClient} returns {@code false} when no key was set with
      * {@link DefaultMcpClient.Builder#key(String)}.
@@ -53,6 +56,9 @@ public interface McpClient extends AutoCloseable {
      * <p>
      * {@link McpToolCallPolicy#requireApprovalForSideEffects()} relaxes approval only for the tools of a client that
      * returns {@code true}: a call of a tool of any other client must be approved, whatever its hints say.
+     * <p>
+     * A client that wraps another client (to add logging or metrics, for example) must delegate this method to the
+     * wrapped client: otherwise the default value is used, so the hints of a trusted server are not trusted.
      *
      * @return {@code false} by default; {@link DefaultMcpClient} returns the value set with
      * {@link DefaultMcpClient.Builder#trustToolHints(boolean)}.

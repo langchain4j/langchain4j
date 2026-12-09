@@ -234,11 +234,14 @@ public interface TokenStream {
      * (see {@link ToolCallPolicy#canRequireApproval()}) or a tool that requires approval. {@link #start()} throws an
      * {@link IllegalConfigurationException} otherwise.
      *
+     * @implSpec The default implementation throws an {@link UnsupportedOperationException}: a {@link TokenStream} that
+     * supports tool approval overrides this method.
      * @param toolApprovalRequestedHandler lambda that consumes the tool calls that wait for approval
      * @return token stream instance used to configure or start stream processing
-     * @throws IllegalArgumentException if {@code toolApprovalRequestedHandler} is {@code null}.
+     * @throws IllegalArgumentException      if {@code toolApprovalRequestedHandler} is {@code null}.
+     * @throws UnsupportedOperationException if this {@link TokenStream} does not support tool approval (the default
+     *                                       implementation).
      * @since 1.25.0
-     * @implSpec The default implementation throws an {@link UnsupportedOperationException}.
      */
     @Experimental
     default TokenStream onToolApprovalRequested(Consumer<ToolApprovalRequest> toolApprovalRequestedHandler) {

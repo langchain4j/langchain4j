@@ -573,9 +573,9 @@ the tools in both cases (see [above](#mcp-tool-metadata)).
 A hint that the server does not send counts as its default in the MCP specification: `readOnlyHint: false`,
 `destructiveHint: true` and `openWorldHint: true`, so a tool without hints waits for approval. A hint that is not in the
 tool annotations but is in the `_meta` field of the tool, with the value `true` or `false`, is used like an annotation.
-Calls of tools that do not come from an MCP server are allowed. A tool counts as an MCP tool only when it comes from an
-`McpToolProvider` (set with `toolProvider(...)`): MCP tools that you give to the AI Service in another way, for example
-with `tools(Map)`, are not recognized as MCP tools, so the policy allows their calls.
+Calls of tools that do not come from an MCP server are allowed. A tool counts as an MCP tool only when it has an MCP
+tool source, such as the tools of an `McpToolProvider` (set with `toolProvider(...)`): MCP tools that you give to the AI
+Service in another way, for example with `tools(Map)`, are not recognized as MCP tools, so the policy allows their calls.
 
 The AI Service needs a chat memory, as in the example below, and a method that resumes a suspended invocation, such as
 `Result<String> resume(ToolApprovalResponse response)` (see [Tool Approval](/tutorials/tool-approval)).

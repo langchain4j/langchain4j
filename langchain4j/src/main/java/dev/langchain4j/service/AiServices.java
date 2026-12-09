@@ -939,11 +939,14 @@ public abstract class AiServices<T> {
      * {@link #toolCallApprover(ToolCallApprover)}.
      * <p>
      * With a policy that can require approval (see {@link ToolCallPolicy#canRequireApproval()}; a call limit cannot),
-     * or with a tool that requires approval, an invocation can suspend. The AI Service then needs a {@link ChatMemory},
-     * which keeps the suspended LLM response until it is resumed, every method must return a type that can carry a suspension
-     * ({@code Result<T>}, {@code CompletableFuture<Result<T>>}, {@link TokenStream}, or a publisher of
-     * {@link AiServiceStreamingEvent}s), and it needs a resume method: a method that takes a
-     * {@code ToolApprovalResponse}. Building the AI Service fails otherwise.
+     * or with a tool that requires approval, an invocation can suspend. Building the AI Service then fails unless:
+     * <ul>
+     *     <li>it has a {@link ChatMemory}, which keeps the suspended LLM response until it is resumed;</li>
+     *     <li>every method returns a type that can carry a suspension: {@code Result<T>},
+     *     {@code CompletableFuture<Result<T>>}, {@link TokenStream}, or a publisher of
+     *     {@link AiServiceStreamingEvent}s;</li>
+     *     <li>it has a resume method: a method that takes a {@code ToolApprovalResponse}.</li>
+     * </ul>
      * <p>
      * This is enforced by AI Services built with {@code AiServices}. A framework that builds AI Services with its own
      * tool loop may not apply the policy yet: check its documentation.
@@ -962,17 +965,19 @@ public abstract class AiServices<T> {
     /**
      * Configures a tool call approver, which approves or rejects, on behalf of a person, the tool calls that must be
      * approved, before the invocation suspends for them. It decides only about the calls that the
-     * {@link #toolCallPolicy(ToolCallPolicy) tool call policy} requires approval for, and the calls of tools that require
-     * approval ({@code @Tool(requiresApproval = true)}), except the calls that the policy leaves to your application alone
-     * ({@link ToolCallPolicy#requireApplicationApprovalFor(String...)}). It also sees the other calls of the LLM response,
-     * with what was decided about them (allowed, denied, blocked by a tool input guardrail, or left to your application
-     * alone). The calls it escalates go to your application, as without an approver. To let it decide every call, set {@link ToolCallPolicy#requireApprovalForAll()} as the tool call
-     * policy.
+     * {@link #toolCallPolicy(ToolCallPolicy) tool call policy} requires approval for, and the calls of tools that
+     * require approval ({@code @Tool(requiresApproval = true)}), except the calls that the policy leaves to your
+     * application alone ({@link ToolCallPolicy#requireApplicationApprovalFor(String...)}). It also sees the other calls
+     * of the LLM response, with what was decided about them (allowed, denied, blocked by a tool input guardrail, or
+     * left to your application alone). The calls it escalates go to your application, as without an approver. To let
+     * it decide every call, set {@link ToolCallPolicy#requireApprovalForAll()} as the tool call policy.
      * <p>
      * The order is always: tool input guardrails, then the tool call policy, then the approver, then your application.
      * <p>
-     * Building the AI Service fails if no call can ever reach the approver: no tool call policy that can require
-     * approval, no tool that requires approval, and no tool provider, which could bring such tools.
+     * Building the AI Service fails if no call can ever reach the approver: when there is no tool provider (which could
+     * bring tools that require approval), and neither the tool call policy nor a tool that requires approval can leave
+     * a call to the approver. A policy that only leaves calls to your application alone, or that leaves to your
+     * application alone every tool that requires approval, cannot.
      * <p>
      * An asynchronous, streaming or reactive AI Service calls {@link ToolCallApprover#decideAsync} of the approver. An
      * approver that does not implement it, such as a lambda, fails with an {@code AsyncNotSupportedException} only on

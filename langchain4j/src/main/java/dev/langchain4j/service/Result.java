@@ -89,6 +89,10 @@ public class Result<T> {
 
     /**
      * Returns aggregate token usage over all calls to the {@link ChatModel}.
+     * <p>
+     * When an invocation was suspended because tool calls wait for approval, the result of the resume reports only
+     * the calls that the resume made: the usage of the calls before the suspension is in the result of the suspended
+     * invocation.
      */
     public TokenUsage tokenUsage() {
         return tokenUsage;

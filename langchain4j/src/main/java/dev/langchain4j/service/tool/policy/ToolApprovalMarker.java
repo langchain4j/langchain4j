@@ -86,7 +86,9 @@ public final class ToolApprovalMarker {
     /**
      * The messages of a conversation that ends with a suspended round, with the mark taken off that round. A resume stores
      * them before any call of the round runs, so that the round can be resumed only once: a second resume, also after
-     * a failure, a cancellation or a crash while the calls run, finds nothing to resume, and no call runs twice.
+     * a failure, a cancellation or a crash while the calls run, finds nothing to resume, and no call runs twice. This
+     * holds within one JVM; with several instances of an application, resume one conversation on one instance at a
+     * time.
      *
      * @param messages the messages of the conversation, in order, ending with the suspended round
      * @return a copy of the messages, the last one without the mark

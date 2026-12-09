@@ -38,6 +38,10 @@ This is not the suspension of [agentic systems](/tutorials/agents#agenticscope-a
 where a human-in-the-loop step returns a `SuspendedResponse` to wait for any input at a step of a workflow. Tool
 approval suspends one AI Service invocation so that the tool calls of an LLM response can be approved or rejected.
 
+The types on this page are in the package `dev.langchain4j.service.tool.policy`, and the model-based policies and
+approvers in its subpackages `dev.langchain4j.service.tool.policy.chat` and
+`dev.langchain4j.service.tool.policy.decision`.
+
 ## Getting started
 
 Mark the tools that need an approval:
@@ -118,10 +122,12 @@ any of them runs:
 
 1. The [tool input guardrails](/tutorials/tool-guardrails) run for each call. A call they block is not asked about.
 2. The tool call policy decides about each remaining call (see [below](#tool-call-policies)). Calls of tools marked
-   with `requiresApproval = true` must be approved, unless the policy denies them. Calls of a
+   with `requiresApproval = true` must be approved, unless the policy denies them. The policy can also leave a call to
+   [your application alone](#only-the-application-decides), which skips the approver. Calls of a
    [tool search](/tutorials/tools#tool-search)'s own search tool are not decided; the tools it finds are.
 3. If you set a [tool call approver](#tool-call-approvers), it approves or rejects the calls that must be approved on
-   behalf of a person, or leaves them to a person.
+   behalf of a person, or leaves them to a person. It does not decide about the calls that the policy leaves to your
+   application alone.
 4. If no call waits for a person, the calls run as usual. Otherwise, the invocation suspends: **no call of the response
    runs**, not even the ones that need no approval, so the user can see and judge the whole plan.
 
@@ -130,7 +136,7 @@ What each step sees and decides:
 | Step | Sees | Decides about | Answers |
 |---|---|---|---|
 | Tool input guardrails | One call at a time, with its arguments | That call | Let it through (also with changed arguments), or block it |
-| Tool call policy | Every call of the LLM response, except the calls a guardrail blocked and the calls of a tool search's own search tool | Every call it sees | Allow, deny, or require approval |
+| Tool call policy | Every call of the LLM response, except the calls a guardrail blocked and the calls of a tool search's own search tool | Every call it sees | Allow, deny, or require approval (also by your application alone, which skips the approver) |
 | Tool call approver | Every call of the LLM response, with what was decided about it so far (also the calls a guardrail blocked) | Only the calls that must be approved | Approve, reject, or escalate to a person |
 | Your application (for example, a person) | Every call of the LLM response, with what was decided about it so far | Only the calls that are still waiting | Approve or reject |
 
@@ -352,7 +358,7 @@ checked either.
 | `ToolCallPolicy.limitCalls("searchWeb", 3)` | The LLM can call `searchWeb` at most 3 times per user message; calls over the limit are denied with a text that names the limit (or your own text: `limitCalls(name, max, toolResultText)`). It also counts the calls that a small memory window no longer holds, except calls the window dropped before a suspension, which a resume no longer knows. A call limit never requires approval, so an AI Service whose only policy is a call limit needs no resume method. |
 | `ToolCallPolicy.forEachToolCall((call, request) -> ...)` | Your own decision for each call (see [below](#your-own-policy)). |
 | `ToolCallPolicy.strictest(p1, p2, ...)` | Combines policies: for each call, the strictest decision wins (deny, then require approval by the application only, then require approval, then allow). |
-| `McpToolCallPolicy.requireApprovalForSideEffects()` | For [MCP](/tutorials/mcp#approving-mcp-tool-calls) tools: calls must be approved unless the MCP server marks the tool as read-only, or as a tool that only adds data and does not interact with external entities (so sending an email must be approved, while a read-only tool such as a web search runs). The hints come from the server, so the policy relies on them only for servers whose client trusts them (`DefaultMcpClient.builder().trustToolHints(true)`): every call of a tool of another server must be approved. Only tools that come from an `McpToolProvider` count as MCP tools: other tools, also MCP tools given with `tools(Map)`, are allowed. |
+| `McpToolCallPolicy.requireApprovalForSideEffects()` | For [MCP](/tutorials/mcp#approving-mcp-tool-calls) tools: calls must be approved unless the MCP server marks the tool as read-only, or as a tool that only adds data and does not interact with external entities (so sending an email must be approved, while a read-only tool such as a web search runs). The hints come from the server, so the policy relies on them only for servers whose client trusts them (`DefaultMcpClient.builder().trustToolHints(true)`): every call of a tool of another server must be approved. Only tools with an MCP tool source, such as the tools of an `McpToolProvider`, count as MCP tools: other tools, also MCP tools given with `tools(Map)`, are allowed. |
 
 For example, to ask before transfers and allow at most 5 web searches per question:
 
@@ -426,8 +432,8 @@ ToolCallPolicyDecision.deny("Only administrators can delete accounts.").withAttr
 A `ToolCallApprover` approves or rejects, on behalf of a person, the calls that must be approved, before the AI
 Service suspends for them. It decides only about these calls: the calls the policy requires approval for (except the
 calls it leaves to [your application alone](#only-the-application-decides)), and the calls of marked tools. To let it decide every call, set `ToolCallPolicy.requireApprovalForAll()` as the policy. An approver
-that no call can ever reach (no policy that can require approval, no marked tool, and no tool provider) fails the
-build of the AI Service. For each call, it returns one of three `ToolCallApproverDecision`s:
+that no call can ever reach fails the build of the AI Service: without a tool provider, a policy and the marked tools
+must leave at least one call to it, not only to your application alone. For each call, it returns one of three `ToolCallApproverDecision`s:
 
 | Decision | Effect |
 |---|---|
@@ -471,8 +477,8 @@ as a `DecidedToolCall` with the status `REJECTED`.
 
 Sometimes an approver may decide about most calls that need approval, but never about some of them: a person, or your
 application, must decide. A policy says so with `requireApplicationApproval()`, or, by tool name, with
-`ToolCallPolicy.requireApplicationApprovalFor(...)`. For example, a reviewer LLM decides about transfers, and nobody but
-the application decides about deleting an account:
+`ToolCallPolicy.requireApplicationApprovalFor(...)`. For example, with a `deleteAccount` tool added to `BankTools`, a
+reviewer LLM decides about transfers, and nobody but the application decides about deleting an account:
 
 ```java
 Assistant assistant = AiServices.builder(Assistant.class)
@@ -612,7 +618,8 @@ inside `<retrieved_content>` tags, with a note that the user did not write it, s
 the user; the user's text and each retrieved text are shortened on their own. To change this text, set a
 `retrievedContentTemplate(...)` with the variables `{{userMessage}}` (what the user wrote) and `{{documents}}` (the
 retrieved texts, each inside `<document>` tags). With `markRetrievedContent(false)`, the user message is sent as it
-is stored in the chat memory, with the retrieved content not marked. If the decision model fails, every call
+is stored in the chat memory, with the retrieved content not marked; a `retrievedContentTemplate(...)` is then not
+used, so building the policy fails when it is set. If the decision model fails, every call
 of the response waits for approval; with `fallbackStrategy(FallbackStrategy.FAIL)`, the invocation fails instead. The
 policy can also deny calls that go against what the user asked, with a second question: set a `denyThreshold(...)`
 (the question and the text the LLM gets can be changed too).
@@ -761,8 +768,8 @@ the model without blocking, which the model must support (see the providers in
 [Non-blocking AI Services](/tutorials/non-blocking)): `decideAsync(...)` for the decision models, and `chatAsync(...)`
 for the chat models of `ChatModelToolCallPolicy` and `ChatModelToolCallApprover`. With a model that does not support
 it, the invocation fails with an `AsyncNotSupportedException` instead of leaving the calls to a person. Each makes at
-least one more request to its model per LLM response with tool calls (two with both a triage policy and an approver, and more when `maxToolCallsPerDecisionRequest`
-splits the calls); their tokens are reported to the listeners of that model, not in `Result.tokenUsage()`. In
+least one more request to its model per LLM response with tool calls (two with both a triage policy and an approver, and more when
+`maxToolCallsPerDecisionRequest` of the `DecisionModel...` classes splits the calls); their tokens are reported to the listeners of that model, not in `Result.tokenUsage()`. In
 asynchronous, streaming and reactive AI Services, a policy can run on another thread than the one that called the AI
 Service, without your thread-bound context (such as a security context): pass what it needs with
 `InvocationParameters`. The default thresholds were measured with one decision model: check them with yours.
@@ -971,7 +978,8 @@ use `ChatModelToolCallPolicy` (see [above](#your-rules-in-plain-words-chatmodelt
 <summary>6. Hard rules first, then a model (a combined policy)</summary>
 
 The model must never decide what a rule already decides. With `strictest(...)`, a deny of the rule wins over every
-answer of the model, and the model can still add calls that need a person:
+answer of the model, and the model can still add calls that need a person. Every policy of `strictest(...)` sees every
+call, so the model is also asked about the calls the rule denies; its answer for them does not count:
 
 ```java
 ToolCallPolicy adminsOnlyDelete = ToolCallPolicy.forEachToolCall((call, request) ->
@@ -1046,7 +1054,8 @@ To let a model approve too, use `DecisionModelToolCallApprover` (see
 <summary>9. MCP tools: approve a known safe tool that the MCP policy holds back</summary>
 
 `McpToolCallPolicy.requireApprovalForSideEffects()` requires approval for every MCP tool that the server does not mark
-as read-only, and for every tool of a server whose hints the client does not trust. If you know that one of these tools is safe in your application, for example a tool that only creates
+as read-only, or as non-destructive and closed to external entities, and for every tool of a server whose hints the
+client does not trust. If you know that one of these tools is safe in your application, for example a tool that only creates
 a draft, approve its calls with an approver. A second policy could not do this, because `strictest(...)` can only make
 the decision stricter:
 
@@ -1258,7 +1267,8 @@ A client may read these fields, which keep their names, types and meaning in lat
   - `approvalReason`: why the call needs approval, when the policy gave a reason; left out otherwise.
 
 The other fields are for LangChain4j only and can change in a later version: do not read them. Send the string back
-exactly as you got it. A later version of LangChain4j reads requests written by an earlier one, so a request survives an
+exactly as you got it. Do not serialize a `ToolApprovalRequest` with your own JSON mapper (such as the Jackson
+`ObjectMapper` of your web framework): use `toJson()` and `ToolApprovalRequest.fromJson(String)`. A later version of LangChain4j reads requests written by an earlier one, so a request survives an
 upgrade.
 
 When the invocation resumes, the AI Service checks the request against the suspended
@@ -1290,7 +1300,13 @@ by HTTP session, or use a lock. Otherwise, two instances can run the same approv
   told apart within one JVM; with several instances of your application, see [above](#the-suspended-state-is-kept-in-the-chat-memory).
   A store call that never completes keeps the suspension claimed: set timeouts on your chat memory store.
 - A chat memory of your own must store its messages with one write in `set(...)` (the `ChatMemory` implementations of
-  LangChain4j do): a resume removes the suspension with it.
+  LangChain4j do): a resume removes the suspension with it. The write must be committed when `set(...)` returns: a
+  store inside a surrounding transaction that commits later, or rolls back, lets the suspension be resumed again.
+- Calls with the same id, name and arguments in one LLM response cannot be told apart: the strictest decision about
+  any of them (by the policy, the approver or your application) applies to all of them, so that a denied or rejected
+  call never runs.
+- The `Result.tokenUsage()` of a resume reports only the LLM responses of the resume: the usage before the suspension
+  is in the result of the suspended invocation.
 - A suspension written by a newer version of LangChain4j may not be readable by an older one, for example during a rolling
   upgrade or after a rollback: the older version fails the resume, and the conversation goes on once the suspended LLM
   response is removed from the chat memory.
@@ -1331,9 +1347,9 @@ For example, a call can go: the policy requires approval (`ToolCallEscalatedEven
 (`ToolCallEscalatedEvent`, `APPROVER`), and your application approves it on resume (`ToolCallDecidedEvent`, `APPROVED`
 by `APPLICATION`). A call that the policy allows or denies has only a `ToolCallDecidedEvent`.
 
-The events of a round that suspends which the policy or the approver took get their event in the suspended invocation;
-the allowed and approved calls run in the resume, so an event means that a call was escalated or decided, not that it
-ran (see `ToolExecutedEvent`):
+When a round suspends, the events of the calls that the policy or the approver already settled are fired in the
+suspended invocation; the allowed and approved calls run in the resume, so an event means that a call was escalated or
+decided, not that it ran (see `ToolExecutedEvent`):
 
 ```java
 Assistant assistant = AiServices.builder(Assistant.class)

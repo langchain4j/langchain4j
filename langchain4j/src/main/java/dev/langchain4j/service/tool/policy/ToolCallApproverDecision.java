@@ -16,6 +16,9 @@ import org.jspecify.annotations.Nullable;
  * Create it with {@link #approve()}, {@link #reject(String)}, {@link #escalate()} or {@link #escalate(String)}.
  * Approve and reject mean the same as in your application's {@link ToolApprovalDecision}; the
  * {@code ToolCallDecidedEvent} tells them apart by who decided.
+ * <p>
+ * Calls with the same id, name and arguments in one LLM response cannot be told apart: the strictest decision about
+ * any of them applies to all of them.
  *
  * @since 1.25.0
  */
@@ -133,7 +136,8 @@ public final class ToolCallApproverDecision {
 
     /**
      * Returns the same decision with the given attributes instead of the current ones, for audits: for example a
-     * model's probability. The {@code ToolCallDecidedEvent} of an approved or rejected call carries them.
+     * model's probability. The {@code ToolCallDecidedEvent} of an approved or rejected call carries them, and the
+     * {@code ToolCallEscalatedEvent} of an escalated call.
      *
      * @param attributes the attributes; {@code null} means none. They are never sent to the LLM.
      * @return a new decision.
