@@ -381,7 +381,7 @@ final class ToolApprovalHarness {
         try {
             future = call.get();
         } catch (RuntimeException e) {
-            return End.failed(e, true, List.of());
+            throw new AssertionError("A non-blocking call threw instead of failing through its future or handler", e);
         }
         try {
             return End.of(future.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS));
@@ -397,8 +397,15 @@ final class ToolApprovalHarness {
 
     static End tokenStream(Supplier<TokenStream> call) {
         CompletableFuture<End> end = new CompletableFuture<>();
+        TokenStream tokenStream;
         try {
-            call.get()
+            tokenStream = call.get();
+        } catch (RuntimeException e) {
+            // the AI Service method only builds the stream, and checks its arguments and configuration before that
+            return End.failed(e, true, List.of());
+        }
+        try {
+            tokenStream
                     .onPartialResponse(ignored -> {})
                     .onToolApprovalRequested(
                             request -> end.complete(new End(request, null, null, null, false, List.of())))
@@ -407,7 +414,7 @@ final class ToolApprovalHarness {
                     .onError(error -> end.complete(End.failed(error, false, List.of())))
                     .start();
         } catch (RuntimeException e) {
-            return End.failed(e, true, List.of());
+            throw new AssertionError("A non-blocking call threw instead of failing through its future or handler", e);
         }
         return await(end);
     }
@@ -417,7 +424,7 @@ final class ToolApprovalHarness {
         try {
             publisher = call.get();
         } catch (RuntimeException e) {
-            return End.failed(e, true, List.of());
+            throw new AssertionError("A non-blocking call threw instead of failing through its future or handler", e);
         }
         List<AiServiceStreamingEvent> events = new CopyOnWriteArrayList<>();
         CompletableFuture<End> end = new CompletableFuture<>();

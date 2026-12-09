@@ -447,15 +447,18 @@ class ToolApprovalIntegrityTest {
         assertThat(ToolApprovalMarker.suspendedRound(service.memory())).isEmpty();
     }
 
-    // ---------- D3b: a tool call approver that answers wrongly ----------
+    // ---------- D3b: a tool call approver that fails or answers wrongly ----------
 
     /**
-     * How an approver answers wrongly, the same way in {@code decide} and {@code decideAsync}.
+     * How an approver fails, the same way in {@code decide} and {@code decideAsync}.
      */
     enum ApproverFlaw {
         RETURNS_NULL,
         RETURNS_TOO_FEW_DECISIONS,
-        RETURNS_TOO_MANY_DECISIONS
+        RETURNS_TOO_MANY_DECISIONS,
+        THROWS,
+        RETURNS_A_FAILED_FUTURE,
+        RETURNS_A_NULL_FUTURE
     }
 
     static final class FlawedApprover implements ToolCallApprover {
@@ -469,19 +472,28 @@ class ToolApprovalIntegrityTest {
         @Override
         public ToolCallApproverResult decide(ToolCallApproverRequest request) {
             return switch (flaw) {
-                case RETURNS_NULL -> null;
+                case RETURNS_NULL, RETURNS_A_NULL_FUTURE -> null;
                 case RETURNS_TOO_FEW_DECISIONS -> ToolCallApproverResult.from(ToolCallApproverDecision.approve());
                 case RETURNS_TOO_MANY_DECISIONS ->
                     ToolCallApproverResult.from(
                             ToolCallApproverDecision.approve(),
                             ToolCallApproverDecision.approve(),
                             ToolCallApproverDecision.approve());
+                case THROWS, RETURNS_A_FAILED_FUTURE -> throw new IllegalStateException("the approver broke");
             };
         }
 
         @Override
         public CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
-            return CompletableFuture.completedFuture(decide(request));
+            return switch (flaw) {
+                case RETURNS_NULL, RETURNS_TOO_FEW_DECISIONS, RETURNS_TOO_MANY_DECISIONS ->
+                    CompletableFuture.completedFuture(decide(request));
+                // an implementation must not throw, but a broken one may
+                case THROWS -> throw new IllegalStateException("the approver broke");
+                case RETURNS_A_FAILED_FUTURE ->
+                    CompletableFuture.failedFuture(new IllegalStateException("the approver broke"));
+                case RETURNS_A_NULL_FUTURE -> null;
+            };
         }
     }
 
@@ -492,7 +504,7 @@ class ToolApprovalIntegrityTest {
 
     @ParameterizedTest(name = "{0} {1}")
     @MethodSource("modesAndApproverFlaws")
-    void an_approver_that_answers_wrongly_fails_the_invocation_and_no_call_of_the_round_runs(
+    void an_approver_that_fails_or_answers_wrongly_fails_the_invocation_and_no_call_of_the_round_runs(
             Mode mode, ApproverFlaw flaw) {
         Model model = balanceAndTransferThen(mode, "unused");
         Service service = ToolApprovalHarness.service(mode, model, services -> services.tools(bank)
@@ -503,15 +515,20 @@ class ToolApprovalIntegrityTest {
 
         Throwable failure = end.failure();
         assertThat(failure).isExactlyInstanceOf(IllegalStateException.class);
-        assertThat(failure).hasMessageContaining(FlawedApprover.class.getName());
-        String method = mode.isBlocking() ? ".decide(" : ".decideAsync(";
-        assertThat(failure).hasMessageContaining(method + "ToolCallApproverRequest)");
+        if (flaw == ApproverFlaw.THROWS || flaw == ApproverFlaw.RETURNS_A_FAILED_FUTURE) {
+            assertThat(failure).hasMessage("the approver broke");
+        } else {
+            assertThat(failure).hasMessageContaining(FlawedApprover.class.getName());
+            String method = mode.isBlocking() ? ".decide(" : ".decideAsync(";
+            assertThat(failure).hasMessageContaining(method + "ToolCallApproverRequest)");
+        }
         switch (flaw) {
             case RETURNS_NULL -> assertThat(failure).hasMessageContaining("returned a null result");
             case RETURNS_TOO_FEW_DECISIONS ->
                 assertThat(failure).hasMessageContaining("returned 1 decisions for 2 tool calls");
             case RETURNS_TOO_MANY_DECISIONS ->
                 assertThat(failure).hasMessageContaining("returned 3 decisions for 2 tool calls");
+            case THROWS, RETURNS_A_FAILED_FUTURE, RETURNS_A_NULL_FUTURE -> {}
         }
         assertThat(end.failedOnCall()).isEqualTo(mode.isBlocking());
         assertThat(bank.calls).isEmpty();

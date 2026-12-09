@@ -4,6 +4,7 @@ import static dev.langchain4j.service.tool.policy.ToolApprovalHarness.TIMEOUT;
 import static dev.langchain4j.test.mock.MockChatModel.toolCall;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
@@ -137,12 +138,9 @@ class ToolApprovalCancelledSuspensionTest {
         assertThat(events).noneMatch(AiServiceStreamingEvent.ToolApprovalRequestedEvent.class::isInstance);
     }
 
-    private void assertTheCallsGetAResultAndNothingWaits() throws InterruptedException {
-        long deadline = System.nanoTime() + TIMEOUT.toNanos();
-        while (!(last(store.getMessages("default")) instanceof ToolExecutionResultMessage)
-                && System.nanoTime() < deadline) {
-            Thread.sleep(10);
-        }
+    private void assertTheCallsGetAResultAndNothingWaits() {
+        await().atMost(TIMEOUT)
+                .until(() -> last(store.getMessages("default")) instanceof ToolExecutionResultMessage);
         List<ChatMessage> memory = store.getMessages("default");
         assertThat(last(memory))
                 .isInstanceOfSatisfying(

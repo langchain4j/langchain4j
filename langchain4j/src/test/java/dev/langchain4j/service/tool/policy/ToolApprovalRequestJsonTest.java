@@ -2,8 +2,10 @@ package dev.langchain4j.service.tool.policy;
 
 import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.ALLOWED;
 import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.APPROVAL_REQUIRED;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.APPROVED;
 import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL;
 import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.DENIED;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.REJECTED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -61,6 +63,23 @@ class ToolApprovalRequestJsonTest {
                                     .name("closeCard")
                                     .arguments("{\"card\":\"1234\"}")
                                     .build())
+                            .build(),
+                    DecidedToolCall.builder()
+                            .toolExecutionRequest(ToolExecutionRequest.builder()
+                                    .id("call_6")
+                                    .name("orderCard")
+                                    .arguments("{}")
+                                    .build())
+                            .status(APPROVED)
+                            .build(),
+                    DecidedToolCall.builder()
+                            .toolExecutionRequest(ToolExecutionRequest.builder()
+                                    .id("call_7")
+                                    .name("raiseLimit")
+                                    .arguments("{}")
+                                    .build())
+                            .status(REJECTED)
+                            .toolResultText("The limit stays as it is.")
                             .build()))
             .build();
 
@@ -80,7 +99,10 @@ class ToolApprovalRequestJsonTest {
                         + "{\"name\":\"readFile\",\"status\":\"BLOCKED_BY_GUARDRAIL\","
                         + "\"resultText\":\"Path not allowed.\"},"
                         + "{\"id\":\"call_5\",\"name\":\"closeCard\",\"arguments\":\"{\\\"card\\\":\\\"1234\\\"}\","
-                        + "\"status\":\"APPROVAL_REQUIRED\"}"
+                        + "\"status\":\"APPROVAL_REQUIRED\"},"
+                        + "{\"id\":\"call_6\",\"name\":\"orderCard\",\"arguments\":\"{}\",\"status\":\"APPROVED\"},"
+                        + "{\"id\":\"call_7\",\"name\":\"raiseLimit\",\"arguments\":\"{}\",\"status\":\"REJECTED\","
+                        + "\"resultText\":\"The limit stays as it is.\"}"
                         + "]}");
     }
 
@@ -94,7 +116,7 @@ class ToolApprovalRequestJsonTest {
         assertThat(((Number) json.get("version")).intValue()).isEqualTo(1);
         assertThat(json.get("toolCalls")).isInstanceOf(List.class);
         List<?> toolCalls = (List<?>) json.get("toolCalls");
-        assertThat(toolCalls).hasSize(5);
+        assertThat(toolCalls).hasSize(7);
         assertThat(toolCall(toolCalls, 1))
                 .containsEntry("id", "call_2")
                 .containsEntry("name", "transferMoney")
@@ -106,6 +128,10 @@ class ToolApprovalRequestJsonTest {
                 .containsEntry("name", "readFile")
                 .containsEntry("status", "BLOCKED_BY_GUARDRAIL")
                 .doesNotContainKeys("id", "arguments");
+        assertThat(toolCall(toolCalls, 5)).containsEntry("status", "APPROVED").doesNotContainKey("resultText");
+        assertThat(toolCall(toolCalls, 6))
+                .containsEntry("status", "REJECTED")
+                .containsEntry("resultText", "The limit stays as it is.");
     }
 
     @SuppressWarnings("unchecked")

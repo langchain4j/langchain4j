@@ -4,6 +4,7 @@ import static dev.langchain4j.service.tool.policy.ToolApprovalHarness.TIMEOUT;
 import static dev.langchain4j.test.mock.MockChatModel.toolCall;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
@@ -318,15 +319,12 @@ class ToolApprovalCancellationTest {
      * Waits until the chat memory no longer ends with the resumed reply, whose single call must then have a result:
      * once a cancelled resume ends, no call is left without one.
      */
-    private void assertTheCallGetsAResult() throws InterruptedException {
-        long deadline = System.nanoTime() + TIMEOUT.toNanos();
-        List<ChatMessage> messages = store.getMessages("default");
-        while (messages.get(messages.size() - 1) instanceof AiMessage && System.nanoTime() < deadline) {
-            Thread.sleep(10);
-            messages = store.getMessages("default");
-        }
-        assertThat(messages.get(messages.size() - 1)).isInstanceOf(ToolExecutionResultMessage.class);
-        assertThat(messages.get(messages.size() - 2)).isInstanceOf(AiMessage.class);
+    private void assertTheCallGetsAResult() {
+        await().atMost(TIMEOUT).untilAsserted(() -> {
+            List<ChatMessage> messages = store.getMessages("default");
+            assertThat(messages.get(messages.size() - 1)).isInstanceOf(ToolExecutionResultMessage.class);
+            assertThat(messages.get(messages.size() - 2)).isInstanceOf(AiMessage.class);
+        });
     }
 
     /**

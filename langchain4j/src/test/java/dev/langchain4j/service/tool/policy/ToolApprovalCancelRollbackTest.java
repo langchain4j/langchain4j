@@ -3,6 +3,7 @@ package dev.langchain4j.service.tool.policy;
 import static dev.langchain4j.test.mock.MockChatModel.toolCall;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.P;
@@ -178,10 +179,7 @@ class ToolApprovalCancelRollbackTest {
             public void onComplete() {}
         });
 
-        long deadline = System.nanoTime() + TIMEOUT.toNanos();
-        while (bank.log.size() < 2 && System.nanoTime() < deadline) {
-            Thread.sleep(10);
-        }
+        await().atMost(TIMEOUT).until(() -> bank.log.size() >= 2);
         assertThat(bank.log).containsExactly("credit 10", "uncredit {\"amount\":10}");
         assertThat(model.requests()).hasSize(1);
     }
