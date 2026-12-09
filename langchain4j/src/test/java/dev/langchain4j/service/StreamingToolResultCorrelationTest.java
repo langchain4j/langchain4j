@@ -8,11 +8,13 @@ import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.CompleteToolCall;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.ArrayList;
 import java.util.List;
@@ -256,9 +258,50 @@ class StreamingToolResultCorrelationTest {
                 .containsExactly(tuple("first", "Paris:1"), tuple("second", "Rome:2"));
     }
 
+    /**
+     * When a tool error fails the invocation, each tool call of the response gets one result in the chat memory, at
+     * its position in the response, whatever position it was announced at.
+     */
+    @ParameterizedTest(name = "announced {0}")
+    @MethodSource("announcedPositions")
+    void should_answer_each_tool_call_of_a_failed_round_once_whatever_position_it_was_announced_at(
+            Map<Integer, Integer> announcedPositions) {
+        var tools = new Tools();
+        var mock = MockStreamingChatModel.thatResponds(
+                AiMessage.from(
+                        request("first", "{\"city\": \"Paris\", \"days\": 1}"),
+                        request("second", "{\"city\": \"Rome\", \"days\": -1}")),
+                AiMessage.from("done"));
+        var memory = MessageWindowChatMemory.withMaxMessages(10);
+        var assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(StreamingTestModels.announcingToolCallsAt(mock, announcedPositions))
+                .tools(tools)
+                .chatMemory(memory)
+                .toolExecutionErrorHandler(ToolExecutionErrorHandler.failInvocation())
+                .executeToolsConcurrently(Runnable::run)
+                .build();
+        var response = new CompletableFuture<ChatResponse>();
+
+        assistant
+                .chat("Look up Paris and Rome")
+                .onCompleteResponse(response::complete)
+                .onError(response::completeExceptionally)
+                .start();
+
+        assertThat(response).failsWithin(5, TimeUnit.SECONDS);
+        assertThat(memory.messages().stream()
+                        .filter(ToolExecutionResultMessage.class::isInstance)
+                        .map(ToolExecutionResultMessage.class::cast))
+                .extracting(ToolExecutionResultMessage::id, ToolExecutionResultMessage::text)
+                .containsExactly(
+                        tuple("first", "Paris:1"),
+                        tuple("second", "Tool 'lookup' failed, so the request was stopped"));
+    }
+
     @Test
     void should_fail_when_a_tool_call_is_announced_at_a_position_the_response_does_not_have() {
         var tools = new Tools();
+        var memory = MessageWindowChatMemory.withMaxMessages(10);
         var mock = MockStreamingChatModel.thatResponds(
                 AiMessage.from(
                         request("first", "{\"city\": \"Paris\", \"days\": 1}"),
@@ -267,6 +310,7 @@ class StreamingToolResultCorrelationTest {
         var assistant = AiServices.builder(Assistant.class)
                 .streamingChatModel(StreamingTestModels.announcingToolCallsAt(mock, Map.of(0, 5)))
                 .tools(tools)
+                .chatMemory(memory)
                 .executeToolsConcurrently(Runnable::run)
                 .build();
         var response = new CompletableFuture<ChatResponse>();
@@ -285,6 +329,10 @@ class StreamingToolResultCorrelationTest {
                 .withMessageContaining("announced a tool call at position 5, but its response has 2 tool calls");
         assertThat(tools.calls).containsExactly("Paris");
         assertThat(mock.requests()).hasSize(1);
+        // the calls of the round cannot be matched to the calls of the response: no result is saved for them
+        assertThat(memory.messages()).noneMatch(ToolExecutionResultMessage.class::isInstance);
+        assertThat(response.handle((ignored, error) -> error).join().getSuppressed())
+                .isEmpty();
     }
 
     private static ToolExecutionRequest request(String id, String arguments, String name) {

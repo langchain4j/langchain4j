@@ -15,6 +15,8 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.ToolExecutionException;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
 import dev.langchain4j.service.tool.ToolService.CompensableToolExecution;
@@ -389,5 +391,139 @@ class ToolServiceTest {
                 registrar);
 
         assertThat(toolError.getSuppressed()).containsExactly(listenerError);
+    }
+
+    private static final Map<String, ToolExecutor> BOOK_ROOM_EXECUTORS =
+            Map.of("bookRoom", (request, memoryId) -> "booked");
+
+    // separate but equal tool calls, as from a provider that sends no tool call ids (for example Gemini)
+    private static ToolExecutionRequest bookRoomWithoutId() {
+        return ToolExecutionRequest.builder().name("bookRoom").arguments("{}").build();
+    }
+
+    private static List<String> toolResultTexts(ChatMemory memory) {
+        return memory.messages().stream()
+                .map(message -> ((ToolExecutionResultMessage) message).text())
+                .toList();
+    }
+
+    // a call of a round as the round reports it when it ended normally
+    private static ToolExecutionRoundCall succeeded(ToolExecutionRequest call, String resultText) {
+        return ToolExecutionRoundCall.unguarded(
+                call, ToolExecutionResult.builder().resultText(resultText).build());
+    }
+
+    // a call of a round as the round reports it when it failed with an exception: an error result with its message
+    private static ToolExecutionRoundCall failed(ToolExecutionRequest call, Throwable error) {
+        ToolExecutionResult errorResult = ToolExecutionResult.builder()
+                .isError(true)
+                .resultText(error.getMessage())
+                .build();
+        return new ToolExecutionRoundCall(call, errorResult, null, null, null, false, true);
+    }
+
+    private static ToolExecutionRound.Outcome outcome(Throwable firstError, ToolExecutionRoundCall... calls) {
+        return new DefaultToolExecutionRoundOutcome(List.of(calls), firstError);
+    }
+
+    @Test
+    void failRoundBeforeRethrow_should_not_store_a_successful_result_for_an_equal_tool_call_that_failed() {
+        ToolExecutionRequest first = bookRoomWithoutId();
+        ToolExecutionRequest second = bookRoomWithoutId();
+        RuntimeException toolError = new RuntimeException("No room left in hotel 42");
+        ToolService toolService = new ToolService();
+        ToolExecutionRound round = toolService.startRound(
+                ToolServiceContext.builder().toolExecutors(BOOK_ROOM_EXECUTORS).build(),
+                DUMMY_CONTEXT,
+                AiServiceListenerRegistrar.newInstance(false));
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+
+        toolService.failRoundBeforeRethrow(
+                round,
+                outcome(toolError, succeeded(first, "booked"), failed(second, toolError)),
+                true,
+                toolError,
+                null,
+                memory,
+                null);
+
+        assertThat(toolResultTexts(memory))
+                .containsExactly("booked", "Tool 'bookRoom' failed, so the request was stopped");
+    }
+
+    @Test
+    void saveResultsOfFailedRoundAsync_should_not_store_the_tool_error_of_equal_tool_calls() {
+        ToolExecutionRequest first = bookRoomWithoutId();
+        ToolExecutionRequest second = bookRoomWithoutId();
+        RuntimeException toolError = new RuntimeException("No room left in hotel 42");
+        ToolExecutionResultMessage withToolError = ToolExecutionResultMessage.builder()
+                .toolName("bookRoom")
+                .text(toolError.getMessage())
+                .isError(true)
+                .build();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+
+        assertThat(new ToolService()
+                        .saveResultsOfFailedRoundAsync(
+                                memory,
+                                outcome(toolError, failed(first, toolError), failed(second, toolError)),
+                                List.of(withToolError, withToolError),
+                                BOOK_ROOM_EXECUTORS,
+                                toolError))
+                .succeedsWithin(Duration.ofSeconds(1));
+
+        assertThat(toolResultTexts(memory))
+                .containsExactly(
+                        "Tool 'bookRoom' failed, so the request was stopped",
+                        "Tool 'bookRoom' failed, so the request was stopped");
+    }
+
+    // a memory whose asynchronous add fails with the given error
+    private static class FailingChatMemory implements ChatMemory {
+
+        private final RuntimeException error;
+
+        FailingChatMemory(RuntimeException error) {
+            this.error = error;
+        }
+
+        @Override
+        public Object id() {
+            return "default";
+        }
+
+        @Override
+        public void add(ChatMessage message) {
+            throw error;
+        }
+
+        @Override
+        public List<ChatMessage> messages() {
+            return List.of();
+        }
+
+        @Override
+        public void clear() {}
+
+        @Override
+        public CompletableFuture<Void> addAsync(List<ChatMessage> messages) {
+            return CompletableFuture.failedFuture(error);
+        }
+    }
+
+    @Test
+    void saveResultsOfFailedRoundAsync_should_not_suppress_the_tool_error_in_itself() {
+        ToolExecutionRequest request = bookRoomWithoutId();
+        RuntimeException error = new RuntimeException("the store and the tool share this error");
+        CompletableFuture<Void> saved = new ToolService()
+                .saveResultsOfFailedRoundAsync(
+                        new FailingChatMemory(error),
+                        outcome(error, failed(request, error)),
+                        List.of(ToolExecutionResultMessage.from(request, error.getMessage())),
+                        BOOK_ROOM_EXECUTORS,
+                        error);
+
+        assertThat(saved).succeedsWithin(Duration.ofSeconds(1));
+        assertThat(error.getSuppressed()).isEmpty();
     }
 }

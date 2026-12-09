@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -1493,7 +1494,7 @@ public class ToolService {
                     throw e;
                 } catch (RuntimeException | Error e) {
                     // the undecided LLM response is not stored: its calls would have no results
-                    decidedRound.failBeforeRethrow(e, compensableExecutions, chatMemory, messages);
+                    decidedRound.failBeforeRethrow(List.of(), e, compensableExecutions, chatMemory, messages);
                     throw e;
                 }
                 Optional<ToolApprovalRequest> suspension = toolApprovalRequest(decidedCalls, toolServiceContext);
@@ -2055,7 +2056,8 @@ public class ToolService {
         /**
          * After the round's tools have executed: records their results, compensates if a tool errored, persists the
          * results, and then either returns immediately (per {@link ReturnBehavior}) or continues via
-         * {@link #callModelAndContinue}.
+         * {@link #callModelAndContinue}. When a tool error fails the invocation, the results are saved too (see
+         * {@link #saveResultsOfFailedRoundAsync}), before the invocation fails.
          */
         private CompletableFuture<ToolServiceResult> afterToolsExecuted(
                 ChatRequestParameters parameters,
@@ -2080,8 +2082,10 @@ public class ToolService {
                         firstError instanceof CancellationException ? firstError : new CancellationException());
             }
 
-            ToolResultsOutcome outcome =
-                    processToolResults(context, calls, toolExecutions, invocationContext, toolServiceContext);
+            ToolResultsOutcome outcome = (firstError == null)
+                    ? processToolResults(context, calls, toolExecutions, invocationContext, toolServiceContext)
+                    : processToolResultsOfFailedRound(
+                            context, round, toolExecutions, invocationContext, toolServiceContext, firstError);
 
             return rollBackIfNeededAsync(
                             calls,
@@ -2099,9 +2103,15 @@ public class ToolService {
                     .thenCompose(compensationError -> {
                         if (firstError != null) {
                             if (compensationError != null) {
-                                firstError.addSuppressed(unwrapCompletionException(compensationError));
+                                addSuppressedUnlessSame(firstError, unwrapCompletionException(compensationError));
                             }
-                            return CompletableFuture.<ToolServiceResult>failedFuture(firstError);
+                            return saveResultsOfFailedRoundAsync(
+                                            chatMemory,
+                                            round,
+                                            outcome.resultMessages(),
+                                            toolServiceContext.toolExecutors(),
+                                            firstError)
+                                    .thenCompose(ignored -> CompletableFuture.<ToolServiceResult>failedFuture(firstError));
                         }
                         if (compensationError != null) {
                             return CompletableFuture.<ToolServiceResult>failedFuture(
@@ -2270,6 +2280,70 @@ public class ToolService {
             ToolServiceContext toolServiceContext) {
         return processToolResults(
                 context, ToolExecutionRound.callsOf(round), toolExecutions, invocationContext, toolServiceContext);
+    }
+
+    /**
+     * {@link #processToolResults(AiServiceContext, ToolExecutionRound.Outcome, List, InvocationContext, ToolServiceContext)}
+     * for a round whose tool error fails the invocation with {@code error}, in the {@code CompletableFuture} and
+     * reactive modes, so that the results of the round can still be saved before the invocation fails (see
+     * {@link #saveResultsOfFailedRoundAsync}): a call whose result cannot be converted to a message (for example when
+     * serializing the value its tool returned fails) gets a result that says that its tool failed, and a failure while
+     * processing the results (for example of a listener) does not stop the processing. Such failures are added as
+     * suppressed to {@code error}, which stays the error that fails the invocation.
+     *
+     * @param round the completed round: its calls as they were executed, and their results
+     * @param error the error the invocation fails with
+     * @since 1.25.0
+     */
+    @Internal
+    public ToolResultsOutcome processToolResultsOfFailedRound(
+            AiServiceContext context,
+            ToolExecutionRound.Outcome round,
+            List<ToolExecution> toolExecutions,
+            InvocationContext invocationContext,
+            ToolServiceContext toolServiceContext,
+            Throwable error) {
+        List<ToolExecutionRoundCall> calls = convertibleCalls(ToolExecutionRound.callsOf(round), error);
+        try {
+            return processToolResults(context, calls, toolExecutions, invocationContext, toolServiceContext);
+        } catch (RuntimeException processingError) {
+            addSuppressedUnlessSame(error, processingError);
+            List<ToolExecutionResultMessage> resultMessages = new ArrayList<>(calls.size());
+            for (ToolExecutionRoundCall call : calls) {
+                resultMessages.add(convertibleResultMessage(call, error));
+            }
+            return new ToolResultsOutcome(true, List.of(), resultMessages);
+        }
+    }
+
+    /**
+     * The calls of a failed round, each of whose results can be converted to a message: the result of a call whose
+     * contents cannot be produced (for example when serializing the value its tool returned fails) is replaced by a
+     * result that says that its tool failed, and the conversion error is added as suppressed to {@code error}.
+     */
+    private static List<ToolExecutionRoundCall> convertibleCalls(List<ToolExecutionRoundCall> calls, Throwable error) {
+        List<ToolExecutionRoundCall> convertibleCalls = new ArrayList<>(calls.size());
+        for (ToolExecutionRoundCall call : calls) {
+            try {
+                call.result().resultContents();
+                convertibleCalls.add(call);
+            } catch (RuntimeException conversionError) {
+                addSuppressedUnlessSame(error, conversionError);
+                ToolExecutionResult failedResult = ToolExecutionResult.builder()
+                        .isError(true)
+                        .resultText(failedToolResultText(call.request(), true))
+                        .build();
+                convertibleCalls.add(new ToolExecutionRoundCall(
+                        call.request(),
+                        failedResult,
+                        call.toolResult(),
+                        call.guardrailFailure(),
+                        call.execution(),
+                        call.notRun(),
+                        call.failed()));
+            }
+        }
+        return convertibleCalls;
     }
 
     private ToolResultsOutcome processToolResults(
@@ -3048,26 +3122,40 @@ public class ToolService {
      *     <li>when compensation on tool errors is enabled, rolls back the tools with a compensating action that ran
      *     successfully in this round and in the earlier rounds: their compensating actions run, their results in the
      *     chat memory are rewritten, and a {@link ToolCompensatedEvent} is fired for each of them, with the reason of
-     *     the failed step (a fatal tool guardrail failure has the reason of its guardrail stage).</li>
+     *     the failed step (a fatal tool guardrail failure has the reason of its guardrail stage);</li>
+     *     <li>saves, in the chat memory, a result for every call of the round, so that no tool call in the chat memory
+     *     is left without a result (most providers reject such a history on the next request): the result of each
+     *     call that ended normally (or a result that says that it was rolled back), a result that says that a tool
+     *     failed (or does not exist) for each call that failed with an exception (the exception itself is not
+     *     included, so that nothing from it reaches the LLM), and a result that says that a tool was not executed for
+     *     each call that did not run.</li>
      * </ol>
-     * A failure of cross-agent compensation, or while rolling back (for example while rewriting the chat memory), is
-     * added as suppressed to {@code errorToRethrow}. A compensating action that fails does not stop the others: it is
-     * logged, the result of its tool says that the rollback failed, and its error is added as suppressed to
-     * {@code errorToRethrow}.
+     * A call whose result cannot be converted to a message (for example when serializing the value its tool returned
+     * fails) gets a result that says that the tool failed, and the conversion error is added as suppressed to
+     * {@code errorToRethrow}. A failure of cross-agent compensation, or while rolling back (for example while
+     * rewriting the chat memory), or while saving the results, is added as suppressed to {@code errorToRethrow}. A
+     * compensating action that fails does not stop the others: it is logged, the result of its tool says that the
+     * rollback failed, and its error is added as suppressed to {@code errorToRethrow}.
      *
-     * @param round   the round that fails
-     * @param outcome the calls of the round, in the order of the LLM, the ones that did not run without a result
+     * @param round             the round that fails
+     * @param outcome           the calls of the round, in the order of the LLM, the ones that did not run without a
+     *                          result
+     * @param responseInHistory whether the LLM response of the round is in the history; when it is not, no result is
+     *                          saved
      */
     void failRoundBeforeRethrow(
             ToolExecutionRound round,
             ToolExecutionRound.Outcome outcome,
+            boolean responseInHistory,
             Throwable errorToRethrow,
             @Nullable List<CompensableToolExecution> compensableExecutions,
             @Nullable ChatMemory chatMemory,
             @Nullable List<ChatMessage> messages) {
+        List<ToolExecutionRoundCall> calls = endedCalls(outcome);
+        List<ToolExecutionResultMessage> resultMessages =
+                resultMessagesOfFailedRound(calls, round.toolExecutors(), errorToRethrow);
         if ((onCompensableToolExecution != null) || (onToolExecutionError != null) || compensateOnToolErrors) {
             InvocationContext invocationContext = round.invocationContext();
-            List<ToolExecutionRoundCall> calls = endedCalls(outcome);
             try {
                 for (ToolExecutionRoundCall call : calls) {
                     reportCompensableToolExecution(call, invocationContext);
@@ -3077,7 +3165,7 @@ public class ToolService {
                 }
                 rollBackIfNeeded(
                         calls,
-                        new ArrayList<>(resultMessages(calls)),
+                        resultMessages,
                         compensableExecutions,
                         true,
                         chatMemory,
@@ -3086,11 +3174,157 @@ public class ToolService {
                         round.listenerRegistrar(),
                         errorToRethrow);
             } catch (RuntimeException compensationError) {
-                if (compensationError != errorToRethrow) {
-                    errorToRethrow.addSuppressed(compensationError);
-                }
+                addSuppressedUnlessSame(errorToRethrow, compensationError);
             }
         }
+        if (responseInHistory && (chatMemory != null)) {
+            try {
+                resultsOfFailedRound(ToolExecutionRound.callsOf(outcome), resultMessages, round.toolExecutors())
+                        .forEach(chatMemory::add);
+            } catch (VirtualMachineError e) {
+                throw e;
+            } catch (RuntimeException | Error saveError) {
+                addSuppressedUnlessSame(errorToRethrow, saveError);
+            }
+        }
+    }
+
+    /**
+     * The result message of each call of a failed round that ended, in the order of {@code calls}: a result that says
+     * that the tool failed (or does not exist) for a call that failed with an exception, and the result of each other
+     * call (see {@link #convertibleResultMessage}). The list can be changed, for the rollback of the round.
+     */
+    private List<ToolExecutionResultMessage> resultMessagesOfFailedRound(
+            List<ToolExecutionRoundCall> calls, Map<String, ToolExecutor> toolExecutors, Throwable error) {
+        List<ToolExecutionResultMessage> resultMessages = new ArrayList<>(calls.size());
+        for (ToolExecutionRoundCall call : calls) {
+            resultMessages.add(
+                    call.failed()
+                            ? failedToolResultMessage(call.request(), toolExecutors)
+                            : convertibleResultMessage(call, error));
+        }
+        return resultMessages;
+    }
+
+    /**
+     * The result message of a call of a failed round, or, when its result cannot be converted to a message (for example
+     * when serializing the value its tool returned fails), a result that says that the tool failed; the conversion
+     * error is then added as suppressed to {@code error}.
+     */
+    private ToolExecutionResultMessage convertibleResultMessage(ToolExecutionRoundCall call, Throwable error) {
+        try {
+            return toResultMessage(call);
+        } catch (RuntimeException conversionError) {
+            addSuppressedUnlessSame(error, conversionError);
+            return failedToolResultMessage(call.request(), true);
+        }
+    }
+
+    /**
+     * A result for every call of a failed round, in the order of {@code calls}: for each call that ended, its result
+     * from {@code endedResultMessages} (in the same order), or a result that says that its tool failed (or does not
+     * exist) when it failed with an exception; for each call that did not run because a call of the round failed, a
+     * result that says so.
+     */
+    private static List<ChatMessage> resultsOfFailedRound(
+            List<ToolExecutionRoundCall> calls,
+            List<ToolExecutionResultMessage> endedResultMessages,
+            Map<String, ToolExecutor> toolExecutors) {
+        List<ChatMessage> results = new ArrayList<>(calls.size());
+        Iterator<ToolExecutionResultMessage> endedResults = endedResultMessages.iterator();
+        for (ToolExecutionRoundCall call : calls) {
+            if (call.result() == null) {
+                results.add(notExecutedToolResultMessage(call.request(), firstFailedRequest(calls), toolExecutors));
+            } else {
+                ToolExecutionResultMessage endedResult = endedResults.next();
+                results.add(call.failed() ? failedToolResultMessage(call.request(), toolExecutors) : endedResult);
+            }
+        }
+        return results;
+    }
+
+    private static ToolExecutionRequest firstFailedRequest(List<ToolExecutionRoundCall> calls) {
+        return calls.stream()
+                .filter(ToolExecutionRoundCall::failed)
+                .map(ToolExecutionRoundCall::request)
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static ToolExecutionResultMessage failedToolResultMessage(
+            ToolExecutionRequest request, Map<String, ToolExecutor> toolExecutors) {
+        return failedToolResultMessage(request, toolExecutors.containsKey(request.name()));
+    }
+
+    private static ToolExecutionResultMessage failedToolResultMessage(ToolExecutionRequest request, boolean toolExists) {
+        return ToolExecutionResultMessage.builder()
+                .id(request.id())
+                .toolName(request.name())
+                .text(failedToolResultText(request, toolExists))
+                .isError(true)
+                .build();
+    }
+
+    private static String failedToolResultText(ToolExecutionRequest request, boolean toolExists) {
+        return "Tool '" + request.name() + "' " + (toolExists ? "failed" : "does not exist")
+                + ", so the request was stopped";
+    }
+
+    private static ToolExecutionResultMessage notExecutedToolResultMessage(
+            ToolExecutionRequest request, ToolExecutionRequest failedRequest, Map<String, ToolExecutor> toolExecutors) {
+        String failure = toolExecutors.containsKey(failedRequest.name()) ? "failed" : "does not exist";
+        return ToolExecutionResultMessage.builder()
+                .id(request.id())
+                .toolName(request.name())
+                .text("Tool '" + request.name() + "' was not executed because tool '" + failedRequest.name() + "' "
+                        + failure)
+                .isError(true)
+                .build();
+    }
+
+    private static void addSuppressedUnlessSame(Throwable error, Throwable suppressed) {
+        if (suppressed != error) {
+            error.addSuppressed(suppressed);
+        }
+    }
+
+    /**
+     * Saves, in the chat memory, a result for every call of a completed round whose tool error fails the invocation in
+     * the {@code CompletableFuture} and reactive modes, right before the invocation fails with {@code error}, so that no
+     * tool call in the chat memory is left without a result (most providers reject such a history on the next
+     * request). A call that failed with an exception gets a result that says that its tool failed (or does not exist);
+     * the exception itself is not included, so that nothing from it reaches the LLM. The other calls get their result
+     * from {@code resultMessages}. A failure while saving is added as suppressed to {@code error}: the returned future
+     * always completes normally, and this method never throws.
+     *
+     * @param chatMemory     the chat memory, or {@code null} when the AI Service has none (then nothing is saved)
+     * @param round          the completed round
+     * @param resultMessages the result of each call of the round, in its order, as returned by
+     *                       {@link #processToolResultsOfFailedRound} (and rewritten by the rollback of the round)
+     * @param toolExecutors  the executors of the tools of the invocation, by tool name: a call that failed because its
+     *                       tool has no executor (the LLM called a tool that does not exist) gets a result that says
+     *                       that the tool does not exist
+     * @param error          the error the invocation fails with
+     * @since 1.25.0
+     */
+    @Internal
+    public CompletableFuture<Void> saveResultsOfFailedRoundAsync(
+            @Nullable ChatMemory chatMemory,
+            ToolExecutionRound.Outcome round,
+            List<ToolExecutionResultMessage> resultMessages,
+            Map<String, ToolExecutor> toolExecutors,
+            Throwable error) {
+        if (chatMemory == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return failOnThrow(() -> chatMemory.addAsync(
+                        resultsOfFailedRound(ToolExecutionRound.callsOf(round), resultMessages, toolExecutors)))
+                .handle((ignored, saveError) -> {
+                    if (saveError != null) {
+                        addSuppressedUnlessSame(error, unwrapCompletionException(saveError));
+                    }
+                    return null;
+                });
     }
 
     /**
@@ -3148,7 +3382,19 @@ public class ToolService {
             List<ToolExecutionRoundCall> calls,
             List<CompensableToolExecution> compensableExecutions,
             InvocationContext invocationContext) {
-        collectCompensable(calls, resultMessages(calls), compensableExecutions, invocationContext);
+        List<ToolExecutionResultMessage> resultMessages = calls.stream()
+                .map(this::resultMessageOrFailed)
+                .toList();
+        collectCompensable(calls, resultMessages, compensableExecutions, invocationContext);
+    }
+
+    // the conversion error is reported where the results are processed, not here
+    private ToolExecutionResultMessage resultMessageOrFailed(ToolExecutionRoundCall call) {
+        try {
+            return toResultMessage(call);
+        } catch (RuntimeException conversionError) {
+            return failedToolResultMessage(call.request(), true);
+        }
     }
 
     private List<ToolExecutionResultMessage> resultMessages(List<ToolExecutionRoundCall> calls) {
@@ -3642,7 +3888,7 @@ public class ToolService {
                 ? executeConcurrently(toolRequests, round, invocationContext)
                 : executeSequentially(toolRequests, round);
         errorToRethrow.ifPresent(error -> {
-            round.failBeforeRethrow(error, compensableExecutions, chatMemory, messages);
+            round.failBeforeRethrow(toolRequests, error, compensableExecutions, chatMemory, messages);
             throwUnchecked(error);
         });
         return round.complete();
@@ -4071,7 +4317,10 @@ public class ToolService {
 
     /**
      * Fires the events of a round that fails with an exception, reporting each call, by position, as the round knows
-     * it (see {@link ToolExecutionRound#reportedRequest(ToolExecutionRound.Call)}).
+     * it (see {@link ToolExecutionRound#reportedRequest(ToolExecutionRound.Call)}). A call whose result cannot be
+     * converted (for example when serializing the value its tool returned fails) is reported with a result that says
+     * that its tool failed; the conversion error is reported where the results of the round are saved (see
+     * {@link #failRoundBeforeRethrow}).
      */
     public static void fireEventsOfFailedRound(
             InvocationContext invocationContext,
@@ -4080,12 +4329,30 @@ public class ToolService {
         var calls = round.calls().stream()
                 // a denied or rejected call did not run: no event
                 .filter(call -> !ToolExecutionRound.isNotRun(call))
-                .map(call -> new FailedRoundCall(
-                        round.reportedRequest(call),
-                        ToolExecutionRound.result(call).orElse(null),
-                        ToolExecutionRound.error(call).orElse(null)))
+                .map(call -> {
+                    ToolExecutionRequest request = round.reportedRequest(call);
+                    return new FailedRoundCall(
+                            request,
+                            ToolExecutionRound.result(call)
+                                    .map(result -> convertibleResult(request, result))
+                                    .orElse(null),
+                            ToolExecutionRound.error(call).orElse(null));
+                })
                 .toList();
         fireToolExecutedEventsOfFailedRound(invocationContext, calls, listenerRegistrar);
+    }
+
+    // the conversion error is reported where the results are saved, not here
+    private static ToolExecutionResult convertibleResult(ToolExecutionRequest request, ToolExecutionResult result) {
+        try {
+            result.resultContents();
+            return result;
+        } catch (RuntimeException conversionError) {
+            return ToolExecutionResult.builder()
+                    .isError(true)
+                    .resultText(failedToolResultText(request, true))
+                    .build();
+        }
     }
 
     /**

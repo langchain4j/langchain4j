@@ -786,7 +786,14 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                     Throwable firstError = (positionError != null)
                             ? positionError
                             : outcome.firstError().orElse(null);
-                    afterToolsExecuted(chatResponse, aiMessage, currentToolContext, parameters, outcome, firstError);
+                    afterToolsExecuted(
+                            chatResponse,
+                            aiMessage,
+                            currentToolContext,
+                            parameters,
+                            outcome,
+                            firstError,
+                            positionError == null);
                 } catch (Throwable t) {
                     fail(t);
                 }
@@ -915,17 +922,22 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 ToolServiceContext currentToolContext,
                 ChatRequestParameters parameters,
                 ToolExecutionRound.Outcome round,
-                @Nullable Throwable firstError) {
+                @Nullable Throwable firstError,
+                boolean callsMatchResponse) {
 
-            ToolService.ToolResultsOutcome outcome = context.toolService.processToolResults(
-                    context, round, new ArrayList<>(), invocationContext, currentToolContext);
+            ToolService.ToolResultsOutcome outcome = (firstError == null)
+                    ? context.toolService.processToolResults(
+                            context, round, new ArrayList<>(), invocationContext, currentToolContext)
+                    : context.toolService.processToolResultsOfFailedRound(
+                            context, round, new ArrayList<>(), invocationContext, currentToolContext, firstError);
 
+            ChatMemory memory = getMemory();
             CompletableFuture<Void> compensated = context.toolService.compensateCollectedRoundAsync(
                     round,
                     outcome.resultMessages(),
                     compensableExecutions,
                     (firstError != null) || outcome.anyToolErrored(),
-                    getMemory(),
+                    memory,
                     messages,
                     invocationContext,
                     context.eventListenerRegistrar,
@@ -940,13 +952,43 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 // The default asynchronous ToolExecutionErrorHandler rethrows a tool execution error. The tools that
                 // succeeded have now been compensated (a failed compensating action is already attached to the tool
                 // error as suppressed); fail the stream with the tool error, attaching any compensation-infra failure
-                // (e.g. a failing memory rewrite) as suppressed so the root cause is not masked. When there was no
-                // tool error, surface the compensation failure directly.
+                // (e.g. a failing memory rewrite) as suppressed so the root cause is not masked. The round's results
+                // are saved first, so that no tool call in the chat memory is left without a result. When there was
+                // no tool error, surface the compensation failure directly.
                 if (firstError != null) {
-                    if (compensationError != null) {
-                        firstError.addSuppressed(unwrapCompletionException(compensationError));
+                    Throwable compensationCause = unwrapCompletionException(compensationError);
+                    if (compensationCause != null && compensationCause != firstError) {
+                        firstError.addSuppressed(compensationCause);
                     }
-                    fail(firstError);
+                    if (!callsMatchResponse) {
+                        // the calls of the round cannot be matched to the calls of the response: no result is saved
+                        fail(firstError);
+                        return;
+                    }
+                    // published before the save starts, so that a cancel arriving from now on waits for it
+                    CompletableFuture<Void> saved = new CompletableFuture<>();
+                    boolean alreadyCancelled = underAccumulatorLock(() -> {
+                        if (tube.cancelled()) {
+                            return true;
+                        }
+                        toolResultsPersistence.set(saved);
+                        return false;
+                    });
+                    if (alreadyCancelled) {
+                        doCancellationCompensation(null);
+                        return;
+                    }
+                    context.toolService
+                            .saveResultsOfFailedRoundAsync(
+                                    memory,
+                                    round,
+                                    outcome.resultMessages(),
+                                    currentToolContext.toolExecutors(),
+                                    firstError)
+                            .whenComplete((ignored, neverFails) -> {
+                                saved.complete(null);
+                                fail(firstError);
+                            });
                     return;
                 }
                 if (compensationError != null) {
