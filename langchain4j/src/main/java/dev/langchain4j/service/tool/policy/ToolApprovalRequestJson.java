@@ -24,17 +24,19 @@ final class ToolApprovalRequestJson {
     private static final String SUSPENDED_METHOD_KEY = "suspendedMethodKey";
     private static final String SUSPENSION_ID = "suspensionId";
     private static final String TOOL_CALLS = "toolCalls";
+    private static final String TOOL_EXECUTION_REQUEST = "toolExecutionRequest";
     private static final String ID = "id";
     private static final String NAME = "name";
     private static final String ARGUMENTS = "arguments";
     private static final String STATUS = "status";
-    private static final String RESULT_TEXT = "resultText";
-    private static final String APPROVAL_REASON = "approvalReason";
+    private static final String TOOL_RESULT_TEXT = "toolResultText";
+    private static final String APPROVAL_REQUIRED_REASON = "approvalRequiredReason";
     private static final String TOOL_SOURCE = "toolSource";
 
     private static final Set<String> REQUEST_FIELDS = Set.of(VERSION_FIELD, SUSPENDED_METHOD_KEY, SUSPENSION_ID, TOOL_CALLS);
     private static final Set<String> TOOL_CALL_FIELDS =
-            Set.of(ID, NAME, ARGUMENTS, STATUS, RESULT_TEXT, APPROVAL_REASON, TOOL_SOURCE);
+            Set.of(TOOL_EXECUTION_REQUEST, STATUS, TOOL_RESULT_TEXT, APPROVAL_REQUIRED_REASON, TOOL_SOURCE);
+    private static final Set<String> TOOL_EXECUTION_REQUEST_FIELDS = Set.of(ID, NAME, ARGUMENTS);
 
     private ToolApprovalRequestJson() {}
 
@@ -53,15 +55,17 @@ final class ToolApprovalRequestJson {
 
     private static Map<String, Object> toMap(ToolCallWithStatus toolCall) {
         ToolExecutionRequest toolExecutionRequest = toolCall.toolExecutionRequest();
+        Map<String, Object> request = new LinkedHashMap<>();
+        putIfNotNull(request, ID, toolExecutionRequest.id());
+        putIfNotNull(request, NAME, toolExecutionRequest.name());
+        putIfNotNull(request, ARGUMENTS, toolExecutionRequest.arguments());
         Map<String, Object> map = new LinkedHashMap<>();
-        putIfNotNull(map, ID, toolExecutionRequest.id());
-        putIfNotNull(map, NAME, toolExecutionRequest.name());
-        putIfNotNull(map, ARGUMENTS, toolExecutionRequest.arguments());
+        map.put(TOOL_EXECUTION_REQUEST, request);
         map.put(STATUS, toolCall.status().name());
         if (toolCall instanceof DecidedToolCall decided) {
-            putIfNotNull(map, RESULT_TEXT, decided.toolResultText());
+            putIfNotNull(map, TOOL_RESULT_TEXT, decided.toolResultText());
         } else if (toolCall instanceof PendingToolCall pending) {
-            putIfNotNull(map, APPROVAL_REASON, pending.approvalRequiredReason());
+            putIfNotNull(map, APPROVAL_REQUIRED_REASON, pending.approvalRequiredReason());
         }
         putIfNotNull(map, TOOL_SOURCE, ToolApprovalMarker.toolSourceOf(toolCall));
         return map;
@@ -125,19 +129,15 @@ final class ToolApprovalRequestJson {
     private static ToolCallWithStatus toolCall(Object json, String where) {
         Map<?, ?> map = object(json, where);
         checkFields(map, TOOL_CALL_FIELDS, where);
-        ToolExecutionRequest toolExecutionRequest = ToolExecutionRequest.builder()
-                .id(optionalString(map, ID, where))
-                .name(optionalString(map, NAME, where))
-                .arguments(optionalString(map, ARGUMENTS, where))
-                .build();
+        ToolExecutionRequest toolExecutionRequest = toolExecutionRequest(map, where);
         ToolCallWithStatus.Status status = status(requiredString(map, STATUS, where), where);
-        String toolResultText = optionalString(map, RESULT_TEXT, where);
-        String approvalRequiredReason = optionalString(map, APPROVAL_REASON, where);
+        String toolResultText = optionalString(map, TOOL_RESULT_TEXT, where);
+        String approvalRequiredReason = optionalString(map, APPROVAL_REQUIRED_REASON, where);
         String toolSource = optionalString(map, TOOL_SOURCE, where);
         try {
             if (status == ToolCallWithStatus.Status.APPROVAL_REQUIRED) {
                 if (toolResultText != null) {
-                    throw new IllegalArgumentException("resultText must be left out when status is " + status);
+                    throw new IllegalArgumentException("toolResultText must be left out when status is " + status);
                 }
                 return PendingToolCall.builder()
                         .toolExecutionRequest(toolExecutionRequest)
@@ -146,7 +146,8 @@ final class ToolApprovalRequestJson {
                         .build();
             }
             if (approvalRequiredReason != null) {
-                throw new IllegalArgumentException("approvalReason must be left out when status is " + status);
+                throw new IllegalArgumentException(
+                        "approvalRequiredReason must be left out when status is " + status);
             }
             return DecidedToolCall.builder()
                     .toolExecutionRequest(toolExecutionRequest)
@@ -157,6 +158,20 @@ final class ToolApprovalRequestJson {
         } catch (IllegalArgumentException e) {
             throw invalid(where + ": " + e.getMessage());
         }
+    }
+
+    private static ToolExecutionRequest toolExecutionRequest(Map<?, ?> toolCall, String where) {
+        if (toolCall.get(TOOL_EXECUTION_REQUEST) == null) {
+            throw invalid("\"" + TOOL_EXECUTION_REQUEST + "\" is missing in " + where);
+        }
+        String requestWhere = where + "." + TOOL_EXECUTION_REQUEST;
+        Map<?, ?> map = object(toolCall.get(TOOL_EXECUTION_REQUEST), requestWhere);
+        checkFields(map, TOOL_EXECUTION_REQUEST_FIELDS, requestWhere);
+        return ToolExecutionRequest.builder()
+                .id(optionalString(map, ID, requestWhere))
+                .name(optionalString(map, NAME, requestWhere))
+                .arguments(optionalString(map, ARGUMENTS, requestWhere))
+                .build();
     }
 
     private static ToolCallWithStatus.Status status(String value, String where) {

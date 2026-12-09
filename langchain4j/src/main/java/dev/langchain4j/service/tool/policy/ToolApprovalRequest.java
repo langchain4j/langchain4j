@@ -160,11 +160,12 @@ public final class ToolApprovalRequest {
      * <p>
      * A client may read these fields, which keep their names, types and meaning in later versions of LangChain4j:
      * {@code version} (a number), and {@code toolCalls}, an array with every tool call of the LLM response in the
-     * order of the LLM, each with {@code id} (left out when the LLM gave none), {@code name}, {@code arguments} (the
-     * arguments as a JSON string, as the tool input guardrails left them; left out when there are none),
-     * {@code status} (a {@link ToolCallWithStatus.Status} name) and {@code approvalReason} (left out when there is
-     * none). The other fields are for LangChain4j only and can change in a later version. A later version of
-     * LangChain4j reads a request written by an earlier one ({@link #fromJson(String)}).
+     * order of the LLM. Each call has the names of its Java accessors: {@code toolExecutionRequest}, an object with
+     * {@code id} (left out when the LLM gave none), {@code name} and {@code arguments} (the arguments as a JSON string,
+     * as the tool input guardrails left them; left out when there are none), then {@code status} (a
+     * {@link ToolCallWithStatus.Status} name) and {@code approvalRequiredReason} (left out when there is none). The
+     * other fields are for LangChain4j only and can change in a later version. A later version of LangChain4j reads a
+     * request written by an earlier one ({@link #fromJson(String)}).
      * <p>
      * The string contains the tool calls with their arguments. Pass values the LLM must not see (such as tokens) with
      * {@code InvocationParameters} instead of tool arguments, so they are not stored here.

@@ -90,19 +90,22 @@ class ToolApprovalRequestJsonTest {
                         + "\"suspendedMethodKey\":\"" + METHOD_KEY + "\","
                         + "\"suspensionId\":\"suspension-1\","
                         + "\"toolCalls\":["
-                        + "{\"id\":\"call_1\",\"name\":\"balance\",\"arguments\":\"{}\",\"status\":\"ALLOWED\"},"
-                        + "{\"id\":\"call_2\",\"name\":\"transferMoney\","
-                        + "\"arguments\":\"{\\\"toAccount\\\":\\\"Bob\\\",\\\"amount\\\":500}\","
-                        + "\"status\":\"APPROVAL_REQUIRED\",\"approvalReason\":\"Moves money.\"},"
-                        + "{\"id\":\"call_3\",\"name\":\"deleteAccount\",\"arguments\":\"{}\",\"status\":\"DENIED\","
-                        + "\"resultText\":\"Deleting accounts is not allowed.\"},"
-                        + "{\"name\":\"readFile\",\"status\":\"BLOCKED_BY_GUARDRAIL\","
-                        + "\"resultText\":\"Path not allowed.\"},"
-                        + "{\"id\":\"call_5\",\"name\":\"closeCard\",\"arguments\":\"{\\\"card\\\":\\\"1234\\\"}\","
+                        + "{\"toolExecutionRequest\":{\"id\":\"call_1\",\"name\":\"balance\",\"arguments\":\"{}\"},"
+                        + "\"status\":\"ALLOWED\"},"
+                        + "{\"toolExecutionRequest\":{\"id\":\"call_2\",\"name\":\"transferMoney\","
+                        + "\"arguments\":\"{\\\"toAccount\\\":\\\"Bob\\\",\\\"amount\\\":500}\"},"
+                        + "\"status\":\"APPROVAL_REQUIRED\",\"approvalRequiredReason\":\"Moves money.\"},"
+                        + "{\"toolExecutionRequest\":{\"id\":\"call_3\",\"name\":\"deleteAccount\",\"arguments\":\"{}\"},"
+                        + "\"status\":\"DENIED\",\"toolResultText\":\"Deleting accounts is not allowed.\"},"
+                        + "{\"toolExecutionRequest\":{\"name\":\"readFile\"},\"status\":\"BLOCKED_BY_GUARDRAIL\","
+                        + "\"toolResultText\":\"Path not allowed.\"},"
+                        + "{\"toolExecutionRequest\":{\"id\":\"call_5\",\"name\":\"closeCard\","
+                        + "\"arguments\":\"{\\\"card\\\":\\\"1234\\\"}\"},"
                         + "\"status\":\"APPROVAL_REQUIRED\"},"
-                        + "{\"id\":\"call_6\",\"name\":\"orderCard\",\"arguments\":\"{}\",\"status\":\"APPROVED\"},"
-                        + "{\"id\":\"call_7\",\"name\":\"raiseLimit\",\"arguments\":\"{}\",\"status\":\"REJECTED\","
-                        + "\"resultText\":\"The limit stays as it is.\"}"
+                        + "{\"toolExecutionRequest\":{\"id\":\"call_6\",\"name\":\"orderCard\",\"arguments\":\"{}\"},"
+                        + "\"status\":\"APPROVED\"},"
+                        + "{\"toolExecutionRequest\":{\"id\":\"call_7\",\"name\":\"raiseLimit\",\"arguments\":\"{}\"},"
+                        + "\"status\":\"REJECTED\",\"toolResultText\":\"The limit stays as it is.\"}"
                         + "]}");
     }
 
@@ -118,25 +121,33 @@ class ToolApprovalRequestJsonTest {
         List<?> toolCalls = (List<?>) json.get("toolCalls");
         assertThat(toolCalls).hasSize(7);
         assertThat(toolCall(toolCalls, 1))
+                .containsEntry("status", "APPROVAL_REQUIRED")
+                .containsEntry("approvalRequiredReason", "Moves money.");
+        assertThat(toolExecutionRequest(toolCalls, 1))
                 .containsEntry("id", "call_2")
                 .containsEntry("name", "transferMoney")
-                .containsEntry("arguments", "{\"toAccount\":\"Bob\",\"amount\":500}")
-                .containsEntry("status", "APPROVAL_REQUIRED")
-                .containsEntry("approvalReason", "Moves money.");
-        assertThat(toolCall(toolCalls, 0)).containsEntry("status", "ALLOWED").doesNotContainKey("approvalReason");
-        assertThat(toolCall(toolCalls, 3))
+                .containsEntry("arguments", "{\"toAccount\":\"Bob\",\"amount\":500}");
+        assertThat(toolCall(toolCalls, 0))
+                .containsEntry("status", "ALLOWED")
+                .doesNotContainKey("approvalRequiredReason");
+        assertThat(toolCall(toolCalls, 3)).containsEntry("status", "BLOCKED_BY_GUARDRAIL");
+        assertThat(toolExecutionRequest(toolCalls, 3))
                 .containsEntry("name", "readFile")
-                .containsEntry("status", "BLOCKED_BY_GUARDRAIL")
                 .doesNotContainKeys("id", "arguments");
-        assertThat(toolCall(toolCalls, 5)).containsEntry("status", "APPROVED").doesNotContainKey("resultText");
+        assertThat(toolCall(toolCalls, 5)).containsEntry("status", "APPROVED").doesNotContainKey("toolResultText");
         assertThat(toolCall(toolCalls, 6))
                 .containsEntry("status", "REJECTED")
-                .containsEntry("resultText", "The limit stays as it is.");
+                .containsEntry("toolResultText", "The limit stays as it is.");
     }
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> toolCall(List<?> toolCalls, int index) {
         return (Map<String, Object>) toolCalls.get(index);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> toolExecutionRequest(List<?> toolCalls, int index) {
+        return (Map<String, Object>) toolCall(toolCalls, index).get("toolExecutionRequest");
     }
 
     @Test
@@ -150,18 +161,22 @@ class ToolApprovalRequestJsonTest {
                   "suspensionId": "1d8e5c0a-8f3b-4a52-9c1e-0b6f2d7a4e93",
                   "toolCalls": [
                     {
-                      "id": "call_1",
-                      "name": "getBalance",
-                      "arguments": "{}",
+                      "toolExecutionRequest": {
+                        "id": "call_1",
+                        "name": "getBalance",
+                        "arguments": "{}"
+                      },
                       "status": "ALLOWED",
                       "toolSource": "local:com.example.BankTools#getBalance()"
                     },
                     {
-                      "id": "call_2",
-                      "name": "transferMoney",
-                      "arguments": "{\\"recipient\\":\\"Bob\\",\\"amount\\":50}",
+                      "toolExecutionRequest": {
+                        "id": "call_2",
+                        "name": "transferMoney",
+                        "arguments": "{\\"recipient\\":\\"Bob\\",\\"amount\\":50}"
+                      },
                       "status": "APPROVAL_REQUIRED",
-                      "approvalReason": "Moves money to another account.",
+                      "approvalRequiredReason": "Moves money to another account.",
                       "toolSource": "local:com.example.BankTools#transferMoney(java.lang.String,int)"
                     }
                   ]
@@ -194,7 +209,10 @@ class ToolApprovalRequestJsonTest {
                 """
                 {
                   "toolCalls": [
-                    { "status": "APPROVAL_REQUIRED", "arguments": "{}", "name": "transferMoney", "id": "call_2" }
+                    {
+                      "status": "APPROVAL_REQUIRED",
+                      "toolExecutionRequest": { "arguments": "{}", "name": "transferMoney", "id": "call_2" }
+                    }
                   ],
                   "suspendedMethodKey": "com.example.Assistant#chat()",
                   "suspensionId": "p-1",
@@ -266,32 +284,51 @@ class ToolApprovalRequestJsonTest {
                         + "|\"toolCalls\" in the request must be a JSON array, but was a JSON object",
                 "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[]}"
                         + "|toolCalls cannot be null or empty",
-                "{'version':1,'suspendedMethodKey':' ','suspensionId':'p','toolCalls':[{'name':'t','status':'APPROVAL_REQUIRED'}]}"
+                "{'version':1,'suspendedMethodKey':' ','suspensionId':'p','toolCalls':[{'toolExecutionRequest':{'name':'t'},'status':'APPROVAL_REQUIRED'}]}"
                         + "|suspendedMethodKey cannot be null or blank",
-                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','status':'ALLOWED'}]}"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'toolExecutionRequest':{'name':'t'},'status':'ALLOWED'}]}"
                         + "|toolCalls must contain at least one call whose status is APPROVAL_REQUIRED",
                 // a tool call
                 "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':['call']}"
                         + "|toolCalls[0] must be a JSON object, but was a string",
-                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','status':'APPROVAL_REQUIRED','x':1}]}"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'toolExecutionRequest':{'name':'t'}"
+                        + ",'status':'APPROVAL_REQUIRED','x':1}]}"
                         + "|unknown field \"x\" in toolCalls[0]",
-                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t'}]}"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'toolExecutionRequest':{'name':'t'}}]}"
                         + "|\"status\" is missing in toolCalls[0]",
-                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','status':'approval_required'}]}"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'toolExecutionRequest':{'name':'t'}"
+                        + ",'status':'approval_required'}]}"
                         + "|\"status\" in toolCalls[0] must be one of"
                         + " [ALLOWED, APPROVED, DENIED, REJECTED, BLOCKED_BY_GUARDRAIL, APPROVAL_REQUIRED], but was: approval_required",
-                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','arguments':{},'status':'ALLOWED'}]}"
-                        + "|\"arguments\" in toolCalls[0] must be a string, but was a JSON object",
-                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'id':1,'name':'t','status':'ALLOWED'}]}"
-                        + "|\"id\" in toolCalls[0] must be a string, but was a number",
-                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':true,'status':'ALLOWED'}]}"
-                        + "|\"name\" in toolCalls[0] must be a string, but was a boolean",
-                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','status':'APPROVAL_REQUIRED'},"
-                        + "{'name':'t','status':'DENIED'}]}"
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'status':'APPROVAL_REQUIRED'}]}"
+                        + "|\"toolExecutionRequest\" is missing in toolCalls[0]",
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t'"
+                        + ",'status':'APPROVAL_REQUIRED'}]}"
+                        + "|unknown field \"name\" in toolCalls[0]",
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'toolExecutionRequest':'t'"
+                        + ",'status':'APPROVAL_REQUIRED'}]}"
+                        + "|toolCalls[0].toolExecutionRequest must be a JSON object, but was a string",
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'toolExecutionRequest':{'name':'t','x':1}"
+                        + ",'status':'APPROVAL_REQUIRED'}]}"
+                        + "|unknown field \"x\" in toolCalls[0].toolExecutionRequest",
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'toolExecutionRequest':{'name':'t','arguments':{}}"
+                        + ",'status':'ALLOWED'}]}"
+                        + "|\"arguments\" in toolCalls[0].toolExecutionRequest must be a string, but was a JSON object",
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'toolExecutionRequest':{'id':1,'name':'t'}"
+                        + ",'status':'ALLOWED'}]}"
+                        + "|\"id\" in toolCalls[0].toolExecutionRequest must be a string, but was a number",
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'toolExecutionRequest':{'name':true}"
+                        + ",'status':'ALLOWED'}]}"
+                        + "|\"name\" in toolCalls[0].toolExecutionRequest must be a string, but was a boolean",
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'toolExecutionRequest':{'name':'t'}"
+                        + ",'status':'APPROVAL_REQUIRED'},{'toolExecutionRequest':{'name':'t'},'status':'DENIED'}]}"
                         + "|toolCalls[1]: toolResultText cannot be null or blank when status is DENIED",
-                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'name':'t','status':'ALLOWED',"
-                        + "'approvalReason':'r'}]}"
-                        + "|toolCalls[0]: approvalReason must be left out when status is ALLOWED",
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'toolExecutionRequest':{'name':'t'}"
+                        + ",'status':'ALLOWED','approvalRequiredReason':'r'}]}"
+                        + "|toolCalls[0]: approvalRequiredReason must be left out when status is ALLOWED",
+                "{'version':1,'suspendedMethodKey':'k','suspensionId':'p','toolCalls':[{'toolExecutionRequest':{'name':'t'}"
+                        + ",'status':'APPROVAL_REQUIRED','toolResultText':'r'}]}"
+                        + "|toolCalls[0]: toolResultText must be left out when status is APPROVAL_REQUIRED",
             })
     void rejects_an_invalid_request(String json, String reason) {
         assertThatThrownBy(() -> ToolApprovalRequest.fromJson(json.replace('\'', '"')))
