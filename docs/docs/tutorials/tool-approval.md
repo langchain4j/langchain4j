@@ -1302,9 +1302,6 @@ by HTTP session, or use a lock. Otherwise, two instances can run the same approv
 - A chat memory of your own must store its messages with one write in `set(...)` (the `ChatMemory` implementations of
   LangChain4j do): a resume removes the suspension with it. The write must be committed when `set(...)` returns: a
   store inside a surrounding transaction that commits later, or rolls back, lets the suspension be resumed again.
-- Calls with the same id, name and arguments in one LLM response cannot be told apart: the strictest decision about
-  any of them (by the policy, the approver or your application) applies to all of them, so that a denied or rejected
-  call never runs.
 - The `Result.tokenUsage()` of a resume reports only the LLM responses of the resume: the usage before the suspension
   is in the result of the suspended invocation.
 - A suspension written by a newer version of LangChain4j may not be readable by an older one, for example during a rolling

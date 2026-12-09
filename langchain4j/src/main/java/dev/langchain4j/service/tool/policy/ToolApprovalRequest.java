@@ -28,10 +28,6 @@ import java.util.function.Function;
  * {@link #pendingToolCalls()} lists only the calls that wait for a decision, and {@link #decidedToolCalls()} lists the
  * calls that were already decided.
  * <p>
- * Calls with the same id, name and arguments in one LLM response cannot be told apart: the strictest decision about
- * any of them (by the tool call policy, the tool call approver or your application) applies to all of them, so that a
- * denied or rejected call never runs.
- * <p>
  * The decisions can come much later, for example after a restart. Store the request as a string with {@link #toJson()},
  * and read it back with {@link #fromJson(String)}:
  * <pre>{@code

@@ -107,6 +107,7 @@ import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
 import dev.langchain4j.service.tool.search.ToolSearchService;
@@ -657,8 +658,10 @@ public class ToolService {
             AiServiceListenerRegistrar listenerRegistrar) {
         List<ToolExecutionRequest> calls = aiMessage.toolExecutionRequests();
         List<GuardedToolInput> inputs = new ArrayList<>(calls.size());
-        for (ToolExecutionRequest call : calls) {
+        for (int i = 0; i < calls.size(); i++) {
+            ToolExecutionRequest call = calls.get(i);
             inputs.add(round.guardInput(
+                    i,
                     call,
                     argumentsError -> toolErrorResult(
                             argumentsError,
@@ -765,17 +768,17 @@ public class ToolService {
             String toolSource = toolSourceIdOf(call, toolServiceContext);
             ToolCallWithStatus result;
             if (!input.passed()) {
-                round.decide(call, ToolExecutionRound.DecidedCall.blocked(input.failure()));
+                round.decide(i, call, ToolExecutionRound.DecidedCall.blocked(input.failure()));
                 result = decidedCall(
                         input, toolSource, ToolCallWithStatus.Status.BLOCKED_BY_GUARDRAIL, textOf(input.failure().result()));
             } else if (!isAskedAbout(call, input, toolServiceContext)) {
-                round.decide(call, ToolExecutionRound.DecidedCall.run(input.request()));
+                round.decide(i, call, ToolExecutionRound.DecidedCall.run(input.request()));
                 result = decidedCall(input, toolSource, ToolCallWithStatus.Status.ALLOWED, null);
             } else {
                 ToolCallPolicyDecision policyDecision = policyResult.decisions().get(decision++);
                 ToolCallApproverDecision approverDecision = approverDecisions.get(i);
                 if (policyDecision.isAllowed()) {
-                    round.decide(call, ToolExecutionRound.DecidedCall.run(input.request()));
+                    round.decide(i, call, ToolExecutionRound.DecidedCall.run(input.request()));
                     result = decidedCall(input, toolSource, ToolCallWithStatus.Status.ALLOWED, null);
                     fireToolCallDecidedEvent(
                             input.request(),
@@ -788,7 +791,7 @@ public class ToolService {
                             listenerRegistrar);
                 } else if (policyDecision.isDenied()) {
                     round.decide(
-                            call, ToolExecutionRound.DecidedCall.notRun(input.request(), policyDecision.toolResultText()));
+                            i, call, ToolExecutionRound.DecidedCall.notRun(input.request(), policyDecision.toolResultText()));
                     result = decidedCall(
                             input, toolSource, ToolCallWithStatus.Status.DENIED, policyDecision.toolResultText());
                     fireToolCallDecidedEvent(
@@ -815,7 +818,7 @@ public class ToolService {
                             invocationContext,
                             listenerRegistrar);
                     if (approverDecision != null && approverDecision.isApproved()) {
-                        round.decide(call, ToolExecutionRound.DecidedCall.run(input.request()));
+                        round.decide(i, call, ToolExecutionRound.DecidedCall.run(input.request()));
                         result = decidedCall(input, toolSource, ToolCallWithStatus.Status.APPROVED, null);
                         fireToolCallDecidedEvent(
                                 input.request(),
@@ -828,7 +831,7 @@ public class ToolService {
                                 listenerRegistrar);
                     } else if (approverDecision != null && approverDecision.isRejected()) {
                         round.decide(
-                                call,
+                                i, call,
                                 ToolExecutionRound.DecidedCall.notRun(
                                         input.request(), approverDecision.toolResultText()));
                         result = decidedCall(
@@ -1230,7 +1233,7 @@ public class ToolService {
                 case ALLOWED, APPROVED -> {
                     if (changedSinceDecided(suspended, tools.get(guarded.name()))) {
                         round.decide(
-                                call, ToolExecutionRound.DecidedCall.notRun(guarded, TOOL_CHANGED_RESULT_TEXT));
+                                i, call, ToolExecutionRound.DecidedCall.notRun(guarded, TOOL_CHANGED_RESULT_TEXT));
                         fireToolCallDecidedEvent(
                                 guarded,
                                 ToolCallDecidedEvent.Outcome.DENIED,
@@ -1241,13 +1244,13 @@ public class ToolService {
                                 invocationContext,
                                 listenerRegistrar);
                     } else {
-                        round.decide(call, ToolExecutionRound.DecidedCall.run(guarded));
+                        round.decide(i, call, ToolExecutionRound.DecidedCall.run(guarded));
                     }
                 }
                 case DENIED, REJECTED ->
-                    round.decide(call, ToolExecutionRound.DecidedCall.notRun(guarded, toolResultTextOf(suspended)));
+                    round.decide(i, call, ToolExecutionRound.DecidedCall.notRun(guarded, toolResultTextOf(suspended)));
                 case BLOCKED_BY_GUARDRAIL -> round.decide(
-                        call,
+                        i, call,
                         ToolExecutionRound.DecidedCall.blocked(GuardedToolExecution.builder()
                                 .request(guarded)
                                 .result(ToolExecutionResult.builder()
@@ -1259,7 +1262,7 @@ public class ToolService {
                 case APPROVAL_REQUIRED -> {
                     ToolApprovalDecision decision = response.decisions().get(approval++);
                     if (decision.isApproved()) {
-                        round.decide(call, ToolExecutionRound.DecidedCall.run(guarded));
+                        round.decide(i, call, ToolExecutionRound.DecidedCall.run(guarded));
                         fireToolCallDecidedEvent(
                                 guarded,
                                 ToolCallDecidedEvent.Outcome.APPROVED,
@@ -1270,7 +1273,7 @@ public class ToolService {
                                 invocationContext,
                                 listenerRegistrar);
                     } else {
-                        round.decide(call, ToolExecutionRound.DecidedCall.notRun(guarded, decision.toolResultText()));
+                        round.decide(i, call, ToolExecutionRound.DecidedCall.notRun(guarded, decision.toolResultText()));
                         fireToolCallDecidedEvent(
                                 guarded,
                                 ToolCallDecidedEvent.Outcome.REJECTED,
@@ -2155,12 +2158,13 @@ public class ToolService {
             CompletableFuture<List<ToolCallWithStatus>> decided = new CompletableFuture<>();
             List<ToolExecutionRequest> calls = aiMessage.toolExecutionRequests();
             Executor toolExecutor = CapturedContextSupport.restoringIn(effectiveToolExecutor(), invocationContext);
-            List<CompletableFuture<GuardedToolInput>> inputFutures = calls.stream()
-                    .map(call -> round.guardInputAsync(
-                            call,
+            List<CompletableFuture<GuardedToolInput>> inputFutures = IntStream.range(0, calls.size())
+                    .mapToObj(i -> round.guardInputAsync(
+                            i,
+                            calls.get(i),
                             argumentsError -> handleToolError(
                                     argumentsError,
-                                    call,
+                                    calls.get(i),
                                     invocationContext,
                                     asyncArgumentsErrorHandler(),
                                     asyncExecutionErrorHandler()),
@@ -4163,14 +4167,8 @@ public class ToolService {
             Executor executor) {
         return failOnThrow(() -> {
             ensureNoToolCallPolicyToSkip("startTool", toolExecutors.get(toolRequest.name()));
-            return startTool(
-                    registeredToolsRound(toolExecutors, invocationContext),
-                    toolRequest,
-                    toolExecutors,
-                    invocationContext,
-                    externalBeforeToolExecution,
-                    externalAfterToolExecution,
-                    executor);
+            return registeredToolsRound(toolExecutors, invocationContext)
+                    .startTool(toolRequest, externalBeforeToolExecution, externalAfterToolExecution, executor);
         });
     }
 
@@ -4181,6 +4179,7 @@ public class ToolService {
      */
     CompletableFuture<ToolExecutionResult> startTool(
             ToolExecutionRound round,
+            int position,
             ToolExecutionRequest toolRequest,
             Map<String, ToolExecutor> toolExecutors,
             InvocationContext invocationContext,
@@ -4192,6 +4191,7 @@ public class ToolService {
                                 invocationContext,
                                 toolExecutors,
                                 round,
+                                position,
                                 toolRequest,
                                 externalBeforeToolExecution,
                                 externalAfterToolExecution,
@@ -4275,6 +4275,7 @@ public class ToolService {
             InvocationContext invocationContext,
             Map<String, ToolExecutor> toolExecutors,
             ToolExecutionRound round,
+            int position,
             ToolExecutionRequest toolRequest,
             Consumer<BeforeToolExecution> externalBeforeToolExecution,
             Consumer<ToolExecution> externalAfterToolExecution,
@@ -4283,6 +4284,7 @@ public class ToolService {
                 invocationContext,
                 toolExecutors,
                 round,
+                position,
                 toolRequest,
                 nullSafeCombineConsumers(this.beforeToolExecution, externalBeforeToolExecution),
                 nullSafeCombineConsumers(this.afterToolExecution, externalAfterToolExecution),
@@ -4290,7 +4292,7 @@ public class ToolService {
     }
 
     /**
-     * Non-blocking counterpart of {@link #internalExecuteTool(InvocationContext, Map, ToolExecutionRound,
+     * Non-blocking counterpart of {@link #internalExecuteTool(InvocationContext, Map, ToolExecutionRound, int,
      * ToolExecutionRequest, Consumer, Consumer)}. The {@code afterToolExecution} callback gets the call as the input
      * guardrails left it, and the guarded result.
      * <p>
@@ -4301,13 +4303,14 @@ public class ToolService {
             InvocationContext invocationContext,
             Map<String, ToolExecutor> toolExecutors,
             ToolExecutionRound round,
+            int position,
             ToolExecutionRequest toolRequest,
             Consumer<BeforeToolExecution> beforeToolExecution,
             Consumer<ToolExecution> afterToolExecution,
             Executor executor) {
-        if (round.isNotRun(toolRequest)) {
+        if (round.isNotRun(position)) {
             // denied or rejected: nothing of the call runs, not even the callbacks around a tool
-            return CompletableFuture.completedFuture(round.recordNotRun(toolRequest).result());
+            return CompletableFuture.completedFuture(round.recordNotRun(position, toolRequest).result());
         }
         // checked before the callbacks: once the invocation is canceled, nothing of a call that has not started runs
         boolean isCanceledBeforeStart = round.isCancelled();
@@ -4326,10 +4329,12 @@ public class ToolService {
                 : (toolExecutor == null)
                 // a hallucinated tool name: there is no tool to guard
                 ? round.recordAsync(
+                        position,
                         toolRequest,
                         () -> CurrentInvocation.callWith(
                                 invocationContext, () -> applyToolHallucinationStrategy(toolRequest)))
                 : round.executeAsync(
+                        position,
                         toolRequest,
                         request -> executeWithErrorHandlingAsync(
                                 request,
@@ -4358,12 +4363,12 @@ public class ToolService {
                                 .resultText(errorText(unwrapCompletionException(error)))
                                 .build();
                 afterToolExecution.accept(ToolExecution.builder()
-                        .request(round.reportedRequest(toolRequest, error))
+                        .request(round.reportedRequest(position, toolRequest, error))
                         .result(result)
                         .startTime(startTime)
                         .finishTime(LocalDateTime.now())
                         .invocationContext(invocationContext)
-                        .resultReplaced((error == null) && round.isResultReplaced(toolRequest))
+                        .resultReplaced((error == null) && round.isResultReplaced(position))
                         .build());
                 if (error != null) {
                     throw error instanceof CompletionException ce ? ce : new CompletionException(error);
@@ -4481,7 +4486,7 @@ public class ToolService {
 
     /**
      * Fires the events of a round that fails with an exception, reporting each call, by position, as the round knows
-     * it (see {@link ToolExecutionRound#reportedRequest(ToolExecutionRequest)}).
+     * it (see {@link ToolExecutionRound#reportedRequest(int, ToolExecutionRequest)}).
      *
      * @param toolRequests the calls of the round, as they were executed, in the order of the LLM
      */
@@ -4490,13 +4495,14 @@ public class ToolService {
             List<ToolExecutionRequest> toolRequests,
             ToolExecutionRound round,
             AiServiceListenerRegistrar listenerRegistrar) {
-        var calls = toolRequests.stream()
+        List<Integer> positions = round.positionsOf(toolRequests);
+        var calls = IntStream.range(0, toolRequests.size())
                 // a denied or rejected call did not run: no event
-                .filter(call -> !round.isNotRun(call))
-                .map(call -> new FailedRoundCall(
-                        round.reportedRequest(call),
-                        round.result(call).orElse(null),
-                        round.error(call).orElse(null)))
+                .filter(i -> !round.isNotRun(positions.get(i)))
+                .mapToObj(i -> new FailedRoundCall(
+                        round.reportedRequest(positions.get(i), toolRequests.get(i)),
+                        round.result(positions.get(i)).orElse(null),
+                        round.error(positions.get(i)).orElse(null)))
                 .toList();
         fireToolExecutedEventsOfFailedRound(invocationContext, calls, listenerRegistrar);
     }
@@ -4593,13 +4599,8 @@ public class ToolService {
             Consumer<BeforeToolExecution> externalBeforeToolExecution,
             Consumer<ToolExecution> externalAfterToolExecution) {
         ensureNoToolCallPolicyToSkip("executeTool", toolExecutors.get(toolRequest.name()));
-        return executeTool(
-                        registeredToolsRound(toolExecutors, invocationContext),
-                        invocationContext,
-                        toolExecutors,
-                        toolRequest,
-                        externalBeforeToolExecution,
-                        externalAfterToolExecution)
+        return registeredToolsRound(toolExecutors, invocationContext)
+                .executeTool(toolRequest, externalBeforeToolExecution, externalAfterToolExecution)
                 .result();
     }
 
@@ -4615,6 +4616,7 @@ public class ToolService {
 
     GuardedToolExecution executeTool(
             ToolExecutionRound round,
+            int position,
             InvocationContext invocationContext,
             Map<String, ToolExecutor> toolExecutors,
             ToolExecutionRequest toolRequest,
@@ -4624,6 +4626,7 @@ public class ToolService {
                 invocationContext,
                 toolExecutors,
                 round,
+                position,
                 toolRequest,
                 nullSafeCombineConsumers(this.beforeToolExecution, externalBeforeToolExecution),
                 nullSafeCombineConsumers(this.afterToolExecution, externalAfterToolExecution));
@@ -4644,12 +4647,13 @@ public class ToolService {
             InvocationContext invocationContext,
             Map<String, ToolExecutor> toolExecutors,
             ToolExecutionRound round,
+            int position,
             ToolExecutionRequest toolRequest,
             Consumer<BeforeToolExecution> beforeToolExecution,
             Consumer<ToolExecution> afterToolExecution) {
-        if (round.isNotRun(toolRequest)) {
+        if (round.isNotRun(position)) {
             // denied or rejected: nothing of the call runs, not even the callbacks around a tool
-            return round.recordNotRun(toolRequest);
+            return round.recordNotRun(position, toolRequest);
         }
         if (beforeToolExecution != null) {
             beforeToolExecution.accept(BeforeToolExecution.builder()
@@ -4664,10 +4668,12 @@ public class ToolService {
         GuardedToolExecution execution = (executor == null)
                 // a hallucinated tool name: there is no tool to guard
                 ? round.record(
+                        position,
                         toolRequest,
                         CurrentInvocation.callWith(
                                 invocationContext, () -> applyToolHallucinationStrategy(toolRequest)))
                 : round.execute(
+                        position,
                         toolRequest,
                         request -> executeWithErrorHandling(
                                 request, executor, invocationContext, argumentsErrorHandler(), executionErrorHandler()),

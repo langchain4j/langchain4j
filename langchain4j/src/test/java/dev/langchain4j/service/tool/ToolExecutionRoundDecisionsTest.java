@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.invocation.InvocationContext;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class ToolExecutionRoundDecisionsTest {
@@ -25,23 +26,34 @@ class ToolExecutionRoundDecisionsTest {
     }
 
     @Test
-    void of_two_equal_calls_one_not_run_and_one_run_neither_runs() {
-        // equal calls without ids cannot be told apart: a rejection must not be overwritten by an approval
+    void each_of_two_equal_calls_keeps_its_own_decision() {
+        ToolExecutionRequest equalCall = CALL.toBuilder().build();
         ToolExecutionRound round = round();
 
-        round.decide(CALL, ToolExecutionRound.DecidedCall.notRun(CALL, "Only once."));
-        round.decide(CALL, ToolExecutionRound.DecidedCall.run(CALL));
+        round.decide(0, CALL, ToolExecutionRound.DecidedCall.notRun(CALL, "Only once."));
+        round.decide(1, equalCall, ToolExecutionRound.DecidedCall.run(equalCall));
 
         assertThat(round.isNotRun(CALL)).isTrue();
+        assertThat(round.isNotRun(equalCall)).isFalse();
     }
 
     @Test
-    void the_order_of_the_decisions_does_not_matter() {
+    void the_same_call_object_twice_is_two_calls_in_the_order_of_the_llm() {
+        ToolExecutionRound round = round();
+        round.decide(0, CALL, ToolExecutionRound.DecidedCall.run(CALL));
+        round.decide(1, CALL, ToolExecutionRound.DecidedCall.notRun(CALL, "Only once."));
+
+        assertThat(round.positionToExecute(CALL)).isZero();
+        assertThat(round.positionToExecute(CALL)).isEqualTo(1);
+        assertThat(round.positionsOf(List.of(CALL, CALL))).containsExactly(0, 1);
+    }
+
+    @Test
+    void a_call_the_round_does_not_know_gets_the_next_position() {
         ToolExecutionRound round = round();
 
-        round.decide(CALL, ToolExecutionRound.DecidedCall.run(CALL));
-        round.decide(CALL, ToolExecutionRound.DecidedCall.notRun(CALL, "Only once."));
-
-        assertThat(round.isNotRun(CALL)).isTrue();
+        assertThat(round.positionToExecute(CALL)).isZero();
+        assertThat(round.positionToExecute(CALL.toBuilder().build())).isEqualTo(1);
+        assertThat(round.positionsOf(List.of(CALL, CALL, CALL))).containsExactly(0, 1, -1);
     }
 }

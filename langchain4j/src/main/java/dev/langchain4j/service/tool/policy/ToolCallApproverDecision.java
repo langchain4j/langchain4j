@@ -16,9 +16,6 @@ import org.jspecify.annotations.Nullable;
  * Create it with {@link #approve()}, {@link #reject(String)}, {@link #escalate()} or {@link #escalate(String)}.
  * Approve and reject mean the same as in your application's {@link ToolApprovalDecision}; the
  * {@code ToolCallDecidedEvent} tells them apart by who decided.
- * <p>
- * Calls with the same id, name and arguments in one LLM response cannot be told apart: the strictest decision about
- * any of them applies to all of them.
  *
  * @since 1.25.0
  */

@@ -69,7 +69,7 @@ class ToolExecutionRoundAsyncFailuresTest {
                 .withThrowableOfType(ExecutionException.class)
                 .withCause(error);
         // the round reports it like a call that threw
-        assertThat(round.error(call)).containsSame(error);
+        assertThat(round.error(round.positionOf(call))).containsSame(error);
     }
 
     @Test

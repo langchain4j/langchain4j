@@ -128,6 +128,14 @@ final class ToolApprovalHarness {
             return (chatModel != null) ? chatModel.requests() : streamingChatModel.requests();
         }
 
+        @Nullable MockChatModel chatModel() {
+            return chatModel;
+        }
+
+        @Nullable MockStreamingChatModel streamingChatModel() {
+            return streamingChatModel;
+        }
+
         ChatRequest request(int index) {
             return requests().get(index);
         }
