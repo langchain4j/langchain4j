@@ -401,9 +401,9 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
         addToMemory(aiMessage);
 
-        if (aiMessage.hasToolExecutionRequests()) {
+        if (aiMessage.hasToolExecutionRequests() || !startedTools.isEmpty()) {
 
-            if (intermediateResponseHandler != null) {
+            if (aiMessage.hasToolExecutionRequests() && (intermediateResponseHandler != null)) {
                 intermediateResponseHandler.accept(chatResponse);
             }
 
@@ -722,29 +722,29 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
      * @return the failure of the round when a call was announced at a position that the response does not have
      */
     private Optional<IllegalStateException> startCallsNotAnnounced(List<ToolExecutionRequest> calls) {
-        if (startedTools.size() == calls.size()) {
-            return Optional.empty();
-        }
-        Optional<Integer> unknownPosition = startedTools.stream()
-                .map(StartedTool::index)
-                .filter(index -> index < 0 || index >= calls.size())
-                .findFirst();
-        if (unknownPosition.isPresent()) {
-            return Optional.of(unknownToolCallPosition(unknownPosition.get(), calls.size(), startedTools.size()));
-        }
-        for (int i = 0; i < calls.size(); i++) {
-            if (announcedPositions.add(i)) {
-                startedTools.add(new StartedTool(i, calls.get(i), startTool(i, calls.get(i))));
+        var positionError = unknownToolCallPosition(announcedPositions, calls.size());
+        if (positionError.isEmpty() && (announcedPositions.size() != calls.size())) {
+            for (int i = 0; i < calls.size(); i++) {
+                if (announcedPositions.add(i)) {
+                    startedTools.add(new StartedTool(i, calls.get(i), startTool(i, calls.get(i))));
+                }
             }
         }
-        return Optional.empty();
+        return positionError;
     }
 
-    static IllegalStateException unknownToolCallPosition(int position, int calls, int announced) {
-        return new IllegalStateException(("The streaming model announced a tool call at position %s, but its response "
-                        + "has %s tool calls, of which %s were announced. The position of a CompleteToolCall is the "
-                        + "position of the tool call in the response, starting from 0.")
-                .formatted(position, calls, announced));
+    static Optional<IllegalStateException> unknownToolCallPosition(Set<Integer> announcedPositions, int calls) {
+        // A fully announced round is correlated in position order, even if numbering starts above zero.
+        return (announcedPositions.size() == calls)
+                ? Optional.empty()
+                : announcedPositions.stream()
+                        .filter(index -> (index < 0) || (index >= calls))
+                        .findFirst()
+                        .map(position ->
+                                new IllegalStateException(("The streaming model announced a tool call at position %s, "
+                                                + "but its response has %s tool calls, of which %s were announced. The position of a "
+                                                + "CompleteToolCall is the position of the tool call in the response, starting from 0.")
+                                        .formatted(position, calls, announcedPositions.size())));
     }
 
     private void failRoundBeforeRethrow(Throwable errorToRethrow) {

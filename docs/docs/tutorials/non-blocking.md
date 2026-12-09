@@ -257,6 +257,12 @@ time. If your tools are not safe to run concurrently, pass a single-threaded exe
 If the executor rejects a tool call, the other tool calls of the response still run, and the invocation fails once
 all of them have finished (see [Executing Tools Concurrently](/tutorials/tools#executing-tools-concurrently)).
 
+If a streaming model announces a tool call but returns a text-only final response, the reactive publisher and a
+`TokenStream` with concurrent tool execution wait for the started tools and then fail the invocation.
+The same applies when only some calls were announced and an announced position falls outside the final response.
+With [compensation](/tutorials/tools#compensating-tool-actions) enabled, successful compensable calls are rolled
+back before the caller receives the error.
+
 ### Event ordering
 
 On the reactive path a tool starts as soon as its `CompleteToolCallEvent` is emitted, so it overlaps the rest of

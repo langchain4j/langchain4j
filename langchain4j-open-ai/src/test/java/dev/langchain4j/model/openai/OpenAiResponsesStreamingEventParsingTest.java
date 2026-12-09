@@ -157,18 +157,18 @@ class OpenAiResponsesStreamingEventParsingTest {
                 event(
                         "{\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"getWeather\"}}"),
                 event("{\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"delta\":\"{}\"}"),
-                event("{\"type\":\"response.function_call_arguments.done\",\"item_id\":\"fc_1\",\"arguments\":\"{}\"}"),
-                event(
-                        "{\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"getWeather\",\"arguments\":\"{}\"}}"),
                 event(
                         "{\"type\":\"response.output_item.added\",\"output_index\":2,\"item\":{\"type\":\"function_call\",\"id\":\"fc_2\",\"call_id\":\"call_2\",\"name\":\"getTime\"}}"),
                 event("{\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_2\",\"delta\":\"{}\"}"),
                 event("{\"type\":\"response.function_call_arguments.done\",\"item_id\":\"fc_2\",\"arguments\":\"{}\"}"),
+                event("{\"type\":\"response.function_call_arguments.done\",\"item_id\":\"fc_1\",\"arguments\":\"{}\"}"),
+                event(
+                        "{\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"getWeather\",\"arguments\":\"{}\"}}"),
                 event(
                         "{\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-5.4-mini\",\"status\":\"completed\",\"output\":[]}}"));
 
         assertThat(partialToolCalls).extracting(PartialToolCall::index).containsExactly(0, 1);
-        assertThat(completeToolCalls).extracting(CompleteToolCall::index).containsExactly(0, 1);
+        assertThat(completeToolCalls).extracting(CompleteToolCall::index).containsExactly(1, 0);
         assertThat(response.aiMessage().toolExecutionRequests())
                 .extracting(ToolExecutionRequest::id)
                 .containsExactly("call_1", "call_2");

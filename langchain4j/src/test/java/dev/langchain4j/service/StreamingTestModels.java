@@ -76,7 +76,11 @@ final class StreamingTestModels {
      */
     static StreamingChatModel announcingToolCallsAt(
             MockStreamingChatModel mock, Map<Integer, Integer> announcedPositions) {
-        UnaryOperator<ChatModelStreamingEvent> eventMapper = event -> announcedAt(event, announcedPositions);
+        return mappingEvents(mock, event -> announcedAt(event, announcedPositions));
+    }
+
+    static StreamingChatModel mappingEvents(
+            MockStreamingChatModel mock, UnaryOperator<ChatModelStreamingEvent> eventMapper) {
         StreamingChatModel replaying = replayingOnCallingThread(mock, true, eventMapper);
         return new StreamingChatModel() {
 

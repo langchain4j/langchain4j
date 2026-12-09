@@ -595,6 +595,10 @@ StreamingChatModel model = OpenAiResponsesStreamingChatModel.builder()
         .build();
 ```
 
+For streamed function calls, `PartialToolCall.index()` and `CompleteToolCall.index()` identify the call's
+zero-based position among function calls. Reasoning and message items do not consume a position. The final
+`AiMessage.toolExecutionRequests()` lists completed calls in index order, even if a later call finishes first.
+
 ### Custom HTTP headers
 
 If the OpenAI API is reached through an authenticated proxy or a gateway that expects additional HTTP headers,
