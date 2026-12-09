@@ -16,8 +16,7 @@ import org.junit.jupiter.api.Test;
  */
 class ToolExecutionRoundAsyncFailuresTest {
 
-    private static final InvocationContext INVOCATION =
-            InvocationContext.builder().build();
+    private static final InvocationContext INVOCATION = InvocationContext.builder().build();
 
     private static ToolExecutionRound round() {
         return new ToolService().startRound(ToolServiceContext.builder().build(), INVOCATION, null);

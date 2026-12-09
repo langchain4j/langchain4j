@@ -12,6 +12,7 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.guardrail.GuardrailException;
 import dev.langchain4j.guardrail.ToolInputGuardrail;
 import dev.langchain4j.guardrail.ToolInputGuardrailException;
 import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
@@ -50,9 +51,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
+import java.util.function.Function;
 
 class ToolGuardrailExecutionTest {
 
@@ -71,7 +72,6 @@ class ToolGuardrailExecutionTest {
      * cannot call.
      */
     private static final ToolOutputGuardrail OUTPUT = request -> null;
-
     private static final ToolSpecification SEARCH =
             ToolSpecification.builder().name("search").description("Searches").build();
 
@@ -215,8 +215,7 @@ class ToolGuardrailExecutionTest {
 
         /** Two calls that an input guardrail rewrites into equal requests. */
         static EqualRequestsLoop rewrittenToEqualCalls() {
-            return new EqualRequestsLoop(
-                    AiMessage.from(callWithoutId("{\"q\":\"A\"}"), callWithoutId("{\"q\":\"a\"}")));
+            return new EqualRequestsLoop(AiMessage.from(callWithoutId("{\"q\":\"A\"}"), callWithoutId("{\"q\":\"a\"}")));
         }
 
         /** Two calls that are already equal in the AI message, as a model that sends no ids can make them. */
@@ -1231,10 +1230,7 @@ class ToolGuardrailExecutionTest {
     @Test
     void a_string_method_gets_the_rewritten_texts_of_an_immediate_tool_joined_with_a_newline() {
         ToolOutputGuardrail rewrite = request -> ToolOutputGuardrailResult.successWith(
-                List.of(
-                        TextContent.from("booked"),
-                        ImageContent.from("http://example.com/a.png"),
-                        TextContent.from("42")),
+                List.of(TextContent.from("booked"), ImageContent.from("http://example.com/a.png"), TextContent.from("42")),
                 false);
 
         var answer = immediateAssistant(
@@ -1315,9 +1311,7 @@ class ToolGuardrailExecutionTest {
         ToolOutputGuardrail rewrite = request -> ToolOutputGuardrailResult.successWith("sanitized");
 
         var run = run(
-                AiServiceTool.builder()
-                        .returnBehavior(ReturnBehavior.IMMEDIATE_IF_LAST)
-                        .toolOutputGuardrails(rewrite),
+                AiServiceTool.builder().returnBehavior(ReturnBehavior.IMMEDIATE_IF_LAST).toolOutputGuardrails(rewrite),
                 false,
                 services -> {});
 
@@ -1333,9 +1327,7 @@ class ToolGuardrailExecutionTest {
         ToolOutputGuardrail reject = request -> OUTPUT.failure("blocked");
 
         var run = run(
-                AiServiceTool.builder()
-                        .returnBehavior(ReturnBehavior.IMMEDIATE_IF_LAST)
-                        .toolOutputGuardrails(reject),
+                AiServiceTool.builder().returnBehavior(ReturnBehavior.IMMEDIATE_IF_LAST).toolOutputGuardrails(reject),
                 false,
                 services -> {});
 
@@ -1353,8 +1345,7 @@ class ToolGuardrailExecutionTest {
         ToolOutputGuardrail accepting = request -> OUTPUT.success();
 
         var withoutGuardrails = run(AiServiceTool.builder(), false, services -> {});
-        var withAnAcceptingGuardrail =
-                run(AiServiceTool.builder().toolOutputGuardrails(accepting), false, services -> {});
+        var withAnAcceptingGuardrail = run(AiServiceTool.builder().toolOutputGuardrails(accepting), false, services -> {});
 
         assertThat(List.of(withoutGuardrails, withAnAcceptingGuardrail))
                 .flatExtracting(run -> run.result.toolExecutions())
@@ -1589,9 +1580,7 @@ class ToolGuardrailExecutionTest {
 
             @Override
             public ToolExecutionResult executeWithContext(ToolExecutionRequest request, InvocationContext context) {
-                return ToolExecutionResult.builder()
-                        .resultContents(List.of(text))
-                        .build();
+                return ToolExecutionResult.builder().resultContents(List.of(text)).build();
             }
         };
         ToolInputGuardrail accepting = request -> ToolInputGuardrailResult.success();
@@ -1611,8 +1600,7 @@ class ToolGuardrailExecutionTest {
                 .filteredOn(ToolExecutionResultMessage.class::isInstance)
                 .map(ToolExecutionResultMessage.class::cast)
                 .singleElement()
-                .satisfies(message ->
-                        assertThat(message.contents()).singleElement().isSameAs(text));
+                .satisfies(message -> assertThat(message.contents()).singleElement().isSameAs(text));
     }
 
     /** Thrown by an arguments error handler, so a test can tell that the handler decided the failure. */

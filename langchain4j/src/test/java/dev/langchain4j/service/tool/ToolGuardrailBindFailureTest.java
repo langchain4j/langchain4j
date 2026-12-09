@@ -42,8 +42,7 @@ class ToolGuardrailBindFailureTest {
 
     interface Assistant {}
 
-    private static final InvocationContext INVOCATION =
-            InvocationContext.builder().build();
+    private static final InvocationContext INVOCATION = InvocationContext.builder().build();
 
     /**
      * A tool guardrail service that binds one tool with {@code keyOfTheTool}, which returns {@code null} or throws,
@@ -149,8 +148,7 @@ class ToolGuardrailBindFailureTest {
 
     private static ToolServiceContext contextWithoutKeys(ToolGuardrailService service, ToolExecutor tool) {
         return ToolServiceContext.builder()
-                .effectiveTools(
-                        List.of(ToolSpecification.builder().name("lookup").build()))
+                .effectiveTools(List.of(ToolSpecification.builder().name("lookup").build()))
                 .toolExecutors(Map.of("lookup", tool))
                 .toolGuardrailService(service)
                 .build();
@@ -212,8 +210,7 @@ class ToolGuardrailBindFailureTest {
         var toolService = new ToolService();
         toolService.tools(List.<AiServiceTool>of(
                 AiServiceTool.builder()
-                        .toolSpecification(
-                                ToolSpecification.builder().name("guarded").build())
+                        .toolSpecification(ToolSpecification.builder().name("guarded").build())
                         .toolExecutor(new CountingTool())
                         .toolInputGuardrails(request -> {
                             ranGuardrails.add("own guardrail of guarded");
@@ -221,8 +218,7 @@ class ToolGuardrailBindFailureTest {
                         })
                         .build(),
                 AiServiceTool.builder()
-                        .toolSpecification(
-                                ToolSpecification.builder().name("lookup").build())
+                        .toolSpecification(ToolSpecification.builder().name("lookup").build())
                         .toolExecutor(new CountingTool())
                         .build()));
         return toolService;

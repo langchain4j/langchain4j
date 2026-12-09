@@ -137,7 +137,9 @@ class ToolExecutionRoundCompletionThreadTest {
 
         executor.tasks.get(0).run();
 
-        assertThat(call).succeedsWithin(Duration.ofSeconds(5)).returns("found", ToolExecutionResult::resultText);
+        assertThat(call)
+                .succeedsWithin(Duration.ofSeconds(5))
+                .returns("found", ToolExecutionResult::resultText);
         assertThat(completionThread).isCompletedWithValue(Thread.currentThread());
     }
 
@@ -171,25 +173,19 @@ class ToolExecutionRoundCompletionThreadTest {
                 .executeAsync(0, CALL, found(), CompletableFuture::failedFuture, executor);
 
         assertThat(executor.tasks).isEmpty();
-        assertThat(call)
-                .isCompletedWithValueMatching(result -> result.resultText().equals("found"));
+        assertThat(call).isCompletedWithValueMatching(result -> result.resultText().equals("found"));
     }
 
     @Test
     void a_tool_that_completes_on_a_thread_of_its_own_keeps_that_thread() throws Exception {
         var executor = new PausedExecutor();
         var toolFuture = new CompletableFuture<ToolExecutionResult>();
-        var call = round(searchTool()
-                        .toolOutputGuardrails(request -> ToolOutputGuardrailResult.success())
-                        .build())
+        var call = round(searchTool().toolOutputGuardrails(request -> ToolOutputGuardrailResult.success()).build())
                 .executeAsync(0, CALL, request -> toolFuture, CompletableFuture::failedFuture, executor);
         var completionThread = completionThreadOf(call);
 
         // an asynchronous tool executor completes on a thread of its own, and the output guardrail runs right there
-        completeOnThread(
-                "tool-thread",
-                toolFuture,
-                ToolExecutionResult.builder().resultText("found").build());
+        completeOnThread("tool-thread", toolFuture, ToolExecutionResult.builder().resultText("found").build());
 
         assertThat(executor.tasks).isEmpty();
         assertThat(call).isDone();
@@ -248,7 +244,9 @@ class ToolExecutionRoundCompletionThreadTest {
         completeOnAnotherThread(guardrail.pending, ToolOutputGuardrailResult.success());
 
         assertThat(rejected.get()).isNotNull();
-        assertThat(call).succeedsWithin(Duration.ofSeconds(5)).returns("found", ToolExecutionResult::resultText);
+        assertThat(call)
+                .succeedsWithin(Duration.ofSeconds(5))
+                .returns("found", ToolExecutionResult::resultText);
         assertThat(completionThread.join().getName()).isEqualTo("guardrail-thread");
     }
 
@@ -317,8 +315,7 @@ class ToolExecutionRoundCompletionThreadTest {
                     .executeAsync(0, CALL, request -> toolFuture, CompletableFuture::failedFuture, executor);
 
             // the tool completes on the pooled thread, and its output guardrail is still in flight then
-            pool.submit(() -> toolFuture.complete(
-                            ToolExecutionResult.builder().resultText("found").build()))
+            pool.submit(() -> toolFuture.complete(ToolExecutionResult.builder().resultText("found").build()))
                     .get();
             assertThat(call).isNotDone();
 
@@ -331,7 +328,9 @@ class ToolExecutionRoundCompletionThreadTest {
 
             executor.tasks.get(0).run();
 
-            assertThat(call).succeedsWithin(Duration.ofSeconds(5)).returns("found", ToolExecutionResult::resultText);
+            assertThat(call)
+                    .succeedsWithin(Duration.ofSeconds(5))
+                    .returns("found", ToolExecutionResult::resultText);
         } finally {
             pool.shutdownNow();
         }
