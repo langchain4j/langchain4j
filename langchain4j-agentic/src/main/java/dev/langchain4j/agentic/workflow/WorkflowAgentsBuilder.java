@@ -3,6 +3,7 @@ package dev.langchain4j.agentic.workflow;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.UntypedAgent;
 import dev.langchain4j.agentic.internal.AbstractServiceBuilder;
+import dev.langchain4j.agentic.workflow.impl.ParallelMapperServiceImpl;
 import dev.langchain4j.agentic.workflow.impl.SequentialAgentServiceImpl;
 import java.util.ServiceLoader;
 
@@ -20,6 +21,11 @@ import java.util.ServiceLoader;
  * typically through the default builder of its kind, like {@link SequentialAgentServiceImpl}, which applies the
  * static helper methods of the agent type in its constructor and the ones of the helper objects in
  * {@code applyHelperObjects}. A builder extending {@link AbstractServiceBuilder} directly has to do both itself.
+ * <p>
+ * The two methods creating the builder of a parallel mapper agent are optional. An integration that does not
+ * override them gets the builder of the default implementation, so its parallel mapper agents run on the default
+ * engine, as the supervisor and planner agents always do, since they have no method here. An integration overrides
+ * them to run these agents on its own engine, or to reject them.
  */
 public interface WorkflowAgentsBuilder {
     SequentialAgentService<UntypedAgent> sequenceBuilder();
@@ -38,11 +44,17 @@ public interface WorkflowAgentsBuilder {
 
     <T> ConditionalAgentService<T> conditionalBuilder(Class<T> agentServiceClass);
 
+    /**
+     * @return the builder of the default implementation, unless overridden
+     */
     default ParallelMapperService<UntypedAgent> parallelMapperBuilder() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return ParallelMapperServiceImpl.builder();
     }
 
+    /**
+     * @return the builder of the default implementation, unless overridden
+     */
     default <T> ParallelMapperService<T> parallelMapperBuilder(Class<T> agentServiceClass) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return ParallelMapperServiceImpl.builder(agentServiceClass);
     }
 }

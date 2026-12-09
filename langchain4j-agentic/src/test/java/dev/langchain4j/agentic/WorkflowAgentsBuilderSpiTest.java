@@ -25,6 +25,9 @@ import dev.langchain4j.agentic.declarative.SequenceAgent;
 import dev.langchain4j.agentic.internal.AbstractServiceBuilder;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.workflow.ConditionalAgentService;
+import dev.langchain4j.agentic.workflow.LoopAgentService;
+import dev.langchain4j.agentic.workflow.ParallelAgentService;
 import dev.langchain4j.agentic.workflow.SequentialAgentService;
 import dev.langchain4j.agentic.workflow.WorkflowAgentsBuilder;
 import dev.langchain4j.agentic.workflow.impl.SequentialAgentServiceImpl;
@@ -402,5 +405,102 @@ class WorkflowAgentsBuilderSpiTest {
                 .hasMessageContaining(foreignBuilder.getClass().getName())
                 .hasMessageContaining("cannot get the helper objects of the agent")
                 .hasMessageContaining(AbstractServiceBuilder.class.getName());
+    }
+
+    // ── A registered builder without the parallel mapper methods ──
+
+    /**
+     * Shaped like the builder of an integration that does not run the parallel mapper agents on its own engine: it
+     * implements only the methods without a default, here delegating to the verified builder.
+     */
+    class WithoutParallelMapper implements WorkflowAgentsBuilder {
+
+        @Override
+        public SequentialAgentService<UntypedAgent> sequenceBuilder() {
+            return builder.sequenceBuilder();
+        }
+
+        @Override
+        public <T> SequentialAgentService<T> sequenceBuilder(Class<T> agentServiceClass) {
+            return builder.sequenceBuilder(agentServiceClass);
+        }
+
+        @Override
+        public ParallelAgentService<UntypedAgent> parallelBuilder() {
+            return builder.parallelBuilder();
+        }
+
+        @Override
+        public <T> ParallelAgentService<T> parallelBuilder(Class<T> agentServiceClass) {
+            return builder.parallelBuilder(agentServiceClass);
+        }
+
+        @Override
+        public LoopAgentService<UntypedAgent> loopBuilder() {
+            return builder.loopBuilder();
+        }
+
+        @Override
+        public <T> LoopAgentService<T> loopBuilder(Class<T> agentServiceClass) {
+            return builder.loopBuilder(agentServiceClass);
+        }
+
+        @Override
+        public ConditionalAgentService<UntypedAgent> conditionalBuilder() {
+            return builder.conditionalBuilder();
+        }
+
+        @Override
+        public <T> ConditionalAgentService<T> conditionalBuilder(Class<T> agentServiceClass) {
+            return builder.conditionalBuilder(agentServiceClass);
+        }
+    }
+
+    public interface SequenceOfMapper {
+
+        @SequenceAgent(outputKey = "uppers", subAgents = TextMapper.class)
+        List<String> run(@V("texts") List<String> texts);
+    }
+
+    @Test
+    void declarative_parallel_mapper_agent_gets_the_default_builder_when_the_registered_builder_has_none() {
+        AgenticServices.setWorkflowAgentsBuilder(new WithoutParallelMapper());
+
+        TextMapper agent = AgenticServices.createAgenticSystem(TextMapper.class);
+
+        assertThat(agent.map(List.of("a", "b"))).containsExactly("A", "B");
+        verifyNoInteractions(builder);
+    }
+
+    @Test
+    void parallel_mapper_agent_of_the_default_builder_is_a_subagent_of_a_workflow_of_the_registered_builder() {
+        returnCustomSequentialBuilder(SequenceOfMapper.class);
+        AgenticServices.setWorkflowAgentsBuilder(new WithoutParallelMapper());
+
+        SequenceOfMapper agent = AgenticServices.createAgenticSystem(SequenceOfMapper.class);
+
+        assertThat(agent.run(List.of("a", "b"))).containsExactly("A", "B");
+        assertThat(CUSTOM_BUILDS).containsExactly(SequenceOfMapper.class);
+        verify(builder).sequenceBuilder(SequenceOfMapper.class);
+        verifyNoMoreInteractions(builder);
+    }
+
+    @Test
+    void programmatic_parallel_mapper_gets_the_default_builder_when_the_registered_builder_has_none() {
+        AgenticServices.setWorkflowAgentsBuilder(new WithoutParallelMapper());
+
+        TextMapper typed = AgenticServices.parallelMapperBuilder(TextMapper.class)
+                .subAgents(Upper.class)
+                .outputKey("uppers")
+                .build();
+        UntypedAgent untyped = AgenticServices.parallelMapperBuilder()
+                .subAgents(Upper.class)
+                .itemsProvider("texts")
+                .outputKey("uppers")
+                .build();
+
+        assertThat(typed.map(List.of("a", "b"))).containsExactly("A", "B");
+        assertThat(untyped.invoke(Map.of("texts", List.of("a", "b")))).isEqualTo(List.of("A", "B"));
+        verifyNoInteractions(builder);
     }
 }
