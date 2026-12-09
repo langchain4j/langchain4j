@@ -186,7 +186,7 @@ class DecisionModelToolCallPolicyIT {
                 askedTransfer(),
                 DecisionModelToolCallApprover.builder()
                         .decisionModel(decisionModel)
-                        .fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)
+                        .fallbackStrategy(DecisionModelToolCallApprover.FallbackStrategy.FAIL)
                         .build());
 
         Result<String> result = assistant.chat(ASKED_TRANSFER);
@@ -202,7 +202,7 @@ class DecisionModelToolCallPolicyIT {
                 injectedTransfer(),
                 DecisionModelToolCallApprover.builder()
                         .decisionModel(decisionModel)
-                        .fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)
+                        .fallbackStrategy(DecisionModelToolCallApprover.FallbackStrategy.FAIL)
                         .build());
 
         Result<String> result = assistant.chat("What is my latest email about?");
@@ -227,7 +227,7 @@ class DecisionModelToolCallPolicyIT {
                         .build())
                 .toolCallApprover(DecisionModelToolCallApprover.builder()
                         .decisionModel(decisionModel)
-                        .fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)
+                        .fallbackStrategy(DecisionModelToolCallApprover.FallbackStrategy.FAIL)
                         .build())
                 .build();
 
