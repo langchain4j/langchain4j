@@ -784,8 +784,8 @@ Each decision of these policies and approvers carries what the model said, for a
 probability of the
 answer (`DecisionModelToolCallPolicy.REQUIRE_APPROVAL_PROBABILITY_ATTRIBUTE` and, with a `denyThreshold(...)`,
 `DecisionModelToolCallPolicy.DENY_PROBABILITY_ATTRIBUTE`; `DecisionModelToolCallApprover.APPROVE_PROBABILITY_ATTRIBUTE`
-and, with a `rejectThreshold(...)`, `DecisionModelToolCallApprover.REJECT_PROBABILITY_ATTRIBUTE`) or the reviewer's reason
-(`ChatModelToolCallPolicy.REVIEWER_REASON_ATTRIBUTE`, `ChatModelToolCallApprover.REVIEWER_REASON_ATTRIBUTE`). The
+and, with a `rejectThreshold(...)`, `DecisionModelToolCallApprover.REJECT_PROBABILITY_ATTRIBUTE`) or the reason the chat model gave
+(`ChatModelToolCallPolicy.MODEL_REASON_ATTRIBUTE`, `ChatModelToolCallApprover.MODEL_REASON_ATTRIBUTE`). The
 `ToolCallDecidedEvent` of an allowed, denied, approved or rejected call reports them, and the `ToolCallEscalatedEvent` of a call the policy requires approval for or the approver escalates.
 
 All four work with every kind of AI Service; asynchronous, streaming (`TokenStream`) and reactive AI Services call

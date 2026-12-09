@@ -637,8 +637,8 @@ class ChatModelToolCallApproverTest {
         assertThat(new ChatModelToolCallApprover(reviewer).decide(request).decisions())
                 .extracting(ToolCallApproverDecision::attributes)
                 .containsExactly(
-                        Map.of(ChatModelToolCallApprover.REVIEWER_REASON_ATTRIBUTE, "The user asked to pay Bob 5 EUR."),
-                        Map.of(ChatModelToolCallApprover.REVIEWER_REASON_ATTRIBUTE, "Not discussed."));
+                        Map.of(ChatModelToolCallApprover.MODEL_REASON_ATTRIBUTE, "The user asked to pay Bob 5 EUR."),
+                        Map.of(ChatModelToolCallApprover.MODEL_REASON_ATTRIBUTE, "Not discussed."));
     }
 
     static PendingToolCall toApprove(ToolExecutionRequest call) {

@@ -142,9 +142,9 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
 
     /**
      * The attribute of each decision about a reviewed call (see {@link ToolCallApproverDecision#attributes()}) with
-     * the reason the reviewer gave, as a {@code String}.
+     * the reason the chat model gave, as a {@code String}.
      */
-    public static final String REVIEWER_REASON_ATTRIBUTE = ToolCallReviewer.REVIEWER_REASON_ATTRIBUTE;
+    public static final String MODEL_REASON_ATTRIBUTE = ToolCallReviewer.MODEL_REASON_ATTRIBUTE;
 
     static final int DEFAULT_MAX_MESSAGES = ToolCallReviewer.DEFAULT_MAX_MESSAGES;
     static final int DEFAULT_MAX_MESSAGE_LENGTH = ToolCallReviewer.DEFAULT_MAX_MESSAGE_LENGTH;
@@ -232,7 +232,7 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
         } else {
             decision = escalate(call, reason);
         }
-        return decision.withAttributes(Map.of(REVIEWER_REASON_ATTRIBUTE, reason));
+        return decision.withAttributes(Map.of(MODEL_REASON_ATTRIBUTE, reason));
     }
 
     /**

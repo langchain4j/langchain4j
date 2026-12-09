@@ -9,7 +9,7 @@ import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApprover
 import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApproverTest.request;
 import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApproverTest.review;
 import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApproverTest.reviews;
-import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallPolicy.REVIEWER_REASON_ATTRIBUTE;
+import static dev.langchain4j.service.tool.policy.chat.ChatModelToolCallPolicy.MODEL_REASON_ATTRIBUTE;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -444,9 +444,9 @@ class ChatModelToolCallPolicyTest {
                 .decisions();
 
         assertThat(decisions.get(0).attributes())
-                .isEqualTo(Map.of(REVIEWER_REASON_ATTRIBUTE, "The user asked for the balance."));
+                .isEqualTo(Map.of(MODEL_REASON_ATTRIBUTE, "The user asked for the balance."));
         assertThat(decisions.get(1).approvalRequiredReason()).isEqualTo("no reason given");
-        assertThat(decisions.get(1).attributes()).isEqualTo(Map.of(REVIEWER_REASON_ATTRIBUTE, "no reason given"));
+        assertThat(decisions.get(1).attributes()).isEqualTo(Map.of(MODEL_REASON_ATTRIBUTE, "no reason given"));
         assertThat(decisions.get(2).attributes()).isEmpty();
     }
 

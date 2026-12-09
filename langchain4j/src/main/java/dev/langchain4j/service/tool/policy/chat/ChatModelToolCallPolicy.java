@@ -152,7 +152,7 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
      * The attribute of each decision about a checked call (see {@link ToolCallPolicyDecision#attributes()}) with the
      * reason the chat model gave, as a {@code String}.
      */
-    public static final String REVIEWER_REASON_ATTRIBUTE = ToolCallReviewer.REVIEWER_REASON_ATTRIBUTE;
+    public static final String MODEL_REASON_ATTRIBUTE = ToolCallReviewer.MODEL_REASON_ATTRIBUTE;
 
     static final int DEFAULT_MAX_MESSAGES = ToolCallReviewer.DEFAULT_MAX_MESSAGES;
     static final int DEFAULT_MAX_MESSAGE_LENGTH = ToolCallReviewer.DEFAULT_MAX_MESSAGE_LENGTH;
@@ -238,7 +238,7 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
         } else {
             decision = ToolCallPolicyDecision.requireApproval(reason);
         }
-        return decision.withAttributes(Map.of(REVIEWER_REASON_ATTRIBUTE, reason));
+        return decision.withAttributes(Map.of(MODEL_REASON_ATTRIBUTE, reason));
     }
 
     @Override

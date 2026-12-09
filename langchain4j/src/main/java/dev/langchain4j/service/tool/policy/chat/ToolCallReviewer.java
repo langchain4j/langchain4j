@@ -53,7 +53,7 @@ final class ToolCallReviewer {
     static final PromptTemplate DEFAULT_DENY_TOOL_RESULT_TEMPLATE =
             PromptTemplate.from("The tool was not called, because a reviewer denied the call: {{reason}}");
 
-    static final String REVIEWER_REASON_ATTRIBUTE = "reviewerReason";
+    static final String MODEL_REASON_ATTRIBUTE = "modelReason";
 
     static final int DEFAULT_MAX_MESSAGES = 30;
     static final int DEFAULT_MAX_MESSAGE_LENGTH = 2000;
