@@ -371,9 +371,11 @@ public interface TokenStream {
      * method cannot tell which of the two happened, so let {@link #onCancelled(Runnable)} end what waits for the
      * response.
      * <p>
-     * It does nothing once the processing has ended. Called before {@link #start()}, it keeps the next call of
-     * {@link #start()} from starting anything. When {@link #start()} was called several times, it cancels the
-     * processing that the last call began.
+     * It does nothing once the processing has ended, and it does not carry over to a later call of
+     * {@link #start()}: each call begins a processing of its own. So when it runs at the same time as another call of
+     * {@link #start()}, it either cancels the processing that this call begins, or it comes before that call and does
+     * nothing. Only before the first call of {@link #start()} it is remembered: that call then starts nothing. When
+     * {@link #start()} was called several times, it cancels the processing that the last call began.
      *
      * @implSpec The default implementation throws an {@link UnsupportedOperationException}: a {@link TokenStream}
      * that supports cancellation overrides this method.

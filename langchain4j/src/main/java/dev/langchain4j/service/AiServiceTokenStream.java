@@ -63,8 +63,10 @@ public class AiServiceTokenStream implements TokenStream {
     private final GuardrailRequestParams commonGuardrailParams;
     private final Object methodKey;
     private final AtomicBoolean startedBefore = new AtomicBoolean();
+    // of the first run, which can be cancelled before it starts
+    private final TokenStreamCancellation firstRun = new TokenStreamCancellation();
     // of the run that the last call of start() began, or of the first run before it starts
-    private volatile TokenStreamCancellation cancellation = new TokenStreamCancellation();
+    private volatile TokenStreamCancellation cancellation = firstRun;
 
     private Consumer<String> partialResponseHandler;
     private BiConsumer<PartialResponse, PartialResponseContext> partialResponseWithContextHandler;
@@ -259,10 +261,12 @@ public class AiServiceTokenStream implements TokenStream {
     private void startRun() {
         boolean startedAgain = startedBefore.getAndSet(true);
         InvocationContext runContext = startedAgain ? newRunContext() : invocationContext;
+        // each run is cancelled, and ends, on its own: its state is never read back from the field, which another
+        // call of start() can have set meanwhile
+        TokenStreamCancellation run = startedAgain ? new TokenStreamCancellation() : firstRun;
         if (startedAgain) {
-            cancellation = new TokenStreamCancellation(); // each run is cancelled on its own
+            cancellation = run;
         }
-        TokenStreamCancellation run = cancellation;
         try {
             if (startedAgain) {
                 fireStartedEvent(runContext);

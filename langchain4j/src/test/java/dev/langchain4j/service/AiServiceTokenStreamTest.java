@@ -57,6 +57,7 @@ import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -1198,6 +1199,63 @@ class AiServiceTokenStreamTest {
         assertThatThrownBy(() -> tokenStream.start())
                 .isExactlyInstanceOf(IllegalConfigurationException.class)
                 .hasMessage("onCancelled can be invoked on TokenStream at most 1 time");
+    }
+
+    @Test
+    void should_not_carry_a_cancellation_over_to_the_next_start() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        Delivered delivered = new Delivered();
+        TokenStream tokenStream =
+                delivered.of(new AiServiceTokenStream(parametersWithTools(contextWithTools(model)).build()));
+        tokenStream.start();
+        model.nextCall().onCompleteResponse(responseOf(AiMessage.from("It is 42 degrees")));
+
+        // for example in a finally block, once the first run has ended
+        tokenStream.cancel();
+        tokenStream.start();
+
+        model.nextCall().onCompleteResponse(responseOf(AiMessage.from("It is 42 degrees")));
+        assertThat(delivered.callbacks).containsExactly("complete response", "complete response");
+    }
+
+    @Test
+    void should_complete_every_run_when_start_is_called_from_several_threads_at_once() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        AtomicInteger completed = new AtomicInteger();
+        TokenStream tokenStream = new AiServiceTokenStream(
+                        parametersWithTools(contextWithTools(model)).build())
+                .onCompleteResponse(response -> completed.incrementAndGet())
+                .onError(error -> {});
+        int threads = 4;
+        int startsPerThread = 5_000;
+        CountDownLatch go = new CountDownLatch(1);
+        List<Thread> starters = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            Thread starter = new Thread(() -> {
+                try {
+                    go.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                for (int start = 0; start < startsPerThread; start++) {
+                    tokenStream.start();
+                }
+            });
+            starters.add(starter);
+            starter.start();
+        }
+        go.countDown();
+        for (Thread starter : starters) {
+            starter.join(60_000);
+        }
+
+        // each call of start() is a run of its own: none of them ends for another one
+        int starts = threads * startsPerThread;
+        for (int i = 0; i < starts; i++) {
+            model.nextCall().onCompleteResponse(responseOf(AiMessage.from("done")));
+        }
+        assertThat(completed).hasValue(starts);
     }
 
     private static final ChatRequestParameters AUTO_TOOL_CHOICE =
