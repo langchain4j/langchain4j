@@ -284,11 +284,13 @@ public class AiServiceTokenStream implements TokenStream {
         } catch (VirtualMachineError e) {
             throw e;
         } catch (ToolApprovalStateException e) {
-            fireErrorUnlessEnded(run, runContext, e);
+            boolean endedTheRun = fireErrorUnlessEnded(run, runContext, e);
             if (errorHandler == null) {
                 throw e;
             }
-            errorHandler.accept(e); // like the suspension checks of a new stream
+            if (endedTheRun || !run.isCancelled()) {
+                errorHandler.accept(e); // like the suspension checks of a new stream
+            } // else the run ended as cancelled, and the application was told so: it is not told a failure too
         } catch (Throwable t) {
             fireErrorUnlessEnded(run, runContext, t);
             throw t;
@@ -298,11 +300,15 @@ public class AiServiceTokenStream implements TokenStream {
     /**
      * Ends the run with the failure that start() throws, unless it has ended already: a cancellation that comes later,
      * for example in a finally block of the caller, then finds nothing to settle or to roll back.
+     *
+     * @return whether the failure ended the run
      */
-    private void fireErrorUnlessEnded(TokenStreamCancellation run, InvocationContext runContext, Throwable error) {
+    private boolean fireErrorUnlessEnded(TokenStreamCancellation run, InvocationContext runContext, Throwable error) {
         if (run.end()) {
             TerminalEvents.fireError(context.eventListenerRegistrar, runContext, error);
+            return true;
         }
+        return false;
     }
 
     private void fireCancelledUnlessEnded(TokenStreamCancellation run, InvocationContext runContext) {

@@ -477,10 +477,17 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 .build());
     }
 
-    private void fireErrorReceived(Throwable error) {
+    /**
+     * Ends the invocation with a failure, and tells whether it did. It does not when the invocation had ended before:
+     * as completed (the failure is then one of what followed the completion, a callback of the application for
+     * example), or as cancelled.
+     */
+    private boolean fireErrorReceived(Throwable error) {
         if (run.end()) {
             TerminalEvents.fireError(context.eventListenerRegistrar, invocationContext, error);
+            return true;
         }
+        return false;
     }
 
     @Override
@@ -1180,16 +1187,19 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             // the suspension is off: no call of the resumed LLM response may stay without a result
             ToolApprovalMarker.storeMissingResults(getMemory(), resumedAiMessage, error);
         }
-        if (run.isCancelled()) {
+        boolean endedTheRun = true; // it did when a listener of its event throws
+        try {
+            endedTheRun = fireErrorReceived(error);
+        } catch (Exception e) {
+            LOG.error("Failed to fire the error event", e);
+        }
+        // asked only once the failure could not end the run, so that a cancellation that comes at the same time as
+        // the failure either wins, and the failure is dropped here, or finds the run ended, and does nothing
+        if (!endedTheRun && run.isCancelled()) {
             // nothing is delivered once the run is cancelled, a failure included: some models report the call that
             // was cancelled as a failure
             LOG.debug("Ignored an error that followed the cancellation", error);
             return;
-        }
-        try {
-            fireErrorReceived(error);
-        } catch (Exception e) {
-            LOG.error("Failed to fire the error event", e);
         }
         if (errorHandler != null) {
             try {

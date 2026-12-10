@@ -27,6 +27,7 @@ import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.model.chat.ChatModel;
@@ -58,6 +59,10 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -1256,6 +1261,63 @@ class AiServiceTokenStreamTest {
             model.nextCall().onCompleteResponse(responseOf(AiMessage.from("done")));
         }
         assertThat(completed).hasValue(starts);
+    }
+
+    @Test
+    void should_not_tell_a_tool_approval_failure_of_start_after_the_cancellation() {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        Delivered delivered = new Delivered();
+        AtomicReference<TokenStream> toCancel = new AtomicReference<>();
+        TokenStream tokenStream = delivered.of(new AiServiceTokenStream(parametersWithTools(contextWithTools(model))
+                        .retrievedContents(List.of(Content.from("It is warm today")))
+                        .build()))
+                // start() passes this kind of failure to the error handler instead of throwing it
+                .onRetrieved(contents -> {
+                    toCancel.get().cancel();
+                    throw new ToolApprovalStateException(
+                            ToolApprovalStateException.Kind.RESUME_IN_PROGRESS, "Another resume is running", null);
+                });
+        toCancel.set(tokenStream);
+
+        tokenStream.start();
+
+        assertThat(delivered.callbacks).containsExactly("cancelled");
+    }
+
+    @Test
+    void should_tell_either_the_error_or_the_cancellation_when_they_come_at_the_same_time() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        AiServiceContext context = contextWithTools(model);
+        ExecutorService threads = Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 5_000; i++) {
+                List<String> ends = new CopyOnWriteArrayList<>();
+                TokenStream tokenStream = new AiServiceTokenStream(
+                                parametersWithTools(context).build())
+                        .onCancelled(() -> ends.add("cancelled"))
+                        .onError(error -> ends.add("error"));
+                tokenStream.start();
+                StreamingChatResponseHandler modelCall = model.nextCall();
+                CyclicBarrier together = new CyclicBarrier(2);
+                Future<?> failing = threads.submit(() -> {
+                    together.await();
+                    modelCall.onError(new IllegalStateException("the model failed"));
+                    return null;
+                });
+                Future<?> cancelling = threads.submit(() -> {
+                    together.await();
+                    tokenStream.cancel();
+                    return null;
+                });
+                failing.get(10, SECONDS);
+                cancelling.get(10, SECONDS);
+
+                // the run ends once: as failed or as cancelled, never as both
+                assertThat(ends).as("run %s", i).hasSize(1);
+            }
+        } finally {
+            threads.shutdownNow();
+        }
     }
 
     private static final ChatRequestParameters AUTO_TOOL_CHOICE =

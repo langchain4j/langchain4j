@@ -274,8 +274,9 @@ public interface TokenStream {
     /**
      * The provided callback will be invoked when the processing ends because it was cancelled, with {@link #cancel()}
      * or with a {@link StreamingHandle}. It is invoked <i>instead of</i> {@link #onCompleteResponse(Consumer)},
-     * {@link #onToolApprovalRequested(Consumer)} and {@link #onError(Consumer)}: the processing ends once, so exactly
-     * one of them tells how it ended. Use it to stop waiting for the response, for example to cancel a
+     * {@link #onToolApprovalRequested(Consumer)} and {@link #onError(Consumer)}: the processing ends once, so a
+     * processing that was cancelled invokes none of them, also when it fails at the same moment, and one that
+     * completed or failed does not invoke this callback. Use it to stop waiting for the response, for example to cancel a
      * {@code CompletableFuture} or to complete a reactive sink that the other callbacks complete: the code that
      * cancels cannot know by itself whether its cancellation came before the response was complete.
      * <p>
