@@ -23,6 +23,7 @@ import dev.langchain4j.model.chat.request.json.JsonIntegerSchema;
 import dev.langchain4j.model.chat.request.json.JsonNullSchema;
 import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
+import dev.langchain4j.model.chat.request.json.JsonRawSchema;
 import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
@@ -1749,8 +1750,8 @@ class ToolSpecificationHelperTest {
             definitions.append("\"C%d\": {\"properties\": {\"p%d\": {\"type\": \"string\"}}, \"allOf\": [%s]}"
                     .formatted(i, i, refs));
         }
-        String schema = "{\"type\": \"object\", \"$defs\": {" + definitions
-                + "}, \"allOf\": [{\"$ref\": \"#/$defs/C0\"}]}";
+        String schema =
+                "{\"type\": \"object\", \"$defs\": {" + definitions + "}, \"allOf\": [{\"$ref\": \"#/$defs/C0\"}]}";
 
         List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
                 toolList(toolListJson(tool("all_to_all", schema))), 1_000);
@@ -1797,8 +1798,8 @@ class ToolSpecificationHelperTest {
             definitions.append("{\"type\": \"object\", \"properties\": {\"p\": ".repeat(200));
             definitions.append(last).append("}}".repeat(200));
         }
-        String schema = "{\"type\": \"object\", \"$defs\": {" + definitions
-                + "}, \"allOf\": [{\"$ref\": \"#/$defs/N0\"}]}";
+        String schema =
+                "{\"type\": \"object\", \"$defs\": {" + definitions + "}, \"allOf\": [{\"$ref\": \"#/$defs/N0\"}]}";
 
         List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
                 toolList(toolListJson(tool("deep", schema), tool("plain", "{\"type\": \"object\"}"))));
@@ -1823,8 +1824,9 @@ class ToolSpecificationHelperTest {
     @Test
     void copiedEnumValuesCountTowardsTheLimit() {
         String values = String.join(", ", Collections.nCopies(1_000, "\"v\""));
-        String schema = "{\"type\": \"object\", \"$defs\": {\"E\": {\"properties\": {\"p\": {\"type\": \"string\", \"enum\": ["
-                + values + "]}}}}, \"allOf\": [{\"$ref\": \"#/$defs/E\"}]}";
+        String schema =
+                "{\"type\": \"object\", \"$defs\": {\"E\": {\"properties\": {\"p\": {\"type\": \"string\", \"enum\": ["
+                        + values + "]}}}}, \"allOf\": [{\"$ref\": \"#/$defs/E\"}]}";
         String tools = toolListJson(tool("enumerated", schema));
 
         assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(tools), 1_000))
@@ -1873,13 +1875,16 @@ class ToolSpecificationHelperTest {
         String longKeyDefinition = ", \"" + key + "\": {\"properties\": {\"k\": {\"type\": \"string\"}}}";
         String unresolvable = fanOutSchemaWithLeafAllOf(10, "#/$defs/" + key, 1);
         String resolvable = fanOutSchemaWithLeafAllOf(10, "#/$defs/" + key, 1)
-                .replace("}, \"allOf\": [{\"$ref\": \"#/$defs/D0\"}]}", longKeyDefinition + "}, \"allOf\": [{\"$ref\": \"#/$defs/D0\"}]}");
+                .replace(
+                        "}, \"allOf\": [{\"$ref\": \"#/$defs/D0\"}]}",
+                        longKeyDefinition + "}, \"allOf\": [{\"$ref\": \"#/$defs/D0\"}]}");
         String property = fanOutSchemaWithLeafAllOf(10, null, 0)
                 .replace("\"leaf\": {\"type\": \"string\"}", "\"leaf\": {\"$ref\": \"#/$defs/" + key + "\"}");
         assertThat(resolvable).contains(longKeyDefinition);
         assertThat(property).contains("\"leaf\": {\"$ref\"");
 
-        Map<String, String> schemas = Map.of("unresolvable", unresolvable, "resolvable", resolvable, "property", property);
+        Map<String, String> schemas =
+                Map.of("unresolvable", unresolvable, "resolvable", resolvable, "property", property);
         schemas.forEach((name, schema) -> assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
                         toolList(toolListJson(tool(name, schema)))))
                 .as(name)
@@ -1926,10 +1931,14 @@ class ToolSpecificationHelperTest {
 
     @Test
     void allOfRefInliningLimitIsSharedByAllToolsOfTheResponse() {
-        String withDescription = "{\"type\": \"object\", \"$defs\": {\"D\": {\"properties\": {\"p\": {\"type\": \"string\","
-                + " \"description\": \"" + "d".repeat(1_000) + "\"}}}}, \"allOf\": [{\"$ref\": \"#/$defs/D\"}]}";
+        String withDescription =
+                "{\"type\": \"object\", \"$defs\": {\"D\": {\"properties\": {\"p\": {\"type\": \"string\","
+                        + " \"description\": \"" + "d".repeat(1_000)
+                        + "\"}}}}, \"allOf\": [{\"$ref\": \"#/$defs/D\"}]}";
         String tools = toolListJson(
-                tool("first", withDescription), tool("second", withDescription), tool("plain", "{\"type\": \"object\"}"));
+                tool("first", withDescription),
+                tool("second", withDescription),
+                tool("plain", "{\"type\": \"object\"}"));
 
         assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(tools), 1_500))
                 .extracting(ToolSpecification::name)
@@ -1989,7 +1998,8 @@ class ToolSpecificationHelperTest {
     private static String fanOutSchemaWithLeafAllOf(int depth, String ref, int count) {
         StringBuilder definitions = new StringBuilder();
         for (int i = 0; i < depth; i++) {
-            definitions.append("\"D%d\": {\"properties\": {\"a\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]},".formatted(i, i + 1));
+            definitions.append("\"D%d\": {\"properties\": {\"a\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]},"
+                    .formatted(i, i + 1));
             definitions.append(" \"b\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]}}},".formatted(i + 1));
         }
         String refs = String.join(", ", Collections.nCopies(count, "{\"$ref\": \"" + ref + "\"}"));
@@ -2011,12 +2021,104 @@ class ToolSpecificationHelperTest {
     private static String fanOutSchema(int depth, String leafDescription) {
         StringBuilder definitions = new StringBuilder();
         for (int i = 0; i < depth; i++) {
-            definitions.append("\"D%d\": {\"properties\": {\"a\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]},".formatted(i, i + 1));
+            definitions.append("\"D%d\": {\"properties\": {\"a\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]},"
+                    .formatted(i, i + 1));
             definitions.append(" \"b\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]}}},".formatted(i + 1));
         }
         definitions.append("\"D%d\": {\"properties\": {\"leaf\": {\"type\": \"string\", \"description\": \"%s\"}}}"
                 .formatted(depth, leafDescription));
         return "{\"type\": \"object\", \"$defs\": {" + definitions + "}, \"allOf\": [{\"$ref\": \"#/$defs/D0\"}]}";
+    }
+
+    @Test
+    void integerEnumIsKeptAsRawSchema() {
+        JsonSchemaElement shift = property(nonStringEnumTool(), "shift");
+
+        assertThat(shift).isInstanceOf(JsonRawSchema.class);
+        assertThat(McpJson.toMap(((JsonRawSchema) shift).schema()))
+                .containsEntry("type", "integer")
+                .containsEntry("enum", List.of(1, 2, 3))
+                .containsEntry("description", "Shift number");
+        // the path used when sending the tool to the model must still carry type and enum
+        assertThat(JsonSchemaElementUtils.toMap(shift))
+                .containsEntry("type", "integer")
+                .containsEntry("enum", List.of(1, 2, 3))
+                .containsEntry("description", "Shift number");
+    }
+
+    @Test
+    void numberEnumIsKeptAsRawSchema() {
+        JsonSchemaElement ratio = property(nonStringEnumTool(), "ratio");
+
+        assertThat(ratio).isInstanceOf(JsonRawSchema.class);
+        assertThat(JsonSchemaElementUtils.toMap(ratio))
+                .containsEntry("type", "number")
+                .containsEntry("enum", List.of(0.25, 0.5))
+                .containsEntry("description", "A ratio");
+    }
+
+    @Test
+    void booleanEnumIsKeptAsRawSchema() {
+        JsonSchemaElement enabled = property(nonStringEnumTool(), "enabled");
+
+        assertThat(enabled).isInstanceOf(JsonRawSchema.class);
+        assertThat(JsonSchemaElementUtils.toMap(enabled))
+                .containsEntry("type", "boolean")
+                .containsEntry("enum", List.of(true));
+    }
+
+    @Test
+    void stringEnumStillBecomesEnumSchema() {
+        JsonSchemaElement mode = property(nonStringEnumTool(), "mode");
+
+        assertThat(mode).isInstanceOf(JsonEnumSchema.class);
+        assertThat(((JsonEnumSchema) mode).enumValues()).containsExactly("a", "b");
+    }
+
+    @Test
+    void primitiveTypesWithoutEnumStillBecomeTypedSchemas() {
+        JsonObjectSchema parameters = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
+                        toolList(toolListJson(tool("plain", """
+                        {
+                          "type": "object",
+                          "properties": {
+                            "count": {"type": "integer"},
+                            "ratio": {"type": "number"},
+                            "enabled": {"type": "boolean"}
+                          }
+                        }
+                        """))))
+                .get(0)
+                .parameters();
+
+        assertThat(parameters.properties().get("count")).isInstanceOf(JsonIntegerSchema.class);
+        assertThat(parameters.properties().get("ratio")).isInstanceOf(JsonNumberSchema.class);
+        assertThat(parameters.properties().get("enabled")).isInstanceOf(JsonBooleanSchema.class);
+    }
+
+    private static String nonStringEnumTool() {
+        return tool(
+                "shift_output",
+                // language=json
+                """
+                {
+                  "type": "object",
+                  "properties": {
+                    "shift": {"type": "integer", "enum": [1, 2, 3], "description": "Shift number"},
+                    "ratio": {"type": "number", "enum": [0.25, 0.5], "description": "A ratio"},
+                    "enabled": {"type": "boolean", "enum": [true]},
+                    "mode": {"type": "string", "enum": ["a", "b"]}
+                  },
+                  "required": ["shift"]
+                }
+                """);
+    }
+
+    private static JsonSchemaElement property(String toolJson, String propertyName) {
+        List<ToolSpecification> tools =
+                ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(toolListJson(toolJson)));
+        assertThat(tools).hasSize(1);
+        return tools.get(0).parameters().properties().get(propertyName);
     }
 
     /**
