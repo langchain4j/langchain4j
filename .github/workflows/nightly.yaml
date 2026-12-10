@@ -45,7 +45,7 @@ jobs:
       jdk-3: ${{ steps.set-matrix.outputs.jdk-3 }}
       jdk-4: ${{ steps.set-matrix.outputs.jdk-4 }}
       modules: ${{ steps.set-matrix.outputs.modules }}
-      image-generation-jdk: ${{ steps.set-matrix.outputs.image-generation-jdk }}
+      weekly-its-jdk: ${{ steps.set-matrix.outputs.weekly-its-jdk }}
       jackson-profile: ${{ steps.set-matrix.outputs.jackson-profile }}
       jackson-label: ${{ steps.set-matrix.outputs.jackson-label }}
     steps:
@@ -70,24 +70,25 @@ jobs:
           ## Every other night, the integration tests run on Jackson 3 instead of Jackson 2. A week has 7 days, so
           ## over 2 weeks each JDK gets Jackson 3 too. A manual run uses Jackson 2 unless it asks for another.
           ##
-          ## Image generation is expensive and its code changes rarely: the scheduled runs generate images once a week,
-          ## on the Tuesday night (pull request builds also run them when a Google module changes). A manual run
-          ## generates images on one JDK.
+          ## Weekly ITs: some integration tests are expensive and test code that changes rarely (image generation,
+          ## thinking, token counting). The scheduled runs run them once a week, on the Tuesday night, so a retired
+          ## model shows up within a week. A manual run (one JDK, or "all" before a release) runs them on one JDK.
+          ## Pull request builds also run the image generation tests when a Google module changes (main.yaml).
           night_day_of_week=$(date -u -d '+2 hours' +%u)
           night_number=$(( $(date -u -d '+2 hours' +%s) / 86400 ))
           case "${JAVA_VERSION_INPUT:-latest-scheduled}" in
             latest-scheduled)
               #                Mon Tue Wed Thu Fri Sat Sun
               java_versions=$(echo "17  21  25  27  17  21  25" | awk -v d="$night_day_of_week" '{ print $d }')
-              if [ "$night_day_of_week" = 2 ]; then image_generation_jdk="$java_versions"; else image_generation_jdk=none; fi
+              if [ "$night_day_of_week" = 2 ]; then weekly_its_jdk="$java_versions"; else weekly_its_jdk=none; fi
               ;;
             all)
               java_versions="17 21 25 27"
-              image_generation_jdk=21
+              weekly_its_jdk=21
               ;;
             *)
               java_versions="$JAVA_VERSION_INPUT"
-              image_generation_jdk="$JAVA_VERSION_INPUT"
+              weekly_its_jdk="$JAVA_VERSION_INPUT"
               ;;
           esac
           ## one jdk-N job per JDK, run one after another
@@ -112,9 +113,9 @@ jobs:
             echo "jackson-label=Jackson 2" >> "$GITHUB_OUTPUT"
             jackson="Jackson 2"
           fi
-          echo "image-generation-jdk=$image_generation_jdk" >> "$GITHUB_OUTPUT"
-          if [ "$image_generation_jdk" = none ]; then images="no image generation (Tuesday nights only)"; else images="image generation on JDK $image_generation_jdk"; fi
-          echo "::notice title=This run::JDK ${java_versions// /, }, integration tests on $jackson, $images"
+          echo "weekly-its-jdk=$weekly_its_jdk" >> "$GITHUB_OUTPUT"
+          if [ "$weekly_its_jdk" = none ]; then weekly="no weekly ITs (Tuesday nights only)"; else weekly="weekly ITs on JDK $weekly_its_jdk"; fi
+          echo "::notice title=This run::JDK ${java_versions// /, }, integration tests on $jackson, $weekly"
 
           echo "Discovering Maven modules..."
           modules=$(find . -type f -name pom.xml -exec dirname {} \; | sort | uniq | sed 's|^\./||' | grep -v '^$' | grep -v '^.$')
@@ -234,7 +235,7 @@ jobs:
       modules: ${{ needs.plan.outputs.modules }}
       jackson-profile: ${{ needs.plan.outputs.jackson-profile }}
       jackson-label: ${{ needs.plan.outputs.jackson-label }}
-      skip-image-generation: ${{ needs.plan.outputs.jdk-1 != needs.plan.outputs.image-generation-jdk }}
+      weekly-its: ${{ needs.plan.outputs.jdk-1 == needs.plan.outputs.weekly-its-jdk }}
     secrets: inherit
 
   jdk-2:
@@ -250,7 +251,7 @@ jobs:
       modules: ${{ needs.plan.outputs.modules }}
       jackson-profile: ${{ needs.plan.outputs.jackson-profile }}
       jackson-label: ${{ needs.plan.outputs.jackson-label }}
-      skip-image-generation: ${{ needs.plan.outputs.jdk-2 != needs.plan.outputs.image-generation-jdk }}
+      weekly-its: ${{ needs.plan.outputs.jdk-2 == needs.plan.outputs.weekly-its-jdk }}
     secrets: inherit
 
   jdk-3:
@@ -266,7 +267,7 @@ jobs:
       modules: ${{ needs.plan.outputs.modules }}
       jackson-profile: ${{ needs.plan.outputs.jackson-profile }}
       jackson-label: ${{ needs.plan.outputs.jackson-label }}
-      skip-image-generation: ${{ needs.plan.outputs.jdk-3 != needs.plan.outputs.image-generation-jdk }}
+      weekly-its: ${{ needs.plan.outputs.jdk-3 == needs.plan.outputs.weekly-its-jdk }}
     secrets: inherit
 
   jdk-4:
@@ -282,5 +283,5 @@ jobs:
       modules: ${{ needs.plan.outputs.modules }}
       jackson-profile: ${{ needs.plan.outputs.jackson-profile }}
       jackson-label: ${{ needs.plan.outputs.jackson-label }}
-      skip-image-generation: ${{ needs.plan.outputs.jdk-4 != needs.plan.outputs.image-generation-jdk }}
+      weekly-its: ${{ needs.plan.outputs.jdk-4 == needs.plan.outputs.weekly-its-jdk }}
     secrets: inherit

@@ -22,8 +22,8 @@ on:
         description: 'Jackson 2 or Jackson 3, for the step names and the test summary'
         type: string
         required: true
-      skip-image-generation:
-        description: 'Skips the expensive image generation integration tests'
+      weekly-its:
+        description: 'Runs the expensive integration tests that run once a week: image generation and the ITs enabled by LC4J_RUN_WEEKLY_ITS'
         type: boolean
         required: true
 
@@ -281,8 +281,6 @@ jobs:
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
           VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
-          WEAVIATE_API_KEY: ${{ secrets.WEAVIATE_API_KEY }}
-          WEAVIATE_HOST: ${{ secrets.WEAVIATE_HOST }}
           CI_DELAY_SECONDS_AZURE_AI_SEARCH: 4
           CI_DELAY_SECONDS_AZURE_OPENAI: 3
           CI_DELAY_SECONDS_BEDROCK: 3
@@ -292,7 +290,8 @@ jobs:
           CI_DELAY_SECONDS_VERTEX_AI_ANTHROPIC: 12
           CI_DELAY_SECONDS_VERTEX_AI_GEMINI: 12
           CI_DELAY_SECONDS_VOYAGE_AI: 22
-          LC4J_SKIP_IMAGE_GENERATION_ITS: ${{ inputs.skip-image-generation }}
+          LC4J_SKIP_IMAGE_GENERATION_ITS: ${{ !inputs.weekly-its }}
+          LC4J_RUN_WEEKLY_ITS: ${{ inputs.weekly-its }}
 
       - name: Clean Docker
         run: docker system prune -af || true

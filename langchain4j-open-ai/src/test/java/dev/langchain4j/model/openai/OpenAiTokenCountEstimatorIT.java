@@ -3,7 +3,7 @@ package dev.langchain4j.model.openai;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.model.TokenCountEstimator;
-import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -17,6 +17,9 @@ import static dev.langchain4j.data.message.AiMessage.aiMessage;
 import static dev.langchain4j.data.message.SystemMessage.systemMessage;
 import static dev.langchain4j.data.message.ToolExecutionResultMessage.toolExecutionResultMessage;
 import static dev.langchain4j.data.message.UserMessage.userMessage;
+import static dev.langchain4j.model.openai.OpenAiChatModelName.GPT_5;
+import static dev.langchain4j.model.openai.OpenAiChatModelName.GPT_5_MINI;
+import static dev.langchain4j.model.openai.OpenAiChatModelName.GPT_5_NANO;
 import static dev.langchain4j.model.openai.OpenAiChatModelName.O3;
 import static dev.langchain4j.model.openai.OpenAiChatModelName.O3_2025_04_16;
 import static java.util.Arrays.asList;
@@ -27,13 +30,19 @@ import static org.assertj.core.data.Percentage.withPercentage;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 // TODO use exact model for TokenCountEstimator (the one returned by LLM)
-@Disabled("this test is very long and expensive, we will need to set a schedule for it to run maybe 1 time per month")
+@EnabledIfEnvironmentVariable(
+        named = "LC4J_RUN_WEEKLY_ITS",
+        matches = "true",
+        disabledReason = "Expensive: CI runs it once a week in the nightly build and in the release check. To run it locally, set LC4J_RUN_WEEKLY_ITS=true")
 class OpenAiTokenCountEstimatorIT {
 
-    // my API key does not have access to these models
+    // shut down by OpenAI on 2026-12-11
     private static final Set<OpenAiChatModelName> MODELS_WITHOUT_ACCESS = new HashSet<>(asList(
             O3,
-            O3_2025_04_16
+            O3_2025_04_16,
+            GPT_5,
+            GPT_5_MINI,
+            GPT_5_NANO
     ));
 
     @ParameterizedTest
