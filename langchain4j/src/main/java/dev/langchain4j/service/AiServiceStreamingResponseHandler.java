@@ -101,6 +101,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     private final Consumer<ChatResponse> intermediateResponseHandler;
     private final Consumer<ChatResponse> completeResponseHandler;
     private final Consumer<ToolApprovalRequest> toolApprovalRequestedHandler;
+    private final @Nullable Runnable cancelledHandler;
     /**
      * Whether a tool call policy decides about the calls of this round: then no tool starts before the response is
      * complete, since the policy decides about all calls of the response at once.
@@ -173,6 +174,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             Consumer<ChatResponse> intermediateResponseHandler,
             Consumer<ChatResponse> completeResponseHandler,
             Consumer<ToolApprovalRequest> toolApprovalRequestedHandler,
+            @Nullable Runnable cancelledHandler,
             Consumer<Throwable> errorHandler,
             ChatMemory temporaryMemory,
             TokenUsage tokenUsage,
@@ -200,6 +202,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         this.intermediateResponseHandler = intermediateResponseHandler;
         this.completeResponseHandler = completeResponseHandler;
         this.toolApprovalRequestedHandler = toolApprovalRequestedHandler;
+        this.cancelledHandler = cancelledHandler;
         this.beforeToolExecutionHandler = beforeToolExecutionHandler;
         this.rawEventHandler = rawEventHandler;
         this.toolExecutionHandler = toolExecutionHandler;
@@ -400,19 +403,37 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
     /**
      * Settles this round when the run is cancelled while this round is the one in progress: no tool call starts any
-     * more, the listeners are told, the tools that ran are rolled back, and a decision that the tool call policy has
-     * not taken yet is cancelled. Called once, by {@link TokenStreamCancellation#cancel()}.
+     * more, the listeners and the application are told, the tools that ran are rolled back, and a decision that the
+     * tool call policy has not taken yet is cancelled. Called once, by {@link TokenStreamCancellation#cancel()}.
      */
     void cancelRound() {
         // before the listeners, so that no tool call starts while they run
         List<StartedTool> toRollBack = stopStartingTools();
         try {
-            TerminalEvents.fireCancelled(context.eventListenerRegistrar, invocationContext);
+            try {
+                TerminalEvents.fireCancelled(context.eventListenerRegistrar, invocationContext);
+            } finally {
+                notifyCancelled(cancelledHandler);
+            }
         } finally {
             rollBackOnCancellation(toRollBack);
             CompletableFuture<?> decision = pendingDecision;
             if (decision != null) {
                 decision.cancel(true);
+            }
+        }
+    }
+
+    /**
+     * Tells the application that the run ended as cancelled, which is the only thing it is told from then on. Like
+     * the error handler, a handler that throws an {@link Exception} is logged.
+     */
+    static void notifyCancelled(@Nullable Runnable cancelledHandler) {
+        if (cancelledHandler != null) {
+            try {
+                cancelledHandler.run();
+            } catch (Exception e) {
+                LOG.error("The handler of the cancellation failed", e);
             }
         }
     }
@@ -863,6 +884,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 intermediateResponseHandler,
                 completeResponseHandler,
                 toolApprovalRequestedHandler,
+                cancelledHandler,
                 errorHandler,
                 temporaryMemory,
                 TokenUsage.sum(tokenUsage, chatResponse.metadata().tokenUsage()),

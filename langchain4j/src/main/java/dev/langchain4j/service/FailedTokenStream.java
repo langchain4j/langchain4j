@@ -100,6 +100,11 @@ final class FailedTokenStream implements TokenStream {
     }
 
     @Override
+    public TokenStream onCancelled(Runnable cancelledHandler) {
+        return this;
+    }
+
+    @Override
     public TokenStream onError(Consumer<Throwable> errorHandler) {
         this.errorHandler = errorHandler;
         return this;

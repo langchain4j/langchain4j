@@ -80,6 +80,7 @@ public class AiServiceTokenStream implements TokenStream {
     private Consumer<ChatResponse> completeResponseHandler;
     private Consumer<Throwable> errorHandler;
     private Consumer<ToolApprovalRequest> toolApprovalRequestedHandler;
+    private Runnable cancelledHandler;
     private final ToolApprovalResponse toolApprovalResponse;
 
     private int onPartialResponseInvoked;
@@ -96,6 +97,7 @@ public class AiServiceTokenStream implements TokenStream {
     private int onToolExecutedInvoked;
     private int onErrorInvoked;
     private int onToolApprovalRequestedInvoked;
+    private int onCancelledInvoked;
     private int ignoreErrorsInvoked;
 
     /**
@@ -215,6 +217,14 @@ public class AiServiceTokenStream implements TokenStream {
     }
 
     @Override
+    @Experimental
+    public TokenStream onCancelled(Runnable cancelledHandler) {
+        this.cancelledHandler = ensureNotNull(cancelledHandler, "cancelledHandler");
+        this.onCancelledInvoked++;
+        return this;
+    }
+
+    @Override
     public TokenStream onError(Consumer<Throwable> errorHandler) {
         this.errorHandler = errorHandler;
         this.onErrorInvoked++;
@@ -293,7 +303,11 @@ public class AiServiceTokenStream implements TokenStream {
 
     private void fireCancelledUnlessEnded(TokenStreamCancellation run, InvocationContext runContext) {
         if (run.end()) {
-            TerminalEvents.fireCancelled(context.eventListenerRegistrar, runContext);
+            try {
+                TerminalEvents.fireCancelled(context.eventListenerRegistrar, runContext);
+            } finally {
+                AiServiceStreamingResponseHandler.notifyCancelled(cancelledHandler);
+            }
         }
     }
 
@@ -341,6 +355,7 @@ public class AiServiceTokenStream implements TokenStream {
                 intermediateResponseHandler,
                 completeResponseHandler,
                 toolApprovalRequestedHandler,
+                cancelledHandler,
                 errorHandler,
                 initTemporaryMemory(context, messages),
                 null,
@@ -446,6 +461,9 @@ public class AiServiceTokenStream implements TokenStream {
         if (onToolApprovalRequestedInvoked > 1) {
             throw new IllegalConfigurationException(
                     "onToolApprovalRequested can be invoked on TokenStream at most 1 time");
+        }
+        if (onCancelledInvoked > 1) {
+            throw new IllegalConfigurationException("onCancelled can be invoked on TokenStream at most 1 time");
         }
         if (toolApprovalRequestedHandler == null && context.toolService.isToolApprovalEnabled()) {
             throw new IllegalConfigurationException("The AI Service has a tool call policy or a tool that requires"

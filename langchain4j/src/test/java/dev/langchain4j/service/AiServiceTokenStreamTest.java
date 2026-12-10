@@ -654,6 +654,7 @@ class AiServiceTokenStreamTest {
                     .onIntermediateResponse(response -> callbacks.add("intermediate response"))
                     .onToolExecuted(execution -> callbacks.add("executed " + execution.request().name()))
                     .onCompleteResponse(response -> callbacks.add("complete response"))
+                    .onCancelled(() -> callbacks.add("cancelled"))
                     .onError(error -> callbacks.add("error " + error));
         }
     }
@@ -690,7 +691,8 @@ class AiServiceTokenStreamTest {
         streamText(secondRound, " 42 degrees", handleOfSecondModelCall);
         secondRound.onCompleteResponse(responseOf(AiMessage.from("It is 42 degrees")));
         assertThat(delivered.callbacks)
-                .containsExactly("Checking", "intermediate response", "executed currentTemperature", "It is");
+                .containsExactly(
+                        "Checking", "intermediate response", "executed currentTemperature", "It is", "cancelled");
         assertThat(handleOfSecondModelCall.cancellations).hasValue(1);
         assertThat(delivered.firstHandle.get().isCancelled()).isTrue();
     }
@@ -716,7 +718,9 @@ class AiServiceTokenStreamTest {
         firstRound.onCompleteResponse(responseOf(AiMessage.from("Working", List.of(CALL_FIRST, CALL_SECOND))));
 
         assertThat(tools.ran).containsExactly("first");
-        assertThat(delivered.callbacks).containsExactly("Working", "intermediate response", "executed first");
+        // told at once, while the tool that is running still ends
+        assertThat(delivered.callbacks)
+                .containsExactly("Working", "intermediate response", "cancelled", "executed first");
         assertThat(toolResultsIn(memory))
                 .extracting(ToolExecutionResultMessage::id, ToolExecutionResultMessage::text)
                 .containsExactly(
@@ -726,7 +730,7 @@ class AiServiceTokenStreamTest {
     }
 
     @Test
-    void should_deliver_nothing_when_cancelled_before_the_first_partial_response() throws Exception {
+    void should_only_tell_the_cancellation_when_cancelled_before_the_first_partial_response() throws Exception {
         HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
         Delivered delivered = new Delivered();
         TokenStream tokenStream =
@@ -741,7 +745,7 @@ class AiServiceTokenStreamTest {
         streamText(modelCall, "It is", handleOfModelCall);
         streamText(modelCall, " 42 degrees", handleOfModelCall);
         modelCall.onCompleteResponse(responseOf(AiMessage.from("It is 42 degrees")));
-        assertThat(delivered.callbacks).isEmpty();
+        assertThat(delivered.callbacks).containsExactly("cancelled");
         assertThat(handleOfModelCall.cancellations).hasValue(1);
     }
 
@@ -759,7 +763,7 @@ class AiServiceTokenStreamTest {
         // like a provider that reports the call that was cancelled as a failure
         modelCall.onError(new RuntimeException("the connection was closed"));
 
-        assertThat(delivered.callbacks).containsExactly("It is");
+        assertThat(delivered.callbacks).containsExactly("It is", "cancelled");
     }
 
     @Test
@@ -794,14 +798,15 @@ class AiServiceTokenStreamTest {
         tokenStream.start();
 
         assertThat(model.wasCalledAgain()).isFalse();
-        assertThat(delivered.callbacks).isEmpty();
+        // told by start(), since nothing ran when it was cancelled
+        assertThat(delivered.callbacks).containsExactly("cancelled");
 
         // each call of start() is an invocation of its own
         tokenStream.start();
 
         StreamingChatResponseHandler modelCall = model.nextCall();
         modelCall.onCompleteResponse(responseOf(AiMessage.from("It is 42 degrees")));
-        assertThat(delivered.callbacks).containsExactly("complete response");
+        assertThat(delivered.callbacks).containsExactly("cancelled", "complete response");
     }
 
     @Test
@@ -849,7 +854,8 @@ class AiServiceTokenStreamTest {
                 .build())));
 
         assertThat(model.wasCalledAgain()).isFalse();
-        assertThat(delivered.callbacks).containsExactly("intermediate response", "executed currentTemperature");
+        assertThat(delivered.callbacks)
+                .containsExactly("intermediate response", "executed currentTemperature", "cancelled");
         assertThat(toolResultsIn(memory))
                 .extracting(ToolExecutionResultMessage::id, ToolExecutionResultMessage::text)
                 .containsExactly(tuple("1", "42"));
@@ -860,6 +866,9 @@ class AiServiceTokenStreamTest {
         TokenStream tokenStream = mock(TokenStream.class, org.mockito.Mockito.CALLS_REAL_METHODS);
 
         assertThatThrownBy(tokenStream::cancel)
+                .isExactlyInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("does not support cancellation");
+        assertThatThrownBy(() -> tokenStream.onCancelled(() -> {}))
                 .isExactlyInstanceOf(UnsupportedOperationException.class)
                 .hasMessageContaining("does not support cancellation");
     }
@@ -883,6 +892,7 @@ class AiServiceTokenStreamTest {
                 .onRetrieved(contents -> {
                     throw new IllegalStateException("cannot show the sources");
                 })
+                .onCancelled(() -> terminalEvents.add("onCancelled"))
                 .onError(error -> {});
 
         assertThatThrownBy(tokenStream::start)
@@ -1024,7 +1034,7 @@ class AiServiceTokenStreamTest {
 
         // the invocation ended once, as cancelled: for the listeners, for the application and for the tools
         assertThat(terminalEvents).containsExactly("cancelled");
-        assertThat(delivered.callbacks).containsExactly("intermediate response", "executed credit");
+        assertThat(delivered.callbacks).containsExactly("intermediate response", "executed credit", "cancelled");
         assertThat(tools.ran).containsExactly("credit", "uncredit");
     }
 
@@ -1040,7 +1050,8 @@ class AiServiceTokenStreamTest {
     }
 
     @Test
-    void should_deliver_nothing_when_cancelled_while_the_output_guardrails_of_the_final_answer_run() throws Exception {
+    void should_only_tell_the_cancellation_when_cancelled_while_the_output_guardrails_of_the_final_answer_run()
+            throws Exception {
         HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
         AiServiceContext context = contextWithTools(model);
         CancellingOutputGuardrail guardrail = new CancellingOutputGuardrail();
@@ -1065,7 +1076,7 @@ class AiServiceTokenStreamTest {
         modelCall.onCompleteResponse(responseOf(AiMessage.from("It is 42 degrees")));
 
         assertThat(terminalEvents).containsExactly("cancelled");
-        assertThat(delivered.callbacks).isEmpty();
+        assertThat(delivered.callbacks).containsExactly("cancelled");
     }
 
     @Test
@@ -1088,6 +1099,7 @@ class AiServiceTokenStreamTest {
                 // called once the suspension is stored, before the application is asked to approve
                 .onIntermediateResponse(response -> toCancel.get().cancel())
                 .onToolApprovalRequested(approvalRequests::add)
+                .onCancelled(() -> approvalRequests.add("cancelled"))
                 .onError(approvalRequests::add);
         toCancel.set(tokenStream);
         tokenStream.start();
@@ -1099,12 +1111,66 @@ class AiServiceTokenStreamTest {
                 .build())));
 
         assertThat(terminalEvents).containsExactly("cancelled");
-        assertThat(approvalRequests).isEmpty();
+        assertThat(approvalRequests).containsExactly("cancelled");
         // nobody got the request of this suspension, so the conversation does not wait for an answer to it
         assertThat(ToolApprovalMarker.suspendedRound(memory.messages())).isEmpty();
         assertThat(toolResultsIn(memory))
                 .extracting(ToolExecutionResultMessage::id)
                 .containsExactly("1");
+    }
+
+    @Test
+    void should_complete_when_the_cancellation_comes_after_the_invocation_completed() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        AiServiceContext context = contextWithTools(model);
+        List<String> terminalEvents = terminalEventsOf(context);
+        Delivered delivered = new Delivered();
+        TokenStream tokenStream =
+                delivered.of(new AiServiceTokenStream(parametersWithTools(context).build()));
+        // the listeners are told that the invocation completed right before the application is: a cancellation that
+        // comes then returns before onCompleteResponse is invoked, and cannot know that it came too late
+        context.eventListenerRegistrar.register((AiServiceCompletedListener) event -> tokenStream.cancel());
+        tokenStream.start();
+
+        model.nextCall().onCompleteResponse(responseOf(AiMessage.from("It is 42 degrees")));
+
+        assertThat(terminalEvents).containsExactly("completed");
+        assertThat(delivered.callbacks).containsExactly("complete response");
+    }
+
+    @Test
+    void should_not_throw_from_cancel_and_roll_back_when_the_handler_of_the_cancellation_throws() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        CompensableTools tools = new CompensableTools();
+        AiServiceContext context = AiServiceContext.create(Assistant.class);
+        context.streamingChatModel = model;
+        context.toolService.compensateOnToolErrors(true);
+        context.toolService.tools(List.of(tools));
+        TokenStream tokenStream = new AiServiceTokenStream(parametersWithTools(context).build())
+                .onCancelled(() -> {
+                    throw new IllegalStateException("cannot tell the user");
+                })
+                .onError(error -> {});
+        tokenStream.start();
+        model.nextCall().onCompleteResponse(responseOf(AiMessage.from(ToolExecutionRequest.builder()
+                .id("1")
+                .name("credit")
+                .arguments("{}")
+                .build())));
+        model.nextCall(); // the LLM is asked again, and has not answered yet
+
+        assertThatNoException().isThrownBy(tokenStream::cancel);
+
+        assertThat(tools.ran).containsExactly("credit", "uncredit");
+    }
+
+    @Test
+    void start_onCancelledInvokedMultipleTimes_shouldThrowException() {
+        tokenStream.onCancelled(() -> {}).onCancelled(() -> {}).ignoreErrors();
+
+        assertThatThrownBy(() -> tokenStream.start())
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessage("onCancelled can be invoked on TokenStream at most 1 time");
     }
 
     private static final ChatRequestParameters AUTO_TOOL_CHOICE =

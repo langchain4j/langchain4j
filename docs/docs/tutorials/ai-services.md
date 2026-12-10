@@ -731,6 +731,7 @@ TokenStream tokenStream = assistant.chat("Tell me a joke");
 tokenStream
     .onPartialResponse((String partialResponse) -> process(partialResponse))
     .onCompleteResponse((ChatResponse response) -> futureResponse.complete(response))
+    .onCancelled(() -> futureResponse.cancel(false))
     .onError((Throwable error) -> futureResponse.completeExceptionally(error))
     .start();
 
@@ -762,19 +763,25 @@ response, after the tools ran. `TokenStream.cancel()` needs no callback, so it a
 response, between two requests to the LLM, and with a model that gives no `StreamingHandle`. Such a model cannot be
 stopped: it generates its response to the end, and what it streams is dropped.
 
-When the call is cancelled, LangChain4j will close the connection and stop the streaming, and no callback is
-invoked any more: no further partial responses, no `onCompleteResponse`, and no `onError` either, also when something
-fails after the cancellation. So code that waits for `onCompleteResponse` or `onError` (like the
-`futureResponse.join()` above) has to stop waiting when it cancels.
+When the call is cancelled, LangChain4j will close the connection and stop the streaming, call `onCancelled`, and
+invoke no callback any more: no further partial responses, no `onCompleteResponse`, and no `onError` either, also
+when something fails after the cancellation. So register `onCancelled` to end what waits for `onCompleteResponse` or
+`onError` (like the `futureResponse.join()` above).
 Only work that is already under way still reports through its callbacks:
 - a tool call that is already running calls `onToolExecuted` when it finishes;
 - a response with tool calls that had fully arrived and is being processed when you cancel can still call
   `onIntermediateResponse`.
 
 A call ends once, either as completed or as cancelled. If you cancel while the final answer is being processed,
-for example while its output guardrails run, it is not delivered: `onCompleteResponse` is not called, and listeners
-get an `AiServiceCancelledEvent`. Once `onCompleteResponse` is called, the call has completed, and cancelling does
-nothing. The same holds for `onToolApprovalRequested`.
+for example while its output guardrails run, it is not delivered: `onCompleteResponse` is not called, `onCancelled`
+is, and listeners get an `AiServiceCancelledEvent`. Once `onCompleteResponse` is called, the call has completed, and
+cancelling does nothing: `onCancelled` is not called. The same holds for `onToolApprovalRequested`.
+The code that calls `cancel()` cannot tell which of the two happened, because the response can complete on another
+thread at the same moment. That is why it should not end what waits for the response itself, and leave that to
+`onCancelled`.
+
+`onCancelled` is called on the thread that cancels, before `cancel()` returns, when the cancellation takes effect: a
+tool call that is running still finishes after it, and the rollback of the tool calls can still be running.
 
 A tool call that has not started when you cancel does not start: its tool does not run, and it calls neither
 `beforeToolExecution` nor `onToolExecuted`. This holds for a call that is still waiting for a thread of the tool
