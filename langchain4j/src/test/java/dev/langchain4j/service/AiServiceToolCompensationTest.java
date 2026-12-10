@@ -10,6 +10,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
 
 import dev.langchain4j.agent.tool.CompensateFor;
+import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -24,9 +25,13 @@ import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.CompleteResponse;
+import dev.langchain4j.model.chat.response.CompleteToolCall;
 import dev.langchain4j.model.chat.response.StreamingHandle;
+import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.observability.api.event.CompensationReason;
 import dev.langchain4j.observability.api.event.ToolCompensatedEvent;
 import dev.langchain4j.observability.api.event.ToolExecutedEvent;
@@ -69,6 +74,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -2718,6 +2724,241 @@ class AiServiceToolCompensationTest {
                 .withMessageContaining("announced a tool call at position")
                 .withMessageContaining("its response has %s tool calls".formatted(reportedCalls));
         assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "uncredit:Mario", "error");
+    }
+
+    private static final ToolExecutionRequest CREDIT_20 = ToolExecutionRequest.builder()
+            .id("credit-call")
+            .name("credit")
+            .arguments("{\"amount\":20}")
+            .build();
+
+    private static final ToolExecutionRequest FAIL = ToolExecutionRequest.builder()
+            .id("fail-call")
+            .name("fail")
+            .arguments("{}")
+            .build();
+
+    private static final String CREDIT_ROLLED_BACK_BECAUSE_FAIL_FAILED =
+            "Tool 'credit' was executed successfully but was rolled back because tool 'fail' failed";
+
+    // how a streaming model announces the credit call of its response, which starts the tool in the reactive mode
+    enum AnnouncedCredit {
+        OTHER_ARGUMENTS(call -> call.toBuilder().arguments("{\"amount\":10}").build()),
+        OTHER_ID(call -> call.toBuilder().id("announced-credit-call").build()),
+        OTHER_ARGUMENTS_FORMATTING(call -> call.toBuilder().arguments("{\"amount\": 20}").build()),
+        OTHER_ID_AND_ARGUMENTS(call -> call.toBuilder()
+                .id("announced-credit-call")
+                .arguments("{\"amount\":10}")
+                .build());
+
+        final UnaryOperator<ToolExecutionRequest> announced;
+
+        AnnouncedCredit(UnaryOperator<ToolExecutionRequest> announced) {
+            this.announced = announced;
+        }
+    }
+
+    static class Account {
+
+        final List<ToolExecutionRequest> compensated = new CopyOnWriteArrayList<>();
+
+        @Tool
+        String credit(@P(name = "amount") int amount) {
+            return "credited " + amount;
+        }
+
+        @CompensateFor("credit")
+        void uncredit(ToolExecution toolExecution) {
+            compensated.add(toolExecution.request());
+        }
+    }
+
+    static class FailingTool {
+
+        @Tool
+        String fail() {
+            throw new IllegalStateException("fail failed");
+        }
+    }
+
+    static Stream<Arguments> streamingModesAndAnnouncedCredits() {
+        return Stream.of(Mode.REACTIVE, Mode.TOKEN_STREAM)
+                .flatMap(mode -> Stream.of(AnnouncedCredit.values()).map(announced -> Arguments.of(mode, announced)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("streamingModesAndAnnouncedCredits")
+    void should_give_the_compensating_method_the_request_its_tool_was_executed_with(
+            Mode mode, AnnouncedCredit announcedCredit) {
+
+        Account account = new Account();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+
+        CompletableFuture<String> answer = chatAnnouncing(
+                mode,
+                announcedCredit,
+                memory,
+                List.of(AiMessage.from(CREDIT_20), AiMessage.from(FAIL), AiMessage.from("done")),
+                aiServices -> aiServices.tools(account, new FailingTool()));
+
+        assertThat(answer).succeedsWithin(10, SECONDS).isEqualTo("done");
+        assertThat(account.compensated).containsExactly(executedCredit(mode, announcedCredit));
+        assertCreditRolledBackInTheFinalResponse(memory);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Mode.class, names = {"REACTIVE", "TOKEN_STREAM"})
+    void should_give_the_compensating_action_of_an_ai_service_tool_the_request_its_tool_was_executed_with(Mode mode) {
+
+        List<ToolExecutionRequest> compensated = new CopyOnWriteArrayList<>();
+        AiServiceTool credit = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder()
+                        .name("credit")
+                        .parameters(JsonObjectSchema.builder()
+                                .addIntegerProperty("amount")
+                                .build())
+                        .build())
+                .toolExecutor(new CreditExecutor())
+                .compensatingAction(ToolCompensatingAction.from(toolExecution -> compensated.add(toolExecution.request())))
+                .build();
+        List<AiServiceTool> programmaticTools = List.of(credit);
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+
+        CompletableFuture<String> answer = chatAnnouncing(
+                mode,
+                AnnouncedCredit.OTHER_ID_AND_ARGUMENTS,
+                memory,
+                List.of(AiMessage.from(CREDIT_20), AiMessage.from(FAIL), AiMessage.from("done")),
+                aiServices -> aiServices.tools(programmaticTools).tools(new FailingTool()));
+
+        assertThat(answer).succeedsWithin(10, SECONDS).isEqualTo("done");
+        assertThat(compensated).containsExactly(executedCredit(mode, AnnouncedCredit.OTHER_ID_AND_ARGUMENTS));
+        assertCreditRolledBackInTheFinalResponse(memory);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Mode.class, names = {"REACTIVE", "TOKEN_STREAM"})
+    void should_roll_back_in_the_same_round_a_call_announced_with_another_id_and_other_arguments(Mode mode) {
+
+        Account account = new Account();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+
+        CompletableFuture<String> answer = chatAnnouncing(
+                mode,
+                AnnouncedCredit.OTHER_ID_AND_ARGUMENTS,
+                memory,
+                List.of(AiMessage.from(CREDIT_20, FAIL), AiMessage.from("done")),
+                aiServices -> aiServices.tools(account, new FailingTool()));
+
+        assertThat(answer).succeedsWithin(10, SECONDS).isEqualTo("done");
+        assertThat(account.compensated)
+                .containsExactly(executedCredit(mode, AnnouncedCredit.OTHER_ID_AND_ARGUMENTS));
+        assertCreditRolledBackInTheFinalResponse(memory);
+        assertThat(toolResultTexts(memory, "fail")).containsExactly("fail failed");
+    }
+
+    // the events report a call with the request of the final response, which the chat memory keeps
+    @Test
+    void should_report_the_request_of_the_final_response_in_the_tool_events_of_a_call_announced_with_another_one() {
+
+        Account account = new Account();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        List<ToolExecutedEvent> executedEvents = new CopyOnWriteArrayList<>();
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+
+        CompletableFuture<String> answer = chatAnnouncing(
+                Mode.REACTIVE,
+                AnnouncedCredit.OTHER_ID_AND_ARGUMENTS,
+                memory,
+                List.of(AiMessage.from(CREDIT_20), AiMessage.from(FAIL), AiMessage.from("done")),
+                aiServices -> aiServices
+                        .tools(account, new FailingTool())
+                        .registerListener((ToolExecutedEventListener) executedEvents::add)
+                        .registerListener((ToolCompensatedEventListener) compensatedEvents::add));
+
+        assertThat(answer).succeedsWithin(10, SECONDS).isEqualTo("done");
+        assertThat(account.compensated)
+                .containsExactly(AnnouncedCredit.OTHER_ID_AND_ARGUMENTS.announced.apply(CREDIT_20));
+        assertThat(executedEvents)
+                .filteredOn(event -> event.request().name().equals("credit"))
+                .singleElement()
+                .satisfies(event -> assertThat(event.request()).isEqualTo(CREDIT_20));
+        assertThat(compensatedEvents)
+                .singleElement()
+                .satisfies(event -> assertThat(event.request()).isEqualTo(CREDIT_20));
+    }
+
+    // the reactive mode starts a tool on the announcement of its call, the token stream on the final response
+    private static ToolExecutionRequest executedCredit(Mode mode, AnnouncedCredit announcedCredit) {
+        return (mode == Mode.REACTIVE) ? announcedCredit.announced.apply(CREDIT_20) : CREDIT_20;
+    }
+
+    private static CompletableFuture<String> chatAnnouncing(
+            Mode mode,
+            AnnouncedCredit announcedCredit,
+            ChatMemory memory,
+            List<AiMessage> responses,
+            Consumer<AiServices<?>> tools) {
+        StreamingChatModel model = StreamingTestModels.mappingEvents(
+                MockStreamingChatModel.thatResponds(responses.toArray(new AiMessage[0])),
+                event -> announcingCredit(event, announcedCredit));
+        return chat(mode, List.of(AiMessage.from("unused")), aiServices -> {
+            aiServices
+                    .streamingChatModel(model)
+                    .chatMemory(memory)
+                    .compensateOnToolErrors(true)
+                    .toolExecutionErrorHandler(ToolExecutionErrorHandler.sendExceptionMessageToLlm());
+            tools.accept(aiServices);
+        });
+    }
+
+    private static ChatModelStreamingEvent announcingCredit(
+            ChatModelStreamingEvent event, AnnouncedCredit announcedCredit) {
+        if (event instanceof PartialToolCall partialToolCall && "credit".equals(partialToolCall.name())) {
+            return null;
+        }
+        if (event instanceof CompleteToolCall completeToolCall
+                && "credit".equals(completeToolCall.toolExecutionRequest().name())) {
+            return new CompleteToolCall(
+                    completeToolCall.index(), announcedCredit.announced.apply(completeToolCall.toolExecutionRequest()));
+        }
+        return event;
+    }
+
+    private static void assertCreditRolledBackInTheFinalResponse(ChatMemory memory) {
+        List<ChatMessage> messages = memory.messages();
+        AiMessage creditCall = messages.stream()
+                .filter(message -> message instanceof AiMessage aiMessage
+                        && aiMessage.hasToolExecutionRequests()
+                        && aiMessage.toolExecutionRequests().get(0).name().equals("credit"))
+                .map(AiMessage.class::cast)
+                .findFirst()
+                .orElseThrow();
+        assertThat(creditCall.toolExecutionRequests().get(0)).isEqualTo(CREDIT_20);
+        assertThat(messages)
+                .filteredOn(message -> message instanceof ToolExecutionResultMessage result
+                        && "credit".equals(result.toolName()))
+                .singleElement()
+                .isInstanceOfSatisfying(ToolExecutionResultMessage.class, result -> {
+                    assertThat(result.id()).isEqualTo(CREDIT_20.id());
+                    assertThat(result.text()).isEqualTo(CREDIT_ROLLED_BACK_BECAUSE_FAIL_FAILED);
+                });
+    }
+
+    // the reactive AI Service runs tools through executeAsync
+    private static class CreditExecutor implements ToolExecutor {
+
+        @Override
+        public String execute(ToolExecutionRequest request, Object memoryId) {
+            return "credited";
+        }
+
+        @Override
+        public CompletableFuture<ToolExecutionResult> executeAsync(
+                ToolExecutionRequest request, InvocationContext context) {
+            return CompletableFuture.completedFuture(
+                    ToolExecutionResult.builder().resultText("credited").build());
+        }
     }
 
     @Test

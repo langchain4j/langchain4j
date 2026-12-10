@@ -2251,8 +2251,8 @@ Bank bank = AiServices.builder(Bank.class)
         .build();
 ```
 
-The action gets the `ToolExecution` to undo, with the request and the result of the tool and the
-`InvocationContext` of the call to the AI Service (`toolExecution.invocationContext()`).
+The action gets the `ToolExecution` to undo, with the request the tool was executed with, the result of the tool and
+the `InvocationContext` of the call to the AI Service (`toolExecution.invocationContext()`).
 
 `ToolCompensatingAction.from(...)` runs the code on the thread of the rollback and blocks it until the code returns,
 like a `void` `@CompensateFor` method. If the code throws, the compensating action fails (see the notes below).
