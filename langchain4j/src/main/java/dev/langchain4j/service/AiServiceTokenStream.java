@@ -270,21 +270,37 @@ public class AiServiceTokenStream implements TokenStream {
         } catch (VirtualMachineError e) {
             throw e;
         } catch (ToolApprovalStateException e) {
-            TerminalEvents.fireError(context.eventListenerRegistrar, runContext, e);
+            fireErrorUnlessEnded(run, runContext, e);
             if (errorHandler == null) {
                 throw e;
             }
             errorHandler.accept(e); // like the suspension checks of a new stream
         } catch (Throwable t) {
-            TerminalEvents.fireError(context.eventListenerRegistrar, runContext, t);
+            fireErrorUnlessEnded(run, runContext, t);
             throw t;
+        }
+    }
+
+    /**
+     * Ends the run with the failure that start() throws, unless it has ended already: a cancellation that comes later,
+     * for example in a finally block of the caller, then finds nothing to settle or to roll back.
+     */
+    private void fireErrorUnlessEnded(TokenStreamCancellation run, InvocationContext runContext, Throwable error) {
+        if (run.end()) {
+            TerminalEvents.fireError(context.eventListenerRegistrar, runContext, error);
+        }
+    }
+
+    private void fireCancelledUnlessEnded(TokenStreamCancellation run, InvocationContext runContext) {
+        if (run.end()) {
+            TerminalEvents.fireCancelled(context.eventListenerRegistrar, runContext);
         }
     }
 
     private void start(InvocationContext runContext, TokenStreamCancellation run) {
         if (run.isCancelled()) {
             // cancelled before it started: nothing is prepared, and the model is not called
-            TerminalEvents.fireCancelled(context.eventListenerRegistrar, runContext);
+            fireCancelledUnlessEnded(run, runContext);
             return;
         }
 
@@ -338,7 +354,7 @@ public class AiServiceTokenStream implements TokenStream {
 
         if (!run.startRound(handler)) {
             // cancelled while it was prepared
-            TerminalEvents.fireCancelled(context.eventListenerRegistrar, runContext);
+            fireCancelledUnlessEnded(run, runContext);
             return;
         }
 

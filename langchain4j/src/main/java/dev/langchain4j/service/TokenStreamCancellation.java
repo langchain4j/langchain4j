@@ -20,20 +20,22 @@ final class TokenStreamCancellation {
 
     /**
      * Cancels the run, once: cancels the model call in progress, when the model gave a handle for it, then lets the
-     * round in progress settle (see {@link AiServiceStreamingResponseHandler#cancelRound()}). Does nothing when the
-     * run has ended: it completed, it failed, or it was cancelled already.
+     * round in progress settle (see {@link AiServiceStreamingResponseHandler#cancelRound()}), which ends the run.
+     * Before the first round there is nothing to settle: the run is only marked, and {@link TokenStream#start()} ends
+     * it instead of starting it. Does nothing when the run has ended: it completed, it failed (also when
+     * {@link TokenStream#start()} threw), or it was cancelled already.
      */
     void cancel() {
         AiServiceStreamingResponseHandler round;
         StreamingHandle handle;
         synchronized (lock) {
-            if (ended) {
+            if (ended || cancelled) {
                 return;
             }
-            ended = true;
             cancelled = true;
             round = roundInProgress;
             handle = modelHandle;
+            ended = (round != null);
         }
         try {
             if (handle != null) {
@@ -51,9 +53,11 @@ final class TokenStreamCancellation {
     }
 
     /**
-     * Ends the run with its completion or its failure.
+     * Ends the run: with its completion, with its failure, or with a cancellation that came before its first round.
+     * Who ends the run fires the event that ends the invocation.
      *
-     * @return {@code false} when the run has ended already, also when it was cancelled: it ends only once
+     * @return {@code false} when the run has ended already, also with a cancellation that its round in progress
+     *         settled: it ends only once
      */
     boolean end() {
         synchronized (lock) {

@@ -11,6 +11,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
+import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
@@ -41,9 +42,13 @@ import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.PartialToolCallContext;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.chat.response.StreamingHandle;
+import dev.langchain4j.observability.api.listener.AiServiceCancelledListener;
+import dev.langchain4j.observability.api.listener.AiServiceCompletedListener;
+import dev.langchain4j.observability.api.listener.AiServiceErrorListener;
 import dev.langchain4j.observability.api.listener.AiServiceRequestIssuedListener;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.tool.BeforeToolExecution;
+import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.ArrayList;
 import java.util.List;
@@ -855,6 +860,106 @@ class AiServiceTokenStreamTest {
         assertThatThrownBy(tokenStream::cancel)
                 .isExactlyInstanceOf(UnsupportedOperationException.class)
                 .hasMessageContaining("does not support cancellation");
+    }
+
+    private static List<String> terminalEventsOf(AiServiceContext context) {
+        List<String> terminalEvents = new CopyOnWriteArrayList<>();
+        context.eventListenerRegistrar.register((AiServiceCompletedListener) event -> terminalEvents.add("completed"));
+        context.eventListenerRegistrar.register((AiServiceErrorListener) event -> terminalEvents.add("error"));
+        context.eventListenerRegistrar.register((AiServiceCancelledListener) event -> terminalEvents.add("cancelled"));
+        return terminalEvents;
+    }
+
+    @Test
+    void should_do_nothing_when_cancelled_after_start_threw() {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        AiServiceContext context = contextWithTools(model);
+        List<String> terminalEvents = terminalEventsOf(context);
+        TokenStream tokenStream = new AiServiceTokenStream(parametersWithTools(context)
+                        .retrievedContents(List.of(Content.from("It is warm today")))
+                        .build())
+                .onRetrieved(contents -> {
+                    throw new IllegalStateException("cannot show the sources");
+                })
+                .onError(error -> {});
+
+        assertThatThrownBy(tokenStream::start)
+                .isExactlyInstanceOf(IllegalStateException.class)
+                .hasMessage("cannot show the sources");
+        tokenStream.cancel(); // for example in a finally block of the caller
+
+        assertThat(terminalEvents).containsExactly("error");
+    }
+
+    @Test
+    void should_end_with_the_failure_of_start_when_cancelled_before_a_start_that_throws() {
+        AiServiceContext context = contextWithTools(new HandDrivenStreamingChatModel());
+        List<String> terminalEvents = terminalEventsOf(context);
+        // neither onError nor ignoreErrors: start() throws before anything starts
+        TokenStream tokenStream = new AiServiceTokenStream(parametersWithTools(context).build());
+
+        tokenStream.cancel();
+        assertThatThrownBy(tokenStream::start).isExactlyInstanceOf(IllegalConfigurationException.class);
+
+        assertThat(terminalEvents).containsExactly("error");
+    }
+
+    static class CompensableTools {
+
+        final List<String> ran = new CopyOnWriteArrayList<>();
+
+        @Tool
+        String credit() {
+            ran.add("credit");
+            return "credited";
+        }
+
+        @CompensateFor("credit")
+        void uncredit(ToolExecution execution) {
+            ran.add("uncredit");
+        }
+    }
+
+    /**
+     * A model with a {@code chat} method of its own, which reports nothing through the handler: it answers its first
+     * call with a tool call, on the calling thread, and throws from the next one.
+     */
+    static class ModelThrowingFromItsSecondCall implements StreamingChatModel {
+
+        private final AtomicInteger calls = new AtomicInteger();
+
+        @Override
+        public void chat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
+            if (calls.incrementAndGet() > 1) {
+                throw new IllegalStateException("the model is down");
+            }
+            handler.onCompleteResponse(responseOf(AiMessage.from(ToolExecutionRequest.builder()
+                    .id("1")
+                    .name("credit")
+                    .arguments("{}")
+                    .build())));
+        }
+    }
+
+    @Test
+    void should_not_roll_back_the_tools_when_cancelled_after_start_threw() {
+        CompensableTools tools = new CompensableTools();
+        AiServiceContext context = AiServiceContext.create(Assistant.class);
+        context.streamingChatModel = new ModelThrowingFromItsSecondCall();
+        context.toolService.compensateOnToolErrors(true);
+        context.toolService.tools(List.of(tools));
+        List<String> terminalEvents = terminalEventsOf(context);
+        TokenStream tokenStream =
+                new AiServiceTokenStream(parametersWithTools(context).build()).onError(error -> {});
+
+        assertThatThrownBy(tokenStream::start)
+                .isExactlyInstanceOf(IllegalStateException.class)
+                .hasMessage("the model is down");
+        tokenStream.cancel();
+
+        // only a tool error or a cancellation rolls back, and this invocation had ended with the failure of the model
+        assertThat(tools.ran).containsExactly("credit");
+        assertThat(terminalEvents).containsExactly("error");
     }
 
     private static final ChatRequestParameters AUTO_TOOL_CHOICE =
