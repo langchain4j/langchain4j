@@ -31,7 +31,7 @@ class SyncRequestExecutor<Response> {
         SuccessfulHttpResponse rawHttpResponse = httpClient.execute(httpRequest);
         Response parsedResponse = responseMapper != null
                 ? responseMapper.apply(rawHttpResponse)
-                : Json.fromJson(rawHttpResponse.body(), responseClass);
+                : Json.fromJson(rawHttpResponse, httpRequest, responseClass);
         return new ParsedAndRawResponse<>(parsedResponse, rawHttpResponse);
     }
 }
