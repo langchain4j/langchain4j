@@ -1,5 +1,9 @@
 package dev.langchain4j.web.search.google.customsearch;
 
+import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.Utils.isNotNullOrBlank;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
+
 import com.google.api.client.googleapis.javanet.GoogleNetHttpTransport;
 import com.google.api.client.http.HttpRequest;
 import com.google.api.client.http.HttpRequestInitializer;
@@ -10,17 +14,12 @@ import com.google.api.services.customsearch.v1.CustomSearchAPI;
 import com.google.api.services.customsearch.v1.CustomSearchAPIRequest;
 import com.google.api.services.customsearch.v1.model.Search;
 import dev.langchain4j.exception.HttpException;
-import org.jspecify.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
-
-import static dev.langchain4j.internal.Utils.getOrDefault;
-import static dev.langchain4j.internal.Utils.isNotNullOrBlank;
-import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 class GoogleCustomSearchApiClient {
 
@@ -31,45 +30,57 @@ class GoogleCustomSearchApiClient {
     private final CustomSearchAPIRequest<Search> customSearchRequest;
     private final boolean logResponses;
 
-    GoogleCustomSearchApiClient(String apiKey,
-                                String csi,
-                                Boolean siteRestrict,
-                                Duration timeout,
-                                Integer maxRetries,
-                                boolean logRequests,
-                                boolean logResponses,
-                                @Nullable HttpTransport httpTransport) {
+    GoogleCustomSearchApiClient(
+            String apiKey,
+            String csi,
+            Boolean siteRestrict,
+            Duration timeout,
+            Integer maxRetries,
+            boolean logRequests,
+            boolean logResponses,
+            @Nullable HttpTransport httpTransport) {
 
         try {
-            ensureNotBlank(apiKey, "%s", "Google Custom Search API Key must be defined. " +
-                    "It can be generated here: https://console.developers.google.com/apis/credentials");
-            ensureNotBlank(csi, "%s", "Google Custom Search Engine ID must be defined. " +
-                    "It can be created here: https://cse.google.com/cse/create/new");
+            ensureNotBlank(
+                    apiKey,
+                    "%s",
+                    "Google Custom Search API Key must be defined. "
+                            + "It can be generated here: https://console.developers.google.com/apis/credentials");
+            ensureNotBlank(
+                    csi,
+                    "%s",
+                    "Google Custom Search Engine ID must be defined. "
+                            + "It can be created here: https://cse.google.com/cse/create/new");
 
             this.logResponses = logResponses;
 
-            HttpTransport transport = httpTransport != null ? httpTransport : GoogleNetHttpTransport.newTrustedTransport();
-            CustomSearchAPI.Builder customSearchAPIBuilder = new CustomSearchAPI.Builder(transport, new GsonFactory(), new HttpRequestInitializer() {
-                @Override
-                public void initialize(HttpRequest httpRequest) {
-                    httpRequest.getHeaders().set(API_KEY_HEADER, apiKey);
-                    httpRequest.setConnectTimeout(Math.toIntExact(timeout.toMillis()));
-                    httpRequest.setReadTimeout(Math.toIntExact(timeout.toMillis()));
-                    httpRequest.setWriteTimeout(Math.toIntExact(timeout.toMillis()));
-                    httpRequest.setNumberOfRetries(maxRetries);
-                    if (logRequests) {
-                        httpRequest.setInterceptor(new GoogleSearchApiHttpRequestLoggingInterceptor());
-                    }
-                    if (logResponses) {
-                        httpRequest.setResponseInterceptor(new GoogleSearchApiHttpResponseLoggingInterceptor());
-                    }
-                }
-            }).setApplicationName("LangChain4j");
+            HttpTransport transport =
+                    httpTransport != null ? httpTransport : GoogleNetHttpTransport.newTrustedTransport();
+            CustomSearchAPI.Builder customSearchAPIBuilder = new CustomSearchAPI.Builder(
+                            transport, new GsonFactory(), new HttpRequestInitializer() {
+                                @Override
+                                public void initialize(HttpRequest httpRequest) {
+                                    httpRequest.getHeaders().set(API_KEY_HEADER, apiKey);
+                                    httpRequest.setConnectTimeout(Math.toIntExact(timeout.toMillis()));
+                                    httpRequest.setReadTimeout(Math.toIntExact(timeout.toMillis()));
+                                    httpRequest.setWriteTimeout(Math.toIntExact(timeout.toMillis()));
+                                    httpRequest.setNumberOfRetries(maxRetries);
+                                    if (logRequests) {
+                                        httpRequest.setInterceptor(new GoogleSearchApiHttpRequestLoggingInterceptor());
+                                    }
+                                    if (logResponses) {
+                                        httpRequest.setResponseInterceptor(
+                                                new GoogleSearchApiHttpResponseLoggingInterceptor());
+                                    }
+                                }
+                            })
+                    .setApplicationName("LangChain4j");
 
             CustomSearchAPI customSearchAPI = customSearchAPIBuilder.build();
 
             if (siteRestrict) {
-                customSearchRequest = customSearchAPI.cse().siterestrict().list().setCx(csi);
+                customSearchRequest =
+                        customSearchAPI.cse().siterestrict().list().setCx(csi);
             } else {
                 customSearchRequest = customSearchAPI.cse().list().setCx(csi);
             }
@@ -77,7 +88,9 @@ class GoogleCustomSearchApiClient {
             LOGGER.error("Error occurred while creating Google Custom Search API client", e);
             throw new RuntimeException(e);
         } catch (GeneralSecurityException e) {
-            LOGGER.error("Error occurred while creating Google Custom Search API client using GoogleNetHttpTransport.newTrustedTransport()", e);
+            LOGGER.error(
+                    "Error occurred while creating Google Custom Search API client using GoogleNetHttpTransport.newTrustedTransport()",
+                    e);
             throw new RuntimeException(e);
         }
     }
@@ -120,9 +133,10 @@ class GoogleCustomSearchApiClient {
                         .setCr(requestQuery.getCr())
                         .setGooglehost(requestQuery.getGoogleHost())
                         .setStart(calculateIndexStartPage(
-                                getDefaultNaturalNumber(requestQuery.getStartPage()),
-                                getDefaultNaturalNumber(requestQuery.getStartIndex())
-                        ).longValue())
+                                        getDefaultNaturalNumber(requestQuery.getStartPage()),
+                                        getDefaultNaturalNumber(requestQuery.getStartIndex()),
+                                        maxResultsAllowed(getDefaultNaturalNumber(requestQuery.getCount())))
+                                .longValue())
                         .setFilter(requestQuery.getFilter())
                         .execute();
             } else if (customSearchRequest instanceof CustomSearchAPI.Cse.List) {
@@ -156,9 +170,10 @@ class GoogleCustomSearchApiClient {
                         .setCr(requestQuery.getCr())
                         .setGooglehost(requestQuery.getGoogleHost())
                         .setStart(calculateIndexStartPage(
-                                getDefaultNaturalNumber(requestQuery.getStartPage()),
-                                getDefaultNaturalNumber(requestQuery.getStartIndex())
-                        ).longValue())
+                                        getDefaultNaturalNumber(requestQuery.getStartPage()),
+                                        getDefaultNaturalNumber(requestQuery.getStartIndex()),
+                                        maxResultsAllowed(getDefaultNaturalNumber(requestQuery.getCount())))
+                                .longValue())
                         .setFilter(requestQuery.getFilter())
                         .execute();
             } else {
@@ -184,7 +199,8 @@ class GoogleCustomSearchApiClient {
             return new HttpException(e.getStatusCode(), e.getContent());
         }
         String statusMessage = e.getStatusMessage();
-        return new HttpException(e.getStatusCode(), e.getStatusCode() + (statusMessage != null ? " " + statusMessage : ""));
+        return new HttpException(
+                e.getStatusCode(), e.getStatusCode() + (statusMessage != null ? " " + statusMessage : ""));
     }
 
     private static void logResponse(Search search) {
@@ -204,8 +220,9 @@ class GoogleCustomSearchApiClient {
         return defaultNumber > 0 ? defaultNumber : 1;
     }
 
-    private static Integer calculateIndexStartPage(Integer pageNumber, Integer index) {
-        int indexStartPage = ((pageNumber - 1) * MAXIMUM_VALUE_NUM) + 1;
+    private static Integer calculateIndexStartPage(Integer pageNumber, Integer index, Integer pageSize) {
+        // a page holds as many results as are requested, so page 2 of 5 results starts at result 6
+        int indexStartPage = ((pageNumber - 1) * pageSize) + 1;
         return indexStartPage >= index ? indexStartPage : index;
     }
 
@@ -219,8 +236,7 @@ class GoogleCustomSearchApiClient {
         private boolean logResponses;
         private HttpTransport httpTransport;
 
-        GoogleCustomSearchApiClientBuilder() {
-        }
+        GoogleCustomSearchApiClientBuilder() {}
 
         public GoogleCustomSearchApiClientBuilder apiKey(String apiKey) {
             this.apiKey = apiKey;
@@ -263,11 +279,22 @@ class GoogleCustomSearchApiClient {
         }
 
         public GoogleCustomSearchApiClient build() {
-            return new GoogleCustomSearchApiClient(this.apiKey, this.csi, this.siteRestrict, this.timeout, this.maxRetries, this.logRequests, this.logResponses, this.httpTransport);
+            return new GoogleCustomSearchApiClient(
+                    this.apiKey,
+                    this.csi,
+                    this.siteRestrict,
+                    this.timeout,
+                    this.maxRetries,
+                    this.logRequests,
+                    this.logResponses,
+                    this.httpTransport);
         }
 
         public String toString() {
-            return "GoogleCustomSearchApiClient.GoogleCustomSearchApiClientBuilder(apiKey=" + (this.apiKey == null ? null : "********") + ", csi=" + this.csi + ", siteRestrict=" + this.siteRestrict + ", timeout=" + this.timeout + ", maxRetries=" + this.maxRetries + ", logRequests=" + this.logRequests + ", logResponses=" + this.logResponses + ")";
+            return "GoogleCustomSearchApiClient.GoogleCustomSearchApiClientBuilder(apiKey="
+                    + (this.apiKey == null ? null : "********") + ", csi=" + this.csi + ", siteRestrict="
+                    + this.siteRestrict + ", timeout=" + this.timeout + ", maxRetries=" + this.maxRetries
+                    + ", logRequests=" + this.logRequests + ", logResponses=" + this.logResponses + ")";
         }
     }
 }

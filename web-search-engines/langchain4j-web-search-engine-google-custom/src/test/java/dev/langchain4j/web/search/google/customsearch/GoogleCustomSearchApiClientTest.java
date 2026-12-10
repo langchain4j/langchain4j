@@ -14,6 +14,7 @@ import dev.langchain4j.exception.HttpException;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class GoogleCustomSearchApiClientTest {
@@ -41,8 +42,7 @@ class GoogleCustomSearchApiClientTest {
                 .setStatusCode(400)
                 .setReasonPhrase("Bad Request")
                 .setContentType(Json.MEDIA_TYPE)
-                .setContent(
-                        """
+                .setContent("""
                         {"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", \
                         "status": "INVALID_ARGUMENT"}}"""));
 
@@ -94,6 +94,37 @@ class GoogleCustomSearchApiClientTest {
 
         assertThat(logged).doesNotContain(API_KEY).contains("key=***").contains("q=" + SEARCH_TERMS);
         assertThat(url.build()).contains(API_KEY);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1, 5, 1", "2, 5, 6", "3, 5, 11", "2, 10, 11", "2, 20, 11", "2, 3, 4"})
+    void should_start_the_requested_page_after_the_results_of_the_previous_pages(
+            int startPage, int count, int expectedStart) {
+        MockHttpTransport transport = transportResponding(new MockLowLevelHttpResponse()
+                .setContentType(Json.MEDIA_TYPE)
+                .setContent("{\"kind\": \"customsearch#search\"}"));
+        Search.Queries.Request request = request();
+        request.setStartPage(startPage);
+        request.setCount(count);
+
+        client(transport, false).searchResults(request);
+
+        assertThat(transport.getLowLevelHttpRequest().getUrl()).matches(".*[?&]start=" + expectedStart + "(&.*)?");
+    }
+
+    @Test
+    void should_prefer_a_start_index_after_the_start_of_the_requested_page() {
+        MockHttpTransport transport = transportResponding(new MockLowLevelHttpResponse()
+                .setContentType(Json.MEDIA_TYPE)
+                .setContent("{\"kind\": \"customsearch#search\"}"));
+        Search.Queries.Request request = request();
+        request.setStartPage(2);
+        request.setCount(5);
+        request.setStartIndex(9);
+
+        client(transport, false).searchResults(request);
+
+        assertThat(transport.getLowLevelHttpRequest().getUrl()).matches(".*[?&]start=9(&.*)?");
     }
 
     private static MockHttpTransport transportResponding(MockLowLevelHttpResponse response) {

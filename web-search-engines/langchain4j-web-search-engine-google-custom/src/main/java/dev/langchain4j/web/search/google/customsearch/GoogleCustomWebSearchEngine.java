@@ -241,22 +241,23 @@ public class GoogleCustomWebSearchEngine implements WebSearchEngine {
                 .collect(toList());
     }
 
-    private static Integer calculatePageNumberFromQueries(GenericJson query) {
+    static Integer calculatePageNumberFromQueries(GenericJson query) {
         if (query instanceof Queries.PreviousPage previousPage) {
-            return calculatePageNumber(previousPage.getStartIndex());
+            return calculatePageNumber(previousPage.getStartIndex(), previousPage.getCount());
         }
         if (query instanceof Queries.Request currentPage) {
-            return calculatePageNumber(getOrDefault(currentPage.getStartIndex(), 1));
+            return calculatePageNumber(getOrDefault(currentPage.getStartIndex(), 1), currentPage.getCount());
         }
         if (query instanceof Queries.NextPage nextPage) {
-            return calculatePageNumber(nextPage.getStartIndex());
+            return calculatePageNumber(nextPage.getStartIndex(), nextPage.getCount());
         }
         return null;
     }
 
-    private static Integer calculatePageNumber(Integer startIndex) {
+    private static Integer calculatePageNumber(Integer startIndex, Integer pageSize) {
         if (startIndex == null) return null;
-        return ((startIndex - 1) / 10) + 1;
+        int size = pageSize != null && pageSize > 0 ? pageSize : 10;
+        return ((startIndex - 1) / size) + 1;
     }
 
     static String setCountryRestrict(WebSearchRequest webSearchRequest) {
