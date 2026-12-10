@@ -404,6 +404,7 @@ the LLM (e.g., because tools were executed), it will sum token usages of all cal
 - `FinishReason` of the final chat response
 - All intermediate `ChatResponse`s
 - The final `ChatResponse`
+- The tool calls that wait for approval, when the invocation was suspended for [tool approval](/tutorials/tool-approval)
 
 An example:
 ```java
@@ -712,9 +713,15 @@ for example if neither or both of `onError(...)` and `ignoreErrors()` are called
 or if your `onRetrieved` callback or the chat request transformer of the AI Service throws.
 If your `onError` callback throws an exception, it is logged and not thrown from `start()`,
 but an `Error` that it throws on the calling thread before `start()` returns comes out of `start()`.
-If you call `ignoreErrors()` instead of `onError(...)`, failures are only logged,
+If you call `ignoreErrors()` instead of `onError(...)`, failures are only logged
+(except a [tool approval](/tutorials/tool-approval) `ToolApprovalStateException`, for example for a new message while
+tool calls wait for approval, which `start()` throws),
 and after a failure of the model call no other callback is called,
 so code that waits for `onCompleteResponse` (like the `futureResponse.join()` above) would wait forever.
+
+When tool calls can wait for [tool approval](/tutorials/tool-approval), also register `onToolApprovalRequested(...)`:
+it is called instead of `onCompleteResponse(...)` when the invocation suspends. See
+[Streaming and asynchronous AI Services](/tutorials/tool-approval#streaming-and-asynchronous-ai-services).
 
 ### Streaming Cancellation
 
@@ -741,12 +748,20 @@ so the response that is being streamed delivers no further partial responses.
 Work that is already under way still reports through its callbacks:
 - a tool call that is already running calls `onToolExecuted` when it finishes;
 - a response that had fully arrived and is being processed when you cancel is processed to the end:
-  `onIntermediateResponse`, `beforeToolExecution` and `onToolExecuted` for its tool calls,
+  `onIntermediateResponse`, `beforeToolExecution` and `onToolExecuted` for the tool calls that started,
   `onCompleteResponse` when it is the final answer,
   and `onError` when one of its tool calls fails with an error that ends the call.
 
-If the AI Service is built with `.compensateOnToolErrors(true)`, such a response is the last one:
-no further request is sent to the LLM, and cancelling also rolls back the tool calls that already succeeded
+A tool call that has not started when you cancel does not start, for example one that is still waiting for a
+thread of the tool executor of `executeToolsConcurrently(..)`: its tool does not run, and it calls neither
+`beforeToolExecution` nor `onToolExecuted`.
+Tool calls that are executed one after the other (the default, without `executeToolsConcurrently(..)`) never wait
+for a thread of an executor, so the remaining tool calls of a response that is being processed when you cancel
+still run.
+
+A response that arrives after the cancellation is not processed: no further request is sent to the LLM, and
+nothing more is delivered. If the AI Service is built with `.compensateOnToolErrors(true)`, cancelling also
+rolls back the tool calls that already succeeded
 (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)).
 
 ### Flux

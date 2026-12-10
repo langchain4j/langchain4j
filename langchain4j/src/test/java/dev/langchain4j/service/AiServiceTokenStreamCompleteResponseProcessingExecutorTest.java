@@ -14,6 +14,8 @@ import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
 import dev.langchain4j.service.tool.ToolServiceContext;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 import dev.langchain4j.store.memory.chat.InMemoryChatMemoryStore;
 import java.util.List;
@@ -171,6 +173,38 @@ class AiServiceTokenStreamCompleteResponseProcessingExecutorTest {
     }
 
     @Test
+    void should_not_block_the_executor_while_tools_decided_by_a_policy_run_on_it() throws Exception {
+
+        // given
+        MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
+                AiMessage.from(toolExecutionRequest), AiMessage.from("It is 42 degrees"));
+        Tools tools = new Tools();
+        ToolCallPolicy allowAll = ToolCallPolicy.forEachToolCall((call, request) -> ToolCallPolicyDecision.allow());
+        // the same single thread processes the responses and runs the tools
+        TokenStream tokenStream = tokenStream(model, tools, executorService, executorService, null, allowAll);
+
+        CompletableFuture<String> completeResponseThreadName = new CompletableFuture<>();
+        CompletableFuture<ChatResponse> completeResponse = new CompletableFuture<>();
+
+        // when
+        tokenStream
+                .onCompleteResponse(response -> {
+                    completeResponseThreadName.complete(Thread.currentThread().getName());
+                    completeResponse.complete(response);
+                })
+                .onToolApprovalRequested(request -> completeResponse.completeExceptionally(
+                        new AssertionError("Nothing should wait for approval")))
+                .onError(completeResponse::completeExceptionally)
+                .start();
+
+        // then
+        assertThat(completeResponse.get(10, SECONDS).aiMessage().text()).isEqualTo("It is 42 degrees");
+        assertThat(tools.threadNames).containsExactly(EXECUTOR_THREAD_NAME);
+        assertThat(completeResponseThreadName.get()).isEqualTo(EXECUTOR_THREAD_NAME);
+        assertThat(model.requests()).hasSize(2);
+    }
+
+    @Test
     void should_process_complete_response_on_delivering_thread_when_no_executor() throws Exception {
 
         // given
@@ -275,9 +309,20 @@ class AiServiceTokenStreamCompleteResponseProcessingExecutorTest {
             Executor executor,
             Executor toolExecutor,
             ChatMemoryStore chatMemoryStore) {
+        return tokenStream(model, tools, executor, toolExecutor, chatMemoryStore, null);
+    }
+
+    private static TokenStream tokenStream(
+            MockStreamingChatModel model,
+            Tools tools,
+            Executor executor,
+            Executor toolExecutor,
+            ChatMemoryStore chatMemoryStore,
+            ToolCallPolicy toolCallPolicy) {
         AiServiceContext context = AiServiceContext.create(Assistant.class);
         context.streamingChatModel = model;
         context.toolService.tools(List.of(tools));
+        context.toolService.toolCallPolicy(toolCallPolicy);
         if (chatMemoryStore != null) {
             context.initChatMemories(memoryId -> MessageWindowChatMemory.builder()
                     .id(memoryId)
@@ -294,8 +339,11 @@ class AiServiceTokenStreamCompleteResponseProcessingExecutorTest {
                 .chatMemoryId("default")
                 .userMessage(userMessage)
                 .build();
-        ToolServiceContext toolServiceContext =
-                context.toolService.createContext(invocationContext, userMessage, messages);
+        ToolServiceContext toolServiceContext = context.toolService
+                .createContext(invocationContext, userMessage, messages)
+                .toBuilder()
+                .methodKey("Assistant#chat")
+                .build();
 
         return new AiServiceTokenStream(AiServiceTokenStreamParameters.builder()
                 .messages(messages)

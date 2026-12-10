@@ -930,11 +930,13 @@ UntypedAgent novelCreator = AgenticServices.sequenceBuilder()
         .build();
 ```
 
+The error handler is also invoked when an argument is available but cannot be converted to the declared type of the parameter of the agent, for instance when a supervisor passes a text where a number is expected, or an object that cannot be read as the declared record. In this case the exception of the `ErrorContext` is an `AgentInvocationException` whose message names the argument, like `Cannot read agent argument 'tags' as java.util.Set<com.example.Tag>`, and whose cause is the failure of the conversion. As for a missing argument, the handler can write a corrected value to the `AgenticScope` and retry, or return a result in place of the one of the failing agent.
+
 ## Cross-agent compensation
 
-When an agentic system performs side effects through tools (e.g., database writes, API calls, financial transactions), a failure partway through the workflow can leave the system in an inconsistent state. Cross-agent compensation tries to solve, or at least mitigate, this problem: if any agent in the hierarchy fails, all previously successful tool invocations with `@CompensateFor` actions are compensated in reverse order.
+When an agentic system performs side effects through tools (e.g., database writes, API calls, financial transactions), a failure partway through the workflow can leave the system in an inconsistent state. Cross-agent compensation tries to solve, or at least mitigate, this problem: if any agent in the hierarchy fails, all previously successful tool invocations with a compensating action (a `@CompensateFor` method, or one set on the tool's `AiServiceTool`) are compensated in reverse order.
 
-This builds on the per-agent `@CompensateFor` mechanism (see [Tools](/tutorials/tools#compensating-tool-actions)). While per-agent compensation handles tool errors within a single agent, cross-agent compensation handles agent-level failures across an entire hierarchy.
+This builds on the per-agent tool compensation mechanism (see [Tools](/tutorials/tools#compensating-tool-actions)). While per-agent compensation handles tool errors within a single agent, cross-agent compensation handles agent-level failures across an entire hierarchy.
 
 In order to enable this feature set `compensateOnError(true)` on the composed agent builder:
 
@@ -946,15 +948,15 @@ UntypedAgent transferWorkflow = AgenticServices.sequenceBuilder()
         .build();
 ```
 
-If `notificationAgent` throws an exception, the tools invoked by `creditAgent` and `debitAgent` that have `@CompensateFor` methods will be compensated in reverse chronological order (last executed first).
+If `notificationAgent` throws an exception, the tools invoked by `creditAgent` and `debitAgent` that have compensating actions will be compensated in reverse chronological order (last executed first).
 
-A failing tool also starts the compensation, as soon as it fails: whether its error is sent to the LLM, or it fails the agent (for example with `ToolExecutionErrorHandler.failInvocation()`). This happens before the [error handler](#error-handling) of the agentic system decides how to go on, so the tools stay rolled back even if the error handler recovers with `ErrorRecoveryResult.retry()` or `ErrorRecoveryResult.result(...)`. When the error is sent to the LLM, no error handler runs: the agent and the agentic system go on, also to a successful end, with those tools rolled back. For example, if a tool of an agent fails, its error is sent to the LLM, and the LLM then calls that tool again with success, the tool calls with a `@CompensateFor` method that all agents (including this one) made before the failure are undone right away, and the workflow goes on. A retried agent runs again, but the agents that ran before it are not run again, so their tools are not called again.
+A failing tool also starts the compensation, as soon as it fails: whether its error is sent to the LLM, or it fails the agent (for example with `ToolExecutionErrorHandler.failInvocation()`). This happens before the [error handler](#error-handling) of the agentic system decides how to go on, so the tools stay rolled back even if the error handler recovers with `ErrorRecoveryResult.retry()` or `ErrorRecoveryResult.result(...)`. When the error is sent to the LLM, no error handler runs: the agent and the agentic system go on, also to a successful end, with those tools rolled back. For example, if a tool of an agent fails, its error is sent to the LLM, and the LLM then calls that tool again with success, the tool calls with a compensating action that all agents (including this one) made before the failure are undone right away, and the workflow goes on. A retried agent runs again, but the agents that ran before it are not run again, so their tools are not called again.
 
-Tools without a `@CompensateFor` annotation are simply skipped during compensation.
+Tools without a compensating action are simply skipped during compensation. A tool that is not a `@Tool`-annotated method, for example one configured with a `ToolSpecification` and a `ToolExecutor` or an MCP tool, has a compensating action when its `AiServiceTool` has one. The agent builder takes such tools only from a `ToolProvider` that returns them as `AiServiceTool`s: a tool given with `tools(Map<ToolSpecification, ToolExecutor>)` has no compensating action. [Tools](/tutorials/tools#compensating-actions-of-programmatically-defined-tools) shows such a tool provider. When a tool has both a `@CompensateFor` method and a compensating action on its `AiServiceTool`, the `@CompensateFor` method is used.
 
 A rolled-back failure reaches every compensable tool of the hierarchy that ran before it, including the tools that **other agents** ran earlier, not only the ones of the failing agent. A [tool guardrail](/tutorials/tool-guardrails#compensation) that rejects a call or turns a tool result into an error result is a failure like a tool that throws. The tools of the failing agent are rolled back with the reason `TOOL_INPUT_GUARDRAIL_FAILED` or `TOOL_OUTPUT_GUARDRAIL_FAILED` in their `ToolCompensatedEvent`, and the tool whose output was rejected is compensated with its original result. The tools that other agents ran earlier are rolled back like for any other failure of the hierarchy: their compensating actions run, without a reason and without a `ToolCompensatedEvent`. A guardrail rewrite that keeps `isError == false` rolls nothing back.
 
-Compensating actions are defined on tool classes using `@CompensateFor`, the same annotation used for per-agent tool compensation:
+Compensating actions can be set on the tool's `AiServiceTool` or defined on tool classes using `@CompensateFor`, as in per-agent tool compensation:
 
 ```java
 public class AccountService {
@@ -972,7 +974,7 @@ public class AccountService {
 }
 ```
 
-Note that the compensating actions are executed with a best-effort policy: if one of them fails, the error is logged and the remaining compensations continue.
+Note that the compensating actions are executed with a best-effort policy: if one of them fails (it throws an exception, or its asynchronous result completes with an error), the error is logged and the remaining compensations continue. The rollback has no timeout, so a compensating action that can hang should apply its own.
 
 ## Tool guardrails
 
@@ -4035,6 +4037,11 @@ String result = workflow.processOrder("order-12345", "1000 widgets");
 Note that `completePendingResponse` both completes the in-memory future (unblocking any waiting threads) and replaces the state map entry with the resolved value (so it survives serialization). The single-argument overload throws `IllegalStateException` if there is not exactly one deferred response.
 
 An `AgentMonitor` that was listening when the system was suspended continues the recorded invocations on resume, as explained in the [monitoring](#monitoring) section. A monitor created later, for instance after a restart, records the resumed call as a new execution.
+
+To let a person approve or reject the tool calls of an LLM before they run, in a single AI Service, see
+[Tool Approval](/tutorials/tool-approval). Agents whose tools require approval are not supported yet: building an
+agent with a `@Tool` method that requires approval fails, and an agent whose tool provider gives a tool that requires
+approval fails when it is invoked.
 
 ## Agents Registry
 

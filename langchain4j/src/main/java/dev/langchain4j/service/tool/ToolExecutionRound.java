@@ -5,6 +5,7 @@ import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import static java.util.stream.Collectors.toUnmodifiableSet;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -12,6 +13,7 @@ import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.exception.ToolArgumentsException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.guardrail.ToolInputGuardrailException;
 import dev.langchain4j.guardrail.ToolOutputGuardrailException;
@@ -20,11 +22,14 @@ import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.event.CompensationReason;
 import dev.langchain4j.service.guardrail.GuardedToolExecution;
+import dev.langchain4j.service.guardrail.GuardedToolInput;
+import dev.langchain4j.service.guardrail.ToolGuardrailSteps;
 import dev.langchain4j.service.guardrail.ToolGuardrailStage;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -36,6 +41,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import dev.langchain4j.observability.api.event.ToolExecutedEvent;
@@ -51,11 +57,13 @@ import java.util.stream.Stream;
  * way in and out of executing its calls:
  * <ul>
  *     <li><b>in:</b> {@link #executeTool(int, ToolExecutionRequest, Consumer, Consumer)} (blocking, on the calling
- *     thread or on an executor) or {@link #startTool(int, ToolExecutionRequest, Consumer, Consumer, Executor)}
- *     (non-blocking) executes a call, through the tool guardrails of its tool if it has any;</li>
+ *     thread), {@link #executeToolAsync(int, ToolExecutionRequest, Consumer, Consumer, Executor)} (blocking a thread
+ *     of an executor) or {@link #startTool(int, ToolExecutionRequest, Consumer, Consumer, Executor)} (non-blocking)
+ *     executes a call, through the tool guardrails of its tool if it has any; the two that take an executor do not
+ *     start a call that is still waiting for one of its threads when the round is canceled;</li>
  *     <li><b>out:</b> once every call has run, {@link #complete()} or {@link #completeAsync()} (also for a
  *     canceled round) reports the round: the calls as they were executed and their results
- *     ({@link #failBeforeRethrow(Throwable, List, ChatMemory, List)} for a blocking round that fails with an
+ *     ({@link #failBeforeRethrow(List, Throwable, List, ChatMemory, List)} for a blocking round that fails with an
  *     exception).</li>
  * </ul>
  * <p>
@@ -111,6 +119,14 @@ public final class ToolExecutionRound {
         private volatile Throwable error;
         /** The future of a call started without blocking, which settles once its failure is recorded. */
         private volatile CompletableFuture<ToolExecutionResult> future;
+        /** How the call runs, when a tool call policy decided about it, before any call of the round runs. */
+        private volatile DecidedCall decided;
+        /** Whether the call was denied or rejected: its tool did not run. */
+        private volatile boolean notRun;
+        /** Whether the call was claimed for its execution. */
+        private final AtomicBoolean claimed = new AtomicBoolean();
+        /** Set when the call did not start because the round was canceled: it ran nothing and reported nothing. */
+        private volatile boolean skipped;
 
         private Call(int index, ToolExecutionRequest request) {
             this.index = index;
@@ -132,20 +148,37 @@ public final class ToolExecutionRound {
      * @throws IllegalStateException when the position was already claimed by another call
      */
     private Call claim(int index, ToolExecutionRequest call) {
-        ensureNotNull(call, "call");
-        var claimed = new Call(index, call);
-        var previous = callsByIndex.putIfAbsent(index, claimed);
-        if (previous != null) {
+        var claimed = callAt(index, call);
+        if (!claimed.claimed.compareAndSet(false, true)) {
             throw new IllegalStateException("The round already has a call at position %s".formatted(index));
         }
         return claimed;
     }
 
     /**
-     * The calls of the round, in the order of the LLM.
+     * The call at a position of the round, which a tool call policy may decide about before it is executed.
+     *
+     * @throws IllegalStateException when the round already has another call at that position
      */
-    private List<Call> calls() {
-        return callsByIndex.keySet().stream().sorted().map(callsByIndex::get).toList();
+    private Call callAt(int index, ToolExecutionRequest call) {
+        ensureNotNull(call, "call");
+        var known = callsByIndex.computeIfAbsent(index, i -> new Call(i, call));
+        if (!known.request().equals(call)) {
+            throw new IllegalStateException("The round already has another call at position %s".formatted(index));
+        }
+        return known;
+    }
+
+    /**
+     * The calls of the round, in the order of the LLM, without the calls that did not start because the round was
+     * canceled ({@link #skippedOnCancellation()}).
+     */
+    List<Call> calls() {
+        return callsByIndex.keySet().stream()
+                .sorted()
+                .map(callsByIndex::get)
+                .filter(call -> !call.skipped)
+                .toList();
     }
 
     private ToolExecutionRound(
@@ -184,7 +217,7 @@ public final class ToolExecutionRound {
      * Executes a call of the round, blocking: its tool, through the tool guardrails of the tool if it has any, with
      * the callbacks of the {@link ToolService} and the given ones. Every exception that ends the call is thrown (a
      * fatal guardrail failure, an error of the tool that its error handler rethrows, a failing callback), and the round
-     * records it, for {@link #failBeforeRethrow(Throwable, List, ChatMemory, List)}; a {@link VirtualMachineError}
+     * records it, for {@link #failBeforeRethrow(List, Throwable, List, ChatMemory, List)}; a {@link VirtualMachineError}
      * is rethrown without being recorded.
      *
      * @param index               the position of the call in the {@link AiMessage} of the LLM
@@ -209,6 +242,12 @@ public final class ToolExecutionRound {
      * {@code executor} rejects the call, the call fails with the rejection, so the round reports it like a call that
      * threw.
      *
+     * <p>
+     * Once the round is canceled, a call that has not started - it may have waited in the queue of {@code executor} -
+     * does not start: neither its tool nor its callbacks run, the round fails it with a {@link CancellationException}
+     * and records its position among {@link #skippedOnCancellation()}. A call whose tool has started is never
+     * interrupted.
+     *
      * @return the future of the request the call was executed with, and its result
      */
     public CompletableFuture<GuardedToolExecution> executeToolAsync(
@@ -220,21 +259,50 @@ public final class ToolExecutionRound {
         return failOnThrow(() -> {
             var claimed = claim(index, call);
             var execution = new CompletableFuture<GuardedToolExecution>();
+            // taken by the task when it starts the tool, or by a cancellation while the task waits in the queue
+            var taken = new AtomicBoolean();
+            Runnable skipIfQueued = () -> {
+                if (taken.compareAndSet(false, true)) {
+                    var canceled = new CancellationException();
+                    // recorded before the future settles, so that whoever waits for the call sees it as skipped
+                    claimed.skipped = true;
+                    claimed.error = canceled;
+                    execution.completeExceptionally(canceled);
+                }
+            };
+            if (isCancelled()) {
+                // a call announced after the cancellation never reaches the executor
+                skipIfQueued.run();
+                return execution;
+            }
             try {
                 executor.execute(() -> {
+                    if (isCancelled() || !taken.compareAndSet(false, true)) {
+                        skipIfQueued.run();
+                        return;
+                    }
                     try {
                         execution.complete(execute(claimed, beforeToolExecution, afterToolExecution));
                     } catch (Throwable failure) {
                         execution.completeExceptionally(failure);
                     }
                 });
-                return execution;
             } catch (VirtualMachineError e) {
                 throw e;
             } catch (RuntimeException | Error rejected) {
                 claimed.error = rejected;
                 throw rejected;
             }
+            if (cancellation != null) {
+                // an executor may never run a queued task (one that is shut down, for example), and what waits for
+                // the call must not wait for that
+                cancellation.whenComplete((ignored, error) -> {
+                    if (cancellation.isCancelled()) {
+                        skipIfQueued.run();
+                    }
+                });
+            }
+            return execution;
         });
     }
 
@@ -304,6 +372,17 @@ public final class ToolExecutionRound {
      * is added as suppressed to {@code errorToRethrow}, and so is the failure of a compensating action, which does not
      * stop the others.
      *
+     * <p>
+     * When the LLM response of the round is in the history, the chat memory also gets a result for each of its calls,
+     * so that none of them is left without one, also the calls that did not run because a call before them failed.
+     * </p>
+     *
+     * @param callsInHistory        the calls of the LLM response of the round, in its order, when the response is in the
+     *                              history and its calls are the calls of the round; empty when the response is not in
+     *                              the history (for example when a tool call policy failed before it was stored), or
+     *                              when its calls cannot be matched to the calls of the round (a streaming model that
+     *                              announced a call at a position its response does not have), so that no result is
+     *                              saved for them
      * @param errorToRethrow        the exception the caller rethrows once this method returns
      * @param compensableExecutions the compensable tools collected across rounds, or {@code null} when compensation is
      *                              disabled
@@ -312,14 +391,33 @@ public final class ToolExecutionRound {
      *                              {@code null}
      */
     public void failBeforeRethrow(
+            List<ToolExecutionRequest> callsInHistory,
             Throwable errorToRethrow,
             List<ToolService.CompensableToolExecution> compensableExecutions,
             ChatMemory chatMemory,
             List<ChatMessage> messages) {
-        var calls = calls();
-        ToolService.fireEventsOfFailedRound(invocationContext, calls, this, listenerRegistrar);
+        if (callsByIndex.size() < callsInHistory.size()) {
+            // the calls run one after the other, from position 0: the calls after the one that failed did not start
+            for (int i = 0; i < callsInHistory.size(); i++) {
+                callsByIndex.putIfAbsent(i, new Call(i, callsInHistory.get(i)));
+            }
+        }
+        if (!callsInHistory.isEmpty()) {
+            // a call denied or rejected before the round ran keeps the result it was decided with, also when the
+            // round failed before it reached the call
+            calls().stream()
+                    .filter(call -> isNotRun(call) && (call.execution == null))
+                    .forEach(this::recordNotRun);
+        }
+        ToolService.fireEventsOfFailedRound(invocationContext, this, listenerRegistrar);
         toolService.failRoundBeforeRethrow(
-                this, settled(calls), errorToRethrow, compensableExecutions, chatMemory, messages);
+                this,
+                settled(calls()),
+                !callsInHistory.isEmpty(),
+                errorToRethrow,
+                compensableExecutions,
+                chatMemory,
+                messages);
     }
 
     AiServiceListenerRegistrar listenerRegistrar() {
@@ -344,8 +442,28 @@ public final class ToolExecutionRound {
         return Optional.ofNullable(call.error);
     }
 
-    private Map<String, ToolExecutor> toolExecutors() {
+    Map<String, ToolExecutor> toolExecutors() {
         return (this.toolServiceContext != null) ? this.toolServiceContext.toolExecutors() : Map.of();
+    }
+
+    Map<String, AiServiceTool> tools() {
+        return (this.toolServiceContext != null) ? this.toolServiceContext.tools() : Map.of();
+    }
+
+    /**
+     * Fails a call that runs without a decision of the tool call policy of its round, which would skip the policy: a
+     * framework that runs a round itself decides its calls with {@code ToolService.decideRound(...)} first.
+     *
+     * @return this round
+     */
+    private ToolExecutionRound ensureNoPolicyToSkip(ToolExecutionRequest call) {
+        if (toolService.toolCallPolicy(toolServiceContext).isPresent()) {
+            throw new UnsupportedFeatureException(("The call of the tool '%s' was not decided by the tool call policy of"
+                            + " the AI Service: decide the calls of the round with ToolService.decideRound(...) or"
+                            + " decideRoundAsync(...) before running them")
+                    .formatted(call.name()));
+        }
+        return this;
     }
 
     /**
@@ -372,12 +490,17 @@ public final class ToolExecutionRound {
         };
 
         GuardedToolExecution execution;
+        DecidedCall decided = call.decided;
+        if (decided == null) {
+            ensureNoPolicyToSkip(llmCall);
+        }
         try {
-            execution = binding(llmCall.name())
-                    .map(binding -> binding.service()
-                            .executeGuardrails(
-                                    binding.key(), llmCall, guardrailRequestParams(), recordingTool))
-                    .orElseGet(() -> unguarded(llmCall, recordingTool.apply(llmCall)));
+            execution = (decided != null)
+                    ? executeDecided(llmCall, decided, recordingTool)
+                    : binding(llmCall.name())
+                            .map(binding -> ToolGuardrailSteps.guard(
+                                    binding.service(), binding.key(), llmCall, guardrailRequestParams(), recordingTool))
+                            .orElseGet(() -> unguarded(llmCall, recordingTool.apply(llmCall)));
         } catch (ToolArgumentsException e) {
             // once the tool has started, its own error handling already ran
             if (call.startedRequest != null) {
@@ -480,15 +603,16 @@ public final class ToolExecutionRound {
         if (isCancelled()) {
             execution = CompletableFuture.failedFuture(new CancellationException());
         } else {
+            DecidedCall decided = call.decided;
             // binding the tool on demand can fail too
-            execution = failOnThrow(() -> binding(llmCall.name())
-                    .map(binding -> failOnThrow(
-                            binding.service(),
-                            "executeGuardrailsAsync(ToolKey, ToolExecutionRequest, GuardrailRequestParams, Function)",
-                            () -> binding.service()
-                                    .executeGuardrailsAsync(
-                                            binding.key(), llmCall, guardrailRequestParams(), recordingTool)))
-                    .orElseGet(() -> recordingTool.apply(llmCall).thenApply(result -> unguarded(llmCall, result))));
+            execution = (decided != null)
+                    ? failOnThrow(() -> executeDecidedAsync(llmCall, decided, recordingTool))
+                    : failOnThrow(() -> ensureNoPolicyToSkip(llmCall)
+                            .binding(llmCall.name())
+                            .map(binding -> ToolGuardrailSteps.guardAsync(
+                                    binding.service(), binding.key(), llmCall, guardrailRequestParams(), recordingTool))
+                            .orElseGet(() ->
+                                    recordingTool.apply(llmCall).thenApply(result -> unguarded(llmCall, result))));
             var guarded = execution;
             execution = guarded.exceptionallyCompose(error -> argumentsErrorBeforeTool(call, error)
                     .map(argumentsException -> {
@@ -618,6 +742,201 @@ public final class ToolExecutionRound {
         }
     }
 
+    /**
+     * Runs the input guardrails of a call of the round, blocking, before a tool call policy decides about the round:
+     * the call runs later, as decided, without them (see {@link #decide(int, ToolExecutionRequest, DecidedCall)}).
+     * Arguments that an input guardrail could not parse are handled by {@code argumentsError}, as {@link #execute(Call,
+     * Function, Function)} does, and the call is then rejected with its result. A fatal failure
+     * is thrown, and the round records it, as {@link #executeTool(int, ToolExecutionRequest, Consumer, Consumer)} does.
+     *
+     * @param position       the position of the call in the LLM response
+     * @param call           the call of the LLM
+     * @param argumentsError handles the arguments error of an input guardrail
+     * @return the call as the input guardrails left it, and its execution when they rejected it
+     */
+    GuardedToolInput guardInput(
+            int position,
+            ToolExecutionRequest call,
+            Function<ToolArgumentsException, ToolExecutionResult> argumentsError) {
+        Call known = callAt(position, call);
+        try {
+            try {
+                return binding(call.name())
+                        .map(binding -> binding.service()
+                                .guardInput(binding.key(), call, guardrailRequestParams()))
+                        .orElseGet(() -> GuardedToolInput.passed(call));
+            } catch (ToolArgumentsException e) {
+                return GuardedToolInput.rejected(unguarded(call, argumentsError.apply(e)));
+            }
+        } catch (VirtualMachineError e) {
+            throw e;
+        } catch (RuntimeException | Error e) {
+            known.error = e;
+            throw e;
+        }
+    }
+
+    /**
+     * Non-blocking counterpart of {@link #guardInput(int, ToolExecutionRequest, Function)}. Nothing is thrown: every failure
+     * fails the returned future, and the round records it. Cancelling the returned future cancels the input guardrails
+     * in flight.
+     *
+     * @param executor the executor of the tools: the handler of an arguments error is started on it when the input
+     *                 guardrails complete on another thread, so it never runs on a thread of a guardrail, as in
+     *                 {@link #executeAsync(Call, Function, Function, Executor)}
+     */
+    CompletableFuture<GuardedToolInput> guardInputAsync(
+            int position,
+            ToolExecutionRequest call,
+            Function<ToolArgumentsException, CompletableFuture<ToolExecutionResult>> argumentsError,
+            Executor executor) {
+        Call known = callAt(position, call);
+        Thread startingThread = Thread.currentThread();
+        AtomicBoolean starting = new AtomicBoolean(true);
+        CompletableFuture<GuardedToolInput> outcome = failOnThrow(() -> binding(call.name())
+                .map(binding -> failOnThrow(
+                        binding.service(),
+                        "guardInputAsync(ToolKey, ToolExecutionRequest, GuardrailRequestParams)",
+                        () -> binding.service()
+                                .guardInputAsync(binding.key(), call, guardrailRequestParams())))
+                .orElseGet(() -> CompletableFuture.completedFuture(GuardedToolInput.passed(call))));
+        CompletableFuture<GuardedToolInput> handled = outcome.exceptionallyCompose(error -> {
+            if (!(unwrapCompletionException(error) instanceof ToolArgumentsException argumentsException)) {
+                return CompletableFuture.failedFuture(error);
+            }
+            boolean onStartingThread = starting.get() && Thread.currentThread() == startingThread;
+            Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> handler =
+                    ignored -> argumentsError.apply(argumentsException);
+            var result = (onStartingThread || executor == null)
+                    ? failOnThrow(() -> handler.apply(call))
+                    : startOn(executor, handler, call, new AtomicReference<>());
+            return result.thenApply(value -> GuardedToolInput.rejected(unguarded(call, value)));
+        });
+        starting.set(false);
+        propagateCancellation(handled, outcome);
+        CompletableFuture<GuardedToolInput> recorded = handled.whenComplete((ignored, error) -> {
+            if (error != null) {
+                known.error = unwrapCompletionException(error);
+            }
+        });
+        propagateCancellation(recorded, handled);
+        return recorded;
+    }
+
+    /**
+     * Sets how a call of the round runs, as a tool call policy (and, for a call that needed approval, the approver
+     * or the application) decided, before any call of the round runs.
+     *
+     * @param position the position of the call in the LLM response
+     * @param call     the call of the LLM
+     */
+    void decide(int position, ToolExecutionRequest call, DecidedCall decided) {
+        callAt(position, call).decided = decided;
+    }
+
+    /**
+     * Whether the call does not run: the tool call policy denied it, the application rejected it when it resumed the
+     * suspended invocation, or its tool changed since the call was decided (see
+     * {@link ToolService#applyApprovals}). Such a call gets its result text without running its tool or anything around it:
+     * {@link #executeTool(int, ToolExecutionRequest, Consumer, Consumer)} returns that result, and no
+     * {@link ToolExecutedEvent} is fired for it, so a framework that fires its own events skips it.
+     *
+     * @param index the position of the call in the {@link AiMessage} of the LLM
+     * @return {@code true} if the call does not run
+     * @since 1.25.0
+     */
+    public boolean isNotRun(int index) {
+        return Optional.ofNullable(callsByIndex.get(index))
+                .map(ToolExecutionRound::isNotRun)
+                .orElse(false);
+    }
+
+    static boolean isNotRun(Call call) {
+        var decided = call.decided;
+        return (decided != null) && (decided.notRunText() != null);
+    }
+
+    /**
+     * Records a call that was denied or rejected, without running its tool or anything around it: its result is a
+     * normal tool result with the text the LLM gets, and the call is reported as not run (no {@code ToolExecution},
+     * no {@link ToolExecutedEvent}, never compensable).
+     */
+    GuardedToolExecution recordNotRun(Call call) {
+        var execution = unguarded(
+                call.request(),
+                ToolExecutionResult.builder()
+                        .resultText(call.decided.notRunText())
+                        .build());
+        call.notRun = true;
+        call.execution = execution;
+        return execution;
+    }
+
+    private GuardedToolExecution executeDecided(
+            ToolExecutionRequest call, DecidedCall decided, Function<ToolExecutionRequest, ToolExecutionResult> tool) {
+        if (decided.blocked() != null) {
+            return decided.blocked();
+        }
+        return binding(call.name())
+                .map(binding -> binding.service()
+                        .executeToolAndOutputGuardrails(
+                        binding.key(),
+                        call,
+                        decided.guardedRequest(),
+                        guardrailRequestParams(),
+                        tool))
+                .orElseGet(() -> unguarded(decided.guardedRequest(), tool.apply(decided.guardedRequest())));
+    }
+
+    private CompletableFuture<GuardedToolExecution> executeDecidedAsync(
+            ToolExecutionRequest call,
+            DecidedCall decided,
+            Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tool) {
+        if (decided.blocked() != null) {
+            return CompletableFuture.completedFuture(decided.blocked());
+        }
+        return binding(call.name())
+                .map(binding -> failOnThrow(
+                        binding.service(),
+                        "executeToolAndOutputGuardrailsAsync(ToolKey, ToolExecutionRequest, ToolExecutionRequest,"
+                                + " GuardrailRequestParams, Function)",
+                        () -> binding.service()
+                                .executeToolAndOutputGuardrailsAsync(
+                                binding.key(),
+                                call,
+                                decided.guardedRequest(),
+                                guardrailRequestParams(),
+                                tool)))
+                .orElseGet(() -> tool.apply(decided.guardedRequest())
+                        .thenApply(result -> unguarded(decided.guardedRequest(), result)));
+    }
+
+    /**
+     * How a call that a tool call policy decided about runs.
+     *
+     * @param guardedRequest the call as its input guardrails left it, which its tool runs with
+     * @param blocked        for a call its input guardrails rejected, its execution: its tool does not run
+     * @param notRunText     for a call that was denied or rejected, the result text the LLM gets: its tool does not
+     *                       run
+     */
+    record DecidedCall(
+            ToolExecutionRequest guardedRequest,
+            @Nullable GuardedToolExecution blocked,
+            @Nullable String notRunText) {
+
+        static DecidedCall run(ToolExecutionRequest guardedRequest) {
+            return new DecidedCall(guardedRequest, null, null);
+        }
+
+        static DecidedCall blocked(GuardedToolExecution blocked) {
+            return new DecidedCall(blocked.toolExecutionRequest(), blocked, null);
+        }
+
+        static DecidedCall notRun(ToolExecutionRequest guardedRequest, String resultText) {
+            return new DecidedCall(guardedRequest, null, resultText);
+        }
+    }
+
     GuardedToolExecution record(Call call, ToolExecutionResult result) {
         var execution = unguarded(call.request(), result);
         call.execution = execution;
@@ -650,6 +969,20 @@ public final class ToolExecutionRound {
     }
 
     /**
+     * The positions of the calls of {@link #executeToolAsync(int, ToolExecutionRequest, Consumer, Consumer, Executor)}
+     * that did not start because the round was canceled, for a caller that executes the calls itself and has to tell
+     * them apart from the calls that ran and failed: a call at one of these positions ran nothing, fired no event and
+     * called no callback, the round failed it with a {@link CancellationException}, and the round does not report it.
+     * A call of {@link #startTool(int, ToolExecutionRequest, Consumer, Consumer, Executor)} is never in here.
+     */
+    public Set<Integer> skippedOnCancellation() {
+        return callsByIndex.values().stream()
+                .filter(call -> call.skipped)
+                .map(Call::index)
+                .collect(toUnmodifiableSet());
+    }
+
+    /**
      * Cancels an execution when the round is canceled, unless its tool is running: at once if the tool has not started
      * (its input guardrails may be in flight), otherwise when the tool ends (its output guardrails may be in flight). A
      * tool is never interrupted, so that its result is known and a compensable tool can be rolled back. The rollback
@@ -670,7 +1003,7 @@ public final class ToolExecutionRound {
     }
 
     private static GuardedToolExecution unguarded(ToolExecutionRequest call, ToolExecutionResult result) {
-        return GuardedToolExecution.builder().request(call).result(result).build();
+        return GuardedToolExecution.builder().toolExecutionRequest(call).result(result).build();
     }
 
     /**
@@ -798,13 +1131,23 @@ public final class ToolExecutionRound {
         return ((DefaultToolExecutionRoundOutcome) outcome).calls();
     }
 
-    private ToolExecutionRoundCall roundCall(Call call, ToolExecutionResult result) {
-        return new ToolExecutionRoundCall(
+    /** The outcome of a call, with a null result if it never ran. */
+    private ToolExecutionRoundCall roundCall(Call call, @Nullable ToolExecutionResult result) {
+        ToolExecutionRoundCall roundCall = new ToolExecutionRoundCall(
                 reportedRequest(call),
                 result,
                 call.toolResult,
                 guardrailFailure(call).orElse(null),
-                call.execution);
+                call.execution,
+                call.notRun,
+                call.error != null,
+                null);
+        if (!roundCall.hasRunSuccessfully()) {
+            return roundCall;
+        }
+        String toolName = call.request().name();
+        AiServiceTool tool = (toolName == null) ? null : tools().get(toolName);
+        return roundCall.withCompensatingAction(toolService.compensatingActionOf(toolName, tool));
     }
 
     /**
@@ -853,9 +1196,9 @@ public final class ToolExecutionRound {
         return reportedRequest(call, null);
     }
 
-    ToolExecutionRequest reportedRequest(Call call, Throwable failure) {
+    ToolExecutionRequest reportedRequest(Call call, @Nullable Throwable failure) {
         return Optional.ofNullable(call.execution)
-                .map(GuardedToolExecution::request)
+                .map(GuardedToolExecution::toolExecutionRequest)
                 .or(() -> Optional.ofNullable(call.startedRequest))
                 .or(() -> Optional.ofNullable((failure != null) ? failure : call.error)
                         .filter(error -> isBound(call.request().name()))

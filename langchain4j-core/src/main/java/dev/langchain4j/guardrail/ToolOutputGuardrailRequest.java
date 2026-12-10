@@ -1,5 +1,6 @@
 package dev.langchain4j.guardrail;
 
+import static dev.langchain4j.internal.ToolArgumentsParser.argumentsAsReadOnlyMap;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
@@ -79,15 +80,15 @@ public final class ToolOutputGuardrailRequest implements GuardrailRequest<ToolOu
 
     /**
      * @return the tool arguments as a JSON string, or {@code null} when the tool call has none (see
-     *         {@link #argumentsAsMap()}, which gives an empty map for them)
+     *         {@link #toolArgumentsAsMap()}, which gives an empty map for them)
      */
-    public @Nullable String arguments() {
+    public @Nullable String toolArguments() {
         return toolExecutionRequest.arguments();
     }
 
     /**
      * Parses the arguments the tool was executed with (after the rewrites of the input guardrails) into a read-only
-     * map, exactly like {@link ToolInputGuardrailRequest#argumentsAsMap()}: leniently, as the default executor of local
+     * map, exactly like {@link ToolInputGuardrailRequest#toolArgumentsAsMap()}: leniently, as the default executor of local
      * {@code @Tool} methods does, into a deep, unmodifiable snapshot, parsed on every call.
      * <p>
      * They come from the tool call produced by the LLM (as the input guardrails left them), and are <b>untrusted</b>.
@@ -97,8 +98,8 @@ public final class ToolOutputGuardrailRequest implements GuardrailRequest<ToolOu
      *         from an output guardrail, it aborts the invocation like any other exception of a guardrail.
      * @since 1.25.0
      */
-    public Map<String, Object> argumentsAsMap() {
-        return ToolGuardrailArguments.asMap(arguments());
+    public Map<String, Object> toolArgumentsAsMap() {
+        return argumentsAsReadOnlyMap(toolArguments());
     }
 
     /**
