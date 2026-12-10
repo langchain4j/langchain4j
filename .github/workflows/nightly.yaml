@@ -70,14 +70,16 @@ jobs:
           ## Every other night, the integration tests run on Jackson 3 instead of Jackson 2. A week has 7 days, so
           ## over 2 weeks each JDK gets Jackson 3 too. A manual run uses Jackson 2 unless it asks for another.
           ##
-          ## Image generation is expensive: one JDK per run runs these integration tests.
+          ## Image generation is expensive and its code changes rarely: the scheduled runs generate images once a week,
+          ## on the Tuesday night (pull request builds also run them when a Google module changes). A manual run
+          ## generates images on one JDK.
           night_day_of_week=$(date -u -d '+2 hours' +%u)
           night_number=$(( $(date -u -d '+2 hours' +%s) / 86400 ))
           case "${JAVA_VERSION_INPUT:-latest-scheduled}" in
             latest-scheduled)
               #                Mon Tue Wed Thu Fri Sat Sun
               java_versions=$(echo "17  21  25  27  17  21  25" | awk -v d="$night_day_of_week" '{ print $d }')
-              image_generation_jdk="$java_versions"
+              if [ "$night_day_of_week" = 2 ]; then image_generation_jdk="$java_versions"; else image_generation_jdk=none; fi
               ;;
             all)
               java_versions="17 21 25 27"
@@ -111,7 +113,8 @@ jobs:
             jackson="Jackson 2"
           fi
           echo "image-generation-jdk=$image_generation_jdk" >> "$GITHUB_OUTPUT"
-          echo "::notice title=This run::JDK ${java_versions// /, }, integration tests on $jackson, image generation on JDK $image_generation_jdk"
+          if [ "$image_generation_jdk" = none ]; then images="no image generation (Tuesday nights only)"; else images="image generation on JDK $image_generation_jdk"; fi
+          echo "::notice title=This run::JDK ${java_versions// /, }, integration tests on $jackson, $images"
 
           echo "Discovering Maven modules..."
           modules=$(find . -type f -name pom.xml -exec dirname {} \; | sort | uniq | sed 's|^\./||' | grep -v '^$' | grep -v '^.$')

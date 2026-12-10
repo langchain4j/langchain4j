@@ -524,7 +524,7 @@ class GoogleAiGeminiChatModelIT {
     @DisabledIfEnvironmentVariable(
             named = "LC4J_SKIP_IMAGE_GENERATION_ITS",
             matches = "true",
-            disabledReason = "Image generation is expensive: CI runs it only in one nightly and when a Google module changes")
+            disabledReason = "Image generation is expensive: CI runs it once a week in the nightly build and when a Google module changes")
     void should_generate_image() {
 
         // given
@@ -565,7 +565,7 @@ class GoogleAiGeminiChatModelIT {
     @DisabledIfEnvironmentVariable(
             named = "LC4J_SKIP_IMAGE_GENERATION_ITS",
             matches = "true",
-            disabledReason = "Image generation is expensive: CI runs it only in one nightly and when a Google module changes")
+            disabledReason = "Image generation is expensive: CI runs it once a week in the nightly build and when a Google module changes")
     void ai_service_should_generate_image() {
         ImageGenerator imageGenerator = AiServices.builder(ImageGenerator.class)
                 .chatModel(GoogleAiGeminiChatModel.builder()

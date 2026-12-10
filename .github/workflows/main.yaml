@@ -252,7 +252,7 @@ jobs:
 
       - name: Skip the image generation ITs unless a Google module changed
         # Image generation is expensive. Changes to the core modules or to the root POM select every module,
-        # so without this check each of them would generate images too. The nightly build always runs them.
+        # so without this check each of them would generate images too. The nightly build runs them once a week.
         run: |
           if git rev-parse --verify --quiet __branch_before > /dev/null \
               && ! git diff --name-only __branch_before HEAD | grep -qE '^langchain4j-(google|vertex)-'; then
