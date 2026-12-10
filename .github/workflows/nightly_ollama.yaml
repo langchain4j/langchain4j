@@ -7,6 +7,10 @@ on:
   schedule:
     - cron: '0 2 * * *'  # daily at 02:00 UTC
   workflow_dispatch:
+  # TRIAL ONLY, remove before merging: runs on pushes to the trial branch
+  push:
+    branches:
+      - ci/ollama-nightly
 
 permissions:
   contents: read
