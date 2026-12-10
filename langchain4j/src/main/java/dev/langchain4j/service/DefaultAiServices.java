@@ -1370,6 +1370,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     returnType,
                                     isReturnTypeResult,
                                     augmentationResult,
+                                    toolServiceContext,
                                     toolServiceResult);
                         }
 
@@ -1436,6 +1437,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     returnType,
                                     isReturnTypeResult,
                                     augmentationResult,
+                                    toolServiceContext,
                                     toolServiceResult));
                         }
 
@@ -1950,6 +1952,9 @@ class DefaultAiServices<T> extends AiServices<T> {
                      * not return a {@link Result} returns the value of the tools of the LLM response that ended the
                      * loop, which is the response the immediate-return rule was applied to: the tools of the earlier
                      * rounds do not count.
+                     *
+                     * @param toolServiceContextBeforeLoop the context of the tools before the loop, for a result that
+                     *                                     does not tell the one the loop ended with
                      */
                     private Object immediateToolReturnResult(
                             Method method,
@@ -1957,6 +1962,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                             Type returnType,
                             boolean isReturnTypeResult,
                             AugmentationResult augmentationResult,
+                            ToolServiceContext toolServiceContextBeforeLoop,
                             ToolServiceResult toolServiceResult) {
 
                         if (isReturnTypeResult) {
@@ -1976,34 +1982,44 @@ class DefaultAiServices<T> extends AiServices<T> {
                             return fireEventAndReturn(invocationContext, null);
                         }
                         List<ToolExecution> toolExecutions = toolServiceResult.lastRoundToolExecutions();
-                        // the context of the result also has the tools that a dynamic provider added during the loop
-                        ToolServiceContext toolServiceContext = toolServiceResult.toolServiceContext();
-                        Set<ReturnBehavior> returnBehaviors = toolExecutions.stream()
-                                .map(execution -> toolServiceContext.returnBehavior(
-                                        execution.request().name()))
-                                .collect(Collectors.toSet());
-                        if (returnBehaviors.stream()
-                                .allMatch(returnBehavior -> returnBehavior == ReturnBehavior.IMMEDIATE
-                                        || returnBehavior == ReturnBehavior.IMMEDIATE_IF_LAST)) {
-                            int numNullResults = 0;
-                            Object lastNonNull = null;
-                            for (ToolExecution execution : toolExecutions) {
-                                Object value = immediateResult(execution, returnType, method);
-                                if (value == null) {
-                                    numNullResults++;
-                                } else {
-                                    lastNonNull = value;
-                                }
-                            }
-                            if (numNullResults == toolExecutions.size()) {
-                                return fireEventAndReturn(invocationContext, null);
-                            } else if (numNullResults + 1 == toolExecutions.size()
-                                    && resolvesToType(lastNonNull, returnType)) {
-                                return fireEventAndReturn(invocationContext, lastNonNull);
+                        // the context of the result also has the tools that a dynamic provider added during the loop;
+                        // the result of the tool loop of an integration may not tell it
+                        ToolServiceContext toolServiceContext = toolServiceResult.toolServiceContext() != null
+                                ? toolServiceResult.toolServiceContext()
+                                : toolServiceContextBeforeLoop;
+                        String toolsNotImmediate = toolExecutions.stream()
+                                .map(execution -> execution.request().name())
+                                .distinct()
+                                .filter(toolName -> toolServiceContext.returnBehavior(toolName) == ReturnBehavior.TO_LLM)
+                                .map(toolName -> "'" + toolName + "'")
+                                .collect(Collectors.joining(", "));
+                        if (!toolsNotImmediate.isEmpty()) {
+                            // before a last IMMEDIATE_IF_LAST tool: there is no answer of the LLM to return either
+                            throw illegalConfiguration(
+                                    "AI Service method '%s' cannot return the result of a tool with ReturnBehavior.%s/%s, because the LLM also called %s: the result of a tool with ReturnBehavior.%s is meant for the LLM, which was not called again. Use %s as your return type.",
+                                    method.getName(),
+                                    IMMEDIATE,
+                                    IMMEDIATE_IF_LAST,
+                                    toolsNotImmediate,
+                                    ReturnBehavior.TO_LLM,
+                                    Result.class.getName());
+                        }
+                        int numNullResults = 0;
+                        Object lastNonNull = null;
+                        for (ToolExecution execution : toolExecutions) {
+                            Object value = immediateResult(execution, returnType, method);
+                            if (value == null) {
+                                numNullResults++;
+                            } else {
+                                lastNonNull = value;
                             }
                         }
-                        // also when the response that ended the loop has a tool that is not immediate (before a last
-                        // IMMEDIATE_IF_LAST tool): its result was meant for the LLM, and there is no answer of the LLM
+                        if (numNullResults == toolExecutions.size()) {
+                            return fireEventAndReturn(invocationContext, null);
+                        } else if (numNullResults + 1 == toolExecutions.size()
+                                && resolvesToType(lastNonNull, returnType)) {
+                            return fireEventAndReturn(invocationContext, lastNonNull);
+                        }
                         throw illegalConfiguration(
                                 "AI Service method '%s' call cannot resolve return type from tool executions with ReturnBehavior.%s/%s. Use %s as your return type.",
                                 method.getName(), IMMEDIATE, IMMEDIATE_IF_LAST, Result.class.getName());

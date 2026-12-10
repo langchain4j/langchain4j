@@ -535,14 +535,22 @@ class ReturnBehaviorCombinationsTest {
     void should_fail_when_an_ordinary_tool_is_in_the_response_that_ends_the_loop() {
         // the last tool ends the loop, but the response also has a tool whose result was meant for the LLM
         List<ToolExecutionRequest> toolRequests = toolRequestsFor(List.of(ok(TO_LLM), ok(IMMEDIATE_IF_LAST)));
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
         Assistant assistant = AiServices.builder(Assistant.class)
                 .chatModel(MockChatModel.thatResponds(AiMessage.from(toolRequests)))
+                .chatMemory(memory)
                 .tools(new Tools())
                 .build();
 
         assertThatThrownBy(() -> assistant.chatString("go"))
                 .isExactlyInstanceOf(IllegalConfigurationException.class)
-                .hasMessageContaining("cannot resolve return type from tool executions");
+                .hasMessage("AI Service method 'chatString' cannot return the result of a tool with"
+                        + " ReturnBehavior.IMMEDIATE/IMMEDIATE_IF_LAST, because the LLM also called 'to_llm_ok': the"
+                        + " result of a tool with ReturnBehavior.TO_LLM is meant for the LLM, which was not called"
+                        + " again. Use dev.langchain4j.service.Result as your return type.");
+
+        // the tools ran before the failure: the chat memory has their results, so the conversation can go on
+        assertToolResultsAreInMemory(memory, toolRequests);
     }
 
     @Test
@@ -558,7 +566,7 @@ class ReturnBehaviorCombinationsTest {
                 .withThrowableThat()
                 .havingRootCause()
                 .isExactlyInstanceOf(IllegalConfigurationException.class)
-                .withMessageContaining("cannot resolve return type from tool executions");
+                .withMessageContaining("because the LLM also called 'to_llm_ok'");
     }
 
     private void testImmediateWithoutResultReturnType(List<ToolStep> toolSteps, Consumer<Assistant> chat) {

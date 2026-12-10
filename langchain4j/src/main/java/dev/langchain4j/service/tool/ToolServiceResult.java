@@ -39,7 +39,11 @@ public class ToolServiceResult {
         this.messages = copy(builder.messages);
         this.lastChatRequest = builder.lastChatRequest;
         this.toolApprovalRequest = builder.toolApprovalRequest;
-        this.lastRoundToolExecutions = copy(builder.lastRoundToolExecutions);
+        // an integration that runs its own tool loop may not tell them: every tool execution then counts for an
+        // immediate return, as it did before they were told
+        this.lastRoundToolExecutions = (builder.lastRoundToolExecutions != null)
+                ? copy(builder.lastRoundToolExecutions)
+                : (builder.immediateToolReturn ? copy(this.toolExecutions) : List.of());
         this.toolServiceContext = builder.toolServiceContext;
     }
 
@@ -128,7 +132,8 @@ public class ToolServiceResult {
      * The tool executions of the LLM response that ended the loop, when the loop ended with an immediate return (see
      * {@link #immediateToolReturn()}): the immediate-return rule is applied to the tool calls of each LLM response, so
      * these are the executions whose results are returned. {@link #toolExecutions()} also has the ones of the earlier
-     * rounds. Empty when the loop did not end with an immediate return.
+     * rounds. Empty when the loop did not end with an immediate return. A result that an integration built without
+     * them has all its {@link #toolExecutions()} here when it ended with an immediate return.
      *
      * @since 1.26.0
      */
@@ -139,7 +144,7 @@ public class ToolServiceResult {
     /**
      * The context of the tools when the loop ended, which also has the tools that a dynamic {@link ToolProvider} or
      * a tool search added after the first LLM response. {@code null} when the result was not created by the tool
-     * loop.
+     * loop of the {@link ToolService}.
      *
      * @since 1.26.0
      */

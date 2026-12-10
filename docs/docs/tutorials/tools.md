@@ -1646,6 +1646,12 @@ calls of the earlier LLM responses, whose results were sent to the LLM, do not c
 with an ordinary tool, then call an immediate tool whose value the method returns. A `Result` lists the tool
 executions of every LLM response.
 
+Whether a request fails under these rules depends on the tools the LLM chose to call in that response, and it is
+only known once they ran: a tool that fails makes the LLM process the results instead of returning immediately. The
+tools have run by then, and their results are in the `ChatMemory`, so the conversation can go on. If the LLM can call
+a tool with `IMMEDIATE_IF_LAST` together with ordinary tools, or several immediate tools that return a value, use
+`Result` as the return type, which has no such limits.
+
 The tool execution result in these rules is the Java object that a `@Tool` method returned
 (`ToolExecution.resultObject()`), not the text the LLM would see. A programmatic `ToolExecutor` or an MCP tool usually
 has no such object, so its result counts as `null`. A
