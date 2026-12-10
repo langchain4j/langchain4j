@@ -226,7 +226,7 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
 
         request.headers().forEach((name, values) -> {
             if (values != null) {
-                values.forEach(value -> builder.header(name, value));
+                values.forEach(value -> addHeader(builder, name, value));
             }
         });
 
@@ -248,6 +248,14 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
         }
 
         return builder.build();
+    }
+
+    private static void addHeader(java.net.http.HttpRequest.Builder builder, String name, String value) {
+        try {
+            builder.header(name, value);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid value of HTTP header '" + name + "'");
+        }
     }
 
     private static BodyPublisher ofMultipartData(Map<String, String> fields, Map<String, FormDataFile> files) {
