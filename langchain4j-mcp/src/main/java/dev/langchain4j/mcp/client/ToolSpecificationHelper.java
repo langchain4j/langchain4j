@@ -351,7 +351,7 @@ class ToolSpecificationHelper {
             // and ["null", "object"] with "properties" for pointers.
             JsonAnyOfSchema.Builder anyOf = JsonAnyOfSchema.builder();
             JsonSchemaElement[] types = array(typeNode).stream()
-                    .map(type -> jsonNodeToJsonSchemaElement(singleTypeNode(node, type), definitions, resolvingRefs))
+                    .map(type -> jsonNodeToJsonSchemaElement(singleTypeNode(node, type), definitions, refInlining))
                     .toArray(JsonSchemaElement[]::new);
             anyOf.anyOf(types);
             if (node.containsKey("description")) {
