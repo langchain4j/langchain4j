@@ -45,10 +45,11 @@ StreamingChatModel model = OpenAiStreamingChatModel.builder()
         .accumulateToolCallId(false) // Set to false for DeepSeek, Qwen, etc.
         .build();
     ```
-Below we provide specific examples for popular OpenAI-compatible APIs, including OrcaRouter, Tuning Engines, Groq, Docker Model Runner, GPT4All, Ollama, and LM Studio.
+Below we provide specific examples for popular OpenAI-compatible APIs, including Nodecode, OrcaRouter, Tuning Engines, Groq, Docker Model Runner, GPT4All, Ollama, and LM Studio.
 
 ### Contents:
 - [Prerequisites for Using OpenAI-Compatible Language Models](#prerequisites-for-using-openai-compatible-language-models)
+- [Nodecode](#nodecode)
 - [OrcaRouter](#orcarouter)
 - [Tuning Engines](#tuning-engines)
 - [Groq](#groq)
@@ -85,6 +86,25 @@ First, make sure you have the OpenAI module in your `pom.xml` or Gradle build fi
 This starter requires **Spring Boot 4**. On **Spring Boot 3**, use `langchain4j-open-ai-spring-boot-starter` instead.
 See [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions) for details.
 :::
+
+## Nodecode
+
+**Deployment:** SaaS (key required)
+
+**Description:** [Nodecode](https://nodecode.ai/docs/cyber) provides an OpenAI-compatible inference API operated by Foresight Labs (EU, GDPR) with [memory-only zero data retention (ZDR)](https://nodecode.ai/zero-data-retention). Its flagship model `nodecode-cyber-v1` (abliterated DeepSeek V4.1 Flash 1017) supports tool calling, reasoning, vision, prompt caching, and a 1M-token context window.
+
+**Setup:**
+Create an API key at [nodecode.ai/account/keys](https://nodecode.ai/account/keys) (keys start with `sk-nc-`).
+
+Configure LangChain4j's `OpenAiChatModel` or `OpenAiStreamingChatModel`:
+```java
+ChatModel model = OpenAiChatModel.builder()
+        .baseUrl("https://api.nodecode.ai/v1")
+        .apiKey(System.getenv("NODECODE_API_KEY")) // e.g. "sk-nc-..."
+        .modelName("nodecode-cyber-v1")
+        .build();
+```
+See the [Cyber v1 documentation](https://nodecode.ai/docs/cyber) for endpoints, model IDs, and limits.
 
 ## OrcaRouter
 
