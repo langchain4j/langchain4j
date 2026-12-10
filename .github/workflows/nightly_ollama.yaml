@@ -51,11 +51,11 @@ jobs:
             tests: >-
               dev/langchain4j/model/ollama/common/OllamaChatModelIT,
               dev/langchain4j/model/ollama/common/OllamaStreamingChatModelIT
-          # tev1 and clef-flash
+          # tev1. OllamaDecisionModelImageIT is left out: Ollama needs about 20 GB of memory to load clef-flash on a
+          # CPU, more than the runner has. Run it locally on a machine with a GPU.
           - group: decision-models
             tests: >-
-              OllamaDecisionModelIT,
-              OllamaDecisionModelImageIT
+              OllamaDecisionModelIT
     env:
       # The Maven repository without the SNAPSHOTs that the nightlies install themselves. actions/cache archives a
       # matched directory whole, so a "!" line only leaves out a sibling of what the lines above it match.
