@@ -118,4 +118,9 @@ final class FailedTokenStream implements TokenStream {
         }
         errorHandler.accept(failure);
     }
+
+    @Override
+    public void cancel() {
+        // nothing runs, so there is nothing to cancel
+    }
 }

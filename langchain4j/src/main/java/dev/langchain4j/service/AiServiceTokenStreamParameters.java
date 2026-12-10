@@ -13,6 +13,7 @@ import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutor;
+import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import java.util.List;
@@ -123,14 +124,20 @@ public class AiServiceTokenStreamParameters {
 
     /**
      * @since 1.4.0
+     * @deprecated It is not used: the tools of a {@link TokenStream} run with the handler of the tool service of the
+     *             AI Service, see {@link ToolService#argumentsErrorHandler(ToolArgumentsErrorHandler)}.
      */
+    @Deprecated(since = "1.26.0")
     public ToolArgumentsErrorHandler toolArgumentsErrorHandler() {
         return toolArgumentsErrorHandler;
     }
 
     /**
      * @since 1.4.0
+     * @deprecated It is not used: the tools of a {@link TokenStream} run with the handler of the tool service of the
+     *             AI Service, see {@link ToolService#executionErrorHandler(ToolExecutionErrorHandler)}.
      */
+    @Deprecated(since = "1.26.0")
     public ToolExecutionErrorHandler toolExecutionErrorHandler() {
         return toolExecutionErrorHandler;
     }
@@ -315,7 +322,11 @@ public class AiServiceTokenStreamParameters {
 
         /**
          * @since 1.4.0
+         * @deprecated It has no effect: the tools of a {@link TokenStream} run with the handler of the tool service
+         *             of the AI Service. Set it there, with
+         *             {@link ToolService#argumentsErrorHandler(ToolArgumentsErrorHandler)}.
          */
+        @Deprecated(since = "1.26.0")
         public Builder toolArgumentsErrorHandler(ToolArgumentsErrorHandler handler) {
             this.toolArgumentsErrorHandler = handler;
             return this;
@@ -323,7 +334,11 @@ public class AiServiceTokenStreamParameters {
 
         /**
          * @since 1.4.0
+         * @deprecated It has no effect: the tools of a {@link TokenStream} run with the handler of the tool service
+         *             of the AI Service. Set it there, with
+         *             {@link ToolService#executionErrorHandler(ToolExecutionErrorHandler)}.
          */
+        @Deprecated(since = "1.26.0")
         public Builder toolExecutionErrorHandler(ToolExecutionErrorHandler handler) {
             this.toolExecutionErrorHandler = handler;
             return this;

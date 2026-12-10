@@ -21,6 +21,7 @@ public const val DEFAULT_BUFFER_CAPACITY: Int = 32768
  *
  * Converts a [TokenStream] into a [Flow] of strings which emits partial responses
  * as they are streamed, and closes when the stream is complete or encounters an error.
+ * Cancelling the collector of the flow cancels the [TokenStream] (see [TokenStream.cancel]).
  *
  * @param bufferCapacity The capacity of the buffer used in the flow to control backpressure.
  *    Defaults to [DEFAULT_BUFFER_CAPACITY] if not specified.
@@ -47,7 +48,13 @@ public fun TokenStream.asFlow(
         }
         onError { close(it) }
         start()
-        awaitClose()
+        awaitClose {
+            try {
+                cancel() // does nothing when the stream has ended
+            } catch (ignored: UnsupportedOperationException) {
+                // a TokenStream that does not support cancellation runs to its end
+            }
+        }
     }.buffer(
         capacity = bufferCapacity, onBufferOverflow = onBufferOverflow
     )
@@ -59,7 +66,7 @@ public fun TokenStream.asFlow(
  * This function utilizes a coroutine-based flow to provide real-time updates of the
  * streaming response. The flow handles partial responses, the final complete response, and
  * errors that may occur during the streaming process. Responses are buffered with the specified
- * capacity.
+ * capacity. Cancelling the collector of the flow cancels the `TokenStream` (see [TokenStream.cancel]).
  *
  * @param bufferCapacity The capacity of the flow buffer, which determines how many items can
  *                       be collected before backpressure occurs. Defaults to [DEFAULT_BUFFER_CAPACITY].
@@ -83,5 +90,11 @@ public fun TokenStream.asReplyFlow(
         }
         onError { throwable -> close(throwable) }
         start()
-        awaitClose()
+        awaitClose {
+            try {
+                cancel() // does nothing when the stream has ended
+            } catch (ignored: UnsupportedOperationException) {
+                // a TokenStream that does not support cancellation runs to its end
+            }
+        }
     }.buffer(capacity = bufferCapacity, onBufferOverflow = onBufferOverflow)

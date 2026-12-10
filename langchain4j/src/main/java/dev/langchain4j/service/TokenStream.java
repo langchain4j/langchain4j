@@ -309,4 +309,45 @@ public interface TokenStream {
      * of {@link AiServiceStreamingEvent}s instead.
      */
     void start();
+
+    /**
+     * Cancels the processing that {@link #start()} began, from anywhere: unlike a {@link StreamingHandle}, it needs
+     * no callback, so it also works before the first partial response, between two calls of the LLM, and with a model
+     * that gives no {@link StreamingHandle}. Cancelling the {@link StreamingHandle} that a callback of this token
+     * stream got does the same, whichever call of the LLM it came from.
+     * <p>
+     * Once cancelled, the token stream invokes no callback any more, {@link #onError(Consumer)} included (a failure
+     * that follows the cancellation is logged), sends no further request to the LLM, and starts no further tool: the
+     * tool calls of the current LLM response that have not started get a result that says so, in the chat memory, so
+     * that the conversation can go on. An {@code AiServiceCancelledEvent} is fired, and the tools that ran are rolled
+     * back when the AI Service compensates on tool errors ({@link AiServices#compensateOnToolErrors(boolean)}).
+     * <p>
+     * What it cannot stop:
+     * <ul>
+     *     <li>a tool that has started is not interrupted: it runs to its end, and {@link #onToolExecuted(Consumer)}
+     *     is still invoked for it;</li>
+     *     <li>a model that gave no {@link StreamingHandle} yet (see
+     *     {@link #onPartialResponseWithContext(BiConsumer)}) keeps generating until it gives one, or to the end of its
+     *     response if it never does: what it streams is dropped;</li>
+     *     <li>an LLM response that had completely arrived and is being processed: {@link #onIntermediateResponse(Consumer)}
+     *     can still be invoked for it, and when it is the final answer, it is still delivered to
+     *     {@link #onCompleteResponse(Consumer)}, after its output guardrails, whose requests to the LLM are not
+     *     cancelled.</li>
+     * </ul>
+     * <p>
+     * It does nothing once the processing has ended. Called before {@link #start()}, it keeps the next call of
+     * {@link #start()} from starting anything. When {@link #start()} was called several times, it cancels the
+     * processing that the last call began.
+     *
+     * @implSpec The default implementation throws an {@link UnsupportedOperationException}: a {@link TokenStream}
+     * that supports cancellation overrides this method.
+     * @throws UnsupportedOperationException if this {@link TokenStream} does not support cancellation (the default
+     *                                       implementation).
+     * @since 1.26.0
+     */
+    @Experimental
+    default void cancel() {
+        throw new UnsupportedOperationException(
+                getClass().getName() + " does not support cancellation: it does not implement cancel");
+    }
 }

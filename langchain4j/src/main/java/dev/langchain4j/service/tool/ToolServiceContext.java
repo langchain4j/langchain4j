@@ -20,6 +20,7 @@ import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 
 import static dev.langchain4j.internal.Utils.copy;
@@ -41,6 +42,7 @@ public class ToolServiceContext {
     private final UserMessage userMessageForReview;
     private final List<String> retrievedTextsForReview;
     private final List<ToolExecutionRequest> callsOfTheTurn;
+    private final ChatRequestParameters requestParametersAfterTools;
 
     public ToolServiceContext(Builder builder) {
         this.effectiveTools = copy(builder.effectiveTools);
@@ -57,6 +59,7 @@ public class ToolServiceContext {
         this.retrievedTextsForReview = copy(builder.retrievedTextsForReview);
         this.callsOfTheTurn =
                 builder.callsOfTheTurn != null ? builder.callsOfTheTurn : new CopyOnWriteArrayList<>();
+        this.requestParametersAfterTools = builder.requestParametersAfterTools;
     }
 
     /**
@@ -77,6 +80,7 @@ public class ToolServiceContext {
         this.userMessageForReview = null;
         this.retrievedTextsForReview = List.of();
         this.callsOfTheTurn = List.of();
+        this.requestParametersAfterTools = null;
     }
 
     /**
@@ -254,6 +258,21 @@ public class ToolServiceContext {
         return callsOfTheTurn;
     }
 
+    /**
+     * The parameters that the requests sent to the LLM after a round of tools default to, in every AI service mode.
+     * The parameters of the invocation override them, and they override the default parameters of the model. For
+     * example a tool choice of {@code AUTO}, for a model whose default parameters force a tool call
+     * ({@code ToolChoice.REQUIRED}): the first request then forces the LLM to call a tool, and the requests that
+     * follow let it answer.
+     *
+     * @return the parameters, or {@code null} when the requests after a round of tools get nothing more than the
+     *         parameters of the invocation
+     * @since 1.26.0
+     */
+    public @Nullable ChatRequestParameters requestParametersAfterTools() {
+        return requestParametersAfterTools;
+    }
+
     public Builder toBuilder() {
         return builder()
                 .effectiveTools(effectiveTools)
@@ -268,7 +287,8 @@ public class ToolServiceContext {
                 .methodKey(methodKey)
                 .userMessageForReview(userMessageForReview)
                 .retrievedTextsForReview(retrievedTextsForReview)
-                .callsOfTheTurn(callsOfTheTurn);
+                .callsOfTheTurn(callsOfTheTurn)
+                .requestParametersAfterTools(requestParametersAfterTools);
     }
 
     @Override
@@ -285,7 +305,8 @@ public class ToolServiceContext {
                 && Objects.equals(guardrailRequestParams, that.guardrailRequestParams)
                 && Objects.equals(tools, that.tools)
                 && Objects.equals(methodKey, that.methodKey)
-                && Objects.equals(userMessageForReview, that.userMessageForReview);
+                && Objects.equals(userMessageForReview, that.userMessageForReview)
+                && Objects.equals(requestParametersAfterTools, that.requestParametersAfterTools);
     }
 
     @Override
@@ -311,7 +332,8 @@ public class ToolServiceContext {
                 + toolGuardrailService + ", guardrailRequestParams="
                 + guardrailRequestParams + ", tools="
                 + tools.keySet() + ", methodKey="
-                + methodKey + '}';
+                + methodKey + ", requestParametersAfterTools="
+                + requestParametersAfterTools + '}';
     }
 
     public static Builder builder() {
@@ -333,6 +355,7 @@ public class ToolServiceContext {
         private UserMessage userMessageForReview;
         private List<String> retrievedTextsForReview;
         private List<ToolExecutionRequest> callsOfTheTurn;
+        private ChatRequestParameters requestParametersAfterTools;
 
         /**
          * Sets <b>effective</b> tool specifications that should be included in the next {@link ChatRequest}.
@@ -520,6 +543,19 @@ public class ToolServiceContext {
          */
         public Builder callsOfTheTurn(@Nullable List<ToolExecutionRequest> callsOfTheTurn) {
             this.callsOfTheTurn = callsOfTheTurn;
+            return this;
+        }
+
+        /**
+         * Sets the parameters that the requests after a round of tools default to (see
+         * {@link ToolServiceContext#requestParametersAfterTools()}).
+         *
+         * @param requestParametersAfterTools the parameters; {@code null} for none
+         * @return this builder
+         * @since 1.26.0
+         */
+        public Builder requestParametersAfterTools(@Nullable ChatRequestParameters requestParametersAfterTools) {
+            this.requestParametersAfterTools = requestParametersAfterTools;
             return this;
         }
 

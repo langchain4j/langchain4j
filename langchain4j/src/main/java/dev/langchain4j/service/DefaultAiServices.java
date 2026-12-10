@@ -728,10 +728,6 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                                         AiServiceTokenStreamParameters.builder()
                                                                                 .messages(assembledMessages)
                                                                                 .toolServiceContext(reactiveToolServiceContext)
-                                                                                .toolArgumentsErrorHandler(context.toolService
-                                                                                        .argumentsErrorHandler())
-                                                                                .toolExecutionErrorHandler(context.toolService
-                                                                                        .executionErrorHandler())
                                                                                 .toolExecutor(context.toolService.executor())
                                                                                 .retrievedContents(augmentationResult != null
                                                                                         ? augmentationResult.contents()
@@ -875,8 +871,6 @@ class DefaultAiServices<T> extends AiServices<T> {
                             var tokenStreamParameters = AiServiceTokenStreamParameters.builder()
                                     .messages(messages)
                                     .toolServiceContext(toolServiceContext)
-                                    .toolArgumentsErrorHandler(context.toolService.argumentsErrorHandler())
-                                    .toolExecutionErrorHandler(context.toolService.executionErrorHandler())
                                     .toolExecutor(context.toolService.executor())
                                     .retrievedContents(
                                             augmentationResult != null ? augmentationResult.contents() : null)
@@ -1349,8 +1343,6 @@ class DefaultAiServices<T> extends AiServices<T> {
                         });
                     }
 
-                    private final Object fallThroughToOutputProcessing = new Object();
-
                     private Object processToolServiceResult(
                             Method method,
                             InvocationContext invocationContext,
@@ -1372,17 +1364,13 @@ class DefaultAiServices<T> extends AiServices<T> {
                         }
 
                         if (toolServiceResult.immediateToolReturn()) {
-                            Object immediate = immediateToolReturnResult(
+                            return immediateToolReturnResult(
                                     method,
                                     invocationContext,
                                     returnType,
                                     isReturnTypeResult,
                                     augmentationResult,
-                                    toolServiceContext,
                                     toolServiceResult);
-                            if (immediate != fallThroughToOutputProcessing) {
-                                return immediate;
-                            }
                         }
 
                         ChatResponse aggregateResponse = toolServiceResult.aggregateResponse();
@@ -1442,17 +1430,13 @@ class DefaultAiServices<T> extends AiServices<T> {
                         }
 
                         if (toolServiceResult.immediateToolReturn()) {
-                            Object immediate = immediateToolReturnResult(
+                            return CompletableFuture.completedFuture(immediateToolReturnResult(
                                     method,
                                     invocationContext,
                                     returnType,
                                     isReturnTypeResult,
                                     augmentationResult,
-                                    toolServiceContext,
-                                    toolServiceResult);
-                            if (immediate != fallThroughToOutputProcessing) {
-                                return CompletableFuture.completedFuture(immediate);
-                            }
+                                    toolServiceResult));
                         }
 
                         ChatResponse aggregateResponse = toolServiceResult.aggregateResponse();
@@ -1918,8 +1902,6 @@ class DefaultAiServices<T> extends AiServices<T> {
                         return new AiServiceTokenStream(AiServiceTokenStreamParameters.builder()
                                 .messages(setup.messages())
                                 .toolServiceContext(setup.toolServiceContext())
-                                .toolArgumentsErrorHandler(context.toolService.argumentsErrorHandler())
-                                .toolExecutionErrorHandler(context.toolService.executionErrorHandler())
                                 .toolExecutor(context.toolService.executor())
                                 .context(context)
                                 .invocationContext(setup.invocationContext())
@@ -1963,13 +1945,18 @@ class DefaultAiServices<T> extends AiServices<T> {
                         return fireEventAndReturn(invocationContext, result);
                     }
 
+                    /**
+                     * What the method returns when the tool loop ended with an immediate return. A method that does
+                     * not return a {@link Result} returns the value of the tools of the LLM response that ended the
+                     * loop, which is the response the immediate-return rule was applied to: the tools of the earlier
+                     * rounds do not count.
+                     */
                     private Object immediateToolReturnResult(
                             Method method,
                             InvocationContext invocationContext,
                             Type returnType,
                             boolean isReturnTypeResult,
                             AugmentationResult augmentationResult,
-                            ToolServiceContext toolServiceContext,
                             ToolServiceResult toolServiceResult) {
 
                         if (isReturnTypeResult) {
@@ -1988,7 +1975,10 @@ class DefaultAiServices<T> extends AiServices<T> {
                         if (returnType == void.class || returnType == Void.class) {
                             return fireEventAndReturn(invocationContext, null);
                         }
-                        Set<ReturnBehavior> returnBehaviors = toolServiceResult.toolExecutions().stream()
+                        List<ToolExecution> toolExecutions = toolServiceResult.lastRoundToolExecutions();
+                        // the context of the result also has the tools that a dynamic provider added during the loop
+                        ToolServiceContext toolServiceContext = toolServiceResult.toolServiceContext();
+                        Set<ReturnBehavior> returnBehaviors = toolExecutions.stream()
                                 .map(execution -> toolServiceContext.returnBehavior(
                                         execution.request().name()))
                                 .collect(Collectors.toSet());
@@ -1997,7 +1987,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                         || returnBehavior == ReturnBehavior.IMMEDIATE_IF_LAST)) {
                             int numNullResults = 0;
                             Object lastNonNull = null;
-                            for (ToolExecution execution : toolServiceResult.toolExecutions()) {
+                            for (ToolExecution execution : toolExecutions) {
                                 Object value = immediateResult(execution, returnType, method);
                                 if (value == null) {
                                     numNullResults++;
@@ -2005,22 +1995,18 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     lastNonNull = value;
                                 }
                             }
-                            if (numNullResults
-                                    == toolServiceResult.toolExecutions().size()) {
+                            if (numNullResults == toolExecutions.size()) {
                                 return fireEventAndReturn(invocationContext, null);
-                            } else if (numNullResults + 1
-                                            == toolServiceResult
-                                                    .toolExecutions()
-                                                    .size()
+                            } else if (numNullResults + 1 == toolExecutions.size()
                                     && resolvesToType(lastNonNull, returnType)) {
                                 return fireEventAndReturn(invocationContext, lastNonNull);
                             }
-                            throw illegalConfiguration(
-                                    "AI Service method '%s' call cannot resolve return type from tool executions with ReturnBehavior.%s/%s. Use %s as your return type.",
-                                    method.getName(), IMMEDIATE, IMMEDIATE_IF_LAST, Result.class.getName());
                         }
-
-                        return fallThroughToOutputProcessing;
+                        // also when the response that ended the loop has a tool that is not immediate (before a last
+                        // IMMEDIATE_IF_LAST tool): its result was meant for the LLM, and there is no answer of the LLM
+                        throw illegalConfiguration(
+                                "AI Service method '%s' call cannot resolve return type from tool executions with ReturnBehavior.%s/%s. Use %s as your return type.",
+                                method.getName(), IMMEDIATE, IMMEDIATE_IF_LAST, Result.class.getName());
                     }
 
                     private Object finishToolServiceResult(

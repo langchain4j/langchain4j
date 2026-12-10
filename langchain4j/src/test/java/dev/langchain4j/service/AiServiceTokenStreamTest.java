@@ -4,6 +4,7 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -11,8 +12,10 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
 import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
@@ -27,6 +30,8 @@ import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.ChatRequestParameters;
+import dev.langchain4j.model.chat.request.ToolChoice;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.PartialResponse;
 import dev.langchain4j.model.chat.response.PartialResponseContext;
@@ -35,15 +40,20 @@ import dev.langchain4j.model.chat.response.PartialThinkingContext;
 import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.PartialToolCallContext;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import dev.langchain4j.model.chat.response.StreamingHandle;
+import dev.langchain4j.observability.api.listener.AiServiceRequestIssuedListener;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.tool.BeforeToolExecution;
-import dev.langchain4j.service.tool.ToolErrorHandlerResult;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
@@ -506,6 +516,400 @@ class AiServiceTokenStreamTest {
         assertThat(modelOfTheService.requests()).isEmpty();
     }
 
+    @Test
+    void should_not_invoke_onRetrieved_without_a_retrieval_augmentor() throws Exception {
+        AiServiceContext context = contextWithTools(MockStreamingChatModel.thatResponds("Hello"));
+        List<List<Content>> retrieved = new CopyOnWriteArrayList<>();
+        TokenStream tokenStream =
+                new AiServiceTokenStream(parametersWithTools(context).build()).onRetrieved(retrieved::add);
+
+        assertThat(answerOf(tokenStream)).isEqualTo("Hello");
+
+        assertThat(retrieved).isEmpty();
+    }
+
+    @Test
+    void should_not_invoke_onRetrieved_when_the_retrieval_augmentor_retrieved_nothing() throws Exception {
+        AiServiceContext context = contextWithTools(MockStreamingChatModel.thatResponds("Hello"));
+        List<List<Content>> retrieved = new CopyOnWriteArrayList<>();
+        TokenStream tokenStream = new AiServiceTokenStream(
+                        parametersWithTools(context).retrievedContents(List.of()).build())
+                .onRetrieved(retrieved::add);
+
+        assertThat(answerOf(tokenStream)).isEqualTo("Hello");
+
+        assertThat(retrieved).isEmpty();
+    }
+
+    @Test
+    void should_invoke_onRetrieved_once_before_the_first_model_call() throws Exception {
+        MockStreamingChatModel model = MockStreamingChatModel.thatCallsTool("currentTemperature", Map.of())
+                .thenResponds("It is 42 degrees");
+        AiServiceContext context = contextWithTools(model);
+        List<Content> contents = List.of(Content.from("It is warm today"));
+        List<List<Content>> retrieved = new CopyOnWriteArrayList<>();
+        List<Integer> modelCallsWhenRetrieved = new CopyOnWriteArrayList<>();
+        TokenStream tokenStream = new AiServiceTokenStream(
+                        parametersWithTools(context).retrievedContents(contents).build())
+                .onRetrieved(retrievedContents -> {
+                    retrieved.add(retrievedContents);
+                    modelCallsWhenRetrieved.add(model.requests().size());
+                });
+
+        assertThat(answerOf(tokenStream)).isEqualTo("It is 42 degrees");
+
+        assertThat(model.requests()).hasSize(2);
+        assertThat(retrieved).containsExactly(contents);
+        assertThat(modelCallsWhenRetrieved).containsExactly(0);
+    }
+
+    /** A streaming model that a test drives by hand: it keeps the handler of each call and streams nothing itself. */
+    static class HandDrivenStreamingChatModel implements StreamingChatModel {
+
+        private final BlockingQueue<StreamingChatResponseHandler> calls = new LinkedBlockingQueue<>();
+
+        @Override
+        public void doChat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
+            calls.add(handler);
+        }
+
+        /** The handler of the next call of the model, in the order of the calls. */
+        StreamingChatResponseHandler nextCall() throws InterruptedException {
+            StreamingChatResponseHandler handler = calls.poll(10, SECONDS);
+            assertThat(handler).as("the model was called").isNotNull();
+            return handler;
+        }
+
+        boolean wasCalledAgain() {
+            return !calls.isEmpty();
+        }
+    }
+
+    static class RecordingStreamingHandle implements StreamingHandle {
+
+        private final AtomicInteger cancellations = new AtomicInteger();
+
+        @Override
+        public void cancel() {
+            cancellations.incrementAndGet();
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return cancellations.get() > 0;
+        }
+    }
+
+    static class TwoTools {
+
+        final List<String> ran = new CopyOnWriteArrayList<>();
+        volatile Runnable whileFirstRuns = () -> {};
+
+        @Tool
+        String first() {
+            ran.add("first");
+            whileFirstRuns.run();
+            return "first result";
+        }
+
+        @Tool
+        String second() {
+            ran.add("second");
+            return "second result";
+        }
+    }
+
+    private static final ToolExecutionRequest CALL_FIRST =
+            ToolExecutionRequest.builder().id("1").name("first").arguments("{}").build();
+    private static final ToolExecutionRequest CALL_SECOND =
+            ToolExecutionRequest.builder().id("2").name("second").arguments("{}").build();
+
+    private static ChatResponse responseOf(AiMessage aiMessage) {
+        return ChatResponse.builder().aiMessage(aiMessage).build();
+    }
+
+    private static void streamText(StreamingChatResponseHandler modelCall, String text, StreamingHandle handle) {
+        modelCall.onPartialResponse(new PartialResponse(text), new PartialResponseContext(handle));
+    }
+
+    /** What a stream delivered to its callbacks, and the streaming handle its first partial response came with. */
+    static class Delivered {
+
+        final List<String> callbacks = new CopyOnWriteArrayList<>();
+        final AtomicReference<StreamingHandle> firstHandle = new AtomicReference<>();
+
+        TokenStream of(TokenStream tokenStream) {
+            return tokenStream
+                    .onPartialResponseWithContext((partialResponse, context) -> {
+                        callbacks.add(partialResponse.text());
+                        firstHandle.compareAndSet(null, context.streamingHandle());
+                    })
+                    .onIntermediateResponse(response -> callbacks.add("intermediate response"))
+                    .onToolExecuted(execution -> callbacks.add("executed " + execution.request().name()))
+                    .onCompleteResponse(response -> callbacks.add("complete response"))
+                    .onError(error -> callbacks.add("error " + error));
+        }
+    }
+
+    private static List<ToolExecutionResultMessage> toolResultsIn(ChatMemory memory) {
+        return memory.messages().stream()
+                .filter(ToolExecutionResultMessage.class::isInstance)
+                .map(ToolExecutionResultMessage.class::cast)
+                .toList();
+    }
+
+    @Test
+    void should_cancel_the_run_with_the_streaming_handle_of_an_earlier_round() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        Delivered delivered = new Delivered();
+        delivered.of(new AiServiceTokenStream(parametersWithTools(contextWithTools(model)).build()))
+                .start();
+
+        StreamingChatResponseHandler firstRound = model.nextCall();
+        streamText(firstRound, "Checking", new RecordingStreamingHandle());
+        firstRound.onCompleteResponse(responseOf(AiMessage.from(
+                "Checking",
+                List.of(ToolExecutionRequest.builder()
+                        .id("1")
+                        .name("currentTemperature")
+                        .arguments("{}")
+                        .build()))));
+        StreamingChatResponseHandler secondRound = model.nextCall();
+        RecordingStreamingHandle handleOfSecondModelCall = new RecordingStreamingHandle();
+        streamText(secondRound, "It is", handleOfSecondModelCall);
+
+        delivered.firstHandle.get().cancel();
+
+        streamText(secondRound, " 42 degrees", handleOfSecondModelCall);
+        secondRound.onCompleteResponse(responseOf(AiMessage.from("It is 42 degrees")));
+        assertThat(delivered.callbacks)
+                .containsExactly("Checking", "intermediate response", "executed currentTemperature", "It is");
+        assertThat(handleOfSecondModelCall.cancellations).hasValue(1);
+        assertThat(delivered.firstHandle.get().isCancelled()).isTrue();
+    }
+
+    @Test
+    void should_not_start_the_next_tool_when_cancelled_while_a_tool_runs() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        TwoTools tools = new TwoTools();
+        AiServiceContext context = AiServiceContext.create(Assistant.class);
+        context.streamingChatModel = model;
+        context.toolService.tools(List.of(tools));
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        context.initChatMemories(memory);
+        AiServiceTokenStreamParameters parameters = parametersWithTools(context).build();
+        memory.add(parameters.messages().get(0));
+        Delivered delivered = new Delivered();
+        delivered.of(new AiServiceTokenStream(parameters)).start();
+        // the tools run one after the other, on the thread that delivers the response
+        tools.whileFirstRuns = () -> delivered.firstHandle.get().cancel();
+
+        StreamingChatResponseHandler firstRound = model.nextCall();
+        streamText(firstRound, "Working", new RecordingStreamingHandle());
+        firstRound.onCompleteResponse(responseOf(AiMessage.from("Working", List.of(CALL_FIRST, CALL_SECOND))));
+
+        assertThat(tools.ran).containsExactly("first");
+        assertThat(delivered.callbacks).containsExactly("Working", "intermediate response", "executed first");
+        assertThat(toolResultsIn(memory))
+                .extracting(ToolExecutionResultMessage::id, ToolExecutionResultMessage::text)
+                .containsExactly(
+                        tuple("1", "first result"),
+                        tuple("2", "The invocation was cancelled before this tool was executed"));
+        assertThat(model.wasCalledAgain()).isFalse();
+    }
+
+    @Test
+    void should_deliver_nothing_when_cancelled_before_the_first_partial_response() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        Delivered delivered = new Delivered();
+        TokenStream tokenStream =
+                delivered.of(new AiServiceTokenStream(parametersWithTools(contextWithTools(model)).build()));
+        tokenStream.start();
+        StreamingChatResponseHandler modelCall = model.nextCall();
+
+        tokenStream.cancel();
+
+        // the model could not be stopped before it gave a handle: it is with the first one it gives
+        RecordingStreamingHandle handleOfModelCall = new RecordingStreamingHandle();
+        streamText(modelCall, "It is", handleOfModelCall);
+        streamText(modelCall, " 42 degrees", handleOfModelCall);
+        modelCall.onCompleteResponse(responseOf(AiMessage.from("It is 42 degrees")));
+        assertThat(delivered.callbacks).isEmpty();
+        assertThat(handleOfModelCall.cancellations).hasValue(1);
+    }
+
+    @Test
+    void should_not_deliver_an_error_that_follows_the_cancellation() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        Delivered delivered = new Delivered();
+        TokenStream tokenStream =
+                delivered.of(new AiServiceTokenStream(parametersWithTools(contextWithTools(model)).build()));
+        tokenStream.start();
+        StreamingChatResponseHandler modelCall = model.nextCall();
+        streamText(modelCall, "It is", new RecordingStreamingHandle());
+
+        tokenStream.cancel();
+        // like a provider that reports the call that was cancelled as a failure
+        modelCall.onError(new RuntimeException("the connection was closed"));
+
+        assertThat(delivered.callbacks).containsExactly("It is");
+    }
+
+    @Test
+    void should_cancel_a_stream_whose_model_gives_no_streaming_handle() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        List<String> callbacks = new CopyOnWriteArrayList<>();
+        TokenStream tokenStream = new AiServiceTokenStream(
+                        parametersWithTools(contextWithTools(model)).build())
+                .onPartialResponse(callbacks::add)
+                .onCompleteResponse(response -> callbacks.add("complete response"))
+                .onError(error -> callbacks.add("error " + error));
+        tokenStream.start();
+        StreamingChatResponseHandler modelCall = model.nextCall();
+        modelCall.onPartialResponse("It is");
+
+        tokenStream.cancel();
+
+        // the model call runs to its end, and what it streams is dropped
+        modelCall.onPartialResponse(" 42 degrees");
+        modelCall.onCompleteResponse(responseOf(AiMessage.from("It is 42 degrees")));
+        assertThat(callbacks).containsExactly("It is");
+    }
+
+    @Test
+    void should_not_start_when_cancelled_before_start_and_start_again_afterwards() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        Delivered delivered = new Delivered();
+        TokenStream tokenStream =
+                delivered.of(new AiServiceTokenStream(parametersWithTools(contextWithTools(model)).build()));
+
+        tokenStream.cancel();
+        tokenStream.start();
+
+        assertThat(model.wasCalledAgain()).isFalse();
+        assertThat(delivered.callbacks).isEmpty();
+
+        // each call of start() is an invocation of its own
+        tokenStream.start();
+
+        StreamingChatResponseHandler modelCall = model.nextCall();
+        modelCall.onCompleteResponse(responseOf(AiMessage.from("It is 42 degrees")));
+        assertThat(delivered.callbacks).containsExactly("complete response");
+    }
+
+    @Test
+    void should_do_nothing_when_cancelled_after_the_run_ended() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        Delivered delivered = new Delivered();
+        TokenStream tokenStream =
+                delivered.of(new AiServiceTokenStream(parametersWithTools(contextWithTools(model)).build()));
+        tokenStream.start();
+        StreamingChatResponseHandler modelCall = model.nextCall();
+        RecordingStreamingHandle handleOfModelCall = new RecordingStreamingHandle();
+        streamText(modelCall, "It is 42 degrees", handleOfModelCall);
+        modelCall.onCompleteResponse(responseOf(AiMessage.from("It is 42 degrees")));
+
+        tokenStream.cancel();
+
+        assertThat(delivered.callbacks).containsExactly("It is 42 degrees", "complete response");
+        assertThat(handleOfModelCall.cancellations).hasValue(0);
+    }
+
+    @Test
+    void should_not_send_the_request_of_the_next_round_when_cancelled_while_it_is_prepared() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        AiServiceContext context = contextWithTools(model);
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        context.initChatMemories(memory);
+        AiServiceTokenStreamParameters parameters = parametersWithTools(context).build();
+        memory.add(parameters.messages().get(0));
+        Delivered delivered = new Delivered();
+        TokenStream tokenStream = delivered.of(new AiServiceTokenStream(parameters));
+        // the transformer runs for the request of each round, after the results of the tools were saved
+        context.chatRequestTransformer = (request, memoryId) -> {
+            if (request.messages().stream().anyMatch(ToolExecutionResultMessage.class::isInstance)) {
+                tokenStream.cancel();
+            }
+            return request;
+        };
+        tokenStream.start();
+
+        StreamingChatResponseHandler firstRound = model.nextCall();
+        firstRound.onCompleteResponse(responseOf(AiMessage.from(ToolExecutionRequest.builder()
+                .id("1")
+                .name("currentTemperature")
+                .arguments("{}")
+                .build())));
+
+        assertThat(model.wasCalledAgain()).isFalse();
+        assertThat(delivered.callbacks).containsExactly("intermediate response", "executed currentTemperature");
+        assertThat(toolResultsIn(memory))
+                .extracting(ToolExecutionResultMessage::id, ToolExecutionResultMessage::text)
+                .containsExactly(tuple("1", "42"));
+    }
+
+    @Test
+    void should_throw_from_cancel_when_a_token_stream_does_not_support_cancellation() {
+        TokenStream tokenStream = mock(TokenStream.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+
+        assertThatThrownBy(tokenStream::cancel)
+                .isExactlyInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("does not support cancellation");
+    }
+
+    private static final ChatRequestParameters AUTO_TOOL_CHOICE =
+            ChatRequestParameters.builder().toolChoice(ToolChoice.AUTO).build();
+
+    @Test
+    void should_default_the_requests_after_a_round_of_tools_to_the_parameters_of_the_tool_context() throws Exception {
+        MockStreamingChatModel model = MockStreamingChatModel.thatCallsTool("currentTemperature", Map.of())
+                .thenResponds("It is 42 degrees");
+        AiServiceContext context = contextWithTools(model);
+        List<ChatRequest> issued = new CopyOnWriteArrayList<>();
+        context.eventListenerRegistrar.register((AiServiceRequestIssuedListener) event -> issued.add(event.request()));
+        AiServiceTokenStreamParameters.Builder parameters = parametersWithTools(context);
+        TokenStream tokenStream = new AiServiceTokenStream(parameters
+                .toolServiceContext(parameters.build().toolServiceContext().toBuilder()
+                        .requestParametersAfterTools(AUTO_TOOL_CHOICE)
+                        .build())
+                .build());
+
+        assertThat(answerOf(tokenStream)).isEqualTo("It is 42 degrees");
+
+        assertThat(model.requests())
+                .extracting(request -> request.parameters().toolChoice())
+                .containsExactly(null, ToolChoice.AUTO);
+        // the events carry the requests that are sent
+        assertThat(issued)
+                .extracting(request -> request.parameters().toolChoice())
+                .containsExactly(null, ToolChoice.AUTO);
+    }
+
+    @Test
+    void should_let_the_parameters_of_the_invocation_win_over_the_parameters_after_tools() throws Exception {
+        MockStreamingChatModel model = MockStreamingChatModel.thatCallsTool("currentTemperature", Map.of())
+                .thenResponds("It is 42 degrees");
+        AiServiceContext context = contextWithTools(model);
+        AiServiceTokenStreamParameters.Builder parameters = parametersWithTools(context);
+        // the parameters of the invocation are an argument of the AI Service method
+        InvocationContext invocationContext = parameters.build().invocationContext().toBuilder()
+                .methodArguments(List.of(
+                        ChatRequestParameters.builder().toolChoice(ToolChoice.REQUIRED).build()))
+                .build();
+        TokenStream tokenStream = new AiServiceTokenStream(parameters
+                .invocationContext(invocationContext)
+                .toolServiceContext(parameters.build().toolServiceContext().toBuilder()
+                        .requestParametersAfterTools(AUTO_TOOL_CHOICE)
+                        .build())
+                .build());
+
+        assertThat(answerOf(tokenStream)).isEqualTo("It is 42 degrees");
+
+        assertThat(model.requests())
+                .extracting(request -> request.parameters().toolChoice())
+                .containsExactly(ToolChoice.REQUIRED, ToolChoice.REQUIRED);
+    }
+
     private static AiServiceContext contextWithTools(StreamingChatModel modelOfTheService) {
         AiServiceContext context = AiServiceContext.create(Assistant.class);
         context.streamingChatModel = modelOfTheService;
@@ -529,10 +933,6 @@ class AiServiceTokenStreamTest {
         return AiServiceTokenStreamParameters.builder()
                 .messages(messages)
                 .toolServiceContext(context.toolService.createContext(invocationContext, userMessage, messages))
-                .toolArgumentsErrorHandler((e, c) -> {
-                    throw new RuntimeException(e);
-                })
-                .toolExecutionErrorHandler((e, c) -> ToolErrorHandlerResult.text(e.getMessage()))
                 .context(context)
                 .invocationContext(invocationContext);
     }
@@ -572,10 +972,6 @@ class AiServiceTokenStreamTest {
                         .variables(Map.of())
                         .invocationContext(DEFAULT_INVOCATION_CONTEXT)
                         .build())
-                .toolArgumentsErrorHandler((e, c) -> {
-                    throw new RuntimeException(e);
-                })
-                .toolExecutionErrorHandler((e, c) -> ToolErrorHandlerResult.text(e.getMessage()))
                 .build());
     }
 }

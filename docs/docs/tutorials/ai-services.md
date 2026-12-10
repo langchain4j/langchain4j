@@ -725,7 +725,20 @@ it is called instead of `onCompleteResponse(...)` when the invocation suspends. 
 
 ### Streaming Cancellation
 
-If you wish to cancel the streaming, you can do so from one of the following callbacks:
+If you wish to cancel the streaming, call `cancel()` on the `TokenStream`, from any thread:
+```java
+TokenStream tokenStream = assistant.chat("Tell me a joke");
+tokenStream
+    .onPartialResponse((String partialResponse) -> process(partialResponse))
+    .onCompleteResponse((ChatResponse response) -> futureResponse.complete(response))
+    .onError((Throwable error) -> futureResponse.completeExceptionally(error))
+    .start();
+
+// later, for example when the user presses "Stop":
+tokenStream.cancel();
+```
+
+You can also cancel from one of the following callbacks, with the `StreamingHandle` of their context:
 - `onPartialResponseWithContext(BiConsumer<PartialResponse, PartialResponseContext>)`
 - `onPartialThinkingWithContext(BiConsumer<PartialThinking, PartialThinkingContext>)`
 
@@ -743,25 +756,29 @@ tokenStream
     .start();
 ```
 
-When `StreamingHandle.cancel()` is called, LangChain4j will close the connection and stop the streaming,
-so the response that is being streamed delivers no further partial responses.
-Work that is already under way still reports through its callbacks:
+Both cancel the whole call of the AI Service, not only the response that is being streamed: a `StreamingHandle`
+that you kept from an earlier response of the LLM still cancels the call when the LLM is streaming its next
+response, after the tools ran. `TokenStream.cancel()` needs no callback, so it also works before the first partial
+response, between two requests to the LLM, and with a model that gives no `StreamingHandle`. Such a model cannot be
+stopped: it generates its response to the end, and what it streams is dropped.
+
+When the call is cancelled, LangChain4j will close the connection and stop the streaming, and no callback is
+invoked any more: no further partial responses, no `onCompleteResponse`, and no `onError` either, also when something
+fails after the cancellation. So code that waits for `onCompleteResponse` or `onError` (like the
+`futureResponse.join()` above) has to stop waiting when it cancels.
+Only work that is already under way still reports through its callbacks:
 - a tool call that is already running calls `onToolExecuted` when it finishes;
-- a response that had fully arrived and is being processed when you cancel is processed to the end:
-  `onIntermediateResponse`, `beforeToolExecution` and `onToolExecuted` for the tool calls that started,
-  `onCompleteResponse` when it is the final answer,
-  and `onError` when one of its tool calls fails with an error that ends the call.
+- a response that had fully arrived and is being processed when you cancel can still call
+  `onIntermediateResponse`, and when it is the final answer it is still delivered to `onCompleteResponse`.
 
-A tool call that has not started when you cancel does not start, for example one that is still waiting for a
-thread of the tool executor of `executeToolsConcurrently(..)`: its tool does not run, and it calls neither
-`beforeToolExecution` nor `onToolExecuted`.
-Tool calls that are executed one after the other (the default, without `executeToolsConcurrently(..)`) never wait
-for a thread of an executor, so the remaining tool calls of a response that is being processed when you cancel
-still run.
+A tool call that has not started when you cancel does not start: its tool does not run, and it calls neither
+`beforeToolExecution` nor `onToolExecuted`. This holds for a call that is still waiting for a thread of the tool
+executor of `executeToolsConcurrently(..)`, and for the calls that come after the one that is running when the
+tool calls are executed one after the other (the default). In the `ChatMemory`, such a call gets a result that says
+that the call was cancelled, so that the conversation can go on.
 
-A response that arrives after the cancellation is not processed: no further request is sent to the LLM, and
-nothing more is delivered. If the AI Service is built with `.compensateOnToolErrors(true)`, cancelling also
-rolls back the tool calls that already succeeded
+No further request is sent to the LLM. If the AI Service is built with `.compensateOnToolErrors(true)`,
+cancelling also rolls back the tool calls that already succeeded
 (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)).
 
 ### Flux

@@ -56,6 +56,8 @@ class ReturnBehaviorCombinationsTest {
 
         String chatString(String message);
 
+        CompletableFuture<String> chatStringAsync(String message);
+
         void chatVoid(String message);
     }
 
@@ -479,6 +481,84 @@ class ReturnBehaviorCombinationsTest {
         } catch (IllegalConfigurationException ex) {
             // good!
         }
+    }
+
+    private static MockChatModel ordinaryRoundThenImmediateTool() {
+        return MockChatModel.thatResponds(
+                AiMessage.from(toolRequestsFor(List.of(ok(TO_LLM)))),
+                AiMessage.from(toolRequestsFor(List.of(ok(IMMEDIATE)))));
+    }
+
+    @Test
+    void should_return_the_value_of_an_immediate_tool_called_after_a_round_of_ordinary_tools() {
+        MockChatModel model = ordinaryRoundThenImmediateTool();
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(model)
+                .tools(new Tools())
+                .build();
+
+        assertThat(assistant.chatString("go")).isEqualTo("immediate");
+
+        assertThat(model.requests()).hasSize(2);
+    }
+
+    @Test
+    void should_return_the_value_of_an_immediate_tool_called_after_a_round_of_ordinary_tools__async()
+            throws Exception {
+        MockChatModel model = ordinaryRoundThenImmediateTool();
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(model)
+                .tools(new Tools())
+                .build();
+
+        assertThat(assistant.chatStringAsync("go").get(10, TimeUnit.SECONDS)).isEqualTo("immediate");
+
+        assertThat(model.requests()).hasSize(2);
+    }
+
+    @Test
+    void should_list_the_tool_executions_of_every_round_in_the_result_of_an_immediate_return() {
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(ordinaryRoundThenImmediateTool())
+                .tools(new Tools())
+                .build();
+
+        Result<String> result = assistant.chat("go");
+
+        assertThat(result.content()).isNull();
+        assertThat(result.toolExecutions())
+                .extracting(execution -> execution.request().name())
+                .containsExactly("to_llm_ok", "immediate_ok");
+    }
+
+    @Test
+    void should_fail_when_an_ordinary_tool_is_in_the_response_that_ends_the_loop() {
+        // the last tool ends the loop, but the response also has a tool whose result was meant for the LLM
+        List<ToolExecutionRequest> toolRequests = toolRequestsFor(List.of(ok(TO_LLM), ok(IMMEDIATE_IF_LAST)));
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(MockChatModel.thatResponds(AiMessage.from(toolRequests)))
+                .tools(new Tools())
+                .build();
+
+        assertThatThrownBy(() -> assistant.chatString("go"))
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("cannot resolve return type from tool executions");
+    }
+
+    @Test
+    void should_fail_when_an_ordinary_tool_is_in_the_response_that_ends_the_loop__async() {
+        List<ToolExecutionRequest> toolRequests = toolRequestsFor(List.of(ok(TO_LLM), ok(IMMEDIATE_IF_LAST)));
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(MockChatModel.thatResponds(AiMessage.from(toolRequests)))
+                .tools(new Tools())
+                .build();
+
+        assertThat(assistant.chatStringAsync("go"))
+                .failsWithin(10, TimeUnit.SECONDS)
+                .withThrowableThat()
+                .havingRootCause()
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .withMessageContaining("cannot resolve return type from tool executions");
     }
 
     private void testImmediateWithoutResultReturnType(List<ToolStep> toolSteps, Consumer<Assistant> chat) {

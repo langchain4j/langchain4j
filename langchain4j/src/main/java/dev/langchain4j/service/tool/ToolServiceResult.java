@@ -24,6 +24,8 @@ public class ToolServiceResult {
     private final List<ChatMessage> messages;
     private final ChatRequest lastChatRequest;
     private final ToolApprovalRequest toolApprovalRequest;
+    private final List<ToolExecution> lastRoundToolExecutions;
+    private final ToolServiceContext toolServiceContext;
 
     /**
      * @since 1.2.0
@@ -37,6 +39,8 @@ public class ToolServiceResult {
         this.messages = copy(builder.messages);
         this.lastChatRequest = builder.lastChatRequest;
         this.toolApprovalRequest = builder.toolApprovalRequest;
+        this.lastRoundToolExecutions = copy(builder.lastRoundToolExecutions);
+        this.toolServiceContext = builder.toolServiceContext;
     }
 
     /**
@@ -53,6 +57,8 @@ public class ToolServiceResult {
         this.messages = List.of();
         this.lastChatRequest = null;
         this.toolApprovalRequest = null;
+        this.lastRoundToolExecutions = List.of();
+        this.toolServiceContext = null;
     }
 
     /**
@@ -119,6 +125,29 @@ public class ToolServiceResult {
     }
 
     /**
+     * The tool executions of the LLM response that ended the loop, when the loop ended with an immediate return (see
+     * {@link #immediateToolReturn()}): the immediate-return rule is applied to the tool calls of each LLM response, so
+     * these are the executions whose results are returned. {@link #toolExecutions()} also has the ones of the earlier
+     * rounds. Empty when the loop did not end with an immediate return.
+     *
+     * @since 1.26.0
+     */
+    public List<ToolExecution> lastRoundToolExecutions() {
+        return lastRoundToolExecutions;
+    }
+
+    /**
+     * The context of the tools when the loop ended, which also has the tools that a dynamic {@link ToolProvider} or
+     * a tool search added after the first LLM response. {@code null} when the result was not created by the tool
+     * loop.
+     *
+     * @since 1.26.0
+     */
+    public @Nullable ToolServiceContext toolServiceContext() {
+        return toolServiceContext;
+    }
+
+    /**
      * The conversation the tool loop ended with (the messages sent, every tool round trip and the final response),
      * when the AI Service has no chat memory. Empty when it has one: the chat memory holds the conversation then.
      *
@@ -151,7 +180,9 @@ public class ToolServiceResult {
                 && Objects.equals(this.immediateToolReturn, that.immediateToolReturn)
                 && Objects.equals(this.messages, that.messages)
                 && Objects.equals(this.lastChatRequest, that.lastChatRequest)
-                && Objects.equals(this.toolApprovalRequest, that.toolApprovalRequest);
+                && Objects.equals(this.toolApprovalRequest, that.toolApprovalRequest)
+                && Objects.equals(this.lastRoundToolExecutions, that.lastRoundToolExecutions)
+                && Objects.equals(this.toolServiceContext, that.toolServiceContext);
     }
 
     @Override
@@ -164,7 +195,9 @@ public class ToolServiceResult {
                 immediateToolReturn,
                 messages,
                 lastChatRequest,
-                toolApprovalRequest);
+                toolApprovalRequest,
+                lastRoundToolExecutions,
+                toolServiceContext);
     }
 
     @Override
@@ -178,6 +211,8 @@ public class ToolServiceResult {
                 ", messages=" + messages +
                 ", lastChatRequest=" + lastChatRequest +
                 ", toolApprovalRequest=" + toolApprovalRequest +
+                ", lastRoundToolExecutions=" + lastRoundToolExecutions +
+                ", toolServiceContext=" + toolServiceContext +
                 '}';
     }
 
@@ -195,6 +230,8 @@ public class ToolServiceResult {
         private List<ChatMessage> messages;
         private ChatRequest lastChatRequest;
         private ToolApprovalRequest toolApprovalRequest;
+        private List<ToolExecution> lastRoundToolExecutions;
+        private ToolServiceContext toolServiceContext;
 
         public Builder intermediateResponses(List<ChatResponse> intermediateResponses) {
             this.intermediateResponses = intermediateResponses;
@@ -242,6 +279,22 @@ public class ToolServiceResult {
          */
         public Builder toolApprovalRequest(@Nullable ToolApprovalRequest toolApprovalRequest) {
             this.toolApprovalRequest = toolApprovalRequest;
+            return this;
+        }
+
+        /**
+         * @since 1.26.0
+         */
+        public Builder lastRoundToolExecutions(List<ToolExecution> lastRoundToolExecutions) {
+            this.lastRoundToolExecutions = lastRoundToolExecutions;
+            return this;
+        }
+
+        /**
+         * @since 1.26.0
+         */
+        public Builder toolServiceContext(@Nullable ToolServiceContext toolServiceContext) {
+            this.toolServiceContext = toolServiceContext;
             return this;
         }
 
