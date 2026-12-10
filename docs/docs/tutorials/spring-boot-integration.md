@@ -154,6 +154,7 @@ The following components will be automatically wired into the AI Service if avai
 - `ToolProvider`
 - `ToolExecutionErrorHandler` and `ToolArgumentsErrorHandler` (see [Error Handling](/tutorials/tools#error-handling))
 - All methods of any `@Component` or `@Service` class that are annotated with `@Tool`
+- A `ToolCallPolicy` or a `ToolCallApprover` is not wired automatically: a policy or an approver can make an invocation suspend, so they are wired only in the [explicit wiring mode](#approving-tool-calls).
 An example:
 ```java
 @Component
@@ -217,6 +218,47 @@ interface OllamaAssistant {
 :::note
 In this case, you must explicitly specify **all** components.
 :::
+
+#### Approving Tool Calls
+
+A tool call policy or a tool call approver can make an invocation of an AI Service suspend, and a suspended invocation
+needs a `ChatMemory` and every method of the AI Service must be able to return a suspension: see
+[Tool Approval](/tutorials/tool-approval). They are wired only in the explicit wiring mode:
+```java
+@Configuration
+class BankingConfiguration {
+
+    @Bean
+    ChatMemory chatMemory() {
+        return MessageWindowChatMemory.withMaxMessages(20);
+    }
+
+    @Bean
+    ToolCallPolicy bankingPolicy() {
+        return ToolCallPolicy.requireApprovalFor("transferMoney");
+    }
+}
+
+@AiService(
+        wiringMode = EXPLICIT,
+        chatModel = "openAiChatModel",
+        chatMemory = "chatMemory",
+        tools = "bankingTools",
+        toolCallPolicy = "bankingPolicy"
+)
+interface BankingAssistant {
+
+    Result<String> chat(String userMessage);
+
+    Result<String> resume(ToolApprovalResponse toolApprovalResponse);
+}
+```
+
+The `chat` method returns a `Result` whose `toolApprovalRequest()` holds the calls that wait for your application, and
+`resume` continues the invocation after `approveAll()` (or `rejectAll(reason)`).
+A `ToolCallApprover` bean is wired the same way, with `toolCallApprover = "myApprover"`:
+it decides the calls that must be approved, so the invocation suspends only when the approver escalates a call to your
+application.
 
 #### Choosing Components via Configuration
 
