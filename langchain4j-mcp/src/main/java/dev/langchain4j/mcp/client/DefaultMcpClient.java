@@ -315,9 +315,13 @@ public class DefaultMcpClient implements McpClient {
         } catch (RuntimeException e) {
             // protocol detection switches the transport mode and version before it knows the outcome, so a
             // failed reconnection must not leave the transport in a mode or version the client does not use
-            transport.setModernProtocol(modernProtocol);
-            if (modernProtocol) {
-                transport.setProtocolVersion(modernProtocolVersion);
+            try {
+                transport.setModernProtocol(modernProtocol);
+                if (modernProtocol) {
+                    transport.setProtocolVersion(modernProtocolVersion);
+                }
+            } catch (RuntimeException restoreFailure) {
+                e.addSuppressed(restoreFailure);
             }
             throw e;
         }

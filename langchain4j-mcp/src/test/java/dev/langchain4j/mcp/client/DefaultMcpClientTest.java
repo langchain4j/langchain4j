@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
@@ -273,6 +274,26 @@ public class DefaultMcpClientTest {
         verify(transport, atLeastOnce()).setModernProtocol(modes.capture());
         assertThat(modes.getAllValues()).contains(true).last().isEqualTo(false);
         assertThat(client.isModernProtocol()).isFalse();
+    }
+
+    @Test
+    public void failed_initialization_is_not_hidden_by_a_transport_that_fails_to_switch_back() {
+        // given: a server that is down and a custom transport that cannot switch its protocol mode back
+        McpTransport transport = getModernHttpTransportMock();
+        when(transport.sendRequest(any(McpCallContext.class)))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        when(transport.sendInitializeRequest(any()))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        IllegalStateException restoreFailure = new IllegalStateException("cannot switch the protocol mode");
+        doNothing().doNothing().doThrow(restoreFailure).when(transport).setModernProtocol(anyBoolean());
+
+        // when-then: the initialization failure is thrown, with the restore failure attached to it
+        assertThatThrownBy(() -> new DefaultMcpClient.Builder()
+                        .transport(transport)
+                        .autoHealthCheck(false)
+                        .build())
+                .hasStackTraceContaining("Connection refused")
+                .satisfies(e -> assertThat(e.getSuppressed()).containsExactly(restoreFailure));
     }
 
     @Test
