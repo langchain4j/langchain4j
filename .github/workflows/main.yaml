@@ -310,13 +310,17 @@ jobs:
           ## (the slowest module takes ~80 min)
           mvn -B -U verify \
             -Dfailsafe.timeout=7200 \
-            -Dgib.disable=false -Dgib.referenceBranch=__branch_before \
+            -Dgib.disable=false -Dgib.referenceBranch=__branch_before -Dgib.buildDownstream="$GIB_BUILD_DOWNSTREAM" \
             -Djunit.jupiter.extensions.autodetection.enabled=true \
             -DskipAzureAiSearchITs -DskipJlamaITs -DskipLocalAiITs -DskipMilvusITs -DskipOllamaITs -DskipOracleITs -DskipVespaITs \
             --fail-at-end \
             -DembeddingsSkipCache \
             -Dtinylog.writer.level=info 2>&1 | tee maven-output.log
         env:
+          # After a merge (push), test only the modules the merge changed, not the modules that depend on them: the
+          # pull request run already tested those with the same change, and the nightly build tests every module.
+          # Their integration tests call paid provider APIs, and a change to the core modules selects all of them.
+          GIB_BUILD_DOWNSTREAM: ${{ github.event_name == 'push' && 'false' || 'always' }}
           LC4J_GLOBAL_TEST_RETRY_ENABLED: true
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_CACHING_BASE_URL: ${{ secrets.ANTHROPIC_CACHING_BASE_URL }}
