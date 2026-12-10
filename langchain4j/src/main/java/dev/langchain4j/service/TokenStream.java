@@ -329,11 +329,15 @@ public interface TokenStream {
      *     <li>a model that gave no {@link StreamingHandle} yet (see
      *     {@link #onPartialResponseWithContext(BiConsumer)}) keeps generating until it gives one, or to the end of its
      *     response if it never does: what it streams is dropped;</li>
-     *     <li>an LLM response that had completely arrived and is being processed: {@link #onIntermediateResponse(Consumer)}
-     *     can still be invoked for it, and when it is the final answer, it is still delivered to
-     *     {@link #onCompleteResponse(Consumer)}, after its output guardrails, whose requests to the LLM are not
-     *     cancelled.</li>
+     *     <li>an LLM response with tool calls that had completely arrived and is being processed:
+     *     {@link #onIntermediateResponse(Consumer)} can still be invoked for it;</li>
+     *     <li>the output guardrails of a final answer that is being processed: they run to their end, and the
+     *     requests they send to the LLM are not cancelled. The answer is then not delivered.</li>
      * </ul>
+     * <p>
+     * The processing ends once, either as completed or as cancelled: when {@link #onCompleteResponse(Consumer)} or
+     * {@link #onToolApprovalRequested(Consumer)} is invoked, it has completed, and cancelling does nothing; when the
+     * cancellation comes first, neither is invoked.
      * <p>
      * It does nothing once the processing has ended. Called before {@link #start()}, it keeps the next call of
      * {@link #start()} from starting anything. When {@link #start()} was called several times, it cancels the

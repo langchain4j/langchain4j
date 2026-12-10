@@ -62,6 +62,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -416,9 +417,27 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         }
     }
 
-    private <T> void fireInvocationComplete(T result) {
+    /**
+     * Ends the invocation with its result, and tells whether it did. It does not when the invocation was cancelled
+     * while the result was prepared: an invocation ends once, for the listeners and for the application, so the caller
+     * delivers the result to the application only when this returns {@code true}, and otherwise treats the round as
+     * cancelled (see {@link #rollBackAfterCancellation()}).
+     */
+    private <T> boolean fireInvocationComplete(T result) {
         if (run.end()) {
             TerminalEvents.fireCompleted(context.eventListenerRegistrar, invocationContext, result);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Rolls back when the invocation was cancelled while this round was about to complete it, after its processing
+     * claimed the response: like a cancellation at any other point, it rolls back the tools that ran.
+     */
+    private void rollBackAfterCancellation() {
+        if (run.isCancelled()) {
+            compensateOnCancellation(null, null);
         }
     }
 
@@ -512,7 +531,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             if (resumedAiMessage != null) {
                 // cancelled before the resumed round ran, with its suspension off already: no call of the resumed LLM
                 // response may stay without a result
-                storeMissingResultsOfCancelledResume(resumedAiMessage);
+                storeMissingResultsAfterCancellation(resumedAiMessage);
             }
             return;
         }
@@ -605,7 +624,13 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 intermediateResponseHandler.accept(chatResponse);
             }
             // listeners get the suspended response, with its mark and the token usage of the whole invocation
-            fireInvocationComplete(finalResponse(chatResponse, marked));
+            if (!fireInvocationComplete(finalResponse(chatResponse, marked))) {
+                // cancelled while the suspension was stored: nobody gets its request, so its calls get a result that
+                // says so, and nothing waits for approval
+                storeMissingResultsAfterCancellation(marked);
+                rollBackAfterCancellation();
+                return;
+            }
             toolApprovalRequestedHandler.accept(suspension.get());
             return;
         }
@@ -797,7 +822,10 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
         if (ToolService.shouldReturnImmediately(outcome.anyToolErrored(), outcome.returnBehaviors())) {
             ChatResponse finalChatResponse = finalResponse(chatResponse, aiMessage);
-            fireInvocationComplete(finalChatResponse);
+            if (!fireInvocationComplete(finalChatResponse)) {
+                rollBackAfterCancellation();
+                return;
+            }
 
             if (completeResponseHandler != null) {
                 completeResponseHandler.accept(finalChatResponse);
@@ -890,21 +918,34 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 // If we have output guardrails, we should process all of the partial responses first before
                 // completing
                 if (partialResponseHandler != null) {
-                    responseBuffer.forEach(partialResponseHandler::accept);
+                    heldBackPartialResponses().forEach(partialResponseHandler::accept);
                 } else if (partialResponseWithContextHandler != null) {
                     PartialResponseContext partialResponseContext =
                             new PartialResponseContext(new CancellationUnsupportedStreamingHandle());
-                    responseBuffer.forEach(s -> partialResponseWithContextHandler.accept(
-                            new PartialResponse(s), partialResponseContext));
+                    heldBackPartialResponses()
+                            .forEach(s -> partialResponseWithContextHandler.accept(
+                                    new PartialResponse(s), partialResponseContext));
                 }
                 responseBuffer.clear();
             }
 
-            fireInvocationComplete(finalChatResponse);
-            completeResponseHandler.accept(finalChatResponse);
-        } else {
-            fireInvocationComplete(finalChatResponse);
+            if (fireInvocationComplete(finalChatResponse)) {
+                completeResponseHandler.accept(finalChatResponse);
+            } else {
+                // cancelled while the final answer was processed: it is not delivered
+                rollBackAfterCancellation();
+            }
+        } else if (!fireInvocationComplete(finalChatResponse)) {
+            rollBackAfterCancellation();
         }
+    }
+
+    /**
+     * The partial responses that were held back while the output guardrails ran, up to a cancellation: nothing is
+     * delivered once the run is cancelled.
+     */
+    private Stream<String> heldBackPartialResponses() {
+        return responseBuffer.stream().takeWhile(ignored -> !run.isCancelled());
     }
 
     /**
@@ -1079,13 +1120,18 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         return toolRound.executeTool(index, toolRequest, beforeToolExecutionHandler, toolExecutionHandler);
     }
 
-    private void storeMissingResultsOfCancelledResume(AiMessage resumedAiMessage) {
+    /**
+     * Stores a result for each call of an LLM response in the chat memory that has none and will get none, because
+     * the invocation was cancelled: the response of a resume whose round did not run, or of a suspension that nobody
+     * was told about.
+     */
+    private void storeMissingResultsAfterCancellation(AiMessage aiMessage) {
         CancellationException cancellation = new CancellationException();
-        ToolApprovalMarker.storeMissingResults(getMemory(), resumedAiMessage, cancellation);
+        ToolApprovalMarker.storeMissingResults(getMemory(), aiMessage, cancellation);
         if (cancellation.getSuppressed().length > 0) {
             // the invocation was cancelled: there is nobody to report it to
             LOG.warn(
-                    "Failed to store the results of the tool calls of a resumed invocation that was cancelled",
+                    "Failed to store the results of the tool calls of an invocation that was cancelled",
                     cancellation.getSuppressed()[0]);
         }
     }

@@ -2394,8 +2394,10 @@ and no response is being processed, so `cancel()` then returns only after the co
 When tool calls are still running, it runs on the thread that finishes the last of them.
 When a response is being processed, it runs on the thread that processes it,
 once the results of its tool calls are saved in the `ChatMemory`.
-If the complete final answer of a `TokenStream` has already arrived and is being processed when you cancel,
-it is still delivered, and nothing is undone.
+A call ends once. If you cancel a `TokenStream` while its complete final answer is being processed, for example
+while its output guardrails run, the call ends as cancelled: the answer is not delivered, and the tool calls are
+undone as for any other cancellation. Once the answer is delivered to `onCompleteResponse`, the call has completed,
+and cancelling does nothing.
 If the rollback fails, the error is logged at WARN level (see also the notes below).
 To find out when a tool call has been rolled back,
 listen for the `ToolCompensatedEvent` (see [Observability](/tutorials/observability)):

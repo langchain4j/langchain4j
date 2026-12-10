@@ -27,6 +27,7 @@ import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
@@ -61,6 +62,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -960,6 +962,149 @@ class AiServiceTokenStreamTest {
         // only a tool error or a cancellation rolls back, and this invocation had ended with the failure of the model
         assertThat(tools.ran).containsExactly("credit");
         assertThat(terminalEvents).containsExactly("error");
+    }
+
+    /** A chat memory that runs an action when a message of a given kind is added to it, before it adds the message. */
+    static class HookedChatMemory implements ChatMemory {
+
+        private final ChatMemory delegate = MessageWindowChatMemory.withMaxMessages(20);
+        volatile Predicate<ChatMessage> when = message -> false;
+        volatile Runnable action = () -> {};
+
+        @Override
+        public Object id() {
+            return delegate.id();
+        }
+
+        @Override
+        public void add(ChatMessage message) {
+            if (when.test(message)) {
+                action.run();
+            }
+            delegate.add(message);
+        }
+
+        @Override
+        public List<ChatMessage> messages() {
+            return delegate.messages();
+        }
+
+        @Override
+        public void clear() {
+            delegate.clear();
+        }
+    }
+
+    @Test
+    void should_not_deliver_the_final_answer_when_cancelled_while_it_is_processed() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        CompensableTools tools = new CompensableTools();
+        AiServiceContext context = AiServiceContext.create(Assistant.class);
+        context.streamingChatModel = model;
+        context.toolService.compensateOnToolErrors(true);
+        context.toolService.tools(List.of(tools));
+        HookedChatMemory memory = new HookedChatMemory();
+        context.initChatMemories(memory);
+        List<String> terminalEvents = terminalEventsOf(context);
+        AiServiceTokenStreamParameters parameters = parametersWithTools(context).build();
+        memory.add(parameters.messages().get(0));
+        Delivered delivered = new Delivered();
+        TokenStream tokenStream = delivered.of(new AiServiceTokenStream(parameters));
+        // the final answer is added to the chat memory once its processing has started
+        memory.when = message -> message instanceof AiMessage aiMessage && !aiMessage.hasToolExecutionRequests();
+        memory.action = tokenStream::cancel;
+        tokenStream.start();
+
+        model.nextCall().onCompleteResponse(responseOf(AiMessage.from(ToolExecutionRequest.builder()
+                .id("1")
+                .name("credit")
+                .arguments("{}")
+                .build())));
+        model.nextCall().onCompleteResponse(responseOf(AiMessage.from("Credited")));
+
+        // the invocation ended once, as cancelled: for the listeners, for the application and for the tools
+        assertThat(terminalEvents).containsExactly("cancelled");
+        assertThat(delivered.callbacks).containsExactly("intermediate response", "executed credit");
+        assertThat(tools.ran).containsExactly("credit", "uncredit");
+    }
+
+    static class CancellingOutputGuardrail implements OutputGuardrail {
+
+        volatile Runnable cancel = () -> {};
+
+        @Override
+        public OutputGuardrailResult validate(AiMessage responseFromLLM) {
+            cancel.run();
+            return success();
+        }
+    }
+
+    @Test
+    void should_deliver_nothing_when_cancelled_while_the_output_guardrails_of_the_final_answer_run() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        AiServiceContext context = contextWithTools(model);
+        CancellingOutputGuardrail guardrail = new CancellingOutputGuardrail();
+        context.guardrailServiceBuilder.outputGuardrails(List.of(guardrail));
+        List<String> terminalEvents = terminalEventsOf(context);
+        AiServiceTokenStreamParameters.Builder parameters = parametersWithTools(context);
+        Delivered delivered = new Delivered();
+        TokenStream tokenStream = delivered.of(new AiServiceTokenStream(parameters
+                .methodKey(Assistant.class.getMethod("chat", String.class))
+                .commonGuardrailParams(GuardrailRequestParams.builder()
+                        .userMessageTemplate("")
+                        .variables(Map.of())
+                        .invocationContext(parameters.build().invocationContext())
+                        .build())
+                .build()));
+        guardrail.cancel = tokenStream::cancel;
+        tokenStream.start();
+
+        // with output guardrails, the partial responses are held back until the guardrails accepted the answer
+        StreamingChatResponseHandler modelCall = model.nextCall();
+        streamText(modelCall, "It is 42 degrees", new RecordingStreamingHandle());
+        modelCall.onCompleteResponse(responseOf(AiMessage.from("It is 42 degrees")));
+
+        assertThat(terminalEvents).containsExactly("cancelled");
+        assertThat(delivered.callbacks).isEmpty();
+    }
+
+    @Test
+    void should_not_ask_for_approval_when_cancelled_while_the_invocation_suspends() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        AiServiceContext context = contextWithTools(model);
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        context.initChatMemories(memory);
+        context.toolService.toolCallPolicy(ToolCallPolicy.requireApprovalFor("currentTemperature"));
+        List<String> terminalEvents = terminalEventsOf(context);
+        AiServiceTokenStreamParameters parameters = parametersWithTools(context).build();
+        memory.add(parameters.messages().get(0));
+        List<Object> approvalRequests = new CopyOnWriteArrayList<>();
+        AtomicReference<TokenStream> toCancel = new AtomicReference<>();
+        TokenStream tokenStream = new AiServiceTokenStream(parametersWithTools(context)
+                        .toolServiceContext(parameters.toolServiceContext().toBuilder()
+                                .methodKey("chat")
+                                .build())
+                        .build())
+                // called once the suspension is stored, before the application is asked to approve
+                .onIntermediateResponse(response -> toCancel.get().cancel())
+                .onToolApprovalRequested(approvalRequests::add)
+                .onError(approvalRequests::add);
+        toCancel.set(tokenStream);
+        tokenStream.start();
+
+        model.nextCall().onCompleteResponse(responseOf(AiMessage.from(ToolExecutionRequest.builder()
+                .id("1")
+                .name("currentTemperature")
+                .arguments("{}")
+                .build())));
+
+        assertThat(terminalEvents).containsExactly("cancelled");
+        assertThat(approvalRequests).isEmpty();
+        // nobody got the request of this suspension, so the conversation does not wait for an answer to it
+        assertThat(ToolApprovalMarker.suspendedRound(memory.messages())).isEmpty();
+        assertThat(toolResultsIn(memory))
+                .extracting(ToolExecutionResultMessage::id)
+                .containsExactly("1");
     }
 
     private static final ChatRequestParameters AUTO_TOOL_CHOICE =

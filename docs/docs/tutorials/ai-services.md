@@ -768,8 +768,13 @@ fails after the cancellation. So code that waits for `onCompleteResponse` or `on
 `futureResponse.join()` above) has to stop waiting when it cancels.
 Only work that is already under way still reports through its callbacks:
 - a tool call that is already running calls `onToolExecuted` when it finishes;
-- a response that had fully arrived and is being processed when you cancel can still call
-  `onIntermediateResponse`, and when it is the final answer it is still delivered to `onCompleteResponse`.
+- a response with tool calls that had fully arrived and is being processed when you cancel can still call
+  `onIntermediateResponse`.
+
+A call ends once, either as completed or as cancelled. If you cancel while the final answer is being processed,
+for example while its output guardrails run, it is not delivered: `onCompleteResponse` is not called, and listeners
+get an `AiServiceCancelledEvent`. Once `onCompleteResponse` is called, the call has completed, and cancelling does
+nothing. The same holds for `onToolApprovalRequested`.
 
 A tool call that has not started when you cancel does not start: its tool does not run, and it calls neither
 `beforeToolExecution` nor `onToolExecuted`. This holds for a call that is still waiting for a thread of the tool
