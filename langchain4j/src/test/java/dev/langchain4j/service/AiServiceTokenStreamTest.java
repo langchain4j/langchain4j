@@ -730,6 +730,33 @@ class AiServiceTokenStreamTest {
     }
 
     @Test
+    void should_not_cancel_the_streaming_handle_of_a_model_call_that_has_ended() throws Exception {
+        HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
+        TwoTools tools = new TwoTools();
+        AiServiceContext context = AiServiceContext.create(Assistant.class);
+        context.streamingChatModel = model;
+        context.toolService.tools(List.of(tools));
+        Delivered delivered = new Delivered();
+        TokenStream tokenStream =
+                delivered.of(new AiServiceTokenStream(parametersWithTools(context).build()));
+        // cancelled while a tool runs: the response that asked for it is complete, so its stream has ended
+        tools.whileFirstRuns = tokenStream::cancel;
+        tokenStream.start();
+
+        StreamingChatResponseHandler modelCall = model.nextCall();
+        RecordingStreamingHandle handleOfModelCall = new RecordingStreamingHandle();
+        streamText(modelCall, "Working", handleOfModelCall);
+        modelCall.onCompleteResponse(responseOf(AiMessage.from("Working", List.of(CALL_FIRST))));
+
+        assertThat(delivered.callbacks)
+                .containsExactly("Working", "intermediate response", "cancelled", "executed first");
+        assertThat(handleOfModelCall.cancellations).hasValue(0);
+        // the handle the application got says that the invocation was cancelled
+        assertThat(delivered.firstHandle.get().isCancelled()).isTrue();
+        assertThat(model.wasCalledAgain()).isFalse();
+    }
+
+    @Test
     void should_only_tell_the_cancellation_when_cancelled_before_the_first_partial_response() throws Exception {
         HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
         Delivered delivered = new Delivered();

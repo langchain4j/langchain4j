@@ -485,6 +485,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
     @Override
     public void onCompleteResponse(ChatResponse chatResponse) {
+        run.modelCallEnded();
         if (completeResponseProcessingExecutor == null) {
             try {
                 processCompleteResponse(chatResponse);

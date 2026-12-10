@@ -80,8 +80,19 @@ final class TokenStreamCancellation {
                 return false;
             }
             roundInProgress = round;
-            modelHandle = null; // the model call of the round before has ended
+            modelHandle = null; // also when a model streamed something more after its complete response
             return true;
+        }
+    }
+
+    /**
+     * Forgets the handle of the model call of the round in progress, once the model gave its complete response:
+     * nothing streams any more, so a cancellation that comes while the tools of the round run has no model call to
+     * cancel.
+     */
+    void modelCallEnded() {
+        synchronized (lock) {
+            modelHandle = null;
         }
     }
 
