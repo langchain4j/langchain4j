@@ -35,11 +35,16 @@ jobs:
   compile_and_unit_test:
     runs-on: ubuntu-latest
     strategy:
+      # a failure on one JDK must not cancel the others: it would hide whether they pass
+      fail-fast: false
       matrix:
+        # 17 (the Java release LangChain4j compiles for), every newer LTS, and the latest GA release.
+        # Keep it in sync with the JDKs in nightly.yaml.
         java_version:
           - 17
           - 21
           - 25
+          - 27
     steps:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -247,7 +252,7 @@ jobs:
 
       - name: Skip the image generation ITs unless a Google module changed
         # Image generation is expensive. Changes to the core modules or to the root POM select every module,
-        # so without this check each of them would generate images too. The JDK 21 nightly always runs them.
+        # so without this check each of them would generate images too. The nightly build runs them once a week.
         run: |
           if git rev-parse --verify --quiet __branch_before > /dev/null \
               && ! git diff --name-only __branch_before HEAD | grep -qE '^langchain4j-(google|vertex)-'; then
@@ -354,8 +359,6 @@ jobs:
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
           VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
-          WEAVIATE_API_KEY: ${{ secrets.WEAVIATE_API_KEY }}
-          WEAVIATE_HOST: ${{ secrets.WEAVIATE_HOST }}
 
       - name: Publish test summary
         if: always()

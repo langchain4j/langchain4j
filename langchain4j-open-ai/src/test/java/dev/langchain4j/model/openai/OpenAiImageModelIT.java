@@ -1,6 +1,6 @@
 package dev.langchain4j.model.openai;
 
-import static dev.langchain4j.model.openai.OpenAiImageModelName.GPT_IMAGE_1;
+import static dev.langchain4j.model.openai.OpenAiImageModelName.GPT_IMAGE_2_6_FLARE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.data.image.Image;
@@ -14,12 +14,15 @@ import java.nio.file.Path;
 import java.util.Base64;
 import java.util.List;
 import javax.imageio.ImageIO;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-@Disabled("Run manually before release. Expensive to run very often.")
+@EnabledIfEnvironmentVariable(
+        named = "LC4J_RUN_WEEKLY_ITS",
+        matches = "true",
+        disabledReason = "Expensive: CI runs it once a week in the nightly build and in the release check. To run it locally, set LC4J_RUN_WEEKLY_ITS=true")
 class OpenAiImageModelIT {
 
     Logger log = LoggerFactory.getLogger(OpenAiImageModelIT.class);
@@ -27,7 +30,7 @@ class OpenAiImageModelIT {
     OpenAiImageModel.OpenAiImageModelBuilder modelBuilder = OpenAiImageModel.builder()
             .apiKey(System.getenv("OPENAI_API_KEY"))
             .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-            .modelName(GPT_IMAGE_1)
+            .modelName(GPT_IMAGE_2_6_FLARE)
             .logRequests(true)
             .logResponses(true);
 
@@ -71,7 +74,7 @@ class OpenAiImageModelIT {
         OpenAiImageModel model = OpenAiImageModel.builder()
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName(GPT_IMAGE_1)
+                .modelName(GPT_IMAGE_2_6_FLARE)
                 .quality("high")
                 .logRequests(true)
                 .logResponses(true)
@@ -89,7 +92,7 @@ class OpenAiImageModelIT {
         OpenAiImageModel model = OpenAiImageModel.builder()
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName(GPT_IMAGE_1)
+                .modelName(GPT_IMAGE_2_6_FLARE)
                 .background("transparent")
                 .outputFormat("png")
                 .logRequests(true)
@@ -180,7 +183,7 @@ class OpenAiImageModelIT {
         OpenAiImageModel model = OpenAiImageModel.builder()
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName(GPT_IMAGE_1)
+                .modelName(GPT_IMAGE_2_6_FLARE)
                 .logRequests(true)
                 .logResponses(true)
                 .build();

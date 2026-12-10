@@ -1,61 +1,45 @@
-name: Nightly Build JDK 25
+name: Nightly Build (one JDK)
+
+# Called by nightly.yaml, once per JDK: installs all modules and runs their unit and integration tests, in 7 groups.
 
 on:
-  schedule:
-    - cron: '0 4 * * *'  # daily at 04:00 UTC
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      java-version:
+        description: 'The JDK major version, e.g. 21'
+        type: string
+        required: true
+      modules:
+        description: 'The module groups, as a JSON array of arrays of module paths'
+        type: string
+        required: true
+      jackson-profile:
+        description: '-Pjackson3 to run the integration tests on Jackson 3, empty for Jackson 2'
+        type: string
+        required: false
+        default: ''
+      jackson-label:
+        description: 'Jackson 2 or Jackson 3, for the step names and the test summary'
+        type: string
+        required: true
+      weekly-its:
+        description: 'Runs the expensive integration tests that run once a week: image generation and the ITs enabled by LC4J_RUN_WEEKLY_ITS'
+        type: boolean
+        required: true
 
 permissions:
   contents: read
 
 jobs:
-  discover-modules:
-    if: github.repository == 'langchain4j/langchain4j'
-    runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.set-matrix.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - id: set-matrix
-        shell: bash
-        run: |
-          echo "Discovering Maven modules..."
-          modules=$(find . -type f -name pom.xml -exec dirname {} \; | sort | uniq | sed 's|^\./||' | grep -v '^$' | grep -v '^.$')
-          echo "Detected modules:"
-          echo "$modules"
-
-          # number of parallel groups
-          N=7
-
-          # round-robin grouping
-          matrix=$(echo "$modules" | awk -v N="$N" '
-            {
-              g = (NR - 1) % N
-              arr[g] = (arr[g] ? arr[g] "," "\"" $0 "\"" : "\"" $0 "\"")
-            }
-            END {
-              printf("{\"modules\": [");
-              for (i = 0; i < N; i++) {
-                if (i > 0) printf(",");
-                printf("[%s]", arr[i])
-              }
-              print "]}"
-            }
-          ')
-
-          echo "Generated matrix: $matrix"
-          echo "matrix=$matrix" >> $GITHUB_OUTPUT
-
   build:
-    needs: discover-modules
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
     strategy:
       fail-fast: false
-      matrix: ${{ fromJson(needs.discover-modules.outputs.matrix) }}
+      matrix:
+        modules: ${{ fromJson(inputs.modules) }}
     env:
       AWS_CI_ROLE_ARN: ${{ secrets.AWS_CI_ROLE_ARN }}
       # The Maven repository without the SNAPSHOTs that the nightlies install themselves. actions/cache archives a
@@ -72,10 +56,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Set up JDK 25
+      - name: Set up JDK ${{ inputs.java-version }}
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
-          java-version: 25
+          java-version: ${{ inputs.java-version }}
           distribution: 'temurin'
 
       - name: Get the month for the Maven cache key
@@ -118,25 +102,7 @@ jobs:
         uses: jbangdev/setup-jbang@2b1b465a7b75f4222b81426f23a01e013aa7b95c # v0.1.1
         continue-on-error: true
 
-      - name: Decide whether tonight is the Jackson 3 run
-        id: jackson3
-        # The opt-in swaps the JSON codec, and unit tests can only prove so much about a wire
-        # format. One of the three nightlies runs the integration tests on Jackson 3 instead of
-        # Jackson 2, so every night exactly one does and each JDK takes its turn every third day.
-        # Deterministic rather than random: given the date you can tell which ran, and re-running
-        # the same day reproduces it. The clock is shifted by 3 hours so that all nightlies of one
-        # night (22:00, 01:00 and 04:00 UTC) share the same day number.
-        run: |
-          if [ $(( 10#$(date -u -d '+3 hours' +%j) % 3 )) -eq 2 ]; then
-            echo "profile=-Pjackson3" >> "$GITHUB_OUTPUT"
-            echo "label=Jackson 3" >> "$GITHUB_OUTPUT"
-            echo "::notice title=JSON codec::Integration tests are running on Jackson 3 tonight (JDK 25)."
-          else
-            echo "profile=" >> "$GITHUB_OUTPUT"
-            echo "label=Jackson 2" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Install all modules with JDK 25
+      - name: Install all modules with JDK ${{ inputs.java-version }}
         run: |
           ## compile and install ALL modules to avoid running integration tests on dependent modules in the step below
           ## retried once after 2 minutes, as a transient Maven Central failure would otherwise skip all tests of this job;
@@ -146,16 +112,27 @@ jobs:
 
       - name: Save the Maven repository
         # After a successful install only, so that the cache is never incomplete, and by one job of the matrix.
-        # The first nightly after a POM change saves it, usually JDK 17, which does not build the JDK 21+ modules.
+        # On a JDK 17 night, it does not hold what only the JDK 21+ modules need, and those download it.
         if: steps.maven-cache.outputs.cache-hit != 'true' && strategy.job-index == 0
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.MAVEN_CACHE_PATHS }}
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
-      - name: Build with JDK 25 on ${{ steps.jackson3.outputs.label }}
+      - name: Build with JDK ${{ inputs.java-version }} on ${{ inputs.jackson-label }}
         run: |
           modules="${{ join(matrix.modules, ',') }}"
+          ## the modules that the jdk21 and jdk25 profiles of the root pom add only on some JDKs
+          exclude_modules=""
+          if [ "${{ inputs.java-version }}" -lt 21 ]; then
+            exclude_modules="langchain4j-jlama,langchain4j-jitllm"
+          fi
+          if [ "${{ inputs.java-version }}" != 25 ]; then
+            exclude_modules="$exclude_modules,langchain4j-gpu-llama3"
+          fi
+          for ex in ${exclude_modules//,/ }; do
+            modules=$(echo "$modules" | sed "s/\b${ex}\b//g" | sed 's/,,/,/g' | sed 's/^,//' | sed 's/,$//')
+          done
           echo "Building modules: $modules"
 
           ## kill a module's test JVM after 2 h (with a thread dump in target/*-reports), so that a hung test
@@ -171,7 +148,7 @@ jobs:
           ## - still skipped: the modules that depend on a module that does not compile or whose test JVM crashed
           ##   (Maven fails that module, BUILD FAILURE)
           maven_exit=0
-          mvn -B -U verify ${{ steps.jackson3.outputs.profile }} -Ptest-assertions-frameworks \
+          mvn -B -U verify ${{ inputs.jackson-profile }} -Ptest-assertions-frameworks \
             -Dsurefire.timeout=7200 \
             -Dfailsafe.timeout=7200 \
             -Dmaven.test.failure.ignore=true \
@@ -304,8 +281,6 @@ jobs:
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
           VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
-          WEAVIATE_API_KEY: ${{ secrets.WEAVIATE_API_KEY }}
-          WEAVIATE_HOST: ${{ secrets.WEAVIATE_HOST }}
           CI_DELAY_SECONDS_AZURE_AI_SEARCH: 4
           CI_DELAY_SECONDS_AZURE_OPENAI: 3
           CI_DELAY_SECONDS_BEDROCK: 3
@@ -315,14 +290,16 @@ jobs:
           CI_DELAY_SECONDS_VERTEX_AI_ANTHROPIC: 12
           CI_DELAY_SECONDS_VERTEX_AI_GEMINI: 12
           CI_DELAY_SECONDS_VOYAGE_AI: 22
-          # image generation is expensive: only the JDK 21 nightly runs these ITs
-          LC4J_SKIP_IMAGE_GENERATION_ITS: true
+          LC4J_SKIP_IMAGE_GENERATION_ITS: ${{ !inputs.weekly-its }}
+          LC4J_RUN_WEEKLY_ITS: ${{ inputs.weekly-its }}
 
       - name: Clean Docker
         run: docker system prune -af || true
 
       - name: Publish Test Summary
         if: always()
+        env:
+          SUMMARY_TITLE: 'Test Results (JDK ${{ inputs.java-version }}, ${{ inputs.jackson-label }})'
         run: |
           python3 << 'PYEOF'
           import xml.etree.ElementTree as ET
@@ -359,7 +336,7 @@ jobs:
           passed = total - failures - errors - skipped
           summary = os.environ.get('GITHUB_STEP_SUMMARY', '/dev/null')
           with open(summary, 'a') as f:
-              f.write('## Test Results\n\n')
+              f.write(f"## {os.environ['SUMMARY_TITLE']}\n\n")
               if failures == 0 and errors == 0:
                   f.write(f':white_check_mark: **{passed} passed**, {skipped} skipped out of {total} tests\n')
               else:
