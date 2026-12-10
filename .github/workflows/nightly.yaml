@@ -1,0 +1,283 @@
+name: Nightly Build
+
+on:
+  schedule:
+    - cron: '0 22 * * *'  # daily at 22:00 UTC
+  workflow_dispatch:
+    inputs:
+      java_version:
+        description: 'The JDK to test with: "latest-scheduled" = the JDK of the most recent scheduled run, "all" = every JDK (e.g. before a release)'
+        type: choice
+        default: latest-scheduled
+        options:
+          - latest-scheduled
+          - '17'
+          - '21'
+          - '25'
+          - '27'
+          - all
+      jackson:
+        description: 'The JSON codec of the integration tests: "2" is the default that users get, "latest-scheduled" = the codec of the most recent scheduled run'
+        type: choice
+        default: '2'
+        options:
+          - '2'
+          - '3'
+          - latest-scheduled
+
+permissions:
+  contents: read
+
+# runs never test at the same time, on any branch: they would share the provider accounts and cloud indexes;
+# the others wait, in order
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  plan:
+    if: github.repository == 'langchain4j/langchain4j'
+    runs-on: ubuntu-latest
+    outputs:
+      jdk-1: ${{ steps.set-matrix.outputs.jdk-1 }}
+      jdk-2: ${{ steps.set-matrix.outputs.jdk-2 }}
+      jdk-3: ${{ steps.set-matrix.outputs.jdk-3 }}
+      jdk-4: ${{ steps.set-matrix.outputs.jdk-4 }}
+      modules: ${{ steps.set-matrix.outputs.modules }}
+      image-generation-jdk: ${{ steps.set-matrix.outputs.image-generation-jdk }}
+      jackson-profile: ${{ steps.set-matrix.outputs.jackson-profile }}
+      jackson-label: ${{ steps.set-matrix.outputs.jackson-label }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - id: set-matrix
+        shell: bash
+        env:
+          JAVA_VERSION_INPUT: ${{ inputs.java_version }}
+          JACKSON_INPUT: ${{ inputs.jackson }}
+        run: |
+          ## Which JDK tonight: the integration tests call paid provider APIs, and what a provider answers does not
+          ## depend on the JDK, so every night runs all tests once, on one JDK, and the JDK changes with the day of
+          ## the week. The JDKs: 17 (the Java release LangChain4j compiles for), every newer LTS, and the latest GA
+          ## release (keep it in sync with the unit test matrix in main.yaml). The pull request builds run the unit
+          ## tests on all of them, and jdk_early_access.yaml runs them weekly on the next JDK.
+          ## Deterministic rather than random: given the date you can tell which JDK ran, and re-running the same
+          ## day reproduces it. The clock is shifted by 2 hours, so that the run at 22:00 UTC counts as the night of
+          ## the next day: the Monday run starts on Sunday at 22:00 UTC.
+          ##
+          ## Jackson 3: the opt-in swaps the JSON codec, and unit tests can only prove so much about a wire format.
+          ## Every other night, the integration tests run on Jackson 3 instead of Jackson 2. A week has 7 days, so
+          ## over 2 weeks each JDK gets Jackson 3 too. A manual run uses Jackson 2 unless it asks for another.
+          ##
+          ## Image generation is expensive: one JDK per run runs these integration tests.
+          night_day_of_week=$(date -u -d '+2 hours' +%u)
+          night_number=$(( $(date -u -d '+2 hours' +%s) / 86400 ))
+          case "${JAVA_VERSION_INPUT:-latest-scheduled}" in
+            latest-scheduled)
+              #                Mon Tue Wed Thu Fri Sat Sun
+              java_versions=$(echo "17  21  25  27  17  21  25" | awk -v d="$night_day_of_week" '{ print $d }')
+              image_generation_jdk="$java_versions"
+              ;;
+            all)
+              java_versions="17 21 25 27"
+              image_generation_jdk=21
+              ;;
+            *)
+              java_versions="$JAVA_VERSION_INPUT"
+              image_generation_jdk="$JAVA_VERSION_INPUT"
+              ;;
+          esac
+          ## one jdk-N job per JDK, run one after another
+          read -ra jdks <<< "$java_versions"
+          if [ "${#jdks[@]}" -gt 4 ]; then
+            echo "::error::${#jdks[@]} JDKs, but nightly.yaml has only the jobs jdk-1 to jdk-4: add a job"
+            exit 1
+          fi
+          for i in 1 2 3 4; do
+            echo "jdk-$i=${jdks[i-1]:-}" >> "$GITHUB_OUTPUT"
+          done
+          case "${JACKSON_INPUT:-latest-scheduled}" in
+            latest-scheduled) jackson_major=$(( night_number % 2 == 0 ? 3 : 2 )) ;;
+            *) jackson_major="$JACKSON_INPUT" ;;
+          esac
+          if [ "$jackson_major" = 3 ]; then
+            echo "jackson-profile=-Pjackson3" >> "$GITHUB_OUTPUT"
+            echo "jackson-label=Jackson 3" >> "$GITHUB_OUTPUT"
+            jackson="Jackson 3"
+          else
+            echo "jackson-profile=" >> "$GITHUB_OUTPUT"
+            echo "jackson-label=Jackson 2" >> "$GITHUB_OUTPUT"
+            jackson="Jackson 2"
+          fi
+          echo "image-generation-jdk=$image_generation_jdk" >> "$GITHUB_OUTPUT"
+          echo "::notice title=This run::JDK ${java_versions// /, }, integration tests on $jackson, image generation on JDK $image_generation_jdk"
+
+          echo "Discovering Maven modules..."
+          modules=$(find . -type f -name pom.xml -exec dirname {} \; | sort | uniq | sed 's|^\./||' | grep -v '^$' | grep -v '^.$')
+          echo "Detected modules:"
+          echo "$modules"
+
+          # number of parallel groups
+          N=7
+
+          # round-robin grouping
+          groups=$(echo "$modules" | awk -v N="$N" '
+            {
+              g = (NR - 1) % N
+              arr[g] = (arr[g] ? arr[g] "," "\"" $0 "\"" : "\"" $0 "\"")
+            }
+            END {
+              printf("[");
+              for (i = 0; i < N; i++) {
+                if (i > 0) printf(",");
+                printf("[%s]", arr[i])
+              }
+              print "]"
+            }
+          ')
+
+          echo "Generated module groups: $groups"
+          echo "modules=$groups" >> $GITHUB_OUTPUT
+
+  latest-frameworks:
+    # The Spring Boot starter and the Quarkus extension are released from other repositories, and the poms of
+    # these two modules pin their versions. They are built only with the test-assertions-frameworks profile, so that
+    # they never block other builds. Here they run on the latest releases, on the LangChain4j of this build.
+    if: github.repository == 'langchain4j/langchain4j'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          java-version: 17.0.21+9
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Find the latest releases of the Spring Boot starter and the Quarkus extension
+        id: latest
+        run: |
+          set -o pipefail
+          CENTRAL=https://repo1.maven.org/maven2
+          # stable = only numbers, plus the "-betaNN" suffix that all langchain4j-spring releases carry
+          latest() {
+            curl -sSf "$CENTRAL/$1/maven-metadata.xml" | sed -n 's:.*<version>\(.*\)</version>.*:\1:p' \
+              | grep -E '^[0-9]+(\.[0-9]+)+(-beta[0-9]+)?$' | sort -V | tail -1
+          }
+          SPRING=$(latest dev/langchain4j/langchain4j-spring-boot-starter)
+          SPRING_BOOT=$(curl -sSf "$CENTRAL/dev/langchain4j/langchain4j-spring-boot-starter/$SPRING/langchain4j-spring-boot-starter-$SPRING.pom" \
+            | grep -A1 '<artifactId>spring-boot-starter</artifactId>' | sed -n 's:.*<version>\(.*\)</version>.*:\1:p')
+          # the logback of this Spring Boot version: LangChain4j's parent manages logback-classic, so the apps pin it
+          LOGBACK=$(curl -sSf "$CENTRAL/org/springframework/boot/spring-boot-dependencies/$SPRING_BOOT/spring-boot-dependencies-$SPRING_BOOT.pom" \
+            | sed -n 's:.*<logback.version>\(.*\)</logback.version>.*:\1:p')
+          QUARKUS_LC4J=$(latest io/quarkiverse/langchain4j/quarkus-langchain4j-core)
+          QUARKUS=$(curl -sSf "$CENTRAL/io/quarkiverse/langchain4j/quarkus-langchain4j-parent/$QUARKUS_LC4J/quarkus-langchain4j-parent-$QUARKUS_LC4J.pom" \
+            | sed -n 's:.*<quarkus.version>\(.*\)</quarkus.version>.*:\1:p')
+          for VERSION in "$SPRING" "$SPRING_BOOT" "$LOGBACK" "$QUARKUS_LC4J" "$QUARKUS"; do
+            if ! [[ "$VERSION" =~ ^[0-9A-Za-z.+-]+$ ]]; then
+              echo "::error::Unexpected version '$VERSION'"
+              exit 1
+            fi
+          done
+          echo "::notice title=Latest frameworks::langchain4j-spring $SPRING (Spring Boot $SPRING_BOOT, logback $LOGBACK), quarkus-langchain4j $QUARKUS_LC4J (Quarkus $QUARKUS)"
+          {
+            echo "spring=$SPRING"
+            echo "spring-boot=$SPRING_BOOT"
+            echo "logback=$LOGBACK"
+            echo "quarkus-langchain4j=$QUARKUS_LC4J"
+            echo "quarkus=$QUARKUS"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 21
+        # The latest released quarkus-langchain4j (2.0.0, released on 2026-11-28) pins Quarkus 4.0.0, whose build
+        # plugins require Java 21: quarkus-maven-plugin:generate-code fails on JDK 17 with PluginIncompatibleException
+        # ("Required Java version 21 is not met by current version: 17.0.21"). The LangChain4j modules in the step
+        # below still compile with their usual --release 17 settings, so the job keeps verifying that the released
+        # frameworks work with a Java-17-targeting LangChain4j build; only the build JVM moves to 21.
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          java-version: 21
+          distribution: 'temurin'
+
+      - name: Test with the latest releases
+        env:
+          SPRING: ${{ steps.latest.outputs.spring }}
+          SPRING_BOOT: ${{ steps.latest.outputs.spring-boot }}
+          LOGBACK: ${{ steps.latest.outputs.logback }}
+          QUARKUS_LC4J: ${{ steps.latest.outputs.quarkus-langchain4j }}
+          QUARKUS: ${{ steps.latest.outputs.quarkus }}
+        run: |
+          mvn -B -U -DskipTests -DskipITs install -pl langchain4j-core,langchain4j,langchain4j-test -am
+
+          mvn -B -U verify -Ptest-assertions-frameworks \
+            "-Dlangchain4j-spring.version=$SPRING" "-Dspring-boot.version=$SPRING_BOOT" "-Dlogback.version=$LOGBACK" \
+            "-Dquarkus-langchain4j.version=$QUARKUS_LC4J" "-Dquarkus.version=$QUARKUS" \
+            -pl integration-tests/integration-tests-test-assertions/integration-tests-test-assertions-spring-starter,integration-tests/integration-tests-test-assertions/integration-tests-test-assertions-quarkus-extension
+
+  # The JDKs of one run are tested one after another, never at the same time: two JDKs would run the same tests
+  # against the same provider accounts and cloud indexes. A scheduled run uses only jdk-1.
+  jdk-1:
+    name: JDK ${{ needs.plan.outputs.jdk-1 || '(not used in this run)' }}
+    needs: plan
+    if: needs.plan.outputs.jdk-1 != ''
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/nightly_build.yaml
+    with:
+      java-version: ${{ needs.plan.outputs.jdk-1 }}
+      modules: ${{ needs.plan.outputs.modules }}
+      jackson-profile: ${{ needs.plan.outputs.jackson-profile }}
+      jackson-label: ${{ needs.plan.outputs.jackson-label }}
+      skip-image-generation: ${{ needs.plan.outputs.jdk-1 != needs.plan.outputs.image-generation-jdk }}
+    secrets: inherit
+
+  jdk-2:
+    name: JDK ${{ needs.plan.outputs.jdk-2 || '(not used in this run)' }}
+    needs: [plan, jdk-1]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.jdk-2 != '' }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/nightly_build.yaml
+    with:
+      java-version: ${{ needs.plan.outputs.jdk-2 }}
+      modules: ${{ needs.plan.outputs.modules }}
+      jackson-profile: ${{ needs.plan.outputs.jackson-profile }}
+      jackson-label: ${{ needs.plan.outputs.jackson-label }}
+      skip-image-generation: ${{ needs.plan.outputs.jdk-2 != needs.plan.outputs.image-generation-jdk }}
+    secrets: inherit
+
+  jdk-3:
+    name: JDK ${{ needs.plan.outputs.jdk-3 || '(not used in this run)' }}
+    needs: [plan, jdk-2]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.jdk-3 != '' }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/nightly_build.yaml
+    with:
+      java-version: ${{ needs.plan.outputs.jdk-3 }}
+      modules: ${{ needs.plan.outputs.modules }}
+      jackson-profile: ${{ needs.plan.outputs.jackson-profile }}
+      jackson-label: ${{ needs.plan.outputs.jackson-label }}
+      skip-image-generation: ${{ needs.plan.outputs.jdk-3 != needs.plan.outputs.image-generation-jdk }}
+    secrets: inherit
+
+  jdk-4:
+    name: JDK ${{ needs.plan.outputs.jdk-4 || '(not used in this run)' }}
+    needs: [plan, jdk-3]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.jdk-4 != '' }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/nightly_build.yaml
+    with:
+      java-version: ${{ needs.plan.outputs.jdk-4 }}
+      modules: ${{ needs.plan.outputs.modules }}
+      jackson-profile: ${{ needs.plan.outputs.jackson-profile }}
+      jackson-label: ${{ needs.plan.outputs.jackson-label }}
+      skip-image-generation: ${{ needs.plan.outputs.jdk-4 != needs.plan.outputs.image-generation-jdk }}
+    secrets: inherit
