@@ -300,15 +300,22 @@ public class DefaultMcpClient implements McpClient {
         transport.start(messageHandler);
         String resolvedVersion = protocolVersion;
 
-        if (resolvedVersion == null || resolvedVersion.isEmpty()) {
-            autoDetect(PROTOCOL_VERSION_MODERN, PROTOCOL_VERSION_LEGACY);
-        } else if (isModernVersion(resolvedVersion)) {
-            initializeModern(resolvedVersion, false);
-        } else if (PROTOCOL_VERSION_LEGACY.equals(resolvedVersion)
-                || PROTOCOL_VERSION_LEGACY_OLD.equals(resolvedVersion)) {
-            initializeLegacy(resolvedVersion);
-        } else {
-            autoDetect(resolvedVersion, resolvedVersion);
+        try {
+            if (resolvedVersion == null || resolvedVersion.isEmpty()) {
+                autoDetect(PROTOCOL_VERSION_MODERN, PROTOCOL_VERSION_LEGACY);
+            } else if (isModernVersion(resolvedVersion)) {
+                initializeModern(resolvedVersion, false);
+            } else if (PROTOCOL_VERSION_LEGACY.equals(resolvedVersion)
+                    || PROTOCOL_VERSION_LEGACY_OLD.equals(resolvedVersion)) {
+                initializeLegacy(resolvedVersion);
+            } else {
+                autoDetect(resolvedVersion, resolvedVersion);
+            }
+        } catch (RuntimeException e) {
+            // protocol detection switches the transport mode before it knows the outcome, so a failed
+            // reconnection must not leave the transport in a mode the client does not use
+            transport.setModernProtocol(modernProtocol);
+            throw e;
         }
     }
 

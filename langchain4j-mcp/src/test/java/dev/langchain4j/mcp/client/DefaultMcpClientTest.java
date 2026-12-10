@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
@@ -38,6 +39,7 @@ import dev.langchain4j.mcp.protocol.McpClientRequest;
 import dev.langchain4j.mcp.protocol.McpListToolsParams;
 import dev.langchain4j.mcp.protocol.McpListToolsRequest;
 import dev.langchain4j.service.tool.ToolExecutionResult;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -181,6 +183,35 @@ public class DefaultMcpClientTest {
 
         // then: a second transport start occurred
         verify(transport, times(2)).start(any(McpOperationHandler.class));
+    }
+
+    @Test
+    public void failed_reconnection_keeps_the_transport_in_the_protocol_mode_of_the_client() {
+        // given: a client connected to a modern server over HTTP
+        McpTransport transport = getModernHttpTransportMock();
+        ArgumentCaptor<Runnable> onFailureCaptor = ArgumentCaptor.forClass(Runnable.class);
+        doNothing().when(transport).onFailure(onFailureCaptor.capture());
+        DefaultMcpClient client = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .autoHealthCheck(false)
+                .reconnectInterval(Duration.ZERO)
+                .build();
+        assertThat(client.isModernProtocol()).isTrue();
+
+        // when: the server goes away, so that both protocol detection and the legacy fallback fail
+        when(transport.sendRequest(any(McpCallContext.class)))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        when(transport.sendInitializeRequest(any()))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        onFailureCaptor.getValue().run();
+
+        // then: the transport is back in modern mode, so later requests still carry the modern headers
+        verify(transport, times(2)).start(any(McpOperationHandler.class));
+        verify(transport).sendInitializeRequest(any());
+        ArgumentCaptor<Boolean> modes = ArgumentCaptor.forClass(Boolean.class);
+        verify(transport, atLeastOnce()).setModernProtocol(modes.capture());
+        assertThat(modes.getAllValues()).contains(false).last().isEqualTo(true);
+        assertThat(client.isModernProtocol()).isTrue();
     }
 
     @Test
