@@ -1011,7 +1011,11 @@ the responses of the LLM.
 :::
 
 The tool execution events carry the request as the tool was executed with it, so after an input rewrite they carry
-the **rewritten** request. They also carry the **guarded** result, the one the LLM sees:
+the **rewritten** request. One exception: an AI Service that returns a `Flow.Publisher` starts a tool as soon as the
+streaming model announces its call. If the final response of the model gives that call another id or other arguments,
+the events carry the call of the final response, which the chat memory also keeps, while the
+[compensating action](#compensation) gets the request the tool ran with. The events also carry the **guarded** result,
+the one the LLM sees:
 
 - `ToolExecutedEvent` carries the guarded result.
 - `ToolCompensatedEvent` (and the `ToolCompensatedEvent` of a `Flow.Publisher` stream) carries the guarded result
