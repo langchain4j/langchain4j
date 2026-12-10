@@ -34,6 +34,8 @@ class OllamaDecisionModelImageIT {
             String localOllamaImage = localOllamaImage(CLEF_FLASH);
             ollama = new LC4jOllamaContainer(OllamaImage.resolve(OllamaImage.OLLAMA_IMAGE, localOllamaImage))
                     .withModel(CLEF_FLASH);
+            // with its default context window, clef-flash needs more memory than a 16 GB CI runner has
+            ollama.withEnv("OLLAMA_CONTEXT_LENGTH", "4096");
             ollama.start();
             ollama.commitToImage(localOllamaImage);
         }
