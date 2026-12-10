@@ -1,9 +1,7 @@
 package dev.langchain4j.service.tool;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -23,15 +21,6 @@ record DefaultToolExecutionRoundOutcome(List<ToolExecutionRoundCall> calls, Thro
     @Override
     public List<ToolExecutionRequest> requests() {
         return calls.stream().map(ToolExecutionRoundCall::request).toList();
-    }
-
-    @Override
-    public Map<ToolExecutionRequest, ToolExecutionResult> results() {
-        Map<ToolExecutionRequest, ToolExecutionResult> results = new LinkedHashMap<>();
-        for (ToolExecutionRoundCall call : calls) {
-            results.putIfAbsent(call.request(), call.result());
-        }
-        return results;
     }
 
     @Override

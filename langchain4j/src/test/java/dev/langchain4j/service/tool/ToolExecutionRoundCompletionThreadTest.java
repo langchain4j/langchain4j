@@ -127,7 +127,7 @@ class ToolExecutionRoundCompletionThreadTest {
         var guardrail = new PendingOutputGuardrail();
         var executor = new PausedExecutor();
         var call = round(searchTool().toolOutputGuardrails(guardrail).build())
-                .executeAsync(CALL, found(), CompletableFuture::failedFuture, executor);
+                .executeAsync(0, CALL, found(), CompletableFuture::failedFuture, executor);
         var completionThread = completionThreadOf(call);
 
         completeOnAnotherThread(guardrail.pending, ToolOutputGuardrailResult.success());
@@ -148,7 +148,7 @@ class ToolExecutionRoundCompletionThreadTest {
         var guardrail = new PendingInputGuardrail();
         var executor = new PausedExecutor();
         var call = round(searchTool().toolInputGuardrails(guardrail).build())
-                .executeAsync(CALL, found(), CompletableFuture::failedFuture, executor);
+                .executeAsync(0, CALL, found(), CompletableFuture::failedFuture, executor);
 
         completeOnAnotherThread(guardrail.pending, guardrail.failure("Not allowed"));
 
@@ -170,7 +170,7 @@ class ToolExecutionRoundCompletionThreadTest {
         var executor = new PausedExecutor();
 
         var call = round(searchTool().toolOutputGuardrails(guardrail).build())
-                .executeAsync(CALL, found(), CompletableFuture::failedFuture, executor);
+                .executeAsync(0, CALL, found(), CompletableFuture::failedFuture, executor);
 
         assertThat(executor.tasks).isEmpty();
         assertThat(call).isCompletedWithValueMatching(result -> result.resultText().equals("found"));
@@ -181,7 +181,7 @@ class ToolExecutionRoundCompletionThreadTest {
         var executor = new PausedExecutor();
         var toolFuture = new CompletableFuture<ToolExecutionResult>();
         var call = round(searchTool().toolOutputGuardrails(request -> ToolOutputGuardrailResult.success()).build())
-                .executeAsync(CALL, request -> toolFuture, CompletableFuture::failedFuture, executor);
+                .executeAsync(0, CALL, request -> toolFuture, CompletableFuture::failedFuture, executor);
         var completionThread = completionThreadOf(call);
 
         // an asynchronous tool executor completes on a thread of its own, and the output guardrail runs right there
@@ -197,7 +197,7 @@ class ToolExecutionRoundCompletionThreadTest {
         var executor = new PausedExecutor();
         var toolFuture = new CompletableFuture<ToolExecutionResult>();
         var call = round(searchTool().build())
-                .executeAsync(CALL, request -> toolFuture, CompletableFuture::failedFuture, executor);
+                .executeAsync(0, CALL, request -> toolFuture, CompletableFuture::failedFuture, executor);
         var completionThread = completionThreadOf(call);
 
         // an asynchronous tool executor fails on a thread of its own, without any tool guardrail
@@ -219,7 +219,7 @@ class ToolExecutionRoundCompletionThreadTest {
             throw error;
         };
         var call = round(searchTool().toolOutputGuardrails(guardrail).build())
-                .executeAsync(CALL, found(), CompletableFuture::failedFuture, failing);
+                .executeAsync(0, CALL, found(), CompletableFuture::failedFuture, failing);
 
         completeOnAnotherThread(guardrail.pending, ToolOutputGuardrailResult.success());
 
@@ -238,7 +238,7 @@ class ToolExecutionRoundCompletionThreadTest {
             throw new RejectedExecutionException("full");
         };
         var call = round(searchTool().toolOutputGuardrails(guardrail).build())
-                .executeAsync(CALL, found(), CompletableFuture::failedFuture, rejecting);
+                .executeAsync(0, CALL, found(), CompletableFuture::failedFuture, rejecting);
         var completionThread = completionThreadOf(call);
 
         completeOnAnotherThread(guardrail.pending, ToolOutputGuardrailResult.success());
@@ -258,7 +258,7 @@ class ToolExecutionRoundCompletionThreadTest {
             throw failure;
         };
         var call = round(searchTool().toolOutputGuardrails(guardrail).build())
-                .executeAsync(CALL, found(), CompletableFuture::failedFuture, broken);
+                .executeAsync(0, CALL, found(), CompletableFuture::failedFuture, broken);
 
         completeOnAnotherThread(guardrail.pending, ToolOutputGuardrailResult.success());
 
@@ -282,7 +282,7 @@ class ToolExecutionRoundCompletionThreadTest {
                     .build());
         };
         var call = round(searchTool().toolInputGuardrails(guardrail).build())
-                .executeAsync(CALL, found(), argumentsError, executor);
+                .executeAsync(0, CALL, found(), argumentsError, executor);
 
         var guardrailThread = new Thread(
                 () -> guardrail.pending.completeExceptionally(new ToolArgumentsException("cannot parse")),
@@ -312,7 +312,7 @@ class ToolExecutionRoundCompletionThreadTest {
         var pool = Executors.newSingleThreadExecutor(task -> new Thread(task, "pooled-thread"));
         try {
             var call = round(searchTool().toolOutputGuardrails(guardrail).build())
-                    .executeAsync(CALL, request -> toolFuture, CompletableFuture::failedFuture, executor);
+                    .executeAsync(0, CALL, request -> toolFuture, CompletableFuture::failedFuture, executor);
 
             // the tool completes on the pooled thread, and its output guardrail is still in flight then
             pool.submit(() -> toolFuture.complete(ToolExecutionResult.builder().resultText("found").build()))

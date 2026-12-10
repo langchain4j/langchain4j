@@ -32,7 +32,11 @@ class ToolSpecificationHelper {
 
     private static final Logger log = LoggerFactory.getLogger(ToolSpecificationHelper.class);
     private static final Set<String> ALLOWED_HEADER_PARAM_TYPES = Set.of("string", "integer", "boolean");
+    private static final List<String> HINTS =
+            List.of(DESTRUCTIVE_HINT, IDEMPOTENT_HINT, OPEN_WORLD_HINT, READ_ONLY_HINT);
     static final int DEFAULT_MAX_TOOL_SCHEMA_SIZE = 10_000_000;
+    // the metadata key McpToolCallPolicy reads: only McpToolProvider sets it, never the MCP server
+    private static final String TRUSTED_TOOL_HINTS = "langchain4j.mcp.trustedToolHints";
     private static final int SCHEMA_NODE_SIZE = 20;
     private static final int MAX_NESTED_REFS = 64;
     private static final int MAX_INLINING_DEPTH = 500;
@@ -78,11 +82,10 @@ class ToolSpecificationHelper {
             if (!paramHeaders.headers().isEmpty()) {
                 builder.addMetadata(MCP_PARAM_HEADERS, paramHeaders.headers());
             }
-            if (tool.containsKey("annotations")) {
-                processMcpToolAnnotations(object(tool.get("annotations")), builder);
-            }
+            Map<String, Object> annotations = object(tool.get("annotations"));
+            processMcpToolAnnotations(toolName, annotations, builder);
             if (tool.containsKey("_meta")) {
-                processMcpToolMetadata(object(tool.get("_meta")), builder);
+                processMcpToolMetadata(object(tool.get("_meta")), annotations, builder);
             }
             if (tool.containsKey("title")) {
                 builder.addMetadata(TITLE, string(tool.get("title")));
@@ -607,18 +610,23 @@ class ToolSpecificationHelper {
         return result;
     }
 
-    private static void processMcpToolAnnotations(Map<String, Object> annotations, ToolSpecification.Builder builder) {
-        if (annotations.containsKey(DESTRUCTIVE_HINT)) {
-            builder.addMetadata(DESTRUCTIVE_HINT, bool(annotations.get(DESTRUCTIVE_HINT)));
-        }
-        if (annotations.containsKey(IDEMPOTENT_HINT)) {
-            builder.addMetadata(IDEMPOTENT_HINT, bool(annotations.get(IDEMPOTENT_HINT)));
-        }
-        if (annotations.containsKey(OPEN_WORLD_HINT)) {
-            builder.addMetadata(OPEN_WORLD_HINT, bool(annotations.get(OPEN_WORLD_HINT)));
-        }
-        if (annotations.containsKey(READ_ONLY_HINT)) {
-            builder.addMetadata(READ_ONLY_HINT, bool(annotations.get(READ_ONLY_HINT)));
+    private static void processMcpToolAnnotations(
+            String toolName, Map<String, Object> annotations, ToolSpecification.Builder builder) {
+        for (String hint : HINTS) {
+            if (!annotations.containsKey(hint)) {
+                continue;
+            }
+            Object value = annotations.get(hint);
+            if (value instanceof Boolean) {
+                builder.addMetadata(hint, value);
+            } else {
+                // left out, so that the default of the MCP specification applies
+                log.warn(
+                        "Ignoring the '{}' annotation of the MCP tool '{}': it must be true or false, but was {}",
+                        hint,
+                        toolName,
+                        jsonType(value));
+            }
         }
         // note that the TITLE_ANNOTATION constant doesn't contain 'title' to disambiguate it with the other title that
         // is
@@ -628,8 +636,33 @@ class ToolSpecificationHelper {
         }
     }
 
-    private static void processMcpToolMetadata(Map<String, Object> meta, ToolSpecification.Builder builder) {
-        meta.forEach(builder::addMetadata);
+    private static void processMcpToolMetadata(
+            Map<String, Object> meta, Map<String, Object> annotations, ToolSpecification.Builder builder) {
+        meta.forEach((key, value) -> {
+            if (TRUSTED_TOOL_HINTS.equals(key)) {
+                return;
+            }
+            if (HINTS.contains(key) && annotations.containsKey(key)) {
+                return; // the annotation of the tool wins over a _meta entry with the same name
+            }
+            builder.addMetadata(key, value);
+        });
+    }
+
+    // the type only: the value comes from the MCP server and is not written to the log
+    private static String jsonType(Object value) {
+        if (value == null) {
+            return "null";
+        } else if (value instanceof String) {
+            return "a string";
+        } else if (value instanceof Number) {
+            return "a number";
+        } else if (value instanceof Map) {
+            return "an object";
+        } else if (value instanceof Collection) {
+            return "an array";
+        }
+        return "a " + value.getClass().getSimpleName();
     }
 
     private record McpParamHeaders(Map<List<String>, String> headers) {}
