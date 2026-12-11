@@ -235,7 +235,7 @@ public class ToolServiceResult {
         private List<ChatMessage> messages;
         private ChatRequest lastChatRequest;
         private ToolApprovalRequest toolApprovalRequest;
-        private List<ToolExecution> lastRoundToolExecutions;
+        private @Nullable List<ToolExecution> lastRoundToolExecutions;
         private ToolServiceContext toolServiceContext;
 
         public Builder intermediateResponses(List<ChatResponse> intermediateResponses) {
@@ -288,9 +288,13 @@ public class ToolServiceResult {
         }
 
         /**
+         * @param lastRoundToolExecutions the tool executions of the LLM response that ended the loop; {@code null}
+         *                                when the integration does not know them: then all
+         *                                {@link #toolExecutions(List)} count when the loop ended with an immediate
+         *                                return, as they did before 1.26.0
          * @since 1.26.0
          */
-        public Builder lastRoundToolExecutions(List<ToolExecution> lastRoundToolExecutions) {
+        public Builder lastRoundToolExecutions(@Nullable List<ToolExecution> lastRoundToolExecutions) {
             this.lastRoundToolExecutions = lastRoundToolExecutions;
             return this;
         }

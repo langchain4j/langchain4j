@@ -393,10 +393,18 @@ public class AiServiceTokenStream implements TokenStream {
             contentsHandler.accept(retrievedContents);
         }
 
+        if (run.isCancelled()) {
+            return; // cancelled from onRetrieved: the round settled the cancellation, and the model is not called
+        }
+
         context.eventListenerRegistrar.fireEvent(AiServiceRequestIssuedEvent.builder()
                 .invocationContext(runContext)
                 .request(chatRequest)
                 .build());
+
+        if (run.isCancelled()) {
+            return; // cancelled by a listener of the request
+        }
 
         CurrentInvocation.runWith(
                 runContext, () -> streamingChatModel().chat(chatRequest, HandlerWithoutInvocation.wrap(handler)));

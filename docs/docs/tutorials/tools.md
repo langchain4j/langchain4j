@@ -1623,9 +1623,7 @@ requests that follow the tool calls. The LLM is then forced to call a tool again
 invocation fails because `maxToolCallingRoundTrips` is exceeded. Such an AI Service needs a tool that returns
 immediately, which ends the invocation without another request, or a
 [`chatRequestTransformer`](/tutorials/ai-services#programmatic-chatrequest-rewriting) that sets the tool choice to
-`AUTO` once the request has tool results. An integration that creates the `ToolServiceContext` of the invocation
-itself can set the parameters of the requests that follow the tool calls there
-(`requestParametersAfterTools`).
+`AUTO` once the request has tool results.
 :::
 
 #### Non-`Result` AI Service method Return Types

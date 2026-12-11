@@ -1,6 +1,7 @@
 package dev.langchain4j.kotlin.service
 
 import dev.langchain4j.data.message.AiMessage
+import dev.langchain4j.exception.UnsupportedFeatureException
 import dev.langchain4j.kotlin.model.chat.StreamingChatModelReply
 import dev.langchain4j.kotlin.model.chat.StreamingChatModelReply.PartialResponse
 import dev.langchain4j.model.chat.response.ChatResponse
@@ -8,6 +9,7 @@ import dev.langchain4j.service.TokenStream
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -129,6 +131,40 @@ internal class TokenStreamExtensionTest {
     }
 
     @Test
+    fun `asFlow should end with a CancellationException when the token stream is cancelled elsewhere`() = runTest {
+        // Given a token stream that is cancelled, not by the collector, once it started
+        var cancelledHandler: Runnable? = null
+        doAnswer { invocation ->
+            cancelledHandler = invocation.getArgument(0)
+            tokenStream
+        }.whenever(tokenStream).onCancelled(any())
+        doAnswer { cancelledHandler!!.run() }.whenever(tokenStream).start()
+
+        // When
+        val failure = runCatching { tokenStream.asFlow().toList() }.exceptionOrNull()
+
+        // Then
+        failure.shouldBeInstanceOf<CancellationException>()
+    }
+
+    @Test
+    fun `asReplyFlow should end with a CancellationException when the token stream is cancelled elsewhere`() = runTest {
+        // Given a token stream that is cancelled, not by the collector, once it started
+        var cancelledHandler: Runnable? = null
+        doAnswer { invocation ->
+            cancelledHandler = invocation.getArgument(0)
+            tokenStream
+        }.whenever(tokenStream).onCancelled(any())
+        doAnswer { cancelledHandler!!.run() }.whenever(tokenStream).start()
+
+        // When
+        val failure = runCatching { tokenStream.asReplyFlow().toList() }.exceptionOrNull()
+
+        // Then
+        failure.shouldBeInstanceOf<CancellationException>()
+    }
+
+    @Test
     fun `asFlow should complete for a token stream that does not support cancellation`() = runTest {
         // Given
         val completeResponse = ChatResponse.builder()
@@ -142,7 +178,8 @@ internal class TokenStreamExtensionTest {
             invocation.getArgument<Consumer<ChatResponse>>(0).accept(completeResponse)
             tokenStream
         }.whenever(tokenStream).onCompleteResponse(any())
-        doThrow(UnsupportedOperationException("no cancellation")).whenever(tokenStream).cancel()
+        doThrow(UnsupportedFeatureException("no cancellation")).whenever(tokenStream).cancel()
+        doThrow(UnsupportedFeatureException("no cancellation")).whenever(tokenStream).onCancelled(any())
 
         // When
         val result = tokenStream.asFlow().toList()

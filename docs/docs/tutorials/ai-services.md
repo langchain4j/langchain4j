@@ -753,9 +753,14 @@ tokenStream
         }
     })
     .onCompleteResponse((ChatResponse response) -> futureResponse.complete(response))
+    .onCancelled(() -> futureResponse.cancel(false))
     .onError((Throwable error) -> futureResponse.completeExceptionally(error))
     .start();
 ```
+
+The `TokenStream` of an AI Service always supports cancellation. A `TokenStream` that you implement yourself does not
+support it unless it overrides `cancel()` and `onCancelled(...)`: by default, both throw an
+`UnsupportedFeatureException`.
 
 Both cancel the whole call of the AI Service, not only the response that is being streamed: a `StreamingHandle`
 that you kept from an earlier response of the LLM still cancels the call when the LLM is streaming its next

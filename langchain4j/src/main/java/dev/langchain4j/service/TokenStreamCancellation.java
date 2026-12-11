@@ -1,7 +1,10 @@
 package dev.langchain4j.service;
 
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.chat.response.StreamingHandle;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The cancellation of one run of an {@link AiServiceTokenStream}, shared by the handlers of all its rounds. Each round
@@ -10,6 +13,8 @@ import org.jspecify.annotations.Nullable;
  * the application.
  */
 final class TokenStreamCancellation {
+
+    private static final Logger LOG = LoggerFactory.getLogger(TokenStreamCancellation.class);
 
     private final Object lock = new Object();
     // Written under the monitor of lock.
@@ -39,7 +44,7 @@ final class TokenStreamCancellation {
         }
         try {
             if (handle != null) {
-                handle.cancel();
+                cancelModelCall(handle);
             }
         } finally {
             if (round != null) {
@@ -65,6 +70,10 @@ final class TokenStreamCancellation {
                 return false;
             }
             ended = true;
+            // nothing is cancelled once the run has ended: the round and the model call are not kept from the garbage
+            // collector by a TokenStream that the application keeps
+            roundInProgress = null;
+            modelHandle = null;
             return true;
         }
     }
@@ -110,8 +119,20 @@ final class TokenStreamCancellation {
             }
         }
         if (!handle.isCancelled()) {
-            handle.cancel();
+            cancelModelCall(handle);
         }
         return false;
+    }
+
+    /**
+     * Cancels the model call of {@code handle}. A model that cannot cancel its call goes on streaming, and nothing of
+     * it is delivered any more: the run is cancelled all the same.
+     */
+    private static void cancelModelCall(StreamingHandle handle) {
+        try {
+            handle.cancel();
+        } catch (UnsupportedFeatureException e) {
+            LOG.debug("The model call goes on: its model cannot cancel it", e);
+        }
     }
 }

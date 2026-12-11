@@ -6,6 +6,7 @@ import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.PartialResponse;
 import dev.langchain4j.model.chat.response.PartialResponseContext;
@@ -39,8 +40,8 @@ public interface TokenStream {
      * Either this or the {@link #onPartialResponseWithContext(BiConsumer)} callback can be used
      * if you want to consume tokens as soon as they become available.
      * <p>
-     * This callback does not provide a {@link StreamingHandle}, so the streaming cannot be cancelled from it.
-     * Use {@link #onPartialResponseWithContext(BiConsumer)} instead if you need to cancel.
+     * This callback does not provide a {@link StreamingHandle}. To cancel the streaming, call {@link #cancel()}, or
+     * use {@link #onPartialResponseWithContext(BiConsumer)} to get a {@link StreamingHandle}.
      *
      * @param partialResponseHandler lambda that will be invoked when a model generates a new partial textual response
      * @return token stream instance used to configure or start stream processing
@@ -72,8 +73,8 @@ public interface TokenStream {
      * Either this or the {@link #onPartialThinkingWithContext(BiConsumer)} callback can be used
      * if you want to consume thinking tokens as soon as they become available.
      * <p>
-     * This callback does not provide a {@link StreamingHandle}, so the streaming cannot be cancelled from it.
-     * Use {@link #onPartialThinkingWithContext(BiConsumer)} instead if you need to cancel.
+     * This callback does not provide a {@link StreamingHandle}. To cancel the streaming, call {@link #cancel()}, or
+     * use {@link #onPartialThinkingWithContext(BiConsumer)} to get a {@link StreamingHandle}.
      *
      * @param partialThinkingHandler lambda that will be invoked when a model generates a new partial thinking/reasoning text
      * @return token stream instance used to configure or start stream processing
@@ -109,8 +110,8 @@ public interface TokenStream {
      * Either this or the {@link #onPartialToolCallWithContext(BiConsumer)} callback can be used
      * if you want to consume partial tool calls as soon as they become available.
      * <p>
-     * This callback does not provide a {@link StreamingHandle}, so the streaming cannot be cancelled from it.
-     * Use {@link #onPartialToolCallWithContext(BiConsumer)} instead if you need to cancel.
+     * This callback does not provide a {@link StreamingHandle}. To cancel the streaming, call {@link #cancel()}, or
+     * use {@link #onPartialToolCallWithContext(BiConsumer)} to get a {@link StreamingHandle}.
      *
      * @param partialToolCallHandler lambda that will be invoked when a model generates a new partial tool call
      * @return token stream instance used to configure or start stream processing
@@ -288,17 +289,17 @@ public interface TokenStream {
      * <p>
      * If this callback throws an {@link Exception}, it is logged and not thrown.
      *
-     * @implSpec The default implementation throws an {@link UnsupportedOperationException}: a {@link TokenStream}
+     * @implSpec The default implementation throws an {@link UnsupportedFeatureException}: a {@link TokenStream}
      * that supports cancellation overrides this method.
      * @param cancelledHandler callback that will be invoked when the processing is cancelled
      * @return token stream instance used to configure or start stream processing
-     * @throws UnsupportedOperationException if this {@link TokenStream} does not support cancellation (the default
-     *                                       implementation).
+     * @throws UnsupportedFeatureException if this {@link TokenStream} does not support cancellation (the default
+     *                                     implementation).
      * @since 1.26.0
      */
     @Experimental
     default TokenStream onCancelled(Runnable cancelledHandler) {
-        throw new UnsupportedOperationException(
+        throw new UnsupportedFeatureException(
                 getClass().getName() + " does not support cancellation: it does not implement onCancelled");
     }
 
@@ -348,10 +349,16 @@ public interface TokenStream {
      * stream got does the same, whichever call of the LLM it came from.
      * <p>
      * Once cancelled, the token stream invokes {@link #onCancelled(Runnable)} and then no callback any more,
-     * {@link #onError(Consumer)} included (a failure that follows the cancellation is logged), sends no further request to the LLM, and starts no further tool: the
-     * tool calls of the current LLM response that have not started get a result that says so, in the chat memory, so
-     * that the conversation can go on. An {@code AiServiceCancelledEvent} is fired, and the tools that ran are rolled
-     * back when the AI Service compensates on tool errors ({@link AiServices#compensateOnToolErrors(boolean)}).
+     * {@link #onError(Consumer)} included (a failure that follows the cancellation is logged). It sends no further
+     * request to the LLM and starts no further tool: the tool calls of the current LLM response that have not started
+     * get a result that says so, in the chat memory, so that the conversation can go on. An
+     * {@code AiServiceCancelledEvent} is fired, and the tools that ran are rolled back when the AI Service compensates
+     * on tool errors ({@link AiServices#compensateOnToolErrors(boolean)}).
+     * <p>
+     * This method can run code on the calling thread before it returns: {@link #onCancelled(Runnable)}, the
+     * listeners of the {@code AiServiceCancelledEvent}, the cancellation of the model call, and the rollback of the
+     * tools when no tool is running. Keep that in mind when calling it from a thread that must not block, such as an
+     * event loop.
      * <p>
      * What it cannot stop:
      * <ul>
@@ -378,15 +385,15 @@ public interface TokenStream {
      * nothing. Only before the first call of {@link #start()} it is remembered: that call then starts nothing. When
      * {@link #start()} was called several times, it cancels the processing that the last call began.
      *
-     * @implSpec The default implementation throws an {@link UnsupportedOperationException}: a {@link TokenStream}
+     * @implSpec The default implementation throws an {@link UnsupportedFeatureException}: a {@link TokenStream}
      * that supports cancellation overrides this method.
-     * @throws UnsupportedOperationException if this {@link TokenStream} does not support cancellation (the default
-     *                                       implementation).
+     * @throws UnsupportedFeatureException if this {@link TokenStream} does not support cancellation (the default
+     *                                     implementation).
      * @since 1.26.0
      */
     @Experimental
     default void cancel() {
-        throw new UnsupportedOperationException(
+        throw new UnsupportedFeatureException(
                 getClass().getName() + " does not support cancellation: it does not implement cancel");
     }
 }

@@ -1146,6 +1146,15 @@ class AiServiceToolCallMemoryTest {
             }
             return success();
         }
+
+        @Override
+        public CompletableFuture<ToolInputGuardrailResult> validateAsync(ToolInputGuardrailRequest request) {
+            try {
+                return CompletableFuture.completedFuture(validate(request));
+            } catch (RuntimeException e) {
+                return CompletableFuture.failedFuture(e);
+            }
+        }
     }
 
     @Test
@@ -1170,6 +1179,69 @@ class AiServiceToolCallMemoryTest {
         assertIsRuntimeExceptionCausedByTheCheckedException(catchThrowable(() -> assistant.chat("Read my notes")));
 
         // the LLM response whose calls were not decided is not stored, so no tool call is left without a result
+        assertThat(memory.messages()).hasSize(1);
+        assertThat(executedEvents)
+                .extracting(event -> event.request().name(), ToolExecutedEvent::isError)
+                .containsExactly(tuple("readFile", true));
+    }
+
+    @Test
+    void async_service_should_fail_the_round_when_an_arguments_error_handler_throws_a_checked_exception_before_the_policy_decides() {
+
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        List<ToolExecutedEvent> executedEvents = new CopyOnWriteArrayList<>();
+
+        AsyncAssistant assistant = AiServices.builder(AsyncAssistant.class)
+                .chatModel(MockChatModel.thatResponds(AiMessage.from(GET_TEMPERATURE, READ_FILE)))
+                .chatMemory(memory)
+                .tools(new Weather(), new Files())
+                .toolInputGuardrails(List.of(new UnreadableNotesInputGuardrail()))
+                .toolCallPolicy(ToolCallPolicy.limitCalls("readFile", 5))
+                .toolArgumentsErrorHandler((error, context) -> {
+                    throw AiServiceToolCallMemoryTest.<RuntimeException>undeclared(error);
+                })
+                .registerListener((ToolExecutedEventListener) executedEvents::add)
+                .build();
+
+        CompletableFuture<Result<String>> future = assistant.chat("Read my notes");
+
+        assertThat(future).failsWithin(10, SECONDS);
+        assertIsRuntimeExceptionCausedByTheCheckedException(
+                catchThrowable(future::join).getCause());
+        assertThat(memory.messages()).hasSize(1);
+        assertThat(executedEvents)
+                .extracting(event -> event.request().name(), ToolExecutedEvent::isError)
+                .containsExactly(tuple("readFile", true));
+    }
+
+    @Test
+    void token_stream_service_should_fail_the_round_when_an_arguments_error_handler_throws_a_checked_exception_before_the_policy_decides() {
+
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        List<ToolExecutedEvent> executedEvents = new CopyOnWriteArrayList<>();
+
+        TokenStreamAssistant assistant = AiServices.builder(TokenStreamAssistant.class)
+                .streamingChatModel(MockStreamingChatModel.thatResponds(AiMessage.from(GET_TEMPERATURE, READ_FILE)))
+                .chatMemory(memory)
+                .tools(new Weather(), new Files())
+                .toolInputGuardrails(List.of(new UnreadableNotesInputGuardrail()))
+                .toolCallPolicy(ToolCallPolicy.limitCalls("readFile", 5))
+                .toolArgumentsErrorHandler((error, context) -> {
+                    throw AiServiceToolCallMemoryTest.<RuntimeException>undeclared(error);
+                })
+                .registerListener((ToolExecutedEventListener) executedEvents::add)
+                .build();
+
+        CompletableFuture<ChatResponse> completed = new CompletableFuture<>();
+        assistant
+                .chat("Read my notes")
+                .onCompleteResponse(completed::complete)
+                .onError(completed::completeExceptionally)
+                .start();
+
+        assertThat(completed).failsWithin(10, SECONDS);
+        assertIsRuntimeExceptionCausedByTheCheckedException(
+                catchThrowable(completed::join).getCause());
         assertThat(memory.messages()).hasSize(1);
         assertThat(executedEvents)
                 .extracting(event -> event.request().name(), ToolExecutedEvent::isError)
