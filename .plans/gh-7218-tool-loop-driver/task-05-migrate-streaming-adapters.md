@@ -2,10 +2,14 @@
 
 ## Goal
 
-Preserve each adapter’s event delivery while the driver owns eager execution and cancellation.
+Preserve each adapter’s event delivery while `ToolLoopRunner` (Task 03) owns eager execution and cancellation, and delete the old streaming loops.
 
 ## What to do
 
+- Read the Agreed decisions in [PLAN.md](PLAN.md#agreed-decisions) first; the Build strategy row lists this task's scope.
+- `TokenStream` runs with the `asyncDecisionsOnly()` profile, the publisher with `async()`. Each invoker announces every completed tool call through `ToolLoopModelRequest.announce(..)`; the runner decides whether it starts (gatekeepers, the policy gatekeeper, the profile's eager-start capability). Adapter steps stay before `run` (Entry point shape row). Each adapter implements `ToolLoopObserver` once.
+- Connect approval resume through the `resume(ToolApprovalResponse)` start mode for both. Core's `TokenStream` resume keeps only the tool-free pre-check `ToolApprovalMarker.suspendedReplyAnsweredBy` before returning the stream; a tool-source failure now reaches `onError` (Resume row, and a design question listed in PR notes for reviewers). Add tests for both paths.
+- Connect the `TokenStream` output-guardrail reprompt through `ToolAwareRepromptExecutor.wrap`, and deprecate the `AiServiceTokenStreamParameters` setters core no longer needs (Task 01, decision 1; Task 06 confirms the list).
 - Connect eager-start requests, full responses, and cancellation at the existing callback or publisher delivery points. Deliver partial text, thinking, and model tool-call announcements through the adapter. Translate driver notifications into the existing callbacks and publisher events.
 - Verify policy-gated calls wait for a complete response, duplicate positions start at most once, and TokenStream still supports sync-only memory with asynchronous policy decisions. Preserve callback executors, subscriber demand, and listener order.
 - Cancel before registration and assert zero starts. Then cancel after a compensable tool starts, withhold the full response, let the tool succeed, and assert one compensation and zero follow-up model calls. Exercise publisher cancellation between announcement delivery and eager start.
@@ -13,12 +17,17 @@ Preserve each adapter’s event delivery while the driver owns eager execution a
 
 ## Affected areas
 
-`AiServiceTokenStream`, `AiServiceStreamingResponseHandler`, `AiServiceStreamingEventPublisher`, `StreamingAiServicesWithAsyncToolsTest`, `AiServiceTokenStreamTest`, and `AiServiceStreamingPublisherTest`.
+`AiServiceTokenStream`, `AiServiceTokenStreamParameters`, `AiServiceStreamingResponseHandler`, `AiServiceStreamingEventPublisher`, `DefaultAiServices` (`resumeStreaming`), `StreamingAiServicesWithAsyncToolsTest`, `AiServiceTokenStreamTest`, `AiServiceStreamingPublisherTest`, and `FrameworkWholeLoopDelegationTest`.
 
 ## Done when
 
 - [ ] Both adapters pass the round-limit cases and retain event ordering, executor selection, and cancellation behavior.
 - [ ] Cancellation cleanup succeeds when the full response never arrives.
-- [ ] Both adapters delegate round progression to the driver.
+- [ ] Both adapters delegate round progression to the runner, and the old streaming loops are gone.
+- [ ] `FrameworkWholeLoopDelegationTest` still passes through `AiServiceTokenStream`.
+
+## Session rules
+
+Leave all work uncommitted for the user's review. No spotless. No PR. Raise any conflict with a recorded decision instead of changing it.
 
 [Return to the task plan](PLAN.md)

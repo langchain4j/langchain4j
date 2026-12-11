@@ -12,6 +12,7 @@ Finish with one tool-loop driver and evidence for both behavior corrections and 
 - Review public Javadoc and the AI Services, tools, tool approval, and guardrail guides. Update descriptions affected by the corrections or stale references to the old loops.
 - Run the relevant unit and integration suites, including the streaming concurrency, compensation, approval, guardrail, memory, and error-handler tests. Run Revapi and inspect any reported member removals. Record results and remaining verification gaps in PLAN.md.
 - Document on `AiServices.maxToolCallingRoundTrips` that the limit applies per tool loop: each approval resume and each output-guardrail reprompt that requests tools gets its own budget. Check the AI Services and guardrail guides for the same point.
+- Carry every item of [PR notes for reviewers](PLAN.md#pr-notes-for-reviewers) into the PR body, including the design question it raises.
 - Describe both behavior changes in the PR body. Blocking and future services accept a final answer at the budget boundary. Streaming services decline eager execution in an over-budget round while preserving announcement delivery and limit-error timing. Also state that the round budget is unchanged: it applies per tool loop, each output-guardrail reprompt gets a fresh one, and a budget for the whole AI Service call would need its own issue.
 
 ## Affected areas

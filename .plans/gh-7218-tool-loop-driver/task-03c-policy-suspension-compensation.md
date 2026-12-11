@@ -1,0 +1,33 @@
+# Task 03c — Policy, suspension, compensation, and reuse
+
+## Goal
+
+Complete the `sync()` loop with policy decisions, suspension, compensation on failure, and tool reuse for reprompts.
+
+## What to do
+
+- Decide rounds with the config's tool call policy and approver after the gatekeepers; a suspension stores the marked response and ends with `Suspended` (Result endings row).
+- Compensate on failure when the config enables it, reporting each undone tool through `onToolCompensated(CompensatedToolExecution)` and the registrar (Events row).
+- Implement `reusingToolsOf(previousResult)`: reuse the start-of-run tool state, never call `resolve()`, and reject a result the runner did not produce (First request and static tools row).
+
+## Tests
+
+The suspension, compensation-on-failure, guardrail-compensation, and endings parts of group 1, on `sync()`; the `sync()` `decide` contract test of group 2; the `reusingToolsOf` parts of group 6. See the test groups in the Build strategy row of [PLAN.md](PLAN.md#agreed-decisions).
+
+## Affected areas
+
+`dev.langchain4j.service.tool.loop`, `ToolService`, `ToolExecutionRound`.
+
+## Session rules
+
+- Read [PLAN.md](PLAN.md) first, especially [Agreed decisions](PLAN.md#agreed-decisions) (the Naming row overrides placeholder names in other rows) and the check sub-bullets under Task 01, decision 2. Do not change a decision while implementing: raise any conflict for discussion.
+- Leave all work uncommitted for the user's review; the user decides how it splits into commits. No spotless. No PR.
+- Keep the existing loops untouched (Build strategy row): Tasks 04 and 05 migrate them.
+- Run the `langchain4j` module tests before reporting the step done.
+
+## Done when
+
+- [ ] Suspension, compensation on failure, and `reusingToolsOf` work on `sync()`.
+- [ ] The extended behavior suite and the remaining builder validation tests pass.
+
+[Return to Task 03](task-03-build-shared-driver.md) · [Return to the task plan](PLAN.md)
