@@ -6,21 +6,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.guardrail.OutputGuardrail;
 import dev.langchain4j.guardrail.OutputGuardrailRequest;
 import dev.langchain4j.guardrail.OutputGuardrailResult;
+import dev.langchain4j.guardrail.config.OutputGuardrailsConfig;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
-import dev.langchain4j.test.mock.MockChatModel;
-import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.TokenStream;
+import dev.langchain4j.test.mock.MockChatModel;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -53,11 +56,15 @@ class OutputGuardrailChatRequestTest {
         PUBLISHER
     }
 
-    static final AiMessage TOOL_CALL = AiMessage.from(ToolExecutionRequest.builder()
-            .id("call-1")
-            .name("lookup")
-            .arguments("{}")
-            .build());
+    static final AiMessage TOOL_CALL = toolCall("call-1");
+
+    private static AiMessage toolCall(String id) {
+        return AiMessage.from(ToolExecutionRequest.builder()
+                .id(id)
+                .name("lookup")
+                .arguments("{}")
+                .build());
+    }
 
     @ParameterizedTest
     @EnumSource(Mode.class)
@@ -96,45 +103,80 @@ class OutputGuardrailChatRequestTest {
         assertThat(guardrail.chatRequests).containsExactly(modelRequests.get(0), modelRequests.get(1));
     }
 
-    private static List<ChatRequest> chat(Mode mode, OutputGuardrail guardrail, AiMessage... answers)
+    /**
+     * Each reprompt that requests tools runs its own tool loop, with its own {@code maxToolCallingRoundTrips} budget:
+     * the rounds of the main loop and of earlier reprompts do not count against it.
+     */
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void each_reprompt_should_get_its_own_tool_calling_round_trip_budget(Mode mode) throws Exception {
+
+        RecordingGuardrail guardrail = new RecordingGuardrail();
+
+        // three tool rounds in one invocation with a limit of 2: one in the main loop, one in each of two reprompts
+        List<ChatRequest> modelRequests = chat(
+                mode,
+                guardrail,
+                services -> services.maxToolCallingRoundTrips(2)
+                        .outputGuardrailsConfig(
+                                OutputGuardrailsConfig.builder().maxRetries(3).build()),
+                toolCall("call-1"),
+                AiMessage.from("BAD answer"),
+                toolCall("call-2"),
+                AiMessage.from("BAD again"),
+                toolCall("call-3"),
+                AiMessage.from("good"));
+
+        assertThat(modelRequests).hasSize(6);
+        assertThat(List.of(modelRequests.get(1), modelRequests.get(3), modelRequests.get(5)))
+                .extracting(request -> request.messages().get(request.messages().size() - 1))
+                .allSatisfy(message -> assertThat(message).isInstanceOf(ToolExecutionResultMessage.class));
+        assertThat(guardrail.chatRequests).hasSize(3);
+    }
+
+    private static List<ChatRequest> chat(Mode mode, OutputGuardrail guardrail, AiMessage... answers) throws Exception {
+        return chat(mode, guardrail, services -> {}, answers);
+    }
+
+    private static List<ChatRequest> chat(
+            Mode mode, OutputGuardrail guardrail, Consumer<AiServices<?>> configure, AiMessage... answers)
             throws Exception {
         return switch (mode) {
             case SYNC -> {
                 var model = MockChatModel.thatResponds(List.of(answers));
-                assertThat(AiServices.builder(SyncAssistant.class)
-                                .chatModel(model)
-                                .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
-                                .tools(new Tools())
-                                .outputGuardrails(guardrail)
-                                .build()
-                                .chat("Look it up"))
-                        .isEqualTo("good");
+                var services = AiServices.builder(SyncAssistant.class)
+                        .chatModel(model)
+                        .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
+                        .tools(new Tools())
+                        .outputGuardrails(guardrail);
+                configure.accept(services);
+                assertThat(services.build().chat("Look it up")).isEqualTo("good");
                 yield model.requests();
             }
             case ASYNC -> {
                 var model = MockChatModel.thatResponds(List.of(answers));
-                assertThat(AiServices.builder(AsyncAssistant.class)
-                                .chatModel(model)
-                                .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
-                                .tools(new Tools())
-                                .outputGuardrails(guardrail)
-                                .build()
-                                .chat("Look it up")
-                                .get(10, SECONDS))
-                        .isEqualTo("good");
+                var services = AiServices.builder(AsyncAssistant.class)
+                        .chatModel(model)
+                        .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
+                        .tools(new Tools())
+                        .outputGuardrails(guardrail);
+                configure.accept(services);
+                assertThat(services.build().chat("Look it up").get(10, SECONDS)).isEqualTo("good");
                 yield model.requests();
             }
             case TOKEN_STREAM -> {
                 var model = MockStreamingChatModel.thatResponds(List.of(answers));
                 var future = new CompletableFuture<String>();
-                AiServices.builder(TokenStreamAssistant.class)
+                var services = AiServices.builder(TokenStreamAssistant.class)
                         .streamingChatModel(model)
                         .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
                         .tools(new Tools())
-                        .outputGuardrails(guardrail)
-                        .build()
+                        .outputGuardrails(guardrail);
+                configure.accept(services);
+                services.build()
                         .chat("Look it up")
-                        .onCompleteResponse(response -> future.complete(response.aiMessage().text()))
+                        .onCompleteResponse(
+                                response -> future.complete(response.aiMessage().text()))
                         .onError(future::completeExceptionally)
                         .start();
                 assertThat(future.get(10, SECONDS)).isEqualTo("good");
@@ -142,13 +184,13 @@ class OutputGuardrailChatRequestTest {
             }
             case PUBLISHER -> {
                 var model = MockStreamingChatModel.thatResponds(List.of(answers));
-                assertThat(subscribeAndAwait(AiServices.builder(PublisherAssistant.class)
-                                .streamingChatModel(model)
-                                .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
-                                .tools(new Tools())
-                                .outputGuardrails(guardrail)
-                                .build()
-                                .chat("Look it up")))
+                var services = AiServices.builder(PublisherAssistant.class)
+                        .streamingChatModel(model)
+                        .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
+                        .tools(new Tools())
+                        .outputGuardrails(guardrail);
+                configure.accept(services);
+                assertThat(subscribeAndAwait(services.build().chat("Look it up")))
                         .isEqualTo("good");
                 yield model.requests();
             }
