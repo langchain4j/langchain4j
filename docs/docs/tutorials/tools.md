@@ -1076,6 +1076,9 @@ The last tool call waits for the complete response because the output token limi
 - When the LLM calls a single tool, it is executed in a separate thread using the `Executor`.
 We cannot execute it in the same thread because, at that point,
 we do not yet know how many tools the LLM will call.
+- Tools that start this way still count against `maxToolCallingRoundTrips`. When a response would exceed the
+limit, its tool calls do not start, and the AI Service fails once the response is complete.
+Every tool call of the last allowed response can start.
 
 If the `Executor` rejects a tool call (it throws a `RejectedExecutionException`, for example because its queue
 is full or it has been shut down), the rejected tool call counts as a tool call that failed.
