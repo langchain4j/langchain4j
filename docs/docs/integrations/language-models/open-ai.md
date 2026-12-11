@@ -1,5 +1,6 @@
 ---
 sidebar_position: 15
+description: "Use OpenAI models in Java with LangChain4j: chat and streaming models, structured outputs, reasoning, the Responses API, prompt caching, moderation, speech and Spring Boot."
 ---
 
 # OpenAI

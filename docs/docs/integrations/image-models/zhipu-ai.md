@@ -20,25 +20,12 @@ Since `1.0.0-alpha1`, `langchain4j-zhipu-ai` has migrated to `langchain4j-commun
 `langchain4j-community-zhipu-ai`
 :::
 
-Before `1.0.0-alpha1`:
-
-```xml
-
-<dependency>
-    <groupId>dev.langchain4j</groupId>
-    <artifactId>langchain4j-zhipu-ai</artifactId>
-    <version>${previous version here}</version>
-</dependency>
-```
-
-`1.0.0-alpha1` and later:
-
 ```xml
 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-zhipu-ai</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -47,13 +34,15 @@ Or, you can use BOM to manage dependencies consistently:
 ```xml
 
 <dependencyManagement>
-    <dependency>
-        <groupId>dev.langchain4j</groupId>
-        <artifactId>langchain4j-community-bom</artifactId>
-        <version>${latest version here}</version>
-        <type>pom</type>
-        <scope>import</scope>
-    </dependency>
+    <dependencies>
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-community-bom</artifactId>
+            <version>1.25.0-beta35</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+    </dependencies>
 </dependencyManagement>
 ```
 
