@@ -2,21 +2,32 @@
 
 ## Goal
 
-Run blocking and future AI Services through the driver with their existing execution contracts.
+Run blocking and future AI Services through `ToolLoopRunner` (Task 03) with their existing execution contracts, and delete their old loops.
 
 ## What to do
 
-- Connect ordinary invocation and approval resume in `DefaultAiServices`. Connect both tool-aware reprompt paths with their existing model invokers.
+- Read the Agreed decisions in [PLAN.md](PLAN.md#agreed-decisions) first; the Build strategy row lists this task's scope.
+- Add the factory that builds a `ToolLoopConfig` from core's `ToolService` and `AiServiceContext` (built once per AI service), core's `StaticToolResolver` (from `createContextFromStaticToolsAndProviders`, used by every `DefaultAiServices` call site), and the `ToolLoopRunner` field on `AiServiceContext`, defaulting to `ToolLoopRunner.instance()`.
+- Connect ordinary invocations: blocking with the `sync()` profile and an invoker returning a completed future (join and rethrow the original exception), future with `async()`. Pass `firstRequest` without tool specifications (First request and static tools row). Translate each `ToolLoopResult` ending as today.
+- Connect approval resume through the `resume(ToolApprovalResponse)` start mode with `parameters(..)` (Resume row). Core's resume setup, including `AiServiceStartedEvent`, now runs before the runner's claim (a behavior change listed in PR notes for reviewers); add a test that a resume failing its claim fires the started event before the error.
+- Connect both tool-aware reprompt paths (`ToolAwareRepromptExecutor.wrap` and `wrapAsync`) with `firstResponse(..)` and `reusingToolsOf(previousResult)`, each with a fresh round budget.
+- Turn `ToolService.executeInferenceAndToolsLoop(.., Function)` into the deprecated temporary adapter over the runner (Task 01, decision 1); `FrameworkWholeLoopDelegationTest` must still pass through it.
+- Delete the blocking and future loops (`toolsLoop`, `AsyncToolLoop`, and their resume wiring) once nothing calls them.
 - Exercise a blocking service with sync-only dependencies. Capture the execution thread for a single tool and the follow-up model call. Verify the caller observes the original failure type when an operation throws.
 - Hold the future path’s memory write incomplete. Verify the invocation yields an incomplete future, the next model call waits for persistence, and completing the write allows progression. Preserve invocation context and cancellation propagation.
 
 ## Affected areas
 
-`DefaultAiServices`, `ToolService`, `ToolAwareRepromptExecutor`, `AiServicesAsyncTest`, `ToolAwareRepromptExecutorTest`, and approval tests.
+`DefaultAiServices`, `AiServiceContext`, `ToolService`, `ToolAwareRepromptExecutor`, `AiServicesAsyncTest`, `ToolAwareRepromptExecutorTest`, approval tests, and `FrameworkWholeLoopDelegationTest`.
 
 ## Done when
 
 - [ ] Ordinary, resumed, and reprompt invocations pass their baseline tests through the shared driver.
 - [ ] Blocking and asynchronous callers retain their respective hook, threading, and exception behavior.
+- [ ] The Task 01 baseline suites and `AiServiceRoundTripLimitTest` pass for blocking and future, and the old blocking and future loops are gone.
+
+## Session rules
+
+Leave all work uncommitted for the user's review. No spotless. No PR. Raise any conflict with a recorded decision instead of changing it.
 
 [Return to the task plan](PLAN.md)
