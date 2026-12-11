@@ -304,3 +304,6 @@ model.chat(userMessage, new StreamingChatResponseHandler() {
 
 When `StreamingHandle.cancel()` is called, LangChain4j will close the connection and stop the streaming.
 Once `StreamingHandle.cancel()` has been called, `StreamingChatResponseHandler` will not receive any further callbacks.
+
+To cancel a streaming [AI Service](/tutorials/ai-services), call `cancel()` on its `TokenStream`
+(see [Streaming Cancellation](/tutorials/ai-services#streaming-cancellation)).

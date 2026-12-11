@@ -130,6 +130,9 @@ class AiServiceToolCompensationTest {
     private static final String CREDIT_ROLLED_BACK =
             "Tool 'credit' was executed successfully but was rolled back because tool 'withdraw' failed";
 
+    private static final String NOT_EXECUTED_BECAUSE_CANCELLED =
+            "The invocation was cancelled before this tool was executed";
+
     private static final String CREDIT_ROLLED_BACK_ON_CANCELLATION =
             "Tool 'credit' was executed successfully but was rolled back because the invocation was cancelled";
 
@@ -2303,6 +2306,42 @@ class AiServiceToolCompensationTest {
         assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLBACK_FAILED_ON_CANCELLATION);
     }
 
+    @Test
+    void token_stream_should_roll_back_the_tools_that_ran_when_it_is_cancelled_from_outside_its_callbacks() {
+
+        Bank bank = new Bank();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        CompletableFuture<ToolCompensatedEvent> compensated = new CompletableFuture<>();
+        MockStreamingChatModel model =
+                MockStreamingChatModel.thatResponds(AiMessage.from(CREDIT), AiMessage.from("done"));
+
+        TokenStreamAssistant assistant = AiServices.builder(TokenStreamAssistant.class)
+                .streamingChatModel(model)
+                .chatMemory(memory)
+                .tools(bank)
+                .compensateOnToolErrors(true)
+                .registerListener((ToolCompensatedEventListener) compensated::complete)
+                .build();
+
+        // no callback of this stream gets a streaming handle to cancel with
+        List<Object> ended = new CopyOnWriteArrayList<>();
+        TokenStream tokenStream = assistant.chat("transfer");
+        tokenStream
+                .onToolExecuted(toolExecution -> tokenStream.cancel())
+                .onCompleteResponse(ended::add)
+                .onError(ended::add)
+                .start();
+
+        assertThat(compensated)
+                .succeedsWithin(10, SECONDS)
+                .extracting(ToolCompensatedEvent::reason)
+                .isEqualTo(CompensationReason.INVOCATION_CANCELLED);
+        assertThat(bank.calls).containsExactly("credit:Mario", "uncredit:Mario");
+        assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLED_BACK_ON_CANCELLATION);
+        assertThat(model.requests()).hasSize(1);
+        assertThat(ended).isEmpty();
+    }
+
     @ParameterizedTest
     @MethodSource("modesAndErrorHandling")
     void should_not_roll_back_when_compensation_is_not_enabled(Mode mode, ErrorHandling errorHandling) {
@@ -3130,7 +3169,7 @@ class AiServiceToolCompensationTest {
     }
 
     @Test
-    void token_stream_should_finish_and_save_the_round_before_rolling_back_when_cancelled_during_sequential_tools() {
+    void token_stream_should_start_no_further_tool_and_save_the_round_before_rolling_back_when_cancelled_during_sequential_tools() {
 
         CancellingBank bank = new CancellingBank();
         ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
@@ -3155,15 +3194,14 @@ class AiServiceToolCompensationTest {
                 .onError(completed::completeExceptionally)
                 .start();
 
-        // credit cancels the invocation while the tools of the round run one after the other
-        assertThat(bank.calls)
-                .containsExactly("credit:Mario", "credit finished", "withdraw:Mario", "uncredit:Mario");
+        // credit cancels the invocation while the tools of the round run one after the other: withdraw does not start
+        assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "uncredit:Mario");
         assertThat(compensatedEvents).singleElement().satisfies(event -> {
             assertThat(event.request().name()).isEqualTo("credit");
             assertThat(event.reason()).isEqualTo(CompensationReason.INVOCATION_CANCELLED);
         });
         assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLED_BACK_ON_CANCELLATION);
-        assertThat(toolResultTexts(memory, "withdraw")).containsExactly("withdrawn");
+        assertThat(toolResultTexts(memory, "withdraw")).containsExactly(NOT_EXECUTED_BECAUSE_CANCELLED);
         assertThat(model.requests()).hasSize(1);
         assertThat(completed).isNotDone();
     }
@@ -3192,10 +3230,11 @@ class AiServiceToolCompensationTest {
                 .onError(completed::completeExceptionally)
                 .start();
 
-        // credit cancels the invocation: the round ends and its results are saved, but nothing more is sent
-        assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "withdraw:Mario");
+        // credit cancels the invocation: withdraw does not start, the results of the round are saved, and nothing more
+        // is sent
+        assertThat(bank.calls).containsExactly("credit:Mario", "credit finished");
         assertThat(toolResultTexts(memory, "credit")).containsExactly("credited");
-        assertThat(toolResultTexts(memory, "withdraw")).containsExactly("withdrawn");
+        assertThat(toolResultTexts(memory, "withdraw")).containsExactly(NOT_EXECUTED_BECAUSE_CANCELLED);
         assertThat(model.requests()).hasSize(1);
         assertThat(completed).isNotDone();
     }
@@ -3308,15 +3347,11 @@ class AiServiceToolCompensationTest {
                 .start();
 
         // credit cancels the invocation while the round runs, and then its results cannot be saved
-        assertThat(bank.calls)
-                .containsExactly("credit:Mario", "credit finished", "withdraw:Mario", "uncredit:Mario");
+        assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "uncredit:Mario");
         assertThat(compensatedEvents).singleElement().satisfies(event -> assertThat(event.reason())
                 .isEqualTo(CompensationReason.INVOCATION_CANCELLED));
-        assertThat(completed)
-                .failsWithin(10, SECONDS)
-                .withThrowableOfType(ExecutionException.class)
-                .havingCause()
-                .isSameAs(memory.failure);
+        // a cancelled stream delivers nothing more, a failure included: it is logged
+        assertThat(completed).isNotDone();
         assertThat(model.requests()).hasSize(1);
     }
 
@@ -3347,16 +3382,16 @@ class AiServiceToolCompensationTest {
                 .onError(ignored -> {})
                 .start();
 
-        // credit cancels the invocation while the round runs; the result of credit is saved, and then saving fails
-        assertThat(bank.calls)
-                .containsExactly("credit:Mario", "credit finished", "withdraw:Mario", "uncredit:Mario");
+        // credit cancels the invocation while the round runs, so withdraw does not start; the result of credit is
+        // saved, and then saving fails
+        assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "uncredit:Mario");
         assertThat(compensatedEvents).singleElement().satisfies(event -> assertThat(event.reason())
                 .isEqualTo(CompensationReason.INVOCATION_CANCELLED));
         assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLED_BACK_ON_CANCELLATION);
         if (savingFailure == SavingFailure.ADDING_THE_SECOND_RESULT) {
             assertThat(toolResultTexts(memory, "withdraw")).isEmpty();
         } else {
-            assertThat(toolResultTexts(memory, "withdraw")).containsExactly("withdrawn");
+            assertThat(toolResultTexts(memory, "withdraw")).containsExactly(NOT_EXECUTED_BECAUSE_CANCELLED);
         }
         assertThat(model.requests()).hasSize(1);
     }
@@ -3668,8 +3703,6 @@ class AiServiceToolCompensationTest {
         return new AiServiceTokenStream(AiServiceTokenStreamParameters.builder()
                 .messages(messages)
                 .toolServiceContext(toolServiceContext)
-                .toolArgumentsErrorHandler(ToolArgumentsErrorHandler.failInvocation())
-                .toolExecutionErrorHandler(ToolExecutionErrorHandler.sendExceptionMessageToLlm())
                 .completeResponseProcessingExecutor(completeResponseProcessingExecutor)
                 .toolExecutor(toolExecutor)
                 .context(context)
