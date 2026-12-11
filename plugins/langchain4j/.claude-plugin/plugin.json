@@ -1,0 +1,12 @@
+{
+    "name": "langchain4j",
+    "version": "1.0.0",
+    "description": "Build JVM LLM apps and agents with LangChain4j: AI Services, tools, RAG, MCP client, and agentic workflows.",
+    "author": {
+        "name": "LangChain4j"
+    },
+    "homepage": "https://docs.langchain4j.dev",
+    "repository": "https://github.com/langchain4j/langchain4j",
+    "license": "Apache-2.0",
+    "keywords": ["langchain4j", "java", "llm", "ai-services", "rag", "mcp", "agents"]
+}
