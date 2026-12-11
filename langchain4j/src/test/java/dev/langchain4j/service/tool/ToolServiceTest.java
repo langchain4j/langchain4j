@@ -606,6 +606,7 @@ class ToolServiceTest {
 
     private static List<String> toolResultTexts(ChatMemory memory) {
         return memory.messages().stream()
+                .filter(ToolExecutionResultMessage.class::isInstance)
                 .map(message -> ((ToolExecutionResultMessage) message).text())
                 .toList();
     }
@@ -640,6 +641,8 @@ class ToolServiceTest {
                 DUMMY_CONTEXT,
                 AiServiceListenerRegistrar.newInstance(false));
         ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        // the AiMessage with the tool calls is stored before their results, as during an AI Service call
+        memory.add(AiMessage.from(first, second));
 
         toolService.failRoundBeforeRethrow(
                 round,
@@ -665,6 +668,8 @@ class ToolServiceTest {
                 .isError(true)
                 .build();
         ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        // the AiMessage with the tool calls is stored before their results, as during an AI Service call
+        memory.add(AiMessage.from(first, second));
 
         assertThat(new ToolService()
                         .saveResultsOfFailedRoundAsync(
