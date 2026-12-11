@@ -20,7 +20,7 @@ public class PineconeServerlessIndexConfig implements PineconeIndexConfig {
                                   String region,
                                   String deletionProtection) {
         this.dimension = ensureNotNull(dimension, "dimension");
-        this.cloud = ensureNotBlank(cloud, "cloud");
+        this.cloud = ensureNotBlank(cloud, "cloud").toLowerCase(Locale.ROOT); // the API lists clouds in lower case: "aws", "gcp", "azure"
         this.region = ensureNotBlank(region, "region");
         this.deletionProtection = getOrDefault(deletionProtection, "enabled");
     }
@@ -39,8 +39,7 @@ public class PineconeServerlessIndexConfig implements PineconeIndexConfig {
     public void createIndex(Pinecone pinecone, String index) {
         ensureNotNull(pinecone, "pinecone");
         ensureNotNull(index, "index");
-        String lowerCaseCloud = cloud.toLowerCase(Locale.ROOT); // the API lists clouds in lower case: "aws", "gcp", "azure"
-        pinecone.createServerlessIndex(index, "cosine", dimension, lowerCaseCloud, region, deletionProtection, null);
+        pinecone.createServerlessIndex(index, "cosine", dimension, cloud, region, deletionProtection, null);
     }
 
     public static Builder builder() {
@@ -70,9 +69,12 @@ public class PineconeServerlessIndexConfig implements PineconeIndexConfig {
         }
 
         /**
+         * Sets the deletion protection of the index that is created when it does not exist yet.
+         * It does not change an index that already exists.
+         *
          * @param deletionProtection (Optional) {@code "enabled"} to prevent the index from being deleted
          *                           until deletion protection is disabled, or {@code "disabled"} to allow deleting it.
-         *                           If not provided, {@code "enabled"} will be used.
+         *                           If not provided or {@code null}, {@code "enabled"} will be used.
          */
         public Builder deletionProtection(String deletionProtection) {
             this.deletionProtection = deletionProtection;
