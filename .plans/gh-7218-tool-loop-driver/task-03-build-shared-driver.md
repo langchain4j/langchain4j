@@ -17,6 +17,7 @@ Give one implementation ownership of round progression and the lifetime of in-fl
 
 ## Done when
 
+- [ ] A caller outside the LangChain4j service packages can use the agreed entry point with framework-supplied invokers. The driver owns the next-round decision, guardrail execution, and cancellation.
 - [ ] One loop decides when to continue, suspend, return immediately, complete, or fail.
 - [ ] An adapter can request an eager start without managing round state or cleanup.
 - [ ] The driver uses one eligibility rule for eager starts and completed responses.
