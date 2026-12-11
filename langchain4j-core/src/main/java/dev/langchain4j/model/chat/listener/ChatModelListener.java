@@ -5,7 +5,8 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 
 /**
- * A {@link ChatModel} listener that listens for requests, responses and errors.
+ * A {@link ChatModel} listener that listens for requests, responses, errors
+ * and the first chunk of a streamed response.
  *
  * <p><b>Threading — these callbacks must not block.</b> They are always invoked synchronously, on the model's own
  * threads: on the synchronous API ({@code chat}) the caller's thread; on the asynchronous and reactive APIs
@@ -43,6 +44,27 @@ public interface ChatModelListener {
      *                        or between multiple listeners.
      */
     default void onResponse(ChatModelResponseContext responseContext) {
+
+    }
+
+    /**
+     * This method is called once per streamed call, when the first chunk of the streamed response arrives:
+     * the first non-empty partial text, thinking or tool call. It is not called for a stream that produces
+     * no partial chunk, for example a stream that only delivers an assembled tool call or an error.
+     * The listener gets the arrival time of the first chunk by reading the clock itself, as
+     * {@link #onResponse(ChatModelResponseContext)} does today; that time is the time to first chunk
+     * (time to first token) of the call.
+     * <p>
+     * Like the other methods, this method must not block: it is invoked synchronously, on the model's own
+     * threads, before the chunk is passed to the application.
+     *
+     * @param partialResponseContext The first-chunk context.
+     *                               It contains the corresponding {@link ChatRequest} and attributes.
+     *                               The attributes can be used to pass data between methods of this listener
+     *                               or between multiple listeners.
+     * @since 1.26.0
+     */
+    default void onFirstPartialResponse(ChatModelPartialResponseContext partialResponseContext) {
 
     }
 

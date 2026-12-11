@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Flow.Publisher;
 import java.util.concurrent.Flow.Subscriber;
 import java.util.concurrent.Flow.Subscription;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.InternalFlowUtils.failPublisherOnThrow;
@@ -30,6 +31,7 @@ import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.model.ModelProvider.OTHER;
+import static dev.langchain4j.model.chat.ChatModelListenerUtils.onFirstPartialResponse;
 import static dev.langchain4j.model.chat.ChatModelListenerUtils.onRequest;
 import static dev.langchain4j.model.chat.ChatModelListenerUtils.onResponse;
 
@@ -111,38 +113,64 @@ public interface StreamingChatModel {
         StreamingChatHandlerGuard guard = new StreamingChatHandlerGuard(handler);
         StreamingChatResponseHandler observingHandler = new StreamingChatResponseHandler() {
 
+            private final AtomicBoolean firstChunkNotified = new AtomicBoolean();
+
+            /**
+             * Notifies the listeners of the first chunk of this streamed call, at most once.
+             * It is called before the chunk is passed to the application handler, so the time the
+             * listeners record is the model's time to first chunk, not including the time the
+             * application spends handling the chunk.
+             */
+            private void notifyFirstChunk() {
+                if (firstChunkNotified.compareAndSet(false, true)) {
+                    notifyListenersIgnoringFailures(() -> onFirstPartialResponse(
+                            finalChatRequest, modelProvider, attributes, invocationId, listeners));
+                }
+            }
+
             @Override
             public void onPartialResponse(String partialResponse) {
+                if (partialResponse != null && !partialResponse.isEmpty()) {
+                    notifyFirstChunk();
+                }
                 handler.onPartialResponse(partialResponse);
             }
 
             @Override
             public void onPartialResponse(PartialResponse partialResponse, PartialResponseContext context) {
+                notifyFirstChunk();
                 handler.onPartialResponse(partialResponse, context);
             }
 
             @Override
             public void onPartialThinking(PartialThinking partialThinking) {
+                notifyFirstChunk();
                 handler.onPartialThinking(partialThinking);
             }
 
             @Override
             public void onPartialThinking(PartialThinking partialThinking, PartialThinkingContext context) {
+                notifyFirstChunk();
                 handler.onPartialThinking(partialThinking, context);
             }
 
             @Override
             public void onPartialToolCall(PartialToolCall partialToolCall) {
+                notifyFirstChunk();
                 handler.onPartialToolCall(partialToolCall);
             }
 
             @Override
             public void onPartialToolCall(PartialToolCall partialToolCall, PartialToolCallContext context) {
+                notifyFirstChunk();
                 handler.onPartialToolCall(partialToolCall, context);
             }
 
             @Override
             public void onCompleteToolCall(CompleteToolCall completeToolCall) {
+                // Deliberately not a first chunk: an assembled tool call that arrives with no partial
+                // text, thinking or tool-call chunk before it must not fabricate a zero-duration
+                // time-to-first-chunk sample.
                 handler.onCompleteToolCall(completeToolCall);
             }
 
@@ -212,7 +240,9 @@ public interface StreamingChatModel {
      * never throws: any failure, including an invalid request, reaches the subscriber's {@code onError}.
      * <p>
      * Registered {@link ChatModelListener}s are invoked: {@code onRequest} on each new subscription
-     * (just before the underlying request goes out), {@code onResponse} after the terminal
+     * (just before the underlying request goes out), {@code onFirstPartialResponse} when the first
+     * non-empty partial chunk arrives for that subscription (before the chunk is passed to the
+     * subscriber), {@code onResponse} after the terminal
      * {@link ChatResponse} is emitted, {@code onError} on failure.
      * <p>
      * If the {@link Subscriber} throws from {@code onNext} (or any other signal method), it violates the
@@ -274,6 +304,7 @@ public interface StreamingChatModel {
                     innerPublisher.subscribe(new Subscriber<>() {
 
                         private ChatResponse completeResponse;
+                        private final AtomicBoolean firstChunkNotified = new AtomicBoolean();
 
                         @Override
                         public void onSubscribe(Subscription subscription) {
@@ -282,6 +313,20 @@ public interface StreamingChatModel {
 
                         @Override
                         public void onNext(ChatModelStreamingEvent event) {
+                            if (event instanceof PartialResponse
+                                    || event instanceof PartialThinking
+                                    || event instanceof PartialToolCall) {
+                                // An assembled CompleteToolCall with no partial event before it is
+                                // deliberately not a first chunk: it must not fabricate a
+                                // zero-duration time-to-first-chunk sample.
+                                // The notification goes out before the chunk reaches the subscriber,
+                                // so the time the listeners record is the model's time to first chunk,
+                                // not including the time the subscriber spends handling the chunk.
+                                if (firstChunkNotified.compareAndSet(false, true)) {
+                                    notifyListenersIgnoringFailures(() -> onFirstPartialResponse(
+                                            finalChatRequest, provider, attributes, invocationId, listeners));
+                                }
+                            }
                             if (event instanceof CompleteResponse completeResponseEvent) {
                                 completeResponse = completeResponseEvent.chatResponse();
                             }
