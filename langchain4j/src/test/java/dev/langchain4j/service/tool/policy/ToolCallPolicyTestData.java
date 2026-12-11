@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool.policy;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolHint;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.invocation.InvocationContext;
@@ -30,6 +31,14 @@ final class ToolCallPolicyTestData {
                 .toolSpecification(ToolSpecification.builder().name(name).build())
                 .toolExecutor((request, memoryId) -> "done")
                 .build();
+    }
+
+    static AiServiceTool aiServiceTool(String name, ToolHint... hints) {
+        return aiServiceTool(name).toBuilder().hints(hints).build();
+    }
+
+    static ToolCallPolicyRequest request(List<AiServiceTool> tools, ToolExecutionRequest... calls) {
+        return request(calls).toBuilder().tools(tools).build();
     }
 
     static ToolCallPolicyRequest request(ToolExecutionRequest... calls) {

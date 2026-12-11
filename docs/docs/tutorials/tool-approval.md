@@ -489,7 +489,8 @@ checked either.
 | `ToolCallPolicy.limitCalls("searchWeb", 3)` | The LLM can call `searchWeb` at most 3 times per user message; calls over the limit are denied with a text that names the limit (or your own text: `limitCalls(name, max, toolResultText)`). It also counts the calls that a small memory window no longer holds, except calls the window dropped before a suspension, which a resume no longer knows. A call limit never requires approval, so an AI Service whose only policy is a call limit needs no resume method. |
 | `ToolCallPolicy.forEachToolCall((call, request) -> ...)` | Your own decision for each call (see [below](#your-own-policy)). |
 | `ToolCallPolicy.strictest(p1, p2, ...)` | Combines policies: for each call, the strictest decision wins (deny, then require approval by the application only, then require approval, then allow). When several policies give the strictest decision for a call, the decision of the first of them (in the order given) is used, with its tool result text or approval reason and its attributes. |
-| `McpToolCallPolicy.requireApprovalForSideEffects()` | For [MCP](/tutorials/mcp#approving-mcp-tool-calls) tools: calls must be approved unless the MCP server marks the tool as read-only, or as a tool that only adds data and does not interact with external entities (so sending an email must be approved, while a read-only tool such as a web search runs). The hints come from the server, so the policy relies on them only for servers whose client trusts them (`DefaultMcpClient.builder().trustToolHints(true)`): every call of a tool of another server must be approved. Only tools with an MCP tool source, such as the tools of an `McpToolProvider`, count as MCP tools: other tools, also MCP tools given with `tools(Map)`, are allowed. |
+| `ToolCallPolicy.requireApprovalForSideEffects()` | Calls must be approved unless the [hints](#approval-by-what-a-tool-does-tool-hints) of the tool say that it only reads, or that it only adds data and stays inside a closed world. A tool without hints is the worst case, so its calls must be approved. |
+| `ToolCallPolicy.requireApprovalUnlessAll(ToolHint.READ_ONLY, ToolHint.CLOSED_WORLD)` | Calls must be approved unless the tool has **all** the given [hints](#approval-by-what-a-tool-does-tool-hints). |
 
 For example, to ask before transfers and allow at most 5 web searches per question:
 
@@ -497,6 +498,132 @@ For example, to ask before transfers and allow at most 5 web searches per questi
 ToolCallPolicy policy = ToolCallPolicy.strictest(
         ToolCallPolicy.requireApprovalFor("transferMoney"),
         ToolCallPolicy.limitCalls("searchWeb", 5));
+```
+
+### Approval by what a tool does: tool hints
+
+Naming every tool that needs approval works for a few tools. With many tools, or with tools that come from an
+[MCP](/tutorials/mcp) server, it is easier to say what a tool does, and let a policy decide by that. A tool says it with
+**hints**:
+
+```java
+class BankTools {
+
+    @Tool(description = "Returns the balance of an account", hints = ToolHint.READ_ONLY)
+    double getBalance(String accountId) {
+        ...
+    }
+
+    @Tool(description = "Adds a note to an account", hints = {ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD})
+    void addNote(String accountId, String note) {
+        ...
+    }
+
+    @Tool("Transfers money between two accounts")
+    void transferMoney(String fromAccountId, String toAccountId, double amount) {
+        ...
+    }
+}
+
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
+        .tools(new BankTools())
+        .toolCallPolicy(ToolCallPolicy.requireApprovalForSideEffects())
+        .build();
+```
+
+Here `getBalance` and `addNote` run without approval, and every call of `transferMoney` must be approved.
+
+There are three hints. They are the same three facts as the tool annotations of MCP:
+
+| `ToolHint` | The tool... | MCP tool annotation | MCP default |
+|---|---|---|---|
+| `READ_ONLY` | does not modify its environment: it only reads or computes. For example, a tool that returns a balance or searches the web. | `readOnlyHint: true` | `false` |
+| `NON_DESTRUCTIVE` | performs only additive updates: it may add data, but never deletes or overwrites anything. For example, a tool that adds a note. An overwrite is destructive, also of one value: a tool that sets a status or changes an address is not `NON_DESTRUCTIVE`. | `destructiveHint: false` | `true` |
+| `CLOSED_WORLD` | has a closed domain of interaction: it does not interact with an open world of external entities. For example, the world of a web search tool is open, whereas that of a memory tool is not. | `openWorldHint: false` | `true` |
+
+Each hint is a **safe claim**: it says that the tool is safe in one way. A tool without hints is the worst case: it
+may change, delete or overwrite data, and may reach the outside world. So a hint you forget leads to more approvals,
+never to fewer. MCP works the same way: a missing annotation means its default, which is the worst case. This is why
+the names of the hints are the safe side of the MCP annotations: `NON_DESTRUCTIVE` is `destructiveHint: false`, and
+`CLOSED_WORLD` is `openWorldHint: false`.
+
+A tool with `READ_ONLY` also has `NON_DESTRUCTIVE`: a tool that changes nothing does not delete or overwrite anything
+either. `AiServiceTool.hints()` returns the hints of a tool, with `NON_DESTRUCTIVE` added in this case.
+
+LangChain4j does not check the hints: a tool marked `READ_ONLY` that deletes data still deletes it. Give a hint only
+when it is true for every call of the tool, whatever its arguments. Not destructive does not mean harmless: sharing a
+document, granting a role or placing an order only adds data. The hints are not sent to the LLM.
+
+For a tool that is not a `@Tool` method, set the hints on the builder. Hints set there replace the hints of the
+`@Tool` method that the tool runs:
+
+```java
+AiServiceTool tool = AiServiceTool.builder()
+        .toolSpecification(toolSpecification)
+        .toolExecutor(toolExecutor)
+        .hints(ToolHint.READ_ONLY)
+        .build();
+```
+
+The tools of an `McpToolProvider` get their hints from the tool annotations of their MCP server, but only when the
+client trusts the hints of its server (see [Approving MCP tool calls](/tutorials/mcp#approving-mcp-tool-calls)).
+
+Two policies decide by the hints:
+
+- `ToolCallPolicy.requireApprovalForSideEffects()`: a call runs without approval when its tool is `READ_ONLY`, or both
+  `NON_DESTRUCTIVE` and `CLOSED_WORLD`. Every other call must be approved. This is the same rule as MCP clients that
+  run read-only tools, and non-destructive tools of a closed world, without asking.
+- `ToolCallPolicy.requireApprovalUnlessAll(hints...)`: a call runs without approval only when its tool has **all** the
+  given hints. For example, `requireApprovalUnlessAll(ToolHint.READ_ONLY, ToolHint.CLOSED_WORLD)` lets only the tools
+  that read and stay inside a closed world run. Each hint in the list makes the policy stricter: removing one lets more
+  calls run without approval. The list cannot be empty.
+
+| Hints of the tool | `requireApprovalForSideEffects()` | `requireApprovalUnlessAll(READ_ONLY, CLOSED_WORLD)` |
+|---|---|---|
+| `READ_ONLY`, `CLOSED_WORLD` (a balance) | runs | runs |
+| `READ_ONLY` (a web search) | runs | must be approved |
+| `NON_DESTRUCTIVE`, `CLOSED_WORLD` (adding a note) | runs | must be approved |
+| `NON_DESTRUCTIVE` (sending an email) | must be approved | must be approved |
+| none (a transfer) | must be approved | must be approved |
+
+The approval reason says what the tool may do, for example "The tool may change data (no READ_ONLY hint) and may reach
+the outside world (no CLOSED_WORLD hint)."
+
+:::caution
+Under `requireApprovalForSideEffects()`, a read-only tool runs without approval also when it reaches the outside
+world, as a web search or fetching a URL does. It changes nothing, but its arguments can carry data from the
+conversation to a third party, and what it returns can contain instructions for the LLM. To require approval for these
+calls too, use the stricter policy:
+
+```java
+ToolCallPolicy policy = ToolCallPolicy.requireApprovalUnlessAll(ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD);
+```
+
+Or add the tool by name:
+
+```java
+ToolCallPolicy policy = ToolCallPolicy.strictest(
+        ToolCallPolicy.requireApprovalForSideEffects(),
+        ToolCallPolicy.requireApprovalFor("searchWeb"));
+```
+:::
+
+A call of a tool that the AI Service does not know (the LLM made up its name) is allowed by both policies: there is
+no tool to run, so the AI Service handles it as every call of an unknown tool.
+
+Your own policy can read the hints too, from `call.tool().hints()`. Each hint is a safe claim, so check that the hint
+is **missing** before you require approval:
+
+```java
+ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) -> {
+    AiServiceTool tool = call.tool();
+    if (tool == null || tool.hints().contains(ToolHint.CLOSED_WORLD)) {
+        return ToolCallPolicyDecision.allow();
+    }
+    return ToolCallPolicyDecision.requireApproval("The tool may reach the outside world");
+});
 ```
 
 ### Your own policy
@@ -1002,7 +1129,7 @@ Recommendations:
   allowing more in the policy: the policy still marks the risky calls, and the approver takes only the clear cases.
 - **To let through some calls that another policy requires approval for, use an approver.** `strictest(...)` can only
   make a combination stricter, so a policy cannot loosen a built-in policy such as
-  `McpToolCallPolicy.requireApprovalForSideEffects()`.
+  `ToolCallPolicy.requireApprovalForSideEffects()`.
 - **An automatic tool call approver acts in the name of a person, so make it at least as careful as that person.**
   Approve only what you could check: a known amount, a known recipient, a tool that is safe in your application.
   Escalate everything else.
@@ -1242,12 +1369,12 @@ To let a model approve too, use `DecisionModelToolCallApprover` (see
 </details>
 
 <details>
-<summary>9. MCP tools: approve a known safe tool that the MCP policy holds back</summary>
+<summary>9. MCP tools: approve a known safe tool that the side-effects policy holds back</summary>
 
-`McpToolCallPolicy.requireApprovalForSideEffects()` requires approval for every MCP tool that the server does not mark
-as read-only, or as non-destructive and closed to external entities, and for every tool of a server whose hints the
-client does not trust. If you know that one of these tools is safe in your application, for example a tool that only creates
-a draft, approve its calls with an approver. A second policy could not do this, because `strictest(...)` can only make
+`ToolCallPolicy.requireApprovalForSideEffects()` requires approval for every MCP tool that the server does not mark
+as read-only, or as non-destructive and closed world, and for every tool of a server whose hints the client does not
+trust (see [tool hints](#approval-by-what-a-tool-does-tool-hints)). If you know that one of these tools is safe in your
+application, for example a tool that only creates a draft, approve its calls with an approver. A second policy could not do this, because `strictest(...)` can only make
 the decision stricter:
 
 ```java
@@ -1255,7 +1382,7 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .chatModel(chatModel)
         .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
         .toolProvider(mcpToolProvider)
-        .toolCallPolicy(McpToolCallPolicy.requireApprovalForSideEffects())
+        .toolCallPolicy(ToolCallPolicy.requireApprovalForSideEffects())
         .toolCallApprover(ToolCallApprover.forEachToolCall((call, request) ->
                 call.toolName().equals("create_draft")
                         ? ToolCallApproverDecision.approve()
@@ -2024,7 +2151,8 @@ tool call policy: when the AI Service has a policy or a tool that requires appro
 
 A framework that runs the tool guardrails in its own loop, without `ToolService`, finds the steps in
 [Running the tool guardrails in your own tool loop](/tutorials/tool-guardrails#running-the-tool-guardrails-in-your-own-tool-loop).
-For MCP tools, `McpToolCallPolicy.hasSideEffectsToApprove(...)` tells whether a call of a tool must be approved (see
+To decide by what a tool does, read the [hints](#approval-by-what-a-tool-does-tool-hints) of the tool with
+`AiServiceTool.hints()`. The tools of an `McpToolProvider` have the hints of a trusted MCP server (see
 [Using MCP without AI Services](/tutorials/mcp#using-mcp-without-ai-services)).
 
 ## Security notes
@@ -2059,8 +2187,9 @@ For MCP tools, `McpToolCallPolicy.hasSideEffectsToApprove(...)` tells whether a 
   review, a call that a guardrail blocked or restructured also keeps the arguments the LLM sent. If the reviewing
   model comes from another provider than the model of the AI Service, that provider receives these arguments too. Do
   not rely on a guardrail to keep a value from the reviewing model.
-- MCP tool hints come from the MCP server: `McpToolCallPolicy` relies on them only for the servers whose client has
-  `trustToolHints(true)`. Set it only for servers you control or trust.
+- Tool hints are claims, and LangChain4j does not check them. MCP tool hints come from the MCP server: an
+  `McpToolProvider` gives them to its tools only for the servers whose client has `trustToolHints(true)`. Set it only
+  for servers you control or trust.
 
 ## Testing
 

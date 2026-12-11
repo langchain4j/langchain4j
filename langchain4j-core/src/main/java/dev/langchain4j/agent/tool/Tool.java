@@ -122,4 +122,24 @@ public @interface Tool {
      */
     @Experimental
     boolean requiresApproval() default false;
+
+    /**
+     * Hints about what this tool does, such as {@link ToolHint#READ_ONLY}. Each hint is a claim of the author of the
+     * tool that the tool is safe in one way; LangChain4j does not check it. A tool policy can use the hints to decide
+     * which calls run without approval, for example {@code ToolCallPolicy.requireApprovalForSideEffects()} of AI
+     * Services:
+     * <pre>{@code
+     * @Tool(description = "Returns the balance of an account", hints = ToolHint.READ_ONLY)
+     * double getBalance(String accountId) {
+     *     ...
+     * }
+     * }</pre>
+     * The hints are not sent to the LLM. A tool without hints is treated as the worst case: it may change or delete
+     * data and may reach the outside world. See {@link ToolHint}.
+     *
+     * @return the hints of this tool, none by default.
+     * @since 1.26.0
+     */
+    @Experimental
+    ToolHint[] hints() default {};
 }

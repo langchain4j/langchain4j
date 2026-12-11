@@ -4,6 +4,8 @@ import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolHint;
 import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.mcp.client.DefaultMcpClient;
@@ -41,12 +43,19 @@ import org.jspecify.annotations.Nullable;
  * servers you trust (see {@link #requireApprovalForSideEffects()}).
  *
  * @since 1.25.0
+ * @deprecated use {@link ToolCallPolicy#requireApprovalForSideEffects()} instead. It applies the same rule to the
+ * {@link AiServiceTool#hints() hints} of every tool: {@link McpToolProvider} gives the tools of a trusted MCP server the
+ * hints of their tool annotations, and the tools of other MCP servers no hints. The difference: this class judges only
+ * MCP tools and allows every other call, while {@link ToolCallPolicy#requireApprovalForSideEffects()} also requires
+ * approval for the calls of your own tools ({@code @Tool} methods and programmatic tools) that have no hints, or hints
+ * that are not enough. Give your own tools hints with {@link Tool#hints()} or {@link AiServiceTool.Builder#hints(ToolHint...)}.
+ * This class will be removed in a later version.
  */
 @Experimental
+@Deprecated(since = "1.26.0", forRemoval = true)
 public final class McpToolCallPolicy {
 
-    // set by McpToolProvider on the tools of a client that trusts the hints of its server
-    static final String TRUSTED_TOOL_HINTS = "langchain4j.mcp.trustedToolHints";
+    static final String TRUSTED_TOOL_HINTS = McpToolProvider.TRUSTED_TOOL_HINTS;
 
     private McpToolCallPolicy() {}
 
@@ -119,7 +128,13 @@ public final class McpToolCallPolicy {
      * The policy works with every kind of AI Service, including asynchronous, streaming and reactive ones.
      *
      * @return the policy.
+     * @deprecated use {@link ToolCallPolicy#requireApprovalForSideEffects()} instead, which reads the
+     * {@link AiServiceTool#hints() hints} that {@link McpToolProvider} gives the tools of trusted MCP servers. Unlike this
+     * policy, it also requires approval for the calls of tools that are not MCP tools when they have no hints, or hints
+     * that are not enough: give them hints with {@link Tool#hints()} or
+     * {@link AiServiceTool.Builder#hints(ToolHint...)}. This method will be removed in a later version.
      */
+    @Deprecated(since = "1.26.0", forRemoval = true)
     public static ToolCallPolicy requireApprovalForSideEffects() {
         return RequireApprovalForSideEffectsPolicy.INSTANCE;
     }
@@ -141,7 +156,13 @@ public final class McpToolCallPolicy {
      * @param toolSpecification the specification of an MCP tool, as {@link McpToolProvider} gives it
      * @return {@code true} if a call of the tool must be approved
      * @since 1.25.0
+     * @deprecated use the {@link AiServiceTool#hints() hints} of the tools that {@link McpToolProvider} gives instead:
+     * they are empty for the tools of an MCP server whose hints are not trusted, so a call has no side effect to
+     * approve when its tool's hints contain {@link ToolHint#READ_ONLY}, or both {@link ToolHint#NON_DESTRUCTIVE} and
+     * {@link ToolHint#CLOSED_WORLD}, the rule of {@link ToolCallPolicy#requireApprovalForSideEffects()}. This method
+     * will be removed in a later version.
      */
+    @Deprecated(since = "1.26.0", forRemoval = true)
     public static boolean hasSideEffectsToApprove(ToolSpecification toolSpecification) {
         ensureNotNull(toolSpecification, "toolSpecification");
         Map<String, Object> metadata = toolSpecification.metadata();

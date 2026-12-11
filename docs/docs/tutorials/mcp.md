@@ -550,17 +550,18 @@ If the tool has icons, they are exposed under the `McpToolMetadataKeys.ICONS` ke
 
 ### Approving MCP tool calls
 
-`McpToolCallPolicy.requireApprovalForSideEffects()` is a [tool call policy](/tutorials/tool-approval#tool-call-policies)
-that makes calls of MCP tools wait for approval, unless a trusted MCP server marks the tool as read-only
-(`readOnlyHint: true`), or as a tool that only adds data (`destructiveHint: false`) and does not interact with
-external entities (`openWorldHint: false`). So a tool that sends an email or posts a message waits for approval,
-even when the server marks it as non-destructive, while a tool that adds a note to a memory kept by the server does
-not, when the server marks it with both hints.
+`ToolCallPolicy.requireApprovalForSideEffects()` is a [tool call policy](/tutorials/tool-approval#tool-call-policies)
+that decides by the [hints](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) of a tool. For MCP tools,
+the hints come from the tool annotations of the MCP server. A call runs without approval when a trusted server marks
+the tool as read-only (`readOnlyHint: true`), or as a tool that only adds data (`destructiveHint: false`) and does not
+interact with an open world of external entities (`openWorldHint: false`). So a tool that sends an email or posts a
+message waits for approval, even when the server marks it as non-destructive, while a tool that adds a note to a memory
+kept by the server does not, when the server marks it with both annotations.
 
-These hints are only what the server says about its own tools, and a server can mark a destructive tool as read-only.
-The MCP specification says: "clients MUST consider tool annotations to be untrusted unless they come from trusted
-servers". So the policy relies on the hints of a server only when its client trusts them, which is not the default.
-Set `trustToolHints(true)` on the client of each server that you control or trust:
+The tool annotations are only what the server says about its own tools, and a server can mark a destructive tool as
+read-only. The MCP specification says: "clients MUST consider tool annotations to be untrusted unless they come from
+trusted servers". So an `McpToolProvider` turns the annotations of a server into hints only when its client trusts
+them, which is not the default. Set `trustToolHints(true)` on the client of each server that you control or trust:
 
 ```java
 McpClient trustedClient = DefaultMcpClient.builder()
@@ -575,17 +576,30 @@ Give the client to the `McpToolProvider` of the AI Service, for example
 a tool approval that waits across a restart can then still tell this server apart from others (a client without a
 key gets a random one at each start, see [Guarding MCP tools](#guarding-mcp-tools)).
 
-Every call of a tool of any other server waits for approval, whatever its hints say. The hints stay in the metadata of
-the tools in both cases (see [above](#mcp-tool-metadata)).
+The provider maps the annotations of a trusted server to hints like this:
+
+| MCP tool annotation | `ToolHint` of the tool | When the server does not send it |
+|---|---|---|
+| `readOnlyHint: true` | `READ_ONLY` | no hint (MCP default: `false`) |
+| `destructiveHint: false` | `NON_DESTRUCTIVE` | no hint (MCP default: `true`) |
+| `openWorldHint: false` | `CLOSED_WORLD` | no hint (MCP default: `true`) |
+
+MCP annotations can say both "safe" and "risky" (`destructiveHint: true` or `false`), and a missing annotation means
+its default, the risky side. LangChain4j hints only say "safe", and a missing hint means the risky side too. So only
+the safe value of each annotation becomes a hint: `destructiveHint: true`, a value that is not a boolean, and a missing
+annotation give no hint. A tool with `READ_ONLY` also has `NON_DESTRUCTIVE`, because MCP says that `destructiveHint` is
+meaningful only when `readOnlyHint` is `false`. `idempotentHint` gives no hint. An annotation that is not in the tool
+annotations but is in the `_meta` field of the tool, with the value `true` or `false`, is used like an annotation.
+
+The tools of any other server have no hints, so every call of them waits for approval, whatever their annotations say.
+The annotations stay in the metadata of the tools in both cases (see [above](#mcp-tool-metadata)).
 A client of your own that wraps another `McpClient`, for example to add logging or metrics, must delegate
 `trustsToolHints()` and `hasExplicitKey()` to the wrapped client. Otherwise their default values apply: the hints of
 the server are not trusted (`false`), and the key counts as chosen by the application (`true`), even when it is a random one.
-A hint that the server does not send counts as its default in the MCP specification: `readOnlyHint: false`,
-`destructiveHint: true` and `openWorldHint: true`, so a tool without hints waits for approval. A hint that is not in the
-tool annotations but is in the `_meta` field of the tool, with the value `true` or `false`, is used like an annotation.
-Calls of tools that do not come from an MCP server are allowed. A tool counts as an MCP tool only when it has an MCP
-tool source, such as the tools of an `McpToolProvider` (set with `toolProvider(...)`): MCP tools that you give to the AI
-Service in another way, for example with `tools(Map)`, are not recognized as MCP tools, so the policy allows their calls.
+
+The same policy also judges the other tools of the AI Service by their hints: a `@Tool` method or a programmatic tool
+without hints waits for approval. Give your own tools hints with `@Tool(hints = ...)` (see
+[tool hints](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints)).
 
 The AI Service needs a chat memory, as in the example below, and a method that resumes a suspended invocation, such as
 `Result<String> resume(ToolApprovalResponse response)` (see [Tool Approval](/tutorials/tool-approval)).
@@ -595,23 +609,37 @@ Assistant assistant = AiServices.builder(Assistant.class)
         .chatModel(chatModel)
         .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
         .toolProvider(mcpToolProvider)
-        .toolCallPolicy(McpToolCallPolicy.requireApprovalForSideEffects())
+        .toolCallPolicy(ToolCallPolicy.requireApprovalForSideEffects())
         .build();
 ```
 
 A read-only tool does not wait for approval, even when it reaches external entities, as a web search or fetching a
-URL does: it changes nothing, but its arguments can carry data from the conversation to a third party. Also, even a
-trusted server can describe a tool wrongly. In both cases, require approval by tool name as well:
+URL does: it changes nothing, but its arguments can carry data from the conversation to a third party. To require
+approval for these calls too, use the stricter policy:
+
+```java
+ToolCallPolicy policy = ToolCallPolicy.requireApprovalUnlessAll(ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD);
+```
+
+Also, even a trusted server can describe a tool wrongly. Then require approval by tool name as well:
 
 ```java
 ToolCallPolicy policy = ToolCallPolicy.strictest(
-        McpToolCallPolicy.requireApprovalForSideEffects(),
+        ToolCallPolicy.requireApprovalForSideEffects(),
         ToolCallPolicy.requireApprovalFor("web_search", "delete_file"));
 ```
 
 The synthetic `list_resources` and `get_resource` tools (see [below](#exposing-resources-automatically-via-synthetic-tools))
-are marked as read-only. Their hints come from the resources presenter, not from a server, so they are trusted
-whatever the clients trust.
+are read-only. Their hints come from the resources presenter, not from a server, so they are trusted whatever the
+clients trust.
+
+:::note
+`McpToolCallPolicy` is deprecated. Replace `McpToolCallPolicy.requireApprovalForSideEffects()` with
+`ToolCallPolicy.requireApprovalForSideEffects()`: MCP tools get the same decisions. The difference is for the other
+tools of the AI Service: `McpToolCallPolicy` allowed all their calls, while `ToolCallPolicy.requireApprovalForSideEffects()`
+requires approval for the calls of tools without hints. Give these tools hints, or combine the policy with
+`strictest(...)` as you need.
+:::
 
 ### MCP tool result conversion
 
@@ -1091,15 +1119,21 @@ String toolResult = mcpClient.executeTool(request);
 ```
 
 When your own code runs the tool calls of the LLM, as above, no [tool call policy](/tutorials/tool-approval) runs.
-To decide which calls must be approved by the same rule as `McpToolCallPolicy.requireApprovalForSideEffects()`, use
-the hints of the tool only when its client trusts them:
+To decide which calls must be approved by the same rule as `ToolCallPolicy.requireApprovalForSideEffects()`, take the
+tools from an `McpToolProvider`: it gives each tool the hints of a trusted server, and no hints for a server whose
+hints the client does not trust.
 
 ```java
-boolean approvalRequired = !mcpClient.trustsToolHints()
-        || McpToolCallPolicy.hasSideEffectsToApprove(toolSpecification);
-```
+McpToolProvider toolProvider = McpToolProvider.builder().mcpClients(mcpClient).build();
+List<AiServiceTool> tools = toolProvider
+        .provideTools(new ToolProviderRequest("default", UserMessage.from("What will the weather be like?")))
+        .aiServiceTools();
 
-`toolSpecification` is the specification of the called tool, from `mcpClient.listTools()`.
+// for the tool that the LLM calls:
+Set<ToolHint> hints = tool.hints();
+boolean approvalRequired = !(hints.contains(ToolHint.READ_ONLY)
+        || hints.containsAll(Set.of(ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD)));
+```
 
 :::note
 An MCP client can execute tools without blocking a thread via `executeToolAsync(...)`, used by the asynchronous
