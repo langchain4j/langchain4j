@@ -2,6 +2,7 @@
 sidebar_position: 5
 stableVersion: 1.25.0
 betaVersion: 1.25.0-beta35
+communityVersion: 1.25.0-beta35
 description: Add LangChain4j to a Java project, chat with a model, and build your first AI Service with a tool and chat memory.
 ---
 
