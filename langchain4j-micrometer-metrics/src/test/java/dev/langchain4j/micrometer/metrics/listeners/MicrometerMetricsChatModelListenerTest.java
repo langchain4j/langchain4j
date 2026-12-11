@@ -105,6 +105,25 @@ class MicrometerMetricsChatModelListenerTest {
     }
 
     @Test
+    void should_record_output_tokens_including_thinking_reported_separately_by_the_provider() {
+        TokenUsage tokenUsageWithSeparateThinking = new TokenUsage(120, 20, 220) {
+            @Override
+            public Integer outputTokenCountIncludingThinking() {
+                return 100;
+            }
+        };
+
+        listener.onResponse(responseContextWithTokenUsage(tokenUsageWithSeparateThinking));
+
+        assertThat(meterRegistry
+                        .find(OTelGenAiMetricName.TOKEN_USAGE.value())
+                        .tag(OTelGenAiAttributes.TOKEN_TYPE.value(), OTelGenAiTokenType.OUTPUT.value())
+                        .summary()
+                        .totalAmount())
+                .isEqualTo(100.0);
+    }
+
+    @Test
     void should_record_only_input_metric_when_output_token_count_is_null() {
         ChatModelResponseContext responseContext = responseContextWithTokenUsage(new TokenUsage(10, null));
 

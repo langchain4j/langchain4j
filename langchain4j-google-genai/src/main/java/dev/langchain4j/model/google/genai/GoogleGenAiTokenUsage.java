@@ -57,6 +57,17 @@ public class GoogleGenAiTokenUsage extends TokenUsage {
     }
 
     /**
+     * Returns {@link #outputTokenCount()} plus {@link #thoughtsTokenCount()}, as Gemini reports thinking
+     * tokens separately from the output tokens but bills both as output.
+     *
+     * @return the output token count including thinking tokens, or {@code null} if both are unknown
+     */
+    @Override
+    public Integer outputTokenCountIncludingThinking() {
+        return sum(outputTokenCount(), thoughtsTokenCount);
+    }
+
+    /**
      * Returns the number of tokens in the tool results that were fed back to the model as input,
      * or {@code null} if the model did not report it. These tokens are <b>not</b> included in
      * {@link #inputTokenCount()}; Gemini reports them as a separate part of the total.
