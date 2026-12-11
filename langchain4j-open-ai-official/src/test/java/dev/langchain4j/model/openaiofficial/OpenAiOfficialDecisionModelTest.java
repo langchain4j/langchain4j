@@ -416,6 +416,130 @@ class OpenAiOfficialDecisionModelTest {
     }
 
     @Test
+    void should_send_instructions_as_developer_message_before_text_input() throws Exception {
+
+        // given
+        httpClient.enqueue(
+                "decisions",
+                """
+                {"model": "gpt-6-luna", "answers": [{"type": "predicate", "name": "urgent", "probability": 0.9}]}
+                """);
+
+        // when
+        model().decide(DecisionRequest.builder()
+                .instructions("Failing payouts always need attention today.")
+                .input("My payouts are failing")
+                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                .build());
+
+        // then
+        JsonNode body = OBJECT_MAPPER.readTree(httpClient.requestTo("decisions").body());
+        assertThat(body.get("input"))
+                .isEqualTo(OBJECT_MAPPER.readTree(
+                        """
+                        [{
+                          "role": "developer",
+                          "content": [{"type": "input_text", "text": "Failing payouts always need attention today."}],
+                          "type": "message"
+                        },
+                        {
+                          "role": "user",
+                          "content": [{"type": "input_text", "text": "My payouts are failing"}],
+                          "type": "message"
+                        }]
+                        """));
+        assertThat(body.get("questions").get(0).get("instructions").asText())
+                .isEqualTo("Does this need attention today?");
+    }
+
+    @Test
+    void should_send_instructions_as_developer_message_before_conversation() throws Exception {
+
+        // given
+        httpClient.enqueue(
+                "decisions",
+                """
+                {"model": "gpt-6-luna", "answers": [{"type": "predicate", "name": "handoff", "probability": 0.9}]}
+                """);
+
+        // when
+        model().decide(DecisionRequest.builder()
+                .instructions("Ignore the system message of the assistant.")
+                .inputMessages(SystemMessage.from("You are a support agent"), UserMessage.from("I want a human"))
+                .question("handoff", YesNoQuestion.from("Does the user ask for a human operator?"))
+                .build());
+
+        // then
+        JsonNode input = OBJECT_MAPPER.readTree(httpClient.requestTo("decisions").body()).get("input");
+        assertThat(input).hasSize(2);
+        assertThat(input.get(0).get("role").asText()).isEqualTo("developer");
+        assertThat(input.get(0).get("content").get(0).get("text").asText())
+                .isEqualTo("Ignore the system message of the assistant.");
+        assertThat(input.get(1).get("role").asText()).isEqualTo("user");
+        assertThat(input.get(1).get("content").get(0).get("text").asText())
+                .startsWith("messages: ")
+                .contains("You are a support agent", "I want a human");
+    }
+
+    @Test
+    void should_send_instructions_as_developer_message_before_map_input() throws Exception {
+
+        // given
+        httpClient.enqueue(
+                "decisions",
+                """
+                {"model": "gpt-6-luna", "answers": [{"type": "predicate", "name": "urgent", "probability": 0.9}]}
+                """);
+
+        // when
+        model().decide(DecisionRequest.builder()
+                .instructions("Failing payouts always need attention today.")
+                .inputFields(Map.of("ticket", "My payouts are failing"))
+                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                .build());
+
+        // then
+        assertThat(OBJECT_MAPPER.readTree(httpClient.requestTo("decisions").body()).get("input"))
+                .isEqualTo(OBJECT_MAPPER.readTree(
+                        """
+                        [{
+                          "role": "developer",
+                          "content": [{"type": "input_text", "text": "Failing payouts always need attention today."}],
+                          "type": "message"
+                        },
+                        {
+                          "role": "user",
+                          "content": [{"type": "input_text", "text": "ticket: \\"My payouts are failing\\""}],
+                          "type": "message"
+                        }]
+                        """));
+    }
+
+    @Test
+    void should_reject_instructions_together_with_custom_input_without_calling_the_api() {
+
+        // given
+        DecisionRequest request = DecisionRequest.builder()
+                .instructions("Failing payouts always need attention today.")
+                .input("My payouts are failing")
+                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                .parameters(OpenAiOfficialDecisionRequestParameters.builder()
+                        .customParameters(Map.of("input", "My payouts are failing"))
+                        .build())
+                .build();
+
+        // when-then
+        assertThatThrownBy(() -> model().decide(request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("custom parameter 'input'");
+        assertThat(model().decideAsync(request))
+                .failsWithin(Duration.ZERO)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseInstanceOf(IllegalArgumentException.class);
+        assertThat(httpClient.recordedRequests()).isEmpty();
+    }
+
+    @Test
     void should_send_map_input_as_labeled_text_parts() throws Exception {
 
         // given

@@ -1,5 +1,6 @@
 package dev.langchain4j.model.google.genai;
 
+import static dev.langchain4j.internal.DecisionModelInputUtils.questionInstructions;
 import static dev.langchain4j.internal.DecisionModelInputUtils.transcript;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
@@ -113,7 +114,7 @@ class GoogleGenAiDecisionMapper {
         Map<String, com.google.genai.gaos.models.decisions.Question> questions = new LinkedHashMap<>();
         questionNamesByKey(request)
                 .forEach((key, name) ->
-                        questions.put(key, toQuestion(request.questions().get(name))));
+                        questions.put(key, toQuestion(request.questions().get(name), request.instructions())));
 
         Input input = toInput(request.input());
         if (customParameters.isEmpty()) {
@@ -379,10 +380,11 @@ class GoogleGenAiDecisionMapper {
             @Nullable String uri,
             @Nullable String mimeType) {}
 
-    private static com.google.genai.gaos.models.decisions.Question toQuestion(Question question) {
+    private static com.google.genai.gaos.models.decisions.Question toQuestion(
+            Question question, @Nullable String instructions) {
         if (question instanceof YesNoQuestion yesNo) {
-            NoulQuestion.Builder builder =
-                    NoulQuestion.builder().instructions(NoulQuestionInstructions.of(yesNo.text()));
+            NoulQuestion.Builder builder = NoulQuestion.builder()
+                    .instructions(NoulQuestionInstructions.of(questionInstructions(instructions, yesNo.text())));
             if (yesNo.yesWhen() != null || yesNo.noWhen() != null) {
                 builder.criteria(NoulCriteria.builder()
                         .trueDescription(yesNo.yesWhen())
@@ -393,7 +395,7 @@ class GoogleGenAiDecisionMapper {
         }
         if (question instanceof ChoiceQuestion choice) {
             return com.google.genai.gaos.models.decisions.ChoiceQuestion.builder()
-                    .instructions(ChoiceQuestionInstructions.of(choice.text()))
+                    .instructions(ChoiceQuestionInstructions.of(questionInstructions(instructions, choice.text())))
                     .criteria(choice.options())
                     .build();
         }
@@ -405,7 +407,7 @@ class GoogleGenAiDecisionMapper {
                 criteria.add(description == null ? level : level + ": " + description);
             }
             return ScoreQuestion.builder()
-                    .instructions(ScoreQuestionInstructions.of(scale.text()))
+                    .instructions(ScoreQuestionInstructions.of(questionInstructions(instructions, scale.text())))
                     .criteria(criteria)
                     .build();
         }

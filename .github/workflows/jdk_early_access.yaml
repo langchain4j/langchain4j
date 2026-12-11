@@ -1,0 +1,130 @@
+name: JDK Early Access
+
+# Compiles and unit tests LangChain4j on the early access build of the next JDK, once a week, to find what breaks
+# months before that JDK is released. A failure here can also be a bug of the early access build; it blocks nothing.
+# The pull request builds (main.yaml) and the nightly build (nightly.yaml) cover the released JDKs.
+# When the JDK below is released: add it to the unit test matrix in main.yaml and to the JDKs in nightly.yaml, and
+# move this workflow to the next early access JDK.
+
+on:
+  schedule:
+    - cron: '0 5 * * 1'  # weekly, on Monday at 05:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  compile_and_unit_test:
+    if: github.repository == 'langchain4j/langchain4j'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        java_version:
+          - 28-ea
+    steps:
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK ${{ matrix.java_version }}
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          java-version: ${{ matrix.java_version }}
+          distribution: 'temurin'
+
+      - name: Get the month for the Maven cache key
+        id: maven-cache-month
+        # A new month starts a fresh cache, so old dependency versions do not pile up in it
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Maven repository
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-build-${{ steps.maven-cache-month.outputs.month }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-build-${{ steps.maven-cache-month.outputs.month }}-
+
+      - name: Compile and unit test with JDK ${{ matrix.java_version }}
+        run: |
+          set -o pipefail
+          java -version
+          mvn -B -U -DembeddingsSkipDownload -T8C test javadoc:aggregate 2>&1 | tee maven-output.log
+
+      - name: Publish test summary
+        if: always()
+        env:
+          SUMMARY_TITLE: 'Test Results (JDK ${{ matrix.java_version }})'
+        run: |
+          python3 << 'PYEOF'
+          import xml.etree.ElementTree as ET
+          import glob, os, re
+
+          files = glob.glob('**/target/*-reports/TEST-*.xml', recursive=True)
+          if not files:
+              raise SystemExit(0)  # e.g. compilation failed before any test ran
+
+          total = failures = errors = skipped = 0
+          failed_tests = []
+
+          for path in files:
+              try:
+                  root = ET.parse(path).getroot()
+                  total += int(root.get('tests', 0))
+                  failures += int(root.get('failures', 0))
+                  errors += int(root.get('errors', 0))
+                  skipped += int(root.get('skipped', 0))
+                  for tc in root.findall('.//testcase'):
+                      fail = tc.find('failure')
+                      if fail is None:
+                          fail = tc.find('error')
+                      if fail is not None:
+                          cls = tc.get('classname', '')
+                          name = tc.get('name', '')
+                          trace = fail.text or ''
+                          m = re.search(r'\bat ' + re.escape(cls) + r'[.$][^\n(]*\(([^)]+\.java:\d+)\)', trace)
+                          loc = f'`{m.group(1)}`' if m else ''
+                          msg = (fail.get('message', '') or '').replace('\n', '<br>').replace('|', '\\|')
+                          if len(msg) > 500:
+                              msg = f"{msg[:500]}<details><summary>show more</summary>{msg[500:]}</details>"
+                          failed_tests.append(f"| `{cls}` | `{name}` | {loc} | {msg} |")
+              except Exception:
+                  pass
+
+          passed = total - failures - errors - skipped
+          title = os.environ.get('SUMMARY_TITLE', 'Test Results')
+          summary = os.environ.get('GITHUB_STEP_SUMMARY', '/dev/null')
+          with open(summary, 'a') as f:
+              f.write(f'## {title}\n\n')
+              if failures == 0 and errors == 0:
+                  f.write(f':white_check_mark: **{passed} passed**, {skipped} skipped out of {total} tests\n')
+              else:
+                  f.write(f':x: **{failures} failed, {errors} errors**, {passed} passed, {skipped} skipped out of {total} tests\n')
+              if failed_tests:
+                  f.write('\n### Failures\n\n')
+                  f.write('| Class | Test | Location | Error Message |\n')
+                  f.write('|-------|------|----------|---------------|\n')
+                  for line in failed_tests[:50]:
+                      f.write(line + '\n')
+                  if len(failed_tests) > 50:
+                      f.write(f'\n*... and {len(failed_tests) - 50} more*\n')
+          PYEOF
+
+      - name: Surface build errors
+        if: failure()
+        run: |
+          {
+            echo '## Build Errors (JDK ${{ matrix.java_version }})'
+            echo ''
+            echo '```'
+            # Only Maven's own errors (compilation, javadoc, plugins). Exclude forked
+            # test-JVM output that Surefire re-emits with an [ERROR] prefix on channel
+            # corruption (e.g. mock-server stub dumps) — that is test noise, not a build error.
+            grep '^\[ERROR\]' maven-output.log \
+              | grep -vE '^\[ERROR\]( +"|[[:space:]]*(Stub|DEBUG:)|[[:space:]]*$)' \
+              | head -50
+            echo '```'
+          } >> $GITHUB_STEP_SUMMARY

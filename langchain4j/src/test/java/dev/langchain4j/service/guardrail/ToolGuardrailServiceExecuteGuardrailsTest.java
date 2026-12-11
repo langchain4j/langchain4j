@@ -141,7 +141,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
 
         assertThat(tool.requests).containsExactly(CALL);
         assertThat(execution)
-                .returns(CALL, GuardedToolExecution::request)
+                .returns(CALL, GuardedToolExecution::toolExecutionRequest)
                 .returns(result, GuardedToolExecution::result);
     }
 
@@ -179,7 +179,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
         var seenByOutput = new ArrayList<String>();
         ToolInputGuardrail rewrite = request -> ToolInputGuardrailResult.successWith(REWRITTEN);
         ToolOutputGuardrail output = request -> {
-            seenByOutput.add(request.arguments());
+            seenByOutput.add(request.toolArguments());
             return ToolOutputGuardrailResult.success();
         };
         var tool = new Tool(toolResult(false));
@@ -191,7 +191,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
                 .returns("1", ToolExecutionRequest::id)
                 .returns(REWRITTEN, ToolExecutionRequest::arguments);
         assertThat(seenByOutput).containsExactly(REWRITTEN);
-        assertThat(execution.request()).isEqualTo(tool.requests.get(0));
+        assertThat(execution.toolExecutionRequest()).isEqualTo(tool.requests.get(0));
     }
 
     @Test
@@ -206,7 +206,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
         assertThat(execution.result())
                 .returns(true, ToolExecutionResult::isError)
                 .returns("Not allowed", ToolExecutionResult::resultText);
-        assertThat(execution.request().arguments()).isEqualTo(REWRITTEN);
+        assertThat(execution.toolExecutionRequest().arguments()).isEqualTo(REWRITTEN);
     }
 
     @Test
@@ -311,17 +311,17 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
     @Test
     void the_execution_builder_requires_the_request_and_the_result() {
         var execution = GuardedToolExecution.builder()
-                .request(CALL)
+                .toolExecutionRequest(CALL)
                 .result(toolResult(false))
                 .build();
 
         assertThat(execution)
-                .returns(CALL, GuardedToolExecution::request)
+                .returns(CALL, GuardedToolExecution::toolExecutionRequest)
                 .returns(Optional.empty(), GuardedToolExecution::failedStage);
         assertThatThrownBy(() ->
                         GuardedToolExecution.builder().result(toolResult(false)).build())
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> GuardedToolExecution.builder().request(CALL).build())
+        assertThatThrownBy(() -> GuardedToolExecution.builder().toolExecutionRequest(CALL).build())
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -401,7 +401,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
 
         assertThat(executeAsync(List.of(), List.of(), async(tool)))
                 .succeedsWithin(Duration.ofSeconds(5))
-                .returns(CALL, GuardedToolExecution::request)
+                .returns(CALL, GuardedToolExecution::toolExecutionRequest)
                 .returns(result, GuardedToolExecution::result);
         assertThat(tool.requests).containsExactly(CALL);
     }
@@ -414,7 +414,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
 
         assertThat(executeAsync(List.of(input), List.of(output), async(tool)))
                 .succeedsWithin(Duration.ofSeconds(5))
-                .returns(REWRITTEN, execution -> execution.request().arguments())
+                .returns(REWRITTEN, execution -> execution.toolExecutionRequest().arguments())
                 .returns("clean", execution -> execution.result().resultText())
                 .returns(Map.of("k", "v"), execution -> execution.result().attributes())
                 .returns(null, execution -> execution.result().result());
@@ -523,7 +523,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
 
         assertThat(execution)
                 .succeedsWithin(Duration.ofSeconds(5))
-                .returns(REWRITTEN, result -> result.request().arguments());
+                .returns(REWRITTEN, result -> result.toolExecutionRequest().arguments());
         assertThat(tool.requests).extracting(ToolExecutionRequest::arguments).containsExactly(REWRITTEN);
     }
 
@@ -625,6 +625,60 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
                 .havingRootCause()
                 .isInstanceOf(IllegalArgumentException.class)
                 .withMessage("The key of the tool 'search' was given for a call of the tool 'other'");
+    }
+
+    @Test
+    void the_key_of_another_tool_than_the_called_one_is_rejected_by_each_step_before_the_tool_runs() {
+        var service = ToolGuardrailService.builder(Assistant.class).build();
+        var key = service.bind(toolWithInputGuardrail(INPUT_PASS));
+        var callOfAnotherTool = CALL.toBuilder().name("other").build();
+        String expected = "The key of the tool 'search' was given for a call of the tool 'other'";
+        List<ToolExecutionRequest> ranWith = new ArrayList<>();
+
+        assertThatThrownBy(() -> service.guardInput(key, callOfAnotherTool, PARAMS))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(expected);
+        assertThat(service.guardInputAsync(key, callOfAnotherTool, PARAMS))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .havingRootCause()
+                .isInstanceOf(IllegalArgumentException.class)
+                .withMessage(expected);
+        assertThatThrownBy(() -> service.executeToolAndOutputGuardrails(
+                        key, callOfAnotherTool, callOfAnotherTool, PARAMS, request -> {
+                            ranWith.add(request);
+                            return toolResult(false);
+                        }))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(expected);
+        assertThat(service.executeToolAndOutputGuardrailsAsync(
+                        key, callOfAnotherTool, callOfAnotherTool, PARAMS, request -> {
+                            ranWith.add(request);
+                            return CompletableFuture.completedFuture(toolResult(false));
+                        }))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .havingRootCause()
+                .isInstanceOf(IllegalArgumentException.class)
+                .withMessage(expected);
+        assertThat(ranWith).isEmpty();
+    }
+
+    @Test
+    void a_null_parameter_fails_the_future_of_an_asynchronous_step() {
+        var service = ToolGuardrailService.builder(Assistant.class).build();
+        var key = service.bind(toolWithInputGuardrail(INPUT_PASS));
+
+        assertThat(service.guardInputAsync(key, CALL, null))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .havingRootCause()
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(service.executeToolAndOutputGuardrailsAsync(key, CALL, CALL, PARAMS, null))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .havingRootCause()
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     private static ToolInputGuardrail rejecting() {
@@ -1044,14 +1098,17 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
     @Test
     void the_flag_is_false_by_default_can_be_set_on_the_builder_and_is_kept_by_to_builder() {
         var plain = GuardedToolExecution.builder()
-                .request(CALL)
+                .toolExecutionRequest(CALL)
                 .result(toolResult(false))
                 .build();
         var replaced = plain.toBuilder().resultReplaced(true).build();
 
         assertThat(plain.isResultReplaced()).isFalse();
         assertThat(replaced.isResultReplaced()).isTrue();
-        assertThat(replaced.toBuilder().request(CALL.toBuilder().id("2").build()).build().isResultReplaced())
+        assertThat(replaced.toBuilder()
+                        .toolExecutionRequest(CALL.toBuilder().id("2").build())
+                        .build()
+                        .isResultReplaced())
                 .isTrue();
     }
 
@@ -1060,7 +1117,7 @@ class ToolGuardrailServiceExecuteGuardrailsTest {
     @Test
     void the_note_of_a_template_with_a_time_variable_is_the_same_for_every_result_of_the_call() throws Exception {
         var execution = GuardedToolExecution.builder()
-                .request(CALL)
+                .toolExecutionRequest(CALL)
                 .result(toolResult(false))
                 .argumentsRewriteNote(
                         PromptTemplate.from("[{{current_date_time}}] changed: {{arguments}}\n{{result}}"), REWRITTEN)

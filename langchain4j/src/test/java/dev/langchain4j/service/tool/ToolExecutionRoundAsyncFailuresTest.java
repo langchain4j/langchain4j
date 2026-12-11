@@ -24,7 +24,7 @@ class ToolExecutionRoundAsyncFailuresTest {
 
     @Test
     void start_tool_fails_its_future_for_a_null_call() {
-        assertThat(round().startTool(null, null, null, Runnable::run))
+        assertThat(round().startTool(0, null, null, null, Runnable::run))
                 .failsWithin(Duration.ofSeconds(5))
                 .withThrowableThat()
                 .havingRootCause()
@@ -43,12 +43,30 @@ class ToolExecutionRoundAsyncFailuresTest {
 
     @Test
     void execute_tool_on_an_executor_fails_its_future_for_a_null_call() {
-        assertThat(round().executeToolAsync(null, null, null, Runnable::run))
+        assertThat(round().executeToolAsync(0, null, null, null, Runnable::run))
                 .failsWithin(Duration.ofSeconds(5))
                 .withThrowableThat()
                 .havingRootCause()
                 .isInstanceOf(IllegalArgumentException.class)
                 .withMessageContaining("call");
+    }
+
+    @Test
+    void start_tool_fails_its_future_for_a_position_the_round_already_has() {
+        var call = ToolExecutionRequest.builder()
+                .id("1")
+                .name("tool")
+                .arguments("{}")
+                .build();
+        var round = round();
+        round.startTool(0, call, null, null, Runnable::run);
+
+        assertThat(round.startTool(0, call, null, null, Runnable::run))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableThat()
+                .havingRootCause()
+                .isInstanceOf(IllegalStateException.class)
+                .withMessageContaining("position 0");
     }
 
     @Test
@@ -64,12 +82,15 @@ class ToolExecutionRoundAsyncFailuresTest {
                 .build();
         var round = round();
 
-        assertThat(round.executeToolAsync(call, null, null, throwing))
+        assertThat(round.executeToolAsync(0, call, null, null, throwing))
                 .failsWithin(Duration.ofSeconds(5))
                 .withThrowableOfType(ExecutionException.class)
                 .withCause(error);
         // the round reports it like a call that threw
-        assertThat(round.error(call)).containsSame(error);
+        assertThat(round.completeAsync())
+                .succeedsWithin(Duration.ofSeconds(5))
+                .extracting(outcome -> outcome.firstError().orElse(null))
+                .isSameAs(error);
     }
 
     @Test

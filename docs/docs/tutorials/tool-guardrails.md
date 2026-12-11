@@ -77,8 +77,8 @@ public class ToolGuardrailsExample {
 
     static class WebTools {
 
-        @Tool(name = "fetch_page", value = "Fetches a web page")
-        String fetchPage(@P(name = "url", value = "The URL of the page") String url) {
+        @Tool(name = "fetch_page", description = "Fetches a web page")
+        String fetchPage(@P(name = "url", description = "The URL of the page") String url) {
             return "<html>...</html>"; // fetch the page here
         }
     }
@@ -91,7 +91,7 @@ public class ToolGuardrailsExample {
                 return success(); // this guardrail only guards one tool
             }
 
-            String url = String.valueOf(request.argumentsAsMap().get("url"));
+            String url = String.valueOf(request.toolArgumentsAsMap().get("url"));
             return url.startsWith("https://docs.example.com/")
                     ? success()
                     : failure("Only pages of https://docs.example.com can be fetched. Do not retry with another host.");
@@ -130,10 +130,12 @@ The rest of this page explains what a guardrail can do with the arguments of a c
 ([Declaring tool guardrails](#declaring-tool-guardrails)).
 
 :::tip
-The examples on this page implement `validate`, which is all that a blocking AI Service, or one that returns a
-`TokenStream`, needs. An AI Service that returns a `CompletableFuture` or a `Flow.Publisher` calls `validateAsync`
-instead, and a guardrail that does not implement it fails the invocation the first time it runs. See
-[Non-blocking and reactive modes](#non-blocking-and-reactive-modes).
+The examples on this page implement `validate`, which is all that a blocking AI Service needs. An AI Service that
+returns a `CompletableFuture` or a `Flow.Publisher` calls `validateAsync` instead, and a guardrail that does not
+implement it fails the invocation the first time it runs. One that returns a `TokenStream` calls `validate`, except
+for the input guardrails when it has a [tool call policy](/tutorials/tool-approval), or a tool marked to require
+approval: it calls their `validateAsync`.
+See [Non-blocking and reactive modes](#non-blocking-and-reactive-modes).
 :::
 
 ## Tool Input Guardrails
@@ -153,7 +155,7 @@ public class AllowedHostsInputGuardrail implements ToolInputGuardrail {
             return success(); // this guardrail only guards one tool
         }
 
-        String url = String.valueOf(request.argumentsAsMap().get("url"));
+        String url = String.valueOf(request.toolArgumentsAsMap().get("url"));
         return url.startsWith("https://docs.example.com/")
                 ? success()
                 : failure("Only pages of https://docs.example.com can be fetched. Do not retry with another host.");
@@ -170,7 +172,7 @@ The request gives access to:
 | Accessor                                  | Description                                                                                                                                                                      |
 |:------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `toolName()`                              | The name of the tool, as the LLM sees it.                                                                                                                                        |
-| `arguments()` / `argumentsAsMap()`        | The arguments the LLM chose, as the raw JSON string or as a read-only map. They are **untrusted**. For a call without arguments, `arguments()` is `null` and `argumentsAsMap()` an empty map. |
+| `toolArguments()` / `toolArgumentsAsMap()` | The arguments the LLM chose, as the raw JSON string or as a read-only map. They are **untrusted**. For a call without arguments, `toolArguments()` is `null` and `toolArgumentsAsMap()` an empty map. |
 | `toolExecutionRequest()`                  | The whole tool execution request.                                                                                                                                                |
 | `toolSpecification()`                     | The specification of the tool, as the LLM sees it. Never `null`: for a tool that LangChain4j knows only by its name (a tool that a framework runs without its specification), it holds only the name. |
 | `toolSource()`                            | Where the tool comes from. See [Telling the tools apart](#telling-the-tools-apart-toolsource).                                                                                    |
@@ -185,7 +187,7 @@ There are helper methods on the `ToolInputGuardrail` interface for the outcomes:
 |:--------------------------------|:-----------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **_success_**                   | `success()`                                    | - The arguments are valid.<br/> - The next guardrail in the chain is executed, then the tool.                                                                                                                                                                                                 |
 | **_success with rewrite_**      | `successWith(String)`                          | - The argument is a JSON object, the new arguments of the tool call. `null` means no rewrite (a plain success). Anything else (malformed JSON, an array, a number) is treated as a fatal failure of the guardrail: the invocation is aborted with a `ToolInputGuardrailException` before the tool runs.<br/> - The following guardrails and the tool receive the rewritten arguments, and so do the output guardrails, the `afterToolExecution` callback and the [events](#observability). `beforeToolExecution` runs before the guardrails and sees the original arguments.<br/> - The chat memory keeps the tool call as the LLM made it: the memory is the conversation as the LLM said it, and the events are what was executed. The tool result the LLM gets starts with a note that the arguments were changed (see [What the LLM is told about a rewrite](#what-the-llm-is-told-about-a-rewrite)). The tool call is stored before the tool runs, so an [AI Service output guardrail](/tutorials/guardrails#output-guardrails), which checks the final answer, cannot keep it out of the stored history: to filter what is stored, use a custom `ChatMemory` / `ChatMemoryStore`. Put values that only the tool needs in [`InvocationParameters`](/tutorials/tools#invocationparameters), not in the arguments. |
-| **_success with rewritten arguments_** | `successWithArguments(Map<String, ?>)` | - Like **_success with rewrite_**, with the new arguments given as a map of argument names to values. The map is serialized to a JSON object with the same JSON codec `argumentsAsMap()` parses with, so quotes and other special characters need no escaping (see [Rewriting the arguments](#rewriting-the-arguments)).<br/> - Unlike `successWith(String)`, `null` is **not** a plain success: a `null` map, or a value that has no JSON representation, is a fatal failure of the guardrail, so a redacting guardrail that returns `null` by mistake never lets the original arguments through. |
+| **_success with rewritten arguments_** | `successWithArguments(Map<String, ?>)` | - Like **_success with rewrite_**, with the new arguments given as a map of argument names to values. The map is serialized to a JSON object with the same JSON codec `toolArgumentsAsMap()` parses with, so quotes and other special characters need no escaping (see [Rewriting the arguments](#rewriting-the-arguments)).<br/> - Unlike `successWith(String)`, `null` is **not** a plain success: a `null` map, or a value that has no JSON representation, is a fatal failure of the guardrail, so a redacting guardrail that returns `null` by mistake never lets the original arguments through. |
 | **_failure_**                   | `failure(String)` or `failure(String, Throwable)` | - The call is rejected and **the tool is not executed**.<br/> - The remaining guardrails of the chain still run, to accumulate all the failures.<br/> - The message is sent to the LLM as an error tool result. See [Failures](#failures-are-error-results-for-the-llm).                       |
 | **_fatal_**                     | `fatal(String)` or `fatal(String, Throwable)`  | - The call is rejected, **the tool is not executed**, the remaining guardrails do not run, and the AI Service invocation is aborted with a `ToolInputGuardrailException`. See [Fatal failures](#fatal-failures).                                                                                |
 
@@ -201,7 +203,7 @@ public class EmailMaskingInputGuardrail implements ToolInputGuardrail {
 
     @Override
     public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
-        var arguments = new HashMap<>(request.argumentsAsMap());
+        var arguments = new HashMap<>(request.toolArgumentsAsMap());
         arguments.computeIfPresent("query", (name, query) -> EMAIL.matcher(query.toString()).replaceAll("<email>"));
         return successWithArguments(arguments);
     }
@@ -294,7 +296,7 @@ normalizing values and for redacting data.
 
 ### Arguments that cannot be parsed
 
-The LLM sometimes produces arguments that are not valid JSON. `argumentsAsMap()` then throws a
+The LLM sometimes produces arguments that are not valid JSON. `toolArgumentsAsMap()` then throws a
 `ToolArgumentsException`. A guardrail does not need to catch it: the tool is not executed, and the call is handled
 like any other arguments error, by the
 [`ToolArgumentsErrorHandler`](/tutorials/tools#handling-tool-arguments-errors) of the AI Service. The handler decides
@@ -333,8 +335,8 @@ public class InjectionOutputGuardrail implements ToolOutputGuardrail {
 }
 ```
 
-The output request has the same accessors as the input request (`toolName()`, `arguments()`, `toolSource()`, ...),
-where `arguments()` are the arguments the tool was executed with, and adds:
+The output request has the same accessors as the input request (`toolName()`, `toolArguments()`, `toolSource()`, ...),
+where `toolArguments()` are the arguments the tool was executed with, and adds:
 
 | Accessor           | Description                                                                                                                                                                                      |
 |:-------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -494,13 +496,15 @@ of several calls of one tool it was: for a `ToolInputGuardrailException`, with t
 guardrail validated (after the rewrites of the guardrails before it); for a `ToolOutputGuardrailException`, with the
 arguments the tool was executed with.
 
-:::warning
-A fatal failure ends the invocation and leaves the tool calls of that response of the LLM without results in the
-[chat memory](/tutorials/chat-memory). Many LLM providers (OpenAI, Anthropic and Amazon Bedrock among them) reject a
-request whose conversation has a tool call without a result, so the next invocation with that chat memory can fail
-too, until you remove that message from the memory or clear it. For content that the LLM should simply skip, prefer
-`failure(..)` with a message such as "The result was blocked. Do not retry.", and keep `fatal(..)` for the cases
-where the whole invocation must stop.
+Before the exception reaches your code, every tool call of that LLM response gets a result in the
+[chat memory](/tutorials/chat-memory), so that the next call in the same conversation still sends a valid history.
+The call that the guardrail stopped gets a message like _"Tool 'transferMoney' failed, so the request was stopped"_;
+the message of the guardrail is not included (see
+[When a Tool Error Ends the Call](/tutorials/tools#when-a-tool-error-ends-the-call)).
+
+:::tip
+For content that the LLM should simply skip, prefer `failure(..)` with a message such as
+"The result was blocked. Do not retry.", and keep `fatal(..)` for the cases where the whole invocation must stop.
 :::
 
 ### No retry and no reprompt
@@ -532,13 +536,13 @@ Here is a complete example, with the `AllowedHostsInputGuardrail` and the `Injec
 ```java
 class WebTools {
 
-    @Tool(name = "fetch_page", value = "Fetches a web page")
-    String fetchPage(@P(name = "url", value = "The URL of the page") String url) {
+    @Tool(name = "fetch_page", description = "Fetches a web page")
+    String fetchPage(@P(name = "url", description = "The URL of the page") String url) {
         return "<html>...</html>"; // fetch the page here
     }
 
     @Tool("Searches the web")
-    String search(@P(name = "query", value = "What to search for") String query) {
+    String search(@P(name = "query", description = "What to search for") String query) {
         return "1. ..."; // search the web here
     }
 }
@@ -569,7 +573,7 @@ return.
 
 `@P(name = "url")` gives the parameter a fixed name. Without it, the name comes from the compiled class, and it is
 `arg0` unless the code is compiled with the `-parameters` option of `javac`. A guardrail that reads
-`argumentsAsMap().get("url")` needs that name.
+`toolArgumentsAsMap().get("url")` needs that name.
 
 The methods are `toolInputGuardrails(...)`, `toolInputGuardrailClasses(...)`, `toolOutputGuardrails(...)`,
 `toolOutputGuardrailClasses(...)`, and `toolInputGuardrailsConfig(...)` / `toolOutputGuardrailsConfig(...)`.
@@ -590,14 +594,14 @@ builder methods. Here is the `WebTools` class of the example above, with the sam
 @ToolOutputGuardrails(InjectionOutputGuardrail.class) // every tool of the class
 class WebTools {
 
-    @Tool(name = "fetch_page", value = "Fetches a web page")
+    @Tool(name = "fetch_page", description = "Fetches a web page")
     @ToolInputGuardrails(AllowedHostsInputGuardrail.class) // this tool only
-    String fetchPage(@P(name = "url", value = "The URL of the page") String url) {
+    String fetchPage(@P(name = "url", description = "The URL of the page") String url) {
         return "<html>...</html>"; // fetch the page here
     }
 
     @Tool("Searches the web")
-    String search(@P(name = "query", value = "What to search for") String query) {
+    String search(@P(name = "query", description = "What to search for") String query) {
         return "1. ..."; // search the web here
     }
 }
@@ -788,11 +792,11 @@ public class ExternalContentOutputGuardrail implements ToolOutputGuardrail {
 }
 ```
 
-`serverKeys()` holds only the keys that are known: a client without a key adds none. So a trust decision must
-check that there is at least one key and that **all** of them are trusted. `involves("internal-docs")` alone is not
-enough: it is also `true` for a tool whose source spans a trusted and an untrusted server. A `DefaultMcpClient`
-built without `key(...)` gets a random key, which is never in your list, so its tools are checked (see
-[Guarding MCP tools](/tutorials/mcp#guarding-mcp-tools)).
+`serverKeys()` holds only the keys that are known: a client without a key that you set adds none. So a trust
+decision must check that there is at least one key and that **all** of them are trusted. `involves("internal-docs")`
+alone is not enough: it is also `true` for a tool whose source spans a trusted and an untrusted server. A
+`DefaultMcpClient` built without `key(...)` gets a random key that changes at every start, and its tools get no
+`serverKeys()`, so they are checked (see [Guarding MCP tools](/tutorials/mcp#guarding-mcp-tools)).
 
 The key is the only thing that tells the servers apart, and LangChain4j does not check that the keys of different
 clients differ. For a trust decision based on keys, give each server its own key, chosen by your application (never
@@ -881,6 +885,15 @@ Tool guardrails do not run for:
 - [MCP tool agents](/tutorials/agents#mcp-based-tool-agents) (`McpAgent`, `@McpClientAgent`): they call their MCP
   tool directly, without an LLM tool call. To check what such an agent returns, add an
   [input guardrail](/tutorials/guardrails#input-guardrails) to the AI agent that reads its output.
+
+## Tool approval
+
+With [tool approval](/tutorials/tool-approval), the tool input guardrails of the calls of one LLM response run first,
+once, before the tool call policy decides about the calls; the policy sees the arguments as the guardrails left them.
+A call that waits for approval runs with these arguments when the invocation resumes: its input guardrails do not run
+again. Its output guardrails run after it ran, as usual. The suspended calls are stored, and shown to whoever approves
+them, with these arguments too, values a guardrail added included, also when the note about changed arguments is
+turned off.
 
 ## Compensation
 
@@ -998,7 +1011,11 @@ the responses of the LLM.
 :::
 
 The tool execution events carry the request as the tool was executed with it, so after an input rewrite they carry
-the **rewritten** request. They also carry the **guarded** result, the one the LLM sees:
+the **rewritten** request. One exception: an AI Service that returns a `Flow.Publisher` starts a tool as soon as the
+streaming model announces its call. If the final response of the model gives that call another id or other arguments,
+the events carry the call of the final response, which the chat memory also keeps, while the
+[compensating action](#compensation) gets the request the tool ran with. The events also carry the **guarded** result,
+the one the LLM sees:
 
 - `ToolExecutedEvent` carries the guarded result.
 - `ToolCompensatedEvent` (and the `ToolCompensatedEvent` of a `Flow.Publisher` stream) carries the guarded result
@@ -1062,7 +1079,10 @@ wrapped in a fatal `ToolInputGuardrailException` or `ToolOutputGuardrailExceptio
 guardrail, so for an output guardrail this happens when the tool has already run, and in a round with several tool
 calls, other tools may already have started by the time a missing `validateAsync` of an input guardrail is found (the
 tools that ran successfully are [rolled back](#compensation) if compensation is enabled). A `TokenStream` uses the
-blocking `validate`.
+blocking `validate`, except for the input guardrails of an AI Service with a
+[tool call policy](/tutorials/tool-approval), or a tool marked to require approval: they run with `validateAsync` before the policy decides about the calls,
+so that they do not block the thread that streams the response of the model, and a guardrail that does not implement
+it fails the invocation as described above.
 
 When the invocation is canceled (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)), the
 futures of the tool guardrails that are still running are canceled: those of the input guardrails at once, so that
@@ -1156,7 +1176,7 @@ ToolExecutionResultMessage resultMessage = ToolExecutionResultMessage.builder()
 
 // report the call, for example as a ToolExecution, without the note
 ToolExecution toolExecution = ToolExecution.builder()
-        .request(execution.request())
+        .request(execution.toolExecutionRequest())
         .result(execution.result())
         .invocationContext(invocationContext)
         .resultReplaced(execution.isResultReplaced())
@@ -1178,8 +1198,8 @@ ToolExecution toolExecution = ToolExecution.builder()
   not a `DefaultToolExecutor` gets `ToolSource.programmatic()`.
 - `requestParams` are the `GuardrailRequestParams` of the invocation, as for the AI Service guardrails.
 - The function given to `executeGuardrails(..)` runs the tool with the request it gets: the call as the input
-  guardrails left it. `execution.request()` holds that request. Report the call, in events for example, with
-  `execution.request()` and `execution.result()`, which hold no note.
+  guardrails left it. `execution.toolExecutionRequest()` holds that request. Report the call, in events for example,
+  with `execution.toolExecutionRequest()` and `execution.result()`, which hold no note.
 - `execution.isResultReplaced()` tells whether an output guardrail replaced the result of the tool, with a rewrite
   or with the message of a `failure(..)`. Copy it to the `ToolExecution` the framework reports, with
   `resultReplaced(..)` as above, so that `ToolExecution#isResultReplaced()` tells a replaced result apart from a tool
@@ -1194,8 +1214,15 @@ ToolExecution toolExecution = ToolExecution.builder()
   A framework that must go on with its own thread or context moves back to it itself.
 - When the framework rolls the call back later and replaces its result with a text, it passes that text through
   `execution.resultContentsForLlm(List.of(TextContent.from(text)))` too.
-- A service that overrides `executeGuardrails(..)` to decorate the execution of the default implementation adjusts
-  it with `execution.toBuilder()`, which keeps the note.
+- `executeGuardrails(..)` runs two steps one after the other: `guardInput(key, request, requestParams)`,
+  which returns a `GuardedToolInput` (the call as the input guardrails left it, and whether it passed; an override
+  creates it with `GuardedToolInput.passed(request)` or `GuardedToolInput.rejected(execution)`), and, for a call that
+  passed, `executeToolAndOutputGuardrails(key, request, guardedRequest, requestParams, tool)`. A framework
+  that must do something between them, as AI Services do to let a [tool call policy](/tutorials/tool-approval) decide
+  about the calls, calls the steps itself; each has an `...Async(..)` counterpart.
+- AI Services always call the two steps, never `executeGuardrails(..)`. A service that changes how the tool
+  guardrails run overrides the steps; to decorate the execution of the default implementation, it adjusts it with
+  `execution.toBuilder()`, which keeps the note.
 
 ## Differences from the Quarkus tool guardrails
 

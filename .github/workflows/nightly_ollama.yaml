@@ -1,0 +1,187 @@
+name: Nightly Build Ollama
+
+# The Ollama integration tests are tested separately, because they pull models of several GB into an Ollama container.
+# Each matrix entry runs the test classes that share the same models, so that one runner holds only those models.
+
+on:
+  schedule:
+    - cron: '0 2 * * *'  # daily at 02:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'langchain4j/langchain4j'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # tinydolphin, qwen3:0.6b, all-minilm and granite3-guardian
+          - group: small-models
+            tests: >-
+              dev/langchain4j/model/ollama/OllamaChatModelIT,
+              dev/langchain4j/model/ollama/OllamaStreamingChatModelIT,
+              OllamaApiIT,
+              OllamaClientIT,
+              OllamaClientThinkingIT,
+              OllamaChatModelThinkingIT,
+              OllamaStreamingChatModelThinkingIT,
+              OllamaLanguageModelIT,
+              OllamaStreamingLanguageModelIT,
+              OllamaModelsIT,
+              OllamaStreamingErrorIT,
+              OllamaStreamingChatModelListenerIT,
+              OllamaEmbeddingModelIT,
+              OllamaCustomMessageChatModelIT
+          # llama3.1
+          - group: llama3.1
+            tests: >-
+              OllamaAiServiceIT,
+              OllamaAiServiceWithJsonSchemaIT,
+              OllamaAiServiceWithToolsIT,
+              OllamaStreamingAiServiceIT,
+              OllamaChatModelListenerIT,
+              OllamaStructuredOutputIT
+          # llama3.1, llama3.2 and gemma4
+          - group: chat-model-contract
+            tests: >-
+              dev/langchain4j/model/ollama/common/OllamaChatModelIT,
+              dev/langchain4j/model/ollama/common/OllamaStreamingChatModelIT
+          # tev1. OllamaDecisionModelImageIT is left out: Ollama needs about 20 GB of memory to load clef-flash on a
+          # CPU, more than the runner has. Run it locally on a machine with a GPU.
+          - group: decision-models
+            tests: >-
+              OllamaDecisionModelIT
+    env:
+      # The Maven repository without the SNAPSHOTs that the nightlies install themselves. actions/cache archives a
+      # matched directory whole, so a "!" line only leaves out a sibling of what the lines above it match.
+      # All nightlies must use the same lines, to restore and to save: they are part of the cache version.
+      MAVEN_CACHE_PATHS: |
+        ~/.m2/repository/*
+        !~/.m2/repository/dev
+        ~/.m2/repository/dev/*
+        !~/.m2/repository/dev/langchain4j
+        ~/.m2/repository/dev/langchain4j/*/*
+        !~/.m2/repository/dev/langchain4j/*/*-SNAPSHOT
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Free disk space for the models
+        # The runner has about 14 GB free. The Ollama image and each model are stored twice: in the container and in
+        # the image that the tests commit to reuse the pulled model. These preinstalled tools are not needed here.
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker system prune -af
+          df -h /
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          java-version: 17.0.21+9
+          distribution: 'temurin'
+
+      - name: Get the month for the Maven cache key
+        id: maven-cache-month
+        # A new month starts a fresh cache, so old dependency versions do not pile up in it
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Maven repository
+        # Restore only: this job installs only the Ollama module, so its repository would be an incomplete cache.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.MAVEN_CACHE_PATHS }}
+          key: maven-nightly-${{ steps.maven-cache-month.outputs.month }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-nightly-${{ steps.maven-cache-month.outputs.month }}-
+
+      - name: Build with JDK 17
+        run: |
+          ## compile and install the Ollama module and its dependencies, so that the step below only tests the Ollama module
+          ## retried once after 2 minutes, as a transient Maven Central failure would otherwise skip all tests of this job;
+          ## the retry clears MAVEN_ARGS (where setup-java puts -ntp), so that its log shows every download from Maven Central
+          ## before the wait, it logs what Maven Central answers for the files that failed to resolve and what the local Maven repository holds
+          mvn -B -U -T8C -pl langchain4j-ollama -am -DskipTests -DskipITs -DembeddingsSkipCache install || { bash .github/scripts/maven-central-diagnostics.sh || true; sleep 120; MAVEN_ARGS= mvn -B -U -T8C -pl langchain4j-ollama -am -DskipTests -DskipITs -DembeddingsSkipCache install; }
+
+      - name: Test Ollama (${{ matrix.group }}) with JDK 17
+        run: |
+          mvn -B -U verify \
+            -pl langchain4j-ollama \
+            -Dit.test="$(echo '${{ matrix.tests }}' | tr -d ' ')" \
+            -Dfailsafe.failIfNoSpecifiedTests=false \
+            -Dfailsafe.timeout=10800 \
+            -Djunit.jupiter.extensions.autodetection.enabled=true \
+            -DembeddingsSkipCache \
+            -Dtinylog.writer.level=info
+        env:
+          LC4J_GLOBAL_TEST_RETRY_ENABLED: true
+
+      - name: Report disk, memory and images
+        if: always()
+        run: |
+          df -h /
+          free -g
+          docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+
+      - name: Clean Docker
+        if: always()
+        run: docker system prune -af || true
+
+      - name: Publish Test Summary
+        if: always()
+        run: |
+          python3 << 'PYEOF'
+          import xml.etree.ElementTree as ET
+          import glob, os, re
+
+          files = glob.glob('**/target/failsafe-reports/TEST-*.xml', recursive=True)
+          total = failures = errors = skipped = 0
+          failed_tests = []
+
+          for path in files:
+              try:
+                  root = ET.parse(path).getroot()
+                  total += int(root.get('tests', 0))
+                  failures += int(root.get('failures', 0))
+                  errors += int(root.get('errors', 0))
+                  skipped += int(root.get('skipped', 0))
+                  for tc in root.findall('.//testcase'):
+                      fail = tc.find('failure')
+                      if fail is None:
+                          fail = tc.find('error')
+                      if fail is not None:
+                          cls = tc.get('classname', '')
+                          name = tc.get('name', '')
+                          trace = fail.text or ''
+                          m = re.search(r'\bat ' + re.escape(cls) + r'[.$][^\n(]*\(([^)]+\.java:\d+)\)', trace)
+                          loc = f'`{m.group(1)}`' if m else ''
+                          msg = (fail.get('message', '') or '').replace('\n', '<br>').replace('|', '\\|')
+                          if len(msg) > 500:
+                              msg = f"{msg[:500]}<details><summary>show more</summary>{msg[500:]}</details>"
+                          failed_tests.append(f"| `{cls}` | `{name}` | {loc} | {msg} |")
+              except Exception:
+                  pass
+
+          passed = total - failures - errors - skipped
+          summary = os.environ.get('GITHUB_STEP_SUMMARY', '/dev/null')
+          with open(summary, 'a') as f:
+              f.write('## Test Results (Ollama, ${{ matrix.group }})\n\n')
+              if total == 0:
+                  f.write(':x: **no integration test ran**\n')
+              elif failures == 0 and errors == 0:
+                  f.write(f':white_check_mark: **{passed} passed**, {skipped} skipped out of {total} tests\n')
+              else:
+                  f.write(f':x: **{failures} failed, {errors} errors**, {passed} passed, {skipped} skipped out of {total} tests\n')
+              if failed_tests:
+                  f.write('\n### Failures\n\n')
+                  f.write('| Class | Test | Location | Error Message |\n')
+                  f.write('|-------|------|----------|---------------|\n')
+                  for line in failed_tests[:50]:
+                      f.write(line + '\n')
+                  if len(failed_tests) > 50:
+                      f.write(f'\n*... and {len(failed_tests) - 50} more*\n')
+          PYEOF

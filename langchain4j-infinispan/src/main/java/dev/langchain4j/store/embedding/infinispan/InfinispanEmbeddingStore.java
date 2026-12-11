@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import org.infinispan.client.hotrod.RemoteCache;
 import org.infinispan.client.hotrod.RemoteCacheManager;
@@ -39,10 +40,12 @@ import org.infinispan.protostream.schema.Schema;
 /**
  * Infinispan Embedding Store
  */
-public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment> {
+public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment>, AutoCloseable {
 
     private final RemoteCache<String, LangChainInfinispanItem> remoteCache;
     private final InfinispanStoreConfiguration storeConfiguration;
+    private final RemoteCacheManager ownedRemoteCacheManager;
+    private final AtomicBoolean closed = new AtomicBoolean();
 
     /**
      * Creates an Infinispan embedding store from a RemoteCacheManager
@@ -60,6 +63,7 @@ public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment> {
         ensureNotBlank(storeConfiguration.cacheName(), "cacheName");
 
         this.storeConfiguration = storeConfiguration;
+        this.ownedRemoteCacheManager = null;
 
         if (storeConfiguration.createCache()) {
             this.remoteCache = remoteCacheManager
@@ -109,6 +113,7 @@ public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment> {
         }
 
         this.remoteCache = rmc.getCache(storeConfiguration.cacheName());
+        this.ownedRemoteCacheManager = rmc;
     }
 
     /**
@@ -305,6 +310,18 @@ public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     public void clearCache() {
         remoteCache.clear();
+    }
+
+    /**
+     * Closes the {@link RemoteCacheManager} that this store created from a {@link ConfigurationBuilder},
+     * releasing its connections and threads. Repeated calls have no effect.
+     * A {@link RemoteCacheManager} passed to the constructor is never closed: its owner closes it.
+     */
+    @Override
+    public void close() {
+        if (ownedRemoteCacheManager != null && closed.compareAndSet(false, true)) {
+            ownedRemoteCacheManager.close();
+        }
     }
 
     public static class Builder {

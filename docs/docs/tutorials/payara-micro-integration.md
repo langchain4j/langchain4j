@@ -17,7 +17,7 @@ First, add the core langchain4j dependency and the specific model integration mo
     <maven.compiler.release>21</maven.compiler.release>
     <jakartaee-api.version>10.0.0</jakartaee-api.version>
     <payara.version>6.2025.5</payara.version>
-    <version.langchain4j>1.24.1</version.langchain4j>
+    <version.langchain4j>1.25.0</version.langchain4j>
 </properties>
 
 <dependencies>
@@ -47,10 +47,10 @@ First, add the core langchain4j dependency and the specific model integration mo
 You can configure multiple AI models by providing their respective properties in the MicroProfile configuration file, located at `src/main/resources/META-INF/microprofile-config.properties` as follows:
 ```
 openai.api.key=${OPENAI_API_KEY}
-openai.chat.model=gpt-4o-mini
+openai.chat.model=gpt-6-luna
 
 google-ai-gemini.chat-model.api-key=${GEMINI_KEY}
-google-ai-gemini.chat-model.model-name=gemini-2.0-flash-lite
+google-ai-gemini.chat-model.model-name=gemini-3.5-flash-lite
 
 deepseek.api.key=${DEEPSEEK_API_KEY}
 deepseek.chat.model=deepseek-reasoner

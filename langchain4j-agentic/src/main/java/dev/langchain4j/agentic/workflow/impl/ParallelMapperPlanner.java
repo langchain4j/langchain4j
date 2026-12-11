@@ -12,6 +12,7 @@ import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class ParallelMapperPlanner implements Planner {
@@ -26,6 +27,8 @@ public class ParallelMapperPlanner implements Planner {
     private List<String> instanceOutputKeys;
     private int itemCount;
     private final AtomicInteger completedCount = new AtomicInteger();
+
+    private static final String COMPLETED_INSTANCES_KEY = "completedInstances";
 
     public ParallelMapperPlanner(String itemsProvider, boolean isArrayResult, Class<? extends Object[]> arrayclass) {
         this(itemsProvider, isArrayResult ? arrayclass : null);
@@ -111,6 +114,23 @@ public class ParallelMapperPlanner implements Planner {
             return doneWithResults(planningContext, results);
         }
         return done();
+    }
+
+    /**
+     * The number of instances that completed, without which a resumed planner, which is only notified of the
+     * instances that had not completed yet, would never count up to the number of items and build its result.
+     */
+    @Override
+    public Map<String, Object> executionState() {
+        int completed = completedCount.get();
+        return completed == 0 ? Map.of() : Map.of(COMPLETED_INSTANCES_KEY, completed);
+    }
+
+    @Override
+    public void restoreExecutionState(Map<String, Object> state) {
+        if (state.get(COMPLETED_INSTANCES_KEY) instanceof Number completed) {
+            completedCount.set(completed.intValue());
+        }
     }
 
     private Action doneWithResults(PlanningContext planningContext, List<Object> results) {

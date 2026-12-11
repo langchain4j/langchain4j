@@ -168,7 +168,7 @@ class ToolGuardrailExecutorTest {
         var seen = new ArrayList<String>();
         ToolInputGuardrail first = r -> ToolInputGuardrailResult.successWith("{\"q\":\"b\"}");
         ToolInputGuardrail second = r -> {
-            seen.add(r.arguments());
+            seen.add(r.toolArguments());
             return ToolInputGuardrailResult.success();
         };
 
@@ -184,7 +184,7 @@ class ToolGuardrailExecutorTest {
         var seen = new ArrayList<Map<String, Object>>();
         ToolInputGuardrail first = r -> ToolInputGuardrailResult.successWithArguments(Map.of("q", "it's \"quoted\""));
         ToolInputGuardrail second = r -> {
-            seen.add(r.argumentsAsMap());
+            seen.add(r.toolArgumentsAsMap());
             return ToolInputGuardrailResult.success();
         };
 
@@ -467,7 +467,7 @@ class ToolGuardrailExecutorTest {
     void input_arguments_error_of_a_guardrail_is_thrown_as_is_and_stops_the_chain() {
         var calls = new AtomicInteger();
         ToolInputGuardrail parsing = r -> {
-            r.argumentsAsMap();
+            r.toolArgumentsAsMap();
             return ToolInputGuardrailResult.success();
         };
         ToolInputGuardrail never = r -> {
@@ -485,7 +485,7 @@ class ToolGuardrailExecutorTest {
     void input_async_arguments_error_of_a_guardrail_fails_the_future_as_is() {
         var calls = new AtomicInteger();
         ToolInputGuardrail parsing = r -> {
-            r.argumentsAsMap();
+            r.toolArgumentsAsMap();
             return ToolInputGuardrailResult.success();
         };
         ToolInputGuardrail never = r -> {

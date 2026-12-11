@@ -46,4 +46,11 @@ class ClassMetadataProviderFactoryTest {
                 .isPresent();
         assertThat(factory.getDeclaredAnnotation(Object.class, Marker.class)).isEmpty();
     }
+
+    @Test
+    void by_default_a_method_has_no_key_so_callers_fall_back_to_the_method_itself() throws Exception {
+        var method = Object.class.getMethod("toString");
+
+        assertThat(new ClassLookupOnly().resolveMethodKey(Object.class, method)).isEmpty();
+    }
 }

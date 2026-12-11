@@ -60,7 +60,7 @@ JdkHttpClientBuilder jdkHttpClientBuilder = JdkHttpClient.builder()
 OpenAiChatModel model = OpenAiChatModel.builder()
         .httpClientBuilder(jdkHttpClientBuilder)
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```
 
@@ -115,7 +115,7 @@ SpringRestClientBuilder springRestClientBuilder = SpringRestClient.builder()
 OpenAiChatModel model = OpenAiChatModel.builder()
         .httpClientBuilder(springRestClientBuilder)
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```
 
@@ -173,6 +173,6 @@ ApacheHttpClientBuilder apacheHttpClientBuilder = ApacheHttpClient.builder()
 OpenAiChatModel model = OpenAiChatModel.builder()
         .httpClientBuilder(apacheHttpClientBuilder)
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```
