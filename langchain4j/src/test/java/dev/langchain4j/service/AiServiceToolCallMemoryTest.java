@@ -15,6 +15,7 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ChatMessageType;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.exception.ToolErrorVisibleToLlm;
 import dev.langchain4j.guardrail.OutputGuardrail;
 import dev.langchain4j.guardrail.OutputGuardrailRequest;
@@ -34,10 +35,14 @@ import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.observability.api.event.AiServiceCompletedEvent;
 import dev.langchain4j.observability.api.event.ToolCompensatedEvent;
+import dev.langchain4j.observability.api.event.ToolExecutedEvent;
 import dev.langchain4j.observability.api.listener.AiServiceCompletedListener;
 import dev.langchain4j.observability.api.listener.ToolCompensatedEventListener;
+import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
 import dev.langchain4j.service.AiServiceStreamingEvent.FinalResponseEvent;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -972,6 +977,275 @@ class AiServiceToolCallMemoryTest {
                 .rootCause()
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasSuppressedException(new IllegalStateException("store is down"));
+    }
+
+    private static final ToolExecutionRequest READ_FILE = ToolExecutionRequest.builder()
+            .id("call-9")
+            .name("readFile")
+            .arguments("{\"arg0\": \"notes.txt\"}")
+            .build();
+
+    static class Files {
+
+        @Tool
+        String readFile(String path) throws IOException {
+            throw new IOException("cannot read " + path);
+        }
+    }
+
+    // rethrows the error of the tool as it is, also a checked one: a generic method can throw it without declaring it,
+    // as a handler written in Kotlin can
+    private static final ToolExecutionErrorHandler RETHROW_AS_IS = (error, context) -> {
+        throw AiServiceToolCallMemoryTest.<RuntimeException>undeclared(error);
+    };
+
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> RuntimeException undeclared(Throwable error) throws E {
+        throw (E) error;
+    }
+
+    private static void assertRoundFailedByCheckedExceptionIsAnswered(
+            ChatMemory memory, List<ToolExecutedEvent> executedEvents) {
+        assertThat(memory.messages()).hasSize(4);
+        assertThat(toolResultsIn(memory))
+                .extracting(
+                        ToolExecutionResultMessage::id, ToolExecutionResultMessage::text, ToolExecutionResultMessage::isError)
+                .containsExactly(
+                        tuple("call-2", "42", false),
+                        tuple("call-9", "Tool 'readFile' failed, so the request was stopped", true));
+        assertThat(executedEvents)
+                .extracting(event -> event.request().name(), ToolExecutedEvent::isError)
+                .containsExactly(tuple("temperature", false), tuple("readFile", true));
+    }
+
+    private static void assertIsRuntimeExceptionCausedByTheCheckedException(Throwable failure) {
+        assertThat(failure)
+                .isExactlyInstanceOf(RuntimeException.class)
+                .hasCauseExactlyInstanceOf(IOException.class)
+                .hasRootCauseMessage("cannot read notes.txt");
+    }
+
+    @Test
+    void sync_service_should_answer_every_tool_call_when_a_tool_error_handler_throws_a_checked_exception() {
+
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        List<ToolExecutedEvent> executedEvents = new CopyOnWriteArrayList<>();
+
+        SyncAssistant assistant = AiServices.builder(SyncAssistant.class)
+                .chatModel(MockChatModel.thatResponds(AiMessage.from(GET_TEMPERATURE, READ_FILE)))
+                .chatMemory(memory)
+                .tools(new Weather(), new Files())
+                .toolExecutionErrorHandler(RETHROW_AS_IS)
+                .registerListener((ToolExecutedEventListener) executedEvents::add)
+                .build();
+
+        assertIsRuntimeExceptionCausedByTheCheckedException(catchThrowable(() -> assistant.chat("Read my notes")));
+
+        assertRoundFailedByCheckedExceptionIsAnswered(memory, executedEvents);
+    }
+
+    @Test
+    void sync_service_should_answer_every_concurrent_tool_call_when_a_tool_error_handler_throws_a_checked_exception() {
+
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        List<ToolExecutedEvent> executedEvents = new CopyOnWriteArrayList<>();
+
+        SyncAssistant assistant = AiServices.builder(SyncAssistant.class)
+                .chatModel(MockChatModel.thatResponds(AiMessage.from(GET_TEMPERATURE, READ_FILE)))
+                .chatMemory(memory)
+                .tools(new Weather(), new Files())
+                .toolExecutionErrorHandler(RETHROW_AS_IS)
+                .executeToolsConcurrently()
+                .registerListener((ToolExecutedEventListener) executedEvents::add)
+                .build();
+
+        assertIsRuntimeExceptionCausedByTheCheckedException(catchThrowable(() -> assistant.chat("Read my notes")));
+
+        assertRoundFailedByCheckedExceptionIsAnswered(memory, executedEvents);
+    }
+
+    @Test
+    void token_stream_service_should_answer_every_tool_call_when_a_tool_error_handler_throws_a_checked_exception() {
+
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        List<ToolExecutedEvent> executedEvents = new CopyOnWriteArrayList<>();
+
+        TokenStreamAssistant assistant = AiServices.builder(TokenStreamAssistant.class)
+                .streamingChatModel(MockStreamingChatModel.thatResponds(AiMessage.from(GET_TEMPERATURE, READ_FILE)))
+                .chatMemory(memory)
+                .tools(new Weather(), new Files())
+                .toolExecutionErrorHandler(RETHROW_AS_IS)
+                .registerListener((ToolExecutedEventListener) executedEvents::add)
+                .build();
+
+        CompletableFuture<ChatResponse> completed = new CompletableFuture<>();
+        assistant
+                .chat("Read my notes")
+                .onCompleteResponse(completed::complete)
+                .onError(completed::completeExceptionally)
+                .start();
+
+        assertThat(completed).failsWithin(10, SECONDS);
+        assertIsRuntimeExceptionCausedByTheCheckedException(
+                catchThrowable(completed::join).getCause());
+        assertRoundFailedByCheckedExceptionIsAnswered(memory, executedEvents);
+    }
+
+    @Test
+    void async_service_should_answer_every_tool_call_when_a_tool_error_handler_throws_a_checked_exception() {
+
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        List<ToolExecutedEvent> executedEvents = new CopyOnWriteArrayList<>();
+
+        AsyncAssistant assistant = AiServices.builder(AsyncAssistant.class)
+                .chatModel(MockChatModel.thatResponds(AiMessage.from(GET_TEMPERATURE, READ_FILE)))
+                .chatMemory(memory)
+                .tools(new Weather(), new Files())
+                .toolExecutionErrorHandler(RETHROW_AS_IS)
+                .registerListener((ToolExecutedEventListener) executedEvents::add)
+                .build();
+
+        CompletableFuture<Result<String>> future = assistant.chat("Read my notes");
+
+        assertThat(future).failsWithin(10, SECONDS);
+        assertIsRuntimeExceptionCausedByTheCheckedException(
+                catchThrowable(future::join).getCause());
+        assertRoundFailedByCheckedExceptionIsAnswered(memory, executedEvents);
+    }
+
+    @Test
+    void reactive_service_should_answer_every_tool_call_when_a_tool_error_handler_throws_a_checked_exception() {
+
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        List<ToolExecutedEvent> executedEvents = new CopyOnWriteArrayList<>();
+
+        ReactiveAssistant assistant = AiServices.builder(ReactiveAssistant.class)
+                .streamingChatModel(MockStreamingChatModel.thatResponds(AiMessage.from(GET_TEMPERATURE, READ_FILE)))
+                .chatMemory(memory)
+                .tools(new Weather(), new Files())
+                .toolExecutionErrorHandler(RETHROW_AS_IS)
+                .registerListener((ToolExecutedEventListener) executedEvents::add)
+                .build();
+
+        EventCollector collector = new EventCollector();
+        assistant.chat("Read my notes").subscribe(collector);
+
+        assertThat(collector.terminated).failsWithin(10, SECONDS);
+        assertIsRuntimeExceptionCausedByTheCheckedException(
+                catchThrowable(collector.terminated::join).getCause());
+        assertRoundFailedByCheckedExceptionIsAnswered(memory, executedEvents);
+    }
+
+    // cannot read the arguments of a call, like an input guardrail that parses them
+    static class UnreadableNotesInputGuardrail implements ToolInputGuardrail {
+
+        @Override
+        public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
+            if ("readFile".equals(request.toolExecutionRequest().name())) {
+                throw new ToolArgumentsException(new IOException("cannot read notes.txt"));
+            }
+            return success();
+        }
+
+        @Override
+        public CompletableFuture<ToolInputGuardrailResult> validateAsync(ToolInputGuardrailRequest request) {
+            try {
+                return CompletableFuture.completedFuture(validate(request));
+            } catch (RuntimeException e) {
+                return CompletableFuture.failedFuture(e);
+            }
+        }
+    }
+
+    @Test
+    void sync_service_should_fail_the_round_when_an_arguments_error_handler_throws_a_checked_exception_before_the_policy_decides() {
+
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        List<ToolExecutedEvent> executedEvents = new CopyOnWriteArrayList<>();
+
+        SyncAssistant assistant = AiServices.builder(SyncAssistant.class)
+                .chatModel(MockChatModel.thatResponds(AiMessage.from(GET_TEMPERATURE, READ_FILE)))
+                .chatMemory(memory)
+                .tools(new Weather(), new Files())
+                .toolInputGuardrails(List.of(new UnreadableNotesInputGuardrail()))
+                // with a policy, the input guardrails of every call run before any tool does
+                .toolCallPolicy(ToolCallPolicy.limitCalls("readFile", 5))
+                .toolArgumentsErrorHandler((error, context) -> {
+                    throw AiServiceToolCallMemoryTest.<RuntimeException>undeclared(error);
+                })
+                .registerListener((ToolExecutedEventListener) executedEvents::add)
+                .build();
+
+        assertIsRuntimeExceptionCausedByTheCheckedException(catchThrowable(() -> assistant.chat("Read my notes")));
+
+        // the LLM response whose calls were not decided is not stored, so no tool call is left without a result
+        assertThat(memory.messages()).hasSize(1);
+        assertThat(executedEvents)
+                .extracting(event -> event.request().name(), ToolExecutedEvent::isError)
+                .containsExactly(tuple("readFile", true));
+    }
+
+    @Test
+    void async_service_should_fail_the_round_when_an_arguments_error_handler_throws_a_checked_exception_before_the_policy_decides() {
+
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        List<ToolExecutedEvent> executedEvents = new CopyOnWriteArrayList<>();
+
+        AsyncAssistant assistant = AiServices.builder(AsyncAssistant.class)
+                .chatModel(MockChatModel.thatResponds(AiMessage.from(GET_TEMPERATURE, READ_FILE)))
+                .chatMemory(memory)
+                .tools(new Weather(), new Files())
+                .toolInputGuardrails(List.of(new UnreadableNotesInputGuardrail()))
+                .toolCallPolicy(ToolCallPolicy.limitCalls("readFile", 5))
+                .toolArgumentsErrorHandler((error, context) -> {
+                    throw AiServiceToolCallMemoryTest.<RuntimeException>undeclared(error);
+                })
+                .registerListener((ToolExecutedEventListener) executedEvents::add)
+                .build();
+
+        CompletableFuture<Result<String>> future = assistant.chat("Read my notes");
+
+        assertThat(future).failsWithin(10, SECONDS);
+        assertIsRuntimeExceptionCausedByTheCheckedException(
+                catchThrowable(future::join).getCause());
+        assertThat(memory.messages()).hasSize(1);
+        assertThat(executedEvents)
+                .extracting(event -> event.request().name(), ToolExecutedEvent::isError)
+                .containsExactly(tuple("readFile", true));
+    }
+
+    @Test
+    void token_stream_service_should_fail_the_round_when_an_arguments_error_handler_throws_a_checked_exception_before_the_policy_decides() {
+
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        List<ToolExecutedEvent> executedEvents = new CopyOnWriteArrayList<>();
+
+        TokenStreamAssistant assistant = AiServices.builder(TokenStreamAssistant.class)
+                .streamingChatModel(MockStreamingChatModel.thatResponds(AiMessage.from(GET_TEMPERATURE, READ_FILE)))
+                .chatMemory(memory)
+                .tools(new Weather(), new Files())
+                .toolInputGuardrails(List.of(new UnreadableNotesInputGuardrail()))
+                .toolCallPolicy(ToolCallPolicy.limitCalls("readFile", 5))
+                .toolArgumentsErrorHandler((error, context) -> {
+                    throw AiServiceToolCallMemoryTest.<RuntimeException>undeclared(error);
+                })
+                .registerListener((ToolExecutedEventListener) executedEvents::add)
+                .build();
+
+        CompletableFuture<ChatResponse> completed = new CompletableFuture<>();
+        assistant
+                .chat("Read my notes")
+                .onCompleteResponse(completed::complete)
+                .onError(completed::completeExceptionally)
+                .start();
+
+        assertThat(completed).failsWithin(10, SECONDS);
+        assertIsRuntimeExceptionCausedByTheCheckedException(
+                catchThrowable(completed::join).getCause());
+        assertThat(memory.messages()).hasSize(1);
+        assertThat(executedEvents)
+                .extracting(event -> event.request().name(), ToolExecutedEvent::isError)
+                .containsExactly(tuple("readFile", true));
     }
 
     @Test
