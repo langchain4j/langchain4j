@@ -34,7 +34,7 @@ class BedrockChatModelNovaWithVisionIT extends AbstractChatModelIT {
 
     @Override
     protected String customModelName() {
-        return "global.anthropic.claude-haiku-5-5";
+        return "us.anthropic.claude-haiku-4-5-20251001-v1:0";
     }
 
     @Override
@@ -47,8 +47,7 @@ class BedrockChatModelNovaWithVisionIT extends AbstractChatModelIT {
         BedrockChatModel.Builder builder = BedrockChatModel.builder().defaultRequestParameters(parameters);
         if (parameters.modelName() == null) {
             // Claude excludes the stop sequence from the response, as should_respect_stopSequences_* expects
-            builder.modelId("global.anthropic.claude-haiku-5-5")
-                    .defaultRequestParameters(thinkingDisabled().overrideWith(parameters).build());
+            builder.modelId("us.anthropic.claude-haiku-4-5-20251001-v1:0");
         }
         return builder.build();
     }
