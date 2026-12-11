@@ -238,7 +238,7 @@ Limits:
 The listeners of models and of other components get the `invocationId` of the AI Service invocation that made the call,
 so you can see which model calls belong to which invocation.
 The contexts of these listeners have `invocationId()` (experimental):
-- `ChatModelListener` (`ChatModelRequestContext`, `ChatModelResponseContext`, `ChatModelErrorContext`)
+- `ChatModelListener` (`ChatModelRequestContext`, `ChatModelResponseContext`, `ChatModelErrorContext`, `ChatModelPartialResponseContext`)
 - `EmbeddingModelListener`, `ModerationModelListener`, `DecisionModelListener` and `ScoringModelListener`
 - `EmbeddingStoreListener` and `ContentRetrieverListener`
 
@@ -539,6 +539,10 @@ The same applies to `StreamingChatModel.chat(chatRequest, options, handler)`.
   `ChatModelListener.onRequest()` will **_not_** be called for every retry.
 - The `ChatModelListener.onResponse()` method is called only once,
   immediately after receiving a successful response from the LLM provider.
+- With a `StreamingChatModel`, the `ChatModelListener.onFirstPartialResponse()` method is called only once per streamed call,
+  when the first non-empty partial chunk (partial text, thinking or tool call) arrives.
+  It is not called for a stream that produces no partial chunk, for example a stream that only delivers an assembled tool call.
+  It is called synchronously, before the chunk is passed to the `StreamingChatResponseHandler`.
 - With a `ChatModel`, the `ChatModelListener.onError()` method is called only once.
   If an error occurs while calling the LLM provider API and a retry happens,
   `ChatModelListener.onError()` will **_not_** be called for every retry.

@@ -7,6 +7,7 @@ import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.chat.listener.ChatModelErrorContext;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
+import dev.langchain4j.model.chat.listener.ChatModelPartialResponseContext;
 import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
 import dev.langchain4j.model.chat.listener.ChatModelResponseContext;
 import dev.langchain4j.model.chat.request.ChatRequest;
@@ -42,6 +43,33 @@ class ChatModelListenerUtils {
         CurrentInvocation.runWithout(() -> listeners.forEach(listener -> {
             try {
                 listener.onRequest(requestContext);
+            } catch (Exception e) {
+                LOG.warn(
+                        "An exception occurred during the invocation of the chat model listener. "
+                                + "This exception has been ignored.",
+                        e);
+            }
+        }));
+    }
+
+    static void onFirstPartialResponse(
+            ChatRequest chatRequest,
+            ModelProvider modelProvider,
+            Map<Object, Object> attributes,
+            UUID invocationId,
+            List<ChatModelListener> listeners) {
+        if (isNullOrEmpty(listeners)) {
+            return;
+        }
+        ChatModelPartialResponseContext partialResponseContext = ChatModelPartialResponseContext.builder()
+                .chatRequest(chatRequest)
+                .modelProvider(modelProvider)
+                .attributes(attributes)
+                .invocationId(invocationId)
+                .build();
+        CurrentInvocation.runWithout(() -> listeners.forEach(listener -> {
+            try {
+                listener.onFirstPartialResponse(partialResponseContext);
             } catch (Exception e) {
                 LOG.warn(
                         "An exception occurred during the invocation of the chat model listener. "
