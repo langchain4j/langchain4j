@@ -72,7 +72,13 @@ Beta modules and experimental APIs can change without being deprecated first.
 
 ## How compatibility is checked
 
-- Pull requests are compiled and unit-tested on Java 17, 21 and 25.
+- Pull requests are compiled and unit-tested on Java 17 (the version LangChain4j is compiled for), on every newer
+  LTS release, and on the latest Java release. The unit tests of the modules that support
+  [Jackson 3](/tutorials/jackson-3) also run with Jackson 3 instead of the default Jackson 2.
+- Every night, the integration tests run against real services, such as the APIs of the model providers. Each night
+  uses another of the Java versions above, and every other night uses Jackson 3.
+- Once a week, the unit tests run on an early-access build of the next Java release, to find problems before that
+  release comes out.
 - Pull requests are also checked with [revapi](https://revapi.org/), a tool that compares the public API of each
   changed module with its latest release. It reports every API that changes in an incompatible way. Such a change
   must be listed, together with the reason for it, in the `revapi.json` file of the module.
@@ -89,8 +95,7 @@ The documentation on this site is built from the main branch. It can describe fe
 ## Older release lines
 
 Security fixes are released in the latest version of LangChain4j. Some older release lines also get patch releases,
-mostly with security fixes. For example, the security fixes released on November 27, 2026 came as 1.24.1, 1.19.7
-and 1.11.14.
+mostly with security fixes. Which older lines get a fix depends on the vulnerability.
 
 The [security advisory](https://github.com/langchain4j/langchain4j/security/advisories) of each vulnerability lists
 every version that contains the fix. To get all fixes and new features, upgrade to the latest version.
