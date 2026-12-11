@@ -88,6 +88,8 @@ Beta modules and experimental APIs can change without being deprecated first.
 ## Release cadence
 
 - A new minor version is released about every three weeks.
+- The [milestones](https://github.com/langchain4j/langchain4j/milestones?direction=asc&sort=due_date&state=open) show
+  the planned dates of the next releases.
 - Patch releases come out when they are needed, for example for a security fix.
 - The [release notes](https://github.com/langchain4j/langchain4j/releases) list the changes of each release.
 
