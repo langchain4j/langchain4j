@@ -221,12 +221,12 @@ For example, for workflows and the additional patterns with OpenAI models:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-agentic-patterns</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.0</version>
 </dependency>
 ```
 
