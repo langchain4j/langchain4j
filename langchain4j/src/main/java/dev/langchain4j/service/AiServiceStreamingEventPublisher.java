@@ -400,6 +400,9 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
             // a tool call policy decides about all calls of the response at once: no tool starts before it is complete
             boolean decidesToolCalls = (currentToolContext != null)
                     && context.toolService.toolCallPolicy(currentToolContext).isPresent();
+            // a call of a round over the limit does not start: the limit fails the invocation once the response is
+            // complete
+            boolean withinLimit = roundTripsLeft > 0;
             StartedRound startedRound = new StartedRound(
                     context.toolService.startRound(
                             currentToolContext, invocationContext, context.eventListenerRegistrar, cancellation),
@@ -446,7 +449,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                         tube.send(new PartialToolCallEvent(partialToolCall, invocationContext));
                     } else if (event instanceof CompleteToolCall completeToolCall) {
                         tube.send(new CompleteToolCallEvent(completeToolCall, invocationContext));
-                        if (decidesToolCalls) {
+                        if (decidesToolCalls || !withinLimit) {
                             return;
                         }
                         // the latest announced call may have been cut off by the output token limit: it starts once

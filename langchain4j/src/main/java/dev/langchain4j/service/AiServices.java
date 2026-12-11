@@ -722,7 +722,13 @@ public abstract class AiServices<T> {
      * <p>
      * NOTE: This value does not represent the total number of individual tool calls.
      * Each LLM response that contains one or more tool calls counts as a single round trip
-     * and reduces this limit by one.
+     * and reduces this limit by one. A final answer without tool calls does not count.
+     *
+     * <p>
+     * When tools start while the response is streaming (a {@code Flow.Publisher} return type, or a
+     * {@link TokenStream} with {@link #executeToolsConcurrently()}), the tool calls of a response that would exceed
+     * the limit do not start. The invocation fails once that response is complete. Every tool call of the last
+     * allowed response can start.
      *
      * <p>
      * The default value is 100.

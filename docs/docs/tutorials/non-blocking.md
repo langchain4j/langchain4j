@@ -279,6 +279,9 @@ round's `IntermediateResponseEvent`. Treat `IntermediateResponseEvent` as a per-
 that all of the round's tool events precede. The callback-based `TokenStream` always reports the intermediate
 response first.
 
+A round that would exceed `maxToolCallingRoundTrips` starts no tool: its `CompleteToolCallEvent`s are still
+emitted, and the stream fails with the limit error once the round's response is complete.
+
 ## Controlling the executor and propagating context
 
 Everywhere LangChain4j runs work off the caller thread — concurrent tool calls, offloaded retrieval, retry backoff

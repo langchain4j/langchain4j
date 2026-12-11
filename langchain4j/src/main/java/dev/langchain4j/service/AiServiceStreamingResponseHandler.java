@@ -319,7 +319,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
     @Override
     public void onCompleteToolCall(CompleteToolCall completeToolCall) {
-        if ((toolExecutor != null) && !decidesToolCalls) {
+        if ((toolExecutor != null) && !decidesToolCalls && (toolCallingRoundTripsLeft > 0)) {
             // the latest announced call may have been cut off by the output token limit: it starts once the next call
             // is announced, or once the response shows that it was not cut off
             CompleteToolCall previous = heldBackCall;
