@@ -19,7 +19,7 @@ git rebase upstream/main
 ## Task plan
 
 - [x] [01 · Establish the behavior baseline](task-01-establish-baseline.md)
-- [ ] [02 · Correct and test round-limit behavior](task-02-correct-round-limits.md)
+- [x] [02 · Correct and test round-limit behavior](task-02-correct-round-limits.md)
 - [ ] [03 · Build the shared asynchronous driver](task-03-build-shared-driver.md)
 - [ ] [04 · Migrate blocking and future invocations](task-04-migrate-blocking-and-future.md)
 - [ ] [05 · Migrate TokenStream and publisher adapters](task-05-migrate-streaming-adapters.md)
@@ -42,7 +42,7 @@ Keep the plan and task updates on the single feature branch `gh-7218-tool-loop-d
 
 ## Shared context
 
-The planning baseline was `1d11759a0`. Task 01 rebased onto `1e3a57117`. The prerequisite guardrail PR merged, and its round type on this baseline is `ToolExecutionRound`. The documented limit counts model responses containing tool calls. Tasks 02 and 06 cover the two approved behavior changes in this PR. [Guardrail PR #7202](https://github.com/langchain4j/langchain4j/pull/7202) · [Round-limit Javadoc](../../langchain4j/src/main/java/dev/langchain4j/service/AiServices.java)
+The planning baseline was `1d11759a0`. Task 01 rebased onto `1e3a57117`, Task 02 onto `3c96e3370`. The prerequisite guardrail PR merged, and its round type on this baseline is `ToolExecutionRound`. The documented limit counts model responses containing tool calls. Tasks 02 and 06 cover the two approved behavior changes in this PR. [Guardrail PR #7202](https://github.com/langchain4j/langchain4j/pull/7202) · [Round-limit Javadoc](../../langchain4j/src/main/java/dev/langchain4j/service/AiServices.java)
 
 ## Discussion and scope
 
@@ -134,3 +134,33 @@ A throwaway probe confirmed the following with `max=1` (`max=0` for the last row
 - **Eager starts.** The publisher starts announced calls eagerly by default. `TokenStream` does so only with a tool executor. Neither starts calls eagerly when a tool call policy is set.
 - **Tool executor contract.** Future and publisher need `ToolExecutor.executeAsync`; the default fails with `AsyncNotSupportedException`. Blocking and `TokenStream` use `execute`.
 - **Announced but missing call.** A streaming response that announces a call the final response lacks fails with `IllegalStateException` ("announced a tool call at position"). That call may already have run. Covered in both streaming suites.
+
+### Task 02 · Round-limit corrections (complete)
+
+Rebased onto `3c96e3370` (#7526, `TokenStream.cancel()` and tool loop fixes). It changes the streaming adapters' cancellation, not how they count rounds.
+
+#### Changes
+
+- **Correction 1 (`ToolService`).** The blocking loop and the future loop check the limit only for a response that requests tools, as both streaming styles already did. A final text answer after the last allowed round completes the invocation. With `maxToolCallingRoundTrips(0)`, an invocation answered without tools succeeds.
+- **Correction 2 (`AiServiceStreamingResponseHandler`, `AiServiceStreamingEventPublisher`).** A call announced in a round over the limit does not start. The publisher still emits its `CompleteToolCallEvent`. Both styles report the existing limit error when the complete response is processed. Eligibility is read once per round (the publisher captures it when the round starts; the `TokenStream` handler is one round), so every announced call of the last allowed round can start.
+
+#### Evidence
+
+`AiServiceRoundTripLimitTest` (20 tests). Against the unchanged code, 9 failed, all as predicted:
+
+| Test | Styles that failed before |
+|---|---|
+| `a_text_answer_after_the_last_allowed_tool_round_completes_the_invocation` | Blocking, future |
+| `a_text_answer_consumes_no_round` (`max=0`) | Blocking, future |
+| `a_response_with_two_tool_calls_consumes_one_round` | Blocking, future |
+| `a_tool_round_over_the_limit_fails_the_invocation_and_keeps_only_the_answered_round_in_memory` (now also asserts that the second call never runs) | Publisher |
+| `a_tool_announced_in_a_round_over_the_limit_never_starts` (eager starts on a test-controlled executor, complete response withheld) | `TokenStream`, publisher |
+| `every_tool_announced_in_the_last_allowed_round_starts_before_the_response_completes` | None: it guards against a per-call budget |
+
+After the corrections, all 20 pass (6 repeated runs), and the whole `langchain4j` module passes (4111 tests, 19 skipped).
+
+#### Commits and docs
+
+- `ee21725fd` holds correction 1 and its tests (16 tests pass on that commit alone). `9a5874507` holds correction 2, its tests, and the docs.
+- **Decided (2026-12-11):** the docs state that a streamed round over the limit starts no tool. That is in the `maxToolCallingRoundTrips` Javadoc, `tools.md` (Executing Tools Concurrently), and `non-blocking.md` (Event ordering). Task 06 still documents the per-loop reprompt budget.
+

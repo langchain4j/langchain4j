@@ -17,8 +17,8 @@ Make both approved corrections independently reviewable within the #7218 PR.
 
 ## Done when
 
-- [ ] All four styles accept the final text answer and reject a second tool-requesting round.
-- [ ] Both streaming paths prevent over-budget side effects and preserve error timing.
-- [ ] Two calls in one response consume one round.
+- [x] All four styles accept the final text answer and reject a second tool-requesting round.
+- [x] Both streaming paths prevent over-budget side effects and preserve error timing.
+- [x] Two calls in one response consume one round.
 
 [Return to the task plan](PLAN.md)
