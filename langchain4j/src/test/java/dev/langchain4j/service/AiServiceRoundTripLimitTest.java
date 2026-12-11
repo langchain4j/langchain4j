@@ -27,10 +27,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * {@link AiServices#maxToolCallingRoundTrips(int)} in every return style of an AI Service.
+ * {@link AiServices#maxToolCallingRoundTrips(int)} in every return style of an AI Service: each model response that
+ * requests tools consumes one round, whatever the number of calls it holds, and a final text answer consumes none.
  */
 class AiServiceRoundTripLimitTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
+    private static final String LIMIT_EXCEEDED =
+            "Something is wrong, exceeded 1 tool calling round trips (maxToolCallingRoundTrips)";
     private static final ToolSpecification PING = ToolSpecification.builder()
             .name("ping")
             .description("Pings")
@@ -88,15 +91,54 @@ class AiServiceRoundTripLimitTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
+    void a_text_answer_after_the_last_allowed_tool_round_completes_the_invocation(Mode mode) {
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        List<AiMessage> responses = List.of(AiMessage.from(pingCall("call-1")), AiMessage.from("Done."));
+
+        Run run = run(mode, responses, memory, 1);
+
+        assertThat(run.failure()).isNull();
+        assertThat(run.answer()).isEqualTo("Done.");
+        assertThat(run.requests()).hasSize(2);
+        assertThat(executedCalls).containsExactly("call-1");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_text_answer_consumes_no_round(Mode mode) {
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+
+        Run run = run(mode, List.of(AiMessage.from("Done.")), memory, 0);
+
+        assertThat(run.failure()).isNull();
+        assertThat(run.answer()).isEqualTo("Done.");
+        assertThat(run.requests()).hasSize(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_response_with_two_tool_calls_consumes_one_round(Mode mode) {
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        List<AiMessage> responses =
+                List.of(AiMessage.from(pingCall("call-1"), pingCall("call-2")), AiMessage.from("Done."));
+
+        Run run = run(mode, responses, memory, 1);
+
+        assertThat(run.failure()).isNull();
+        assertThat(run.answer()).isEqualTo("Done.");
+        assertThat(run.requests()).hasSize(2);
+        assertThat(executedCalls).containsExactlyInAnyOrder("call-1", "call-2");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
     void a_tool_round_over_the_limit_fails_the_invocation_and_keeps_only_the_answered_round_in_memory(Mode mode) {
         ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
         List<AiMessage> responses = List.of(AiMessage.from(pingCall("call-1")), AiMessage.from(pingCall("call-2")));
 
         Run run = run(mode, responses, memory, 1);
 
-        assertThat(run.failure())
-                .isExactlyInstanceOf(RuntimeException.class)
-                .hasMessage("Something is wrong, exceeded 1 tool calling round trips (maxToolCallingRoundTrips)");
+        assertThat(run.failure()).isExactlyInstanceOf(RuntimeException.class).hasMessage(LIMIT_EXCEEDED);
         assertThat(run.requests()).hasSize(2);
         // the call of the allowed round ran once; whether a streaming style also starts the call of the round over the
         // limit, before the limit is checked, is the subject of the eager start correction (#7218)
@@ -109,7 +151,7 @@ class AiServiceRoundTripLimitTest {
                         result -> assertThat(result.id()).isEqualTo("call-1"));
     }
 
-    private record Run(Throwable failure, List<ChatRequest> requests) {}
+    private record Run(String answer, Throwable failure, List<ChatRequest> requests) {}
 
     private Run run(Mode mode, List<AiMessage> responses, ChatMemory memory, int maxToolCallingRoundTrips) {
         MockChatModel chatModel = MockChatModel.thatResponds(responses);
@@ -130,8 +172,8 @@ class AiServiceRoundTripLimitTest {
                 .maxToolCallingRoundTrips(maxToolCallingRoundTrips)
                 .build();
 
-        Throwable failure = start(mode, assistant)
-                .handle((ignored, error) -> error)
+        CompletableFuture<String> answer = start(mode, assistant);
+        Throwable failure = answer.handle((ignored, error) -> error)
                 .orTimeout(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)
                 .join();
         Supplier<List<ChatRequest>> requests =
@@ -139,7 +181,7 @@ class AiServiceRoundTripLimitTest {
                     case BLOCKING, COMPLETABLE_FUTURE -> chatModel::requests;
                     case TOKEN_STREAM, PUBLISHER -> streamingChatModel::requests;
                 };
-        return new Run(unwrap(failure), requests.get());
+        return new Run((failure == null) ? answer.join() : null, unwrap(failure), requests.get());
     }
 
     private static CompletableFuture<String> start(Mode mode, Object assistant) {
