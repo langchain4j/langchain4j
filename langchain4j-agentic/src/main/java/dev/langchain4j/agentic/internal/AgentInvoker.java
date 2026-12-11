@@ -30,6 +30,15 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
     AgentInvocationArguments toInvocationArguments(AgenticScope agenticScope) throws MissingArgumentException;
 
     /**
+     * Whether the workflow that invokes the agent with this invoker compensates on error, so that the tools the agent
+     * executes during the invocation take part in the cross-agent compensation. The agent cannot tell it: it can be a
+     * subagent of several workflows, and it only knows the last one that got it.
+     */
+    default boolean compensatedByParent() {
+        return compensateOnError();
+    }
+
+    /**
      * Invokes the agent, reports the invocation to its listeners with the response of the model it called, and
      * registers the messages it exchanged in the context of the scope. Everything happens on the calling thread,
      * which for an asynchronous agent is the thread of its executor.
@@ -48,8 +57,10 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
     private Object internalInvoke(DefaultAgenticScope agenticScope, AgentListener listener, Object agent, AgentInvocationArguments args,
                                   AgentModelResponse modelResponse) {
         Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> callerParameters = LangChain4jManaged.current();
-        LangChain4jManaged.setCurrent(
-                Map.of(AgenticScope.class, agenticScope, AgentModelResponse.class, modelResponse));
+        LangChain4jManaged.setCurrent(compensatedByParent()
+                ? Map.of(AgenticScope.class, agenticScope, AgentModelResponse.class, modelResponse,
+                        CrossAgentCompensation.class, CrossAgentCompensation.ENABLED)
+                : Map.of(AgenticScope.class, agenticScope, AgentModelResponse.class, modelResponse));
         try {
             return method().invoke(agent, args.positionalArgs());
         } catch (Exception e) {

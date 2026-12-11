@@ -13,6 +13,7 @@ import static dev.langchain4j.agentic.scope.DefaultAgenticScope.ephemeralAgentic
 import dev.langchain4j.Internal;
 import dev.langchain4j.agentic.internal.AgentModelResponse;
 import dev.langchain4j.agentic.internal.AgenticScopeOwner;
+import dev.langchain4j.agentic.internal.CrossAgentCompensation;
 import dev.langchain4j.agentic.internal.InternalAgent;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
@@ -118,6 +119,10 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
                     }
                     Object agentProxy = ((DefaultAgenticScope) args[0]).getOrCreateAgent(agentId, builder::build);
                     ((InternalAgent) agentProxy).setParent(parent);
+                    if (crossAgentCompensationEnabled) {
+                        // the parent is only the last workflow that got this agent, while another one compensates
+                        ((InternalAgent) agentProxy).enableCrossAgentCompensation();
+                    }
                     ((InternalAgent) agentProxy).setAgentId(agentId);
                     yield agentProxy;
                 }
@@ -268,7 +273,7 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
         crossAgentCompensationEnabled = true;
         context.toolService.onCompensableToolExecution((toolExecution, compensatingAction) -> {
             var managed = toolExecution.invocationContext().managedParameters();
-            if (managed != null) {
+            if (compensates(managed)) {
                 var scopeManaged = managed.get(AgenticScope.class);
                 if (scopeManaged instanceof DefaultAgenticScope das) {
                     das.registerCompensableExecution(toolExecution, compensatingAction);
@@ -278,13 +283,22 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
 
         context.toolService.onToolExecutionError(invocationContext -> {
             var managed = invocationContext.managedParameters();
-            if (managed != null) {
+            if (compensates(managed)) {
                 var scopeManaged = managed.get(AgenticScope.class);
                 if (scopeManaged instanceof DefaultAgenticScope das) {
                     das.compensateAll();
                 }
             }
         });
+    }
+
+    /**
+     * Whether the tools executed during the invocation having the given managed parameters take part in the cross-agent
+     * compensation: this agent is configured to compensate on error, or the workflow that invoked it is. Having the
+     * compensation enabled is not enough, since this agent can also be a subagent of workflows that do not compensate.
+     */
+    private boolean compensates(Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> managed) {
+        return managed != null && (builder.compensateOnError || managed.containsKey(CrossAgentCompensation.class));
     }
 
     @Override
