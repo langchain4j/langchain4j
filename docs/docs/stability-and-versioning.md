@@ -77,6 +77,7 @@ Beta modules and experimental APIs can change without being deprecated first.
   [Jackson 3](/tutorials/jackson-3) also run with Jackson 3 instead of the default Jackson 2.
 - Every night, the integration tests run against real services, such as the APIs of the model providers. Each night
   uses another of the Java versions above, and every other night uses Jackson 3.
+- Before each release, the integration tests run on every one of these Java versions.
 - Once a week, the unit tests run on an early-access build of the next Java release, to find problems before that
   release comes out.
 - Pull requests are also checked with [revapi](https://revapi.org/), a tool that compares the public API of each
