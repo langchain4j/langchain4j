@@ -5,6 +5,11 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
 
+import dev.langchain4j.Experimental;
+import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.ChatMessage;
@@ -18,6 +23,7 @@ import dev.langchain4j.invocation.CapturedContextSupport;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.PartialResponse;
@@ -35,11 +41,13 @@ import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 
 @Internal
 public class AiServiceTokenStream implements TokenStream {
@@ -54,6 +62,7 @@ public class AiServiceTokenStream implements TokenStream {
 
     private final List<Content> retrievedContents;
     private final AiServiceContext context;
+    private final @Nullable StreamingChatModel streamingChatModel;
     private final InvocationContext invocationContext;
     private final GuardrailRequestParams commonGuardrailParams;
     private final Object methodKey;
@@ -72,6 +81,8 @@ public class AiServiceTokenStream implements TokenStream {
     private Consumer<ToolExecution> toolExecutionHandler;
     private Consumer<ChatResponse> completeResponseHandler;
     private Consumer<Throwable> errorHandler;
+    private Consumer<ToolApprovalRequest> toolApprovalRequestedHandler;
+    private final ToolApprovalResponse toolApprovalResponse;
 
     private int onPartialResponseInvoked;
     private int onPartialResponseWithContextInvoked;
@@ -86,6 +97,7 @@ public class AiServiceTokenStream implements TokenStream {
     private int onUnmappedRawEventInvoked;
     private int onToolExecutedInvoked;
     private int onErrorInvoked;
+    private int onToolApprovalRequestedInvoked;
     private int ignoreErrorsInvoked;
 
     /**
@@ -104,10 +116,14 @@ public class AiServiceTokenStream implements TokenStream {
                 parameters.completeResponseProcessingExecutor(), parameters.invocationContext());
         this.retrievedContents = copy(parameters.retrievedContents());
         this.context = ensureNotNull(parameters.context(), "context");
-        ensureNotNull(this.context.streamingChatModel, "streamingChatModel");
+        this.streamingChatModel = parameters.streamingChatModel();
+        if (this.streamingChatModel == null) {
+            ensureNotNull(this.context.streamingChatModel, "streamingChatModel");
+        }
         this.invocationContext = parameters.invocationContext();
         this.commonGuardrailParams = parameters.commonGuardrailParams();
         this.methodKey = parameters.methodKey();
+        this.toolApprovalResponse = parameters.toolApprovalResponse();
     }
 
     @Override
@@ -195,6 +211,14 @@ public class AiServiceTokenStream implements TokenStream {
     }
 
     @Override
+    @Experimental
+    public TokenStream onToolApprovalRequested(Consumer<ToolApprovalRequest> toolApprovalRequestedHandler) {
+        this.toolApprovalRequestedHandler = ensureNotNull(toolApprovalRequestedHandler, "toolApprovalRequestedHandler");
+        this.onToolApprovalRequestedInvoked++;
+        return this;
+    }
+
+    @Override
     public TokenStream onError(Consumer<Throwable> errorHandler) {
         this.errorHandler = errorHandler;
         this.onErrorInvoked++;
@@ -216,6 +240,10 @@ public class AiServiceTokenStream implements TokenStream {
         });
     }
 
+    private StreamingChatModel streamingChatModel() {
+        return streamingChatModel != null ? streamingChatModel : context.streamingChatModel;
+    }
+
     private void startRun() {
         boolean startedAgain = startedBefore.getAndSet(true);
         InvocationContext runContext = startedAgain ? newRunContext() : invocationContext;
@@ -224,9 +252,23 @@ public class AiServiceTokenStream implements TokenStream {
                 fireStartedEvent(runContext);
             }
             validateConfiguration();
+            if (startedAgain && toolApprovalResponse == null && context.toolService.isToolApprovalEnabled()) {
+                // the earlier run can have suspended in the same chat memory
+                ToolApprovalMarker.ensureNoSuspendedRound(
+                        context.chatMemoryService
+                                .getOrCreateInvocationChatMemory(runContext)
+                                .messages(),
+                        runContext.chatMemoryId());
+            }
             start(runContext);
         } catch (VirtualMachineError e) {
             throw e;
+        } catch (ToolApprovalStateException e) {
+            TerminalEvents.fireError(context.eventListenerRegistrar, runContext, e);
+            if (errorHandler == null) {
+                throw e;
+            }
+            errorHandler.accept(e); // like the suspension checks of a new stream
         } catch (Throwable t) {
             TerminalEvents.fireError(context.eventListenerRegistrar, runContext, t);
             throw t;
@@ -246,7 +288,7 @@ public class AiServiceTokenStream implements TokenStream {
                                 .build(),
                         runContext.chatMemoryId()));
 
-        ChatExecutor chatExecutor = ChatExecutor.builder(context.streamingChatModel)
+        ChatExecutor chatExecutor = ChatExecutor.builder(streamingChatModel())
                 .chatRequest(chatRequest)
                 .invocationContext(runContext)
                 .eventListenerRegistrar(context.eventListenerRegistrar)
@@ -256,6 +298,7 @@ public class AiServiceTokenStream implements TokenStream {
                 chatRequest,
                 chatExecutor,
                 context,
+                streamingChatModel,
                 runContext,
                 partialResponseHandler,
                 partialResponseWithContextHandler,
@@ -268,10 +311,11 @@ public class AiServiceTokenStream implements TokenStream {
                 toolExecutionHandler,
                 intermediateResponseHandler,
                 completeResponseHandler,
+                toolApprovalRequestedHandler,
                 errorHandler,
                 initTemporaryMemory(context, messages),
                 null,
-                toolServiceContext,
+                toolServiceContext(runContext),
                 context.toolService.maxToolCallingRoundTrips(),
                 toolArgumentsErrorHandler,
                 toolExecutionErrorHandler,
@@ -280,6 +324,12 @@ public class AiServiceTokenStream implements TokenStream {
                 guardrailParams(runContext),
                 methodKey,
                 context.toolService.newCompensableExecutionsAccumulator());
+
+        if (toolApprovalResponse != null) {
+            // a resumed invocation starts with the suspended tool calls, not with a model call
+            CurrentInvocation.runWith(runContext, () -> handler.resume(toolApprovalResponse));
+            return;
+        }
 
         if (contentsHandler != null && retrievedContents != null) {
             contentsHandler.accept(retrievedContents);
@@ -290,7 +340,43 @@ public class AiServiceTokenStream implements TokenStream {
                 .request(chatRequest)
                 .build());
 
-        CurrentInvocation.runWith(runContext, () -> context.streamingChatModel.chat(chatRequest, HandlerWithoutInvocation.wrap(handler)));
+        CurrentInvocation.runWith(
+                runContext, () -> streamingChatModel().chat(chatRequest, HandlerWithoutInvocation.wrap(handler)));
+    }
+
+    /**
+     * The tool context of a run: a run started again has its own invocation context, which the parameters of its tool
+     * guardrails must carry too. A context that carries no guardrail parameters (one a framework built) gets the
+     * common guardrail parameters of the invocation, so its tool guardrails see the same context as the AI service
+     * guardrails.
+     */
+    private ToolServiceContext toolServiceContext(InvocationContext runContext) {
+        ToolServiceContext runToolServiceContext = sharedToolServiceContext(runContext);
+        // a run started again counts its own tool calls
+        return (runContext == invocationContext
+                        || runToolServiceContext == null
+                        || runToolServiceContext instanceof ToolServiceContext.Empty)
+                ? runToolServiceContext
+                : runToolServiceContext.toBuilder().callsOfTheTurn(null).build();
+    }
+
+    private ToolServiceContext sharedToolServiceContext(InvocationContext runContext) {
+        return Optional.ofNullable(toolServiceContext)
+                .filter(context -> !(context instanceof ToolServiceContext.Empty))
+                .map(context -> context.guardrailRequestParams()
+                        .map(params -> (runContext == invocationContext)
+                                ? context
+                                : context.toBuilder()
+                                        .guardrailRequestParams(params.toBuilder()
+                                                .invocationContext(runContext)
+                                                .build())
+                                        .build())
+                        .or(() -> Optional.ofNullable(guardrailParams(runContext))
+                                .map(params -> context.toBuilder()
+                                        .guardrailRequestParams(params)
+                                        .build()))
+                        .orElse(context))
+                .orElse(toolServiceContext);
     }
 
     private GuardrailRequestParams guardrailParams(InvocationContext runContext) {
@@ -324,6 +410,14 @@ public class AiServiceTokenStream implements TokenStream {
     }
 
     private void validateConfiguration() {
+        if (onToolApprovalRequestedInvoked > 1) {
+            throw new IllegalConfigurationException(
+                    "onToolApprovalRequested can be invoked on TokenStream at most 1 time");
+        }
+        if (toolApprovalRequestedHandler == null && context.toolService.isToolApprovalEnabled()) {
+            throw new IllegalConfigurationException("The AI Service has a tool call policy or a tool that requires"
+                    + " approval, so the invocation can suspend: set onToolApprovalRequested on the TokenStream");
+        }
         if (onPartialResponseInvoked + onPartialResponseWithContextInvoked > 1) {
             throw new IllegalConfigurationException("One of [onPartialResponse, onPartialResponseWithContext] "
                     + "can be invoked on TokenStream at most 1 time");

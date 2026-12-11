@@ -31,7 +31,7 @@
             "minimumReleaseAgeBehaviour": "timestamp-optional"
         },
         {
-            // each workflow job pins its JDK major on purpose (the 17, 21 and 25 builds)
+            // each workflow job pins its JDK major on purpose (17, every newer LTS and the latest GA release)
             "matchPackageNames": ["java-jdk"],
             "matchUpdateTypes": ["major"],
             "enabled": false

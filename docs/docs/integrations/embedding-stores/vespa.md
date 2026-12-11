@@ -13,7 +13,7 @@ https://vespa.ai/
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-vespa</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -22,6 +22,11 @@ https://vespa.ai/
 
 - `VespaEmbeddingStore`
 
+
+## Filtering by Metadata
+
+`VespaEmbeddingStore` does not store metadata, so it does not support filtering search results by metadata.
+Passing a filter in `EmbeddingSearchRequest` throws `UnsupportedFeatureException`.
 
 ## Examples
 

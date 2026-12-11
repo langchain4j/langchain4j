@@ -115,8 +115,8 @@ public interface Action {
     }
 
     /**
-     * A no-op action that yields control back to the execution loop without invoking any agent.
-     * Used by planners that need to wait for an external event before deciding the next step.
+     * A no-op action that invokes no agent, returned by a planner waiting for the other agents that it called at
+     * once to complete: see {@link Planner#noOp()}.
      */
     class NoOpAction extends AgentCallAction {
         static final Action INSTANCE = new NoOpAction();

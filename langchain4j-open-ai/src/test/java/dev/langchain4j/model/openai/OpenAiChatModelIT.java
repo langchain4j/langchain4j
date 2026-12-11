@@ -2,7 +2,7 @@ package dev.langchain4j.model.openai;
 
 import static dev.langchain4j.data.message.UserMessage.userMessage;
 import static dev.langchain4j.model.openai.OpenAiChatModelName.GPT_4_O_MINI;
-import static dev.langchain4j.model.openai.OpenAiChatModelName.GPT_5_NANO;
+import static dev.langchain4j.model.openai.OpenAiChatModelName.GPT_6_LUNA;
 import static dev.langchain4j.model.openai.OpenAiChatModelName.GPT_6_1_TERRA;
 import static dev.langchain4j.model.output.FinishReason.LENGTH;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -50,6 +50,9 @@ class OpenAiChatModelIT {
             names = {
                 "O3", // don't have access
                 "O3_2025_04_16", // don't have access
+                "GPT_5", // shut down on 2026-12-11
+                "GPT_5_MINI", // shut down on 2026-12-11
+                "GPT_5_NANO", // shut down on 2026-12-11
             })
     void should_support_all_model_names(OpenAiChatModelName modelName) {
 
@@ -293,7 +296,7 @@ class OpenAiChatModelIT {
                 .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName(GPT_5_NANO)
+                .modelName(GPT_6_LUNA)
                 .logRequests(false) // PDF is huge in logs
                 .logResponses(true)
                 .build();

@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ResponseFormat;
@@ -49,9 +50,16 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
 
         class Person {
 
+            @JsonProperty(required = true)
             String name;
+
+            @JsonProperty(required = true)
             int age;
+
+            @JsonProperty(required = true)
             Double height;
+
+            @JsonProperty(required = true)
             boolean married;
         }
 
@@ -91,6 +99,7 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
                                                 .addIntegerProperty("age")
                                                 .addNumberProperty("height")
                                                 .addBooleanProperty("married")
+                                                .required("name", "age", "height", "married")
                                                 .build())
                                         .build())
                                 .build())
@@ -424,7 +433,10 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
 
         class Person {
 
+            @JsonProperty(required = true)
             String name;
+
+            @JsonProperty(required = true)
             Set<String> favouriteColors;
         }
 
@@ -463,6 +475,7 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
                                                         JsonArraySchema.builder()
                                                                 .items(new JsonStringSchema())
                                                                 .build())
+                                                .required("name", "favouriteColors")
                                                 .build())
                                         .build())
                                 .build())
@@ -641,7 +654,10 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
 
         class Person {
 
+            @JsonProperty(required = true)
             String name;
+
+            @JsonProperty(required = true)
             Group[] groups;
         }
 
@@ -692,6 +708,7 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
                                                                         .build());
                                                     }
                                                 })
+                                                .required("name", "groups")
                                                 .build())
                                         .build())
                                 .build())

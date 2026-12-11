@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-@Disabled("Run manually before release. Expensive to run very often.")
+@Disabled("Needs an existing image model deployment: check which deployments the test resource has, then update the deployment name and enable this test")
 class AzureOpenAiImageModelIT {
 
     @Test

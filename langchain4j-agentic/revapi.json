@@ -20,6 +20,26 @@
           "justification": "The new static AgentListener.forAiServiceListeners method takes AiServiceListener from the existing langchain4j-core dependency, so that listeners written for AI Services can be reused for agents. Existing API signatures are unchanged."
         },
         {
+          "code": "java.class.externalClassExposedInAPI",
+          "new": "missing-class dev.langchain4j.guardrail.ToolInputGuardrail",
+          "justification": "The new optional AgentBuilder toolInputGuardrails and toolInputGuardrailClasses configuration exposes ToolInputGuardrail from the existing langchain4j-core dependency. Existing API signatures are unchanged."
+        },
+        {
+          "code": "java.class.externalClassExposedInAPI",
+          "new": "missing-class dev.langchain4j.guardrail.ToolOutputGuardrail",
+          "justification": "The new optional AgentBuilder toolOutputGuardrails and toolOutputGuardrailClasses configuration exposes ToolOutputGuardrail from the existing langchain4j-core dependency. Existing API signatures are unchanged."
+        },
+        {
+          "code": "java.class.externalClassExposedInAPI",
+          "new": "missing-class dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig",
+          "justification": "The new optional AgentBuilder toolInputGuardrailsConfig configuration exposes ToolInputGuardrailsConfig from the existing langchain4j-core dependency. Existing API signatures are unchanged."
+        },
+        {
+          "code": "java.class.externalClassExposedInAPI",
+          "new": "missing-class dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig",
+          "justification": "The new optional AgentBuilder toolOutputGuardrailsConfig configuration exposes ToolOutputGuardrailsConfig from the existing langchain4j-core dependency. Existing API signatures are unchanged."
+        },
+        {
           "code": "java.method.addedToInterface",
           "new": "method void dev.langchain4j.agentic.scope.AgenticScope::writeExecutionContext(java.lang.String, java.lang.Object)",
           "justification": "New method to allow Planner implementations to store non-serializable execution context. Does not break existing implementations as it's a new optional feature."
@@ -257,6 +277,32 @@
           "code": "java.method.addedToInterface",
           "new": "method boolean dev.langchain4j.agentic.scope.AgenticScopeAccess::deleteAgenticScope(java.lang.Object)",
           "justification": "Evicts an AgenticScope and deletes the stored messages of the chat memories its agents hold for its id, which evictAgenticScope keeps, with the meaning of ChatMemoryAccess.evictChatMemory. AgenticScopeAccess is extended by agent interfaces and implemented by the agent objects that langchain4j-agentic and its integrations generate, not by user code."
+        },
+        {
+          "ignore": true,
+          "code": "java.method.addedToInterface",
+          "new": "method T dev.langchain4j.agentic.planner.AgenticService<T, A>::agenticScopeStore(dev.langchain4j.agentic.scope.AgenticScopeStore)",
+          "justification": "Lets a workflow or planner persist its AgenticScopes in its own store instead of the global one. AgenticService is a builder interface implemented by AbstractServiceBuilder and not meant to be implemented by users."
+        },
+        {
+          "ignore": true,
+          "code": "java.method.addedToInterface",
+          "new": "method dev.langchain4j.agentic.supervisor.SupervisorAgentService<T> dev.langchain4j.agentic.supervisor.SupervisorAgentService<T>::agenticScopeStore(dev.langchain4j.agentic.scope.AgenticScopeStore)",
+          "justification": "Lets a supervisor persist its AgenticScopes in its own store instead of the global one. SupervisorAgentService is a builder interface obtained via AgenticServices.supervisorBuilder() and not meant to be implemented by users."
+        },
+        {
+          "ignore": true,
+          "code": "java.class.kindChanged",
+          "old": "class dev.langchain4j.agentic.workflow.impl.ConditionalPlanner",
+          "new": "class dev.langchain4j.agentic.workflow.impl.ConditionalPlanner",
+          "justification": "ConditionalPlanner changed from a record to a regular final class to keep the agents it selected, which it saves in its execution state so that a conditional workflow resumed after one of them completed does not evaluate its conditions again. The constructor and the conditionalSubagents() accessor are preserved; the class belongs to an impl package and is created by the conditional builder."
+        },
+        {
+          "ignore": true,
+          "code": "java.class.noLongerInheritsFromClass",
+          "old": "class dev.langchain4j.agentic.workflow.impl.ConditionalPlanner",
+          "new": "class dev.langchain4j.agentic.workflow.impl.ConditionalPlanner",
+          "justification": "Consequence of converting ConditionalPlanner from a record (which implicitly extends java.lang.Record) to a regular final class in order to keep the agents it selected. The constructor and the accessor are preserved."
         }
       ]
     }

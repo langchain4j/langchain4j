@@ -1,11 +1,23 @@
 package dev.langchain4j.agentic.scope;
 
+import dev.langchain4j.agentic.planner.AgenticService;
+import dev.langchain4j.agentic.supervisor.SupervisorAgentService;
 import java.util.Optional;
 import java.util.Set;
 
 /**
  * Service Provider Interface for AgenticScope persistence.
  * Implementations must provide ways to store and retrieve AgenticScope instances.
+ * <p>
+ * A store can be set for all the agentic systems of an application, with
+ * {@link AgenticScopePersister#setStore(AgenticScopeStore)} or through the Java Service Provider interface, or for a
+ * single agentic system, on the builder of its root agent with
+ * {@link AgenticService#agenticScopeStore(AgenticScopeStore)} or
+ * {@link SupervisorAgentService#agenticScopeStore(AgenticScopeStore)}.
+ * <p>
+ * A store is called by all the invocations of the agentic systems using it, also by concurrent ones, and by the
+ * asynchronous agents saving their results on the threads of their executor, also after the invocation has
+ * returned. So it must be thread-safe, and must not depend on the context of the thread invoking the agentic system.
  */
 public interface AgenticScopeStore {
 

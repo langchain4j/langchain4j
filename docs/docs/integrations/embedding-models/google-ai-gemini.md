@@ -29,7 +29,7 @@ https://ai.google.dev/gemini-api/docs/embeddings
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-google-ai-gemini</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.0</version>
 </dependency>
 ```
 
@@ -448,7 +448,7 @@ API with per-call parameters:
   Gemini's `RETRIEVAL_QUERY` / `RETRIEVAL_DOCUMENT` task type. Gemini Embedding 2 does not accept the task type
   parameter, so it is applied as a prompt instruction instead (`task: search result | query: ...` for a query,
   `title: none | text: ...` for a document) — this happens automatically.
-- **Multimodal** (`gemini-embedding-2-preview`, Gemini Embedding 2): natively embeds interleaved text + image
+- **Multimodal** (`gemini-embedding-2`, Gemini Embedding 2): natively embeds interleaved text + image
   into a single embedding. Earlier models (e.g. `gemini-embedding-001`) are text-only. Images must be provided
   as base64 (`ImageContent`).
 - **Listeners**: configure via `GoogleAiEmbeddingModel.builder().listeners(...)`.

@@ -18,6 +18,7 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolServiceContext;
+import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -76,6 +77,8 @@ public class ToolSearchService {
         Set<String> toolNamesFoundEarlier = messages.stream()
                 .filter(it -> it instanceof ToolExecutionResultMessage)
                 .map(it -> (ToolExecutionResultMessage) it)
+                // an error result found no tool, also when a tool output guardrail made it one
+                .filter(it -> !Boolean.TRUE.equals(it.isError()))
                 .map(it -> it.attributes().get(FOUND_TOOLS_ATTRIBUTE))
                 .filter(Objects::nonNull)
                 .map(it -> (List<String>) it)
@@ -128,6 +131,10 @@ public class ToolSearchService {
             ToolServiceContext toolServiceContext, Collection<ToolExecutionResult> toolResults) {
         Set<String> foundToolNames = new LinkedHashSet<>();
         for (ToolExecutionResult toolResult : toolResults) {
+            if (toolResult.isError()) {
+                // an error result found no tool, also when a tool output guardrail made it one
+                continue;
+            }
             Object attribute = toolResult.attributes().get(FOUND_TOOLS_ATTRIBUTE);
             if (attribute instanceof List<?> foundToolNamesList) {
                 foundToolNames.addAll((List<String>) foundToolNamesList);
@@ -166,12 +173,28 @@ public class ToolSearchService {
                 .build();
     }
 
+    /**
+     * Whether a tool executor is the executor of a tool search tool of this service, whose calls only search for
+     * tools: a tool call policy does not decide about them.
+     *
+     * @param toolExecutor the executor of a tool; may be {@code null}
+     * @return {@code true} if it executes a tool search tool
+     * @since 1.25.0
+     */
+    public boolean isToolSearchExecutor(@Nullable ToolExecutor toolExecutor) {
+        return toolExecutor instanceof ToolSearchExecutor searchExecutor && searchExecutor.owner() == this;
+    }
+
     private class ToolSearchExecutor implements ToolExecutor {
 
         private final List<ToolSpecification> searchableTools;
 
         private ToolSearchExecutor(List<ToolSpecification> searchableTools) {
             this.searchableTools = copy(searchableTools);
+        }
+
+        private ToolSearchService owner() {
+            return ToolSearchService.this;
         }
 
         @Override

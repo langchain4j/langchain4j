@@ -1,5 +1,6 @@
 ---
 sidebar_position: 32
+description: "Observe LLM applications built with LangChain4j: AI Service events, model and RAG listeners, Micrometer metrics and the Observation API."
 ---
 
 # Observability
@@ -36,10 +37,14 @@ The following types of events are currently available:
 | [`AiServiceCancelledEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/AiServiceCancelledEvent.java) | Invoked when an invocation is cancelled before it completes: the returned `CompletableFuture` or `Flow.Publisher` subscription is cancelled, or `StreamingHandle.cancel()` is called from a `TokenStream` callback that receives a context, such as `onPartialResponseWithContext` (see [Streaming Cancellation](/tutorials/ai-services#streaming-cancellation)). It means that cancellation was requested: the model provider or a tool may still finish work that was already running. A cancelled invocation receives neither an `AiServiceCompletedEvent` nor an `AiServiceErrorEvent`. No token usage is reported for a request that was cancelled, although the provider may still bill for it. Experimental. |
 | [`AiServiceInvocationSummaryEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/AiServiceInvocationSummaryEvent.java) | Invoked once per AiService invocation, after its [`AiServiceCompletedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/AiServiceCompletedEvent.java), [`AiServiceErrorEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/AiServiceErrorEvent.java) or [`AiServiceCancelledEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/AiServiceCancelledEvent.java).<br/><br/>Contains every event fired during that invocation, in the order they were fired, so the whole invocation can be inspected in one place. This includes the `AiServiceInvocationSummaryEvent`s of AI Services called from that invocation (for example from a tool). See [Listening for the whole invocation](#listening-for-the-whole-invocation) for details.                                                                                   |
 | [`ToolExecutedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/ToolExecutedEvent.java)                           | Invoked when a tool invocation has completed. It is important to note that this can be invoked multiple times within a single LLM invocation.<br/><br/>Contains information about the tool request and result, and whether the tool execution failed (`isError()`, which throws an `UnsupportedOperationException` if the integration that created the event does not report it; AI Services created with `AiServices` always report it, but code that reads events reflectively, such as a JSON serializer, fails on events from an integration that does not).<br/><br/>Also fired, with `isError()` returning `true`, when a tool error fails the AI Service invocation (for example with `ToolExecutionErrorHandler.failInvocation()`). The result is then the error text, which is not sent to the LLM, and an [`AiServiceErrorEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/AiServiceErrorEvent.java) follows.                                                                                                                                                                                                                                                                                                                                                                                                                |
-| [`ToolCompensatedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/ToolCompensatedEvent.java)                           | Invoked when a tool that had already completed is compensated (rolled back), because another tool call failed or the invocation was cancelled (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)). Experimental.<br/><br/>Contains the tool request, its result, the reason for compensation and, when the compensating action failed, its error (`compensationError()`).<br/><br/>The `ToolCompensatedEvent`s of a rollback after a cancellation can be fired after the `AiServiceCancelledEvent`. They are then not part of the `AiServiceInvocationSummaryEvent` of the invocation, so register a `ToolCompensatedEventListener` to see them.                           |
+| [`ToolCompensatedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/ToolCompensatedEvent.java)                           | Invoked when a tool that had already completed is compensated (rolled back), because another tool call failed, a [tool guardrail](/tutorials/tool-guardrails#compensation) rejected a call or a result, or the invocation was cancelled (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)). Experimental.<br/><br/>Contains the tool request and its result from before the rollback (after the [tool guardrails](/tutorials/tool-guardrails#observability), like `ToolExecutedEvent`), the reason for compensation (`CompensationReason`: `TOOL_EXECUTION_FAILED`, `TOOL_INPUT_GUARDRAIL_FAILED`, `TOOL_OUTPUT_GUARDRAIL_FAILED` or `INVOCATION_CANCELLED`) and, when the compensating action failed, its error (`compensationError()`).<br/><br/>The `ToolCompensatedEvent`s of a rollback after a cancellation can be fired after the `AiServiceCancelledEvent`. They are then not part of the `AiServiceInvocationSummaryEvent` of the invocation, so register a `ToolCompensatedEventListener` to see them.                           |
+| [`ToolCallDecidedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/ToolCallDecidedEvent.java) | Invoked when a tool call is decided under [tool approval](/tutorials/tool-approval): allowed or denied by the tool call policy, and approved or rejected by the automatic tool call approver or by your application. It reports only final decisions: a call that waits for approval gets it once the call is approved or rejected. See `ToolCallEscalatedEvent` for the steps before. Experimental.<br/><br/>Contains the call, the outcome, who decided (`decidedBy()`: the policy, the approver or your application) and the attributes of the decision that settled the call, for audits. |
+| [`ToolCallEscalatedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/ToolCallEscalatedEvent.java) | Invoked when a tool call is escalated under [tool approval](/tutorials/tool-approval): the tool call policy requires approval for it, or the automatic tool call approver escalates it to have a person decide. The final decision about the call comes later, as a `ToolCallDecidedEvent`. Experimental.<br/><br/>Contains the call, who escalated it (`escalatedBy()`: the policy or the approver), why it must be approved (`approvalRequiredReason()`, when given) and the attributes of the decision that escalated it, for audits. |
 | [`RetrievalAugmentedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/RetrievalAugmentedEvent.java) | Invoked once per invocation of an AI Service that uses [RAG](/tutorials/rag) (configured with `contentRetriever(...)` or `retrievalAugmentor(...)`), after the contents to add to the user message were retrieved, also when nothing was retrieved. Experimental.<br/><br/>Contains the user message that was used for the retrieval and the retrieved contents (the same contents that a method returning `Result<...>` gives as its sources). To observe each content retriever call with the query it received, use a [`ContentRetrieverListener`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/rag/content/retriever/listener/ContentRetrieverListener.java). |
 | [`InputGuardrailExecutedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/InputGuardrailExecutedEvent.java)       | Invoked when an [input guardrail](https://docs.langchain4j.dev/tutorials/guardrails#input-guardrails) validation has been executed. One of these events will be fired for each invocation of a guardrail.<br/><br/>Contains information about the input to an individual input guardrail, its output (i.e. was it successful or a failure?), and the execution duration.                                                                                                                                                                                                                                                      |
 | [`OutputGuardrailExecutedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/OutputGuardrailExecutedEvent.java)     | Invoked when an [output guardrail](https://docs.langchain4j.dev/tutorials/guardrails#output-guardrails) validation has been executed. One of these events will be fired for each invocation of a guardrail.<br/><br/>Contains information about the input to an individual output guardrail, its output (i.e. was it successful? failure? a retry? reprompt?), and the execution duration.                                                                                                                                                                                                                                    |
+| [`ToolInputGuardrailExecutedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/ToolInputGuardrailExecutedEvent.java) | Invoked when a [tool input guardrail](/tutorials/tool-guardrails#tool-input-guardrails) has been executed, before the tool runs. One of these events is fired for each tool guardrail that returns a result, a fatal result included; a guardrail that throws, or whose `validateAsync` future fails, fires none. Experimental.<br/><br/>Contains the tool execution request as it reached the guardrail (before that guardrail's rewrite, so it can hold data the guardrail redacts: see the [warning](/tutorials/tool-guardrails#observability)), its [`ToolSource`](/tutorials/tool-guardrails#telling-the-tools-apart-toolsource), the guardrail's result (success, rewrite, failure, fatal), and the execution duration. It is distinct from `InputGuardrailExecutedEvent`: a listener of AI Service input guardrails is not notified of tool guardrails. |
+| [`ToolOutputGuardrailExecutedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/ToolOutputGuardrailExecutedEvent.java) | Invoked when a [tool output guardrail](/tutorials/tool-guardrails#tool-output-guardrails) has been executed, after the tool ran. One of these events is fired for each tool guardrail that returns a result, a fatal result included; a guardrail that throws, or whose `validateAsync` future fails, fires none. Experimental.<br/><br/>Contains the tool execution request, the contents of the tool result as it reached the guardrail (before that guardrail's rewrite: see the [warning](/tutorials/tool-guardrails#observability)) and whether it is an error, its `ToolSource`, the guardrail's result, and the execution duration. It is also fired for error results. It is distinct from `OutputGuardrailExecutedEvent`. |
 
 Every AI Service invocation that runs ends with exactly one of `AiServiceCompletedEvent`, `AiServiceErrorEvent` or `AiServiceCancelledEvent`. Cancelling an invocation that has already completed fires no event. (A `TokenStream` invocation runs, and ends, only once `start()` is called.) Events of work that was already running when the invocation was cancelled (for example a `ToolExecutedEvent`) can still arrive after the `AiServiceCancelledEvent`.
 
@@ -60,9 +65,13 @@ To listen for an event, create your own class implementing the listener interfac
 | [`AiServiceCancelledListener`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/listener/AiServiceCancelledListener.java) | [`AiServiceCancelledEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/AiServiceCancelledEvent.java) |
 | [`ToolExecutedEventListener`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/listener/ToolExecutedEventListener.java)                 | [`ToolExecutedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/ToolExecutedEvent.java)                           |
 | [`ToolCompensatedEventListener`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/listener/ToolCompensatedEventListener.java)                 | [`ToolCompensatedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/ToolCompensatedEvent.java)                           |
+| [`ToolCallDecidedListener`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/listener/ToolCallDecidedListener.java) | [`ToolCallDecidedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/ToolCallDecidedEvent.java) |
+| [`ToolCallEscalatedListener`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/listener/ToolCallEscalatedListener.java) | [`ToolCallEscalatedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/ToolCallEscalatedEvent.java) |
 | [`RetrievalAugmentedListener`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/listener/RetrievalAugmentedListener.java) | [`RetrievalAugmentedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/RetrievalAugmentedEvent.java) |
 | [`InputGuardrailExecutedListener`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/listener/InputGuardrailExecutedListener.java)       | [`InputGuardrailExecutedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/InputGuardrailExecutedEvent.java)       |
 | [`OutputGuardrailExecutedListener`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/listener/OutputGuardrailExecutedListener.java)     | [`OutputGuardrailExecutedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/OutputGuardrailExecutedEvent.java)     |
+| [`ToolInputGuardrailExecutedListener`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/listener/ToolInputGuardrailExecutedListener.java) | [`ToolInputGuardrailExecutedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/ToolInputGuardrailExecutedEvent.java) |
+| [`ToolOutputGuardrailExecutedListener`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/listener/ToolOutputGuardrailExecutedListener.java) | [`ToolOutputGuardrailExecutedEvent`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/observability/api/event/ToolOutputGuardrailExecutedEvent.java) |
 
 Once you've defined your listener(s), register them when you create your [AI Services](/tutorials/ai-services). There are various `registerListener` method variants on the [`AiServices` class](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/AiServices.java).
 
@@ -921,8 +930,8 @@ The following metrics are currently collected:
 |-------------------------|-------------|---------------------------------------------|
 | `gen_ai.operation.name` | The operation being performed | `chat`, `embeddings`                        |
 | `gen_ai.provider.name`  | The AI provider name | `openai`, `azure.ai.inference`, `anthropic` |
-| `gen_ai.request.model`  | The model name from the request | `gpt-4`, `gpt-35-turbo`, `text-embedding-3-small` |
-| `gen_ai.response.model` | The model name from the response | `gpt-4-0613`                                |
+| `gen_ai.request.model`  | The model name from the request | `gpt-6-luna`, `gpt-35-turbo`, `text-embedding-3-small` |
+| `gen_ai.response.model` | The model name from the response | `gpt-6-luna`                                |
 | `gen_ai.token.type`     | The type of token counted | `input`, `output` (embeddings record `input` only) |
 
 #### Tags on `gen_ai.client.operation.duration`
@@ -931,8 +940,8 @@ The following metrics are currently collected:
 |-------------------------|-------------|---------------------------------------------|
 | `gen_ai.operation.name` | The operation being performed | `chat`, `embeddings`                        |
 | `gen_ai.provider.name`  | The AI provider name | `openai`, `azure.ai.inference`, `anthropic` |
-| `gen_ai.request.model`  | The model name from the request | `gpt-4`, `gpt-35-turbo`, `text-embedding-3-small` |
-| `gen_ai.response.model` | The model name from the response, `unknown` on failed calls | `gpt-4-0613`, `unknown`       |
+| `gen_ai.request.model`  | The model name from the request | `gpt-6-luna`, `gpt-35-turbo`, `text-embedding-3-small` |
+| `gen_ai.response.model` | The model name from the response, `unknown` on failed calls | `gpt-6-luna`, `unknown`       |
 | `outcome`               | Whether the call succeeded or failed | `SUCCESS`, `ERROR`                          |
 | `error.type`            | The class name of the exception, `none` on successful calls | `none`, `java.util.concurrent.TimeoutException` |
 
@@ -1030,10 +1039,23 @@ This is implemnted in the  `langchain4j-observation` module.
 
 #### Traces 
 
-This will provide spans per chat interaction.
+This creates one span for each chat model call, named `chat <model name>`, inside the current span of your
+application, if there is one.
 
 Example:
-![observation trace](../../static/img/observation-trace.png)
+![Example trace: a span named chat gpt-6-luna inside a span of the application, with its attributes](/img/observation-trace.svg)
+
+The chat span has these attributes:
+
+| Attribute | Example value | Meaning |
+|---|---|---|
+| `gen_ai.operation.name` | `chat` | The kind of operation |
+| `gen_ai.provider.name` | `OPEN_AI` | The provider of the model |
+| `gen_ai.request.model` | `gpt-6-luna` | The model name in the request |
+| `gen_ai.response.model` | `gpt-6-luna` | The model that answered, as reported by the provider |
+| `outcome` | `SUCCESS` | `SUCCESS` or `ERROR` |
+| `input_tokens` | `273` | The number of tokens in the request |
+| `output_tokens` | `26` | The number of tokens in the response |
 
 #### Metrics
 Histograms for:
@@ -1044,28 +1066,28 @@ Example:
 ```log
 # HELP gen_ai_client_operation_duration_active_seconds  
 # TYPE gen_ai_client_operation_duration_active_seconds summary
-gen_ai_client_operation_duration_active_seconds_count{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="unknown",outcome="SUCCESS"} 0
-gen_ai_client_operation_duration_active_seconds_sum{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="unknown",outcome="SUCCESS"} 0.0
+gen_ai_client_operation_duration_active_seconds_count{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="unknown",outcome="SUCCESS"} 0
+gen_ai_client_operation_duration_active_seconds_sum{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="unknown",outcome="SUCCESS"} 0.0
 # HELP gen_ai_client_operation_duration_active_seconds_max  
 # TYPE gen_ai_client_operation_duration_active_seconds_max gauge
-gen_ai_client_operation_duration_active_seconds_max{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="unknown",outcome="SUCCESS"} 0.0
+gen_ai_client_operation_duration_active_seconds_max{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="unknown",outcome="SUCCESS"} 0.0
 # HELP gen_ai_client_operation_duration_seconds  
 # TYPE gen_ai_client_operation_duration_seconds summary
-gen_ai_client_operation_duration_seconds_count{error="none",gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",outcome="SUCCESS"} 2
-gen_ai_client_operation_duration_seconds_sum{error="none",gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",outcome="SUCCESS"} 3.384050045
+gen_ai_client_operation_duration_seconds_count{error="none",gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",outcome="SUCCESS"} 2
+gen_ai_client_operation_duration_seconds_sum{error="none",gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",outcome="SUCCESS"} 3.384050045
 # HELP gen_ai_client_operation_duration_seconds_max  
 # TYPE gen_ai_client_operation_duration_seconds_max gauge
-gen_ai_client_operation_duration_seconds_max{error="none",gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",outcome="SUCCESS"} 2.115592691
+gen_ai_client_operation_duration_seconds_max{error="none",gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",outcome="SUCCESS"} 2.115592691
 # HELP gen_ai_client_token_usage_tokens Measures the quantity of used tokens
 # TYPE gen_ai_client_token_usage_tokens summary
-gen_ai_client_token_usage_tokens_count{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",gen_ai_token_type="input"} 2
-gen_ai_client_token_usage_tokens_sum{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",gen_ai_token_type="input"} 508.0
-gen_ai_client_token_usage_tokens_count{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",gen_ai_token_type="output"} 2
-gen_ai_client_token_usage_tokens_sum{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",gen_ai_token_type="output"} 53.0
+gen_ai_client_token_usage_tokens_count{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",gen_ai_token_type="input"} 2
+gen_ai_client_token_usage_tokens_sum{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",gen_ai_token_type="input"} 508.0
+gen_ai_client_token_usage_tokens_count{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",gen_ai_token_type="output"} 2
+gen_ai_client_token_usage_tokens_sum{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",gen_ai_token_type="output"} 53.0
 # HELP gen_ai_client_token_usage_tokens_max Measures the quantity of used tokens
 # TYPE gen_ai_client_token_usage_tokens_max gauge
-gen_ai_client_token_usage_tokens_max{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",gen_ai_token_type="input"} 273.0
-gen_ai_client_token_usage_tokens_max{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-4o-mini",gen_ai_response_model="gpt-4o-mini-2024-07-18",gen_ai_token_type="output"} 27.0
+gen_ai_client_token_usage_tokens_max{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",gen_ai_token_type="input"} 273.0
+gen_ai_client_token_usage_tokens_max{gen_ai_operation_name="chat",gen_ai_provider_name="OPEN_AI",gen_ai_request_model="gpt-6-luna",gen_ai_response_model="gpt-6-luna",gen_ai_token_type="output"} 27.0
 ```
 
 :::note
@@ -1085,7 +1107,7 @@ See more details [here](/tutorials/spring-boot-integration#observability).
 
 See more details on how to collect Micrometer Metrics in Spring Boot application [here](/tutorials/spring-boot-integration#micrometer-metrics). 
 
-Details on how to integrate the Micrometer Observation API library with SpringBoot can be found [here](spring-boot-integration.md#micrometer-observation).
+Details on how to integrate the Micrometer Observation API library with SpringBoot can be found [here](spring-boot-integration.md#micrometer-observation-api).
 
 ## Third-party Integrations
 
@@ -1123,7 +1145,7 @@ otel:
   langchain4j:
     enabled: true
     system: openai
-    default-model: gpt-4o
+    default-model: gpt-6-luna
     capture-prompts: true
     capture-completions: true
     cost:
