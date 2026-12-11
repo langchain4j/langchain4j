@@ -1,32 +1,32 @@
 package dev.langchain4j.store.embedding.pinecone;
 
 import io.pinecone.clients.Pinecone;
-import org.openapitools.db_control.client.model.DeletionProtection;
+
+import java.util.Locale;
 
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
-import static org.openapitools.db_control.client.model.DeletionProtection.ENABLED;
 
 public class PineconeServerlessIndexConfig implements PineconeIndexConfig {
 
     private final Integer dimension;
     private final String cloud;
     private final String region;
-    private final DeletionProtection deletionProtection;
+    private final String deletionProtection;
 
     PineconeServerlessIndexConfig(Integer dimension,
                                   String cloud,
                                   String region,
-                                  DeletionProtection deletionProtection) {
+                                  String deletionProtection) {
         this.dimension = ensureNotNull(dimension, "dimension");
         this.cloud = ensureNotBlank(cloud, "cloud");
         this.region = ensureNotBlank(region, "region");
-        this.deletionProtection = getOrDefault(deletionProtection, ENABLED);
+        this.deletionProtection = getOrDefault(deletionProtection, "enabled");
     }
 
     /**
-     * @deprecated please use {@link #PineconeServerlessIndexConfig(Integer, String, String, DeletionProtection)} instead
+     * @deprecated please use {@link #PineconeServerlessIndexConfig(Integer, String, String, String)} instead
      */
     @Deprecated(since = "1.0.0-beta1", forRemoval = true)
     PineconeServerlessIndexConfig(Integer dimension,
@@ -39,7 +39,8 @@ public class PineconeServerlessIndexConfig implements PineconeIndexConfig {
     public void createIndex(Pinecone pinecone, String index) {
         ensureNotNull(pinecone, "pinecone");
         ensureNotNull(index, "index");
-        pinecone.createServerlessIndex(index, "cosine", dimension, cloud, region, deletionProtection);
+        String lowerCaseCloud = cloud.toLowerCase(Locale.ROOT); // the API lists clouds in lower case: "aws", "gcp", "azure"
+        pinecone.createServerlessIndex(index, "cosine", dimension, lowerCaseCloud, region, deletionProtection, null);
     }
 
     public static Builder builder() {
@@ -51,7 +52,7 @@ public class PineconeServerlessIndexConfig implements PineconeIndexConfig {
         private Integer dimension;
         private String cloud;
         private String region;
-        private DeletionProtection deletionProtection;
+        private String deletionProtection;
 
         public Builder dimension(Integer dimension) {
             this.dimension = dimension;
@@ -68,7 +69,12 @@ public class PineconeServerlessIndexConfig implements PineconeIndexConfig {
             return this;
         }
 
-        public Builder deletionProtection(DeletionProtection deletionProtection) {
+        /**
+         * @param deletionProtection (Optional) {@code "enabled"} to prevent the index from being deleted
+         *                           until deletion protection is disabled, or {@code "disabled"} to allow deleting it.
+         *                           If not provided, {@code "enabled"} will be used.
+         */
+        public Builder deletionProtection(String deletionProtection) {
             this.deletionProtection = deletionProtection;
             return this;
         }
