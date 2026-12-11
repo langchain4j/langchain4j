@@ -108,14 +108,15 @@ class StreamingChatModelListenerTest {
 
         // when
         model.chat(
-                ChatRequest.builder().messages(UserMessage.from("hi")).build(), options, new StreamingChatResponseHandler() {
+                ChatRequest.builder().messages(UserMessage.from("hi")).build(),
+                options,
+                new StreamingChatResponseHandler() {
                     @Override
                     public void onCompleteResponse(ChatResponse completeResponse) {}
 
                     @Override
                     public void onError(Throwable error) {}
-                }
-        );
+                });
 
         // then
         assertThat(verified.get(5, TimeUnit.SECONDS)).isTrue();
@@ -142,14 +143,15 @@ class StreamingChatModelListenerTest {
 
         // when
         model.chat(
-                ChatRequest.builder().messages(UserMessage.from("hi")).build(), options, new StreamingChatResponseHandler() {
+                ChatRequest.builder().messages(UserMessage.from("hi")).build(),
+                options,
+                new StreamingChatResponseHandler() {
                     @Override
                     public void onCompleteResponse(ChatResponse completeResponse) {}
 
                     @Override
                     public void onError(Throwable error) {}
-                }
-        );
+                });
 
         // then
         assertThat(verified.get(5, TimeUnit.SECONDS)).isTrue();
@@ -165,14 +167,15 @@ class StreamingChatModelListenerTest {
         // when/then
         assertThatNoException()
                 .isThrownBy(() -> model.chat(
-                        ChatRequest.builder().messages(UserMessage.from("hi")).build(), null, new StreamingChatResponseHandler() {
+                        ChatRequest.builder().messages(UserMessage.from("hi")).build(),
+                        null,
+                        new StreamingChatResponseHandler() {
                             @Override
                             public void onCompleteResponse(ChatResponse completeResponse) {}
 
                             @Override
                             public void onError(Throwable error) {}
-                        }
-                ));
+                        }));
     }
 
     @Test
@@ -195,7 +198,9 @@ class StreamingChatModelListenerTest {
 
         // when
         model.chat(
-                ChatRequest.builder().messages(UserMessage.from("hi")).build(), options, new StreamingChatResponseHandler() {
+                ChatRequest.builder().messages(UserMessage.from("hi")).build(),
+                options,
+                new StreamingChatResponseHandler() {
                     @Override
                     public void onCompleteResponse(ChatResponse completeResponse) {
                         completed.complete(null);
@@ -205,8 +210,7 @@ class StreamingChatModelListenerTest {
                     public void onError(Throwable error) {
                         completed.completeExceptionally(error);
                     }
-                }
-        );
+                });
 
         // then
         completed.get(5, TimeUnit.SECONDS);
@@ -227,19 +231,17 @@ class StreamingChatModelListenerTest {
         MockStreamingChatModel model = MockStreamingChatModel.thatStreams().withListeners(listener);
 
         // when
-        model.chat(
-                ChatRequest.builder().messages(UserMessage.from("hi")).build(), new StreamingChatResponseHandler() {
-                    @Override
-                    public void onCompleteResponse(ChatResponse completeResponse) {
-                        completed.complete(null);
-                    }
+        model.chat(ChatRequest.builder().messages(UserMessage.from("hi")).build(), new StreamingChatResponseHandler() {
+            @Override
+            public void onCompleteResponse(ChatResponse completeResponse) {
+                completed.complete(null);
+            }
 
-                    @Override
-                    public void onError(Throwable error) {
-                        completed.completeExceptionally(error);
-                    }
-                }
-        );
+            @Override
+            public void onError(Throwable error) {
+                completed.completeExceptionally(error);
+            }
+        });
 
         // then
         completed.get(5, TimeUnit.SECONDS);
@@ -258,15 +260,13 @@ class StreamingChatModelListenerTest {
         });
 
         // when
-        model.chat(
-                ChatRequest.builder().messages(UserMessage.from("hi")).build(), new StreamingChatResponseHandler() {
-                    @Override
-                    public void onCompleteResponse(ChatResponse completeResponse) {}
+        model.chat(ChatRequest.builder().messages(UserMessage.from("hi")).build(), new StreamingChatResponseHandler() {
+            @Override
+            public void onCompleteResponse(ChatResponse completeResponse) {}
 
-                    @Override
-                    public void onError(Throwable error) {}
-                }
-        );
+            @Override
+            public void onError(Throwable error) {}
+        });
 
         // then
         verify(listener, times(1)).onFirstPartialResponse(any());
@@ -284,23 +284,23 @@ class StreamingChatModelListenerTest {
                     .name("get_weather")
                     .partialArguments("{\"city\"")
                     .build());
-            handler.onCompleteToolCall(new CompleteToolCall(0, ToolExecutionRequest.builder()
-                    .id("call_1")
-                    .name("get_weather")
-                    .arguments("{\"city\":\"Munich\"}")
-                    .build()));
+            handler.onCompleteToolCall(new CompleteToolCall(
+                    0,
+                    ToolExecutionRequest.builder()
+                            .id("call_1")
+                            .name("get_weather")
+                            .arguments("{\"city\":\"Munich\"}")
+                            .build()));
         });
 
         // when
-        model.chat(
-                ChatRequest.builder().messages(UserMessage.from("hi")).build(), new StreamingChatResponseHandler() {
-                    @Override
-                    public void onCompleteResponse(ChatResponse completeResponse) {}
+        model.chat(ChatRequest.builder().messages(UserMessage.from("hi")).build(), new StreamingChatResponseHandler() {
+            @Override
+            public void onCompleteResponse(ChatResponse completeResponse) {}
 
-                    @Override
-                    public void onError(Throwable error) {}
-                }
-        );
+            @Override
+            public void onError(Throwable error) {}
+        });
 
         // then
         verify(listener, times(1)).onFirstPartialResponse(any());
@@ -311,23 +311,24 @@ class StreamingChatModelListenerTest {
 
         // given
         ChatModelListener listener = spy(new ChatModelListener() {});
-        TestStreamingChatModel model = new TestStreamingChatModel(List.of(listener), handler ->
-                handler.onCompleteToolCall(new CompleteToolCall(0, ToolExecutionRequest.builder()
-                        .id("call_1")
-                        .name("get_weather")
-                        .arguments("{\"city\":\"Munich\"}")
-                        .build())));
+        TestStreamingChatModel model = new TestStreamingChatModel(
+                List.of(listener),
+                handler -> handler.onCompleteToolCall(new CompleteToolCall(
+                        0,
+                        ToolExecutionRequest.builder()
+                                .id("call_1")
+                                .name("get_weather")
+                                .arguments("{\"city\":\"Munich\"}")
+                                .build())));
 
         // when
-        model.chat(
-                ChatRequest.builder().messages(UserMessage.from("hi")).build(), new StreamingChatResponseHandler() {
-                    @Override
-                    public void onCompleteResponse(ChatResponse completeResponse) {}
+        model.chat(ChatRequest.builder().messages(UserMessage.from("hi")).build(), new StreamingChatResponseHandler() {
+            @Override
+            public void onCompleteResponse(ChatResponse completeResponse) {}
 
-                    @Override
-                    public void onError(Throwable error) {}
-                }
-        );
+            @Override
+            public void onError(Throwable error) {}
+        });
 
         // then
         verify(listener, never()).onFirstPartialResponse(any());
@@ -345,15 +346,13 @@ class StreamingChatModelListenerTest {
         });
 
         // when
-        model.chat(
-                ChatRequest.builder().messages(UserMessage.from("hi")).build(), new StreamingChatResponseHandler() {
-                    @Override
-                    public void onCompleteResponse(ChatResponse completeResponse) {}
+        model.chat(ChatRequest.builder().messages(UserMessage.from("hi")).build(), new StreamingChatResponseHandler() {
+            @Override
+            public void onCompleteResponse(ChatResponse completeResponse) {}
 
-                    @Override
-                    public void onError(Throwable error) {}
-                }
-        );
+            @Override
+            public void onError(Throwable error) {}
+        });
 
         // then
         verify(listener, times(1)).onFirstPartialResponse(any());
@@ -370,11 +369,10 @@ class StreamingChatModelListenerTest {
                 firstChunkCount.incrementAndGet();
             }
         });
-        MockStreamingChatModel model = MockStreamingChatModel.thatStreams("Hel", "lo")
-                .thenRepeats()
-                .withListeners(listener);
-        Publisher<ChatModelStreamingEvent> publisher =
-                model.chat(ChatRequest.builder().messages(UserMessage.from("hi")).build());
+        MockStreamingChatModel model =
+                MockStreamingChatModel.thatStreams("Hel", "lo").thenRepeats().withListeners(listener);
+        Publisher<ChatModelStreamingEvent> publisher = model.chat(
+                ChatRequest.builder().messages(UserMessage.from("hi")).build());
         CountDownLatch completed = new CountDownLatch(2);
 
         // when
@@ -417,23 +415,21 @@ class StreamingChatModelListenerTest {
                 throw new RuntimeException("listener boom");
             }
         });
-        TestStreamingChatModel model = new TestStreamingChatModel(List.of(listener), handler ->
-                handler.onPartialResponse("hi"));
+        TestStreamingChatModel model =
+                new TestStreamingChatModel(List.of(listener), handler -> handler.onPartialResponse("hi"));
 
         // when
-        model.chat(
-                ChatRequest.builder().messages(UserMessage.from("hi")).build(), new StreamingChatResponseHandler() {
-                    @Override
-                    public void onCompleteResponse(ChatResponse completeResponse) {
-                        completed.complete(null);
-                    }
+        model.chat(ChatRequest.builder().messages(UserMessage.from("hi")).build(), new StreamingChatResponseHandler() {
+            @Override
+            public void onCompleteResponse(ChatResponse completeResponse) {
+                completed.complete(null);
+            }
 
-                    @Override
-                    public void onError(Throwable error) {
-                        completed.completeExceptionally(error);
-                    }
-                }
-        );
+            @Override
+            public void onError(Throwable error) {
+                completed.completeExceptionally(error);
+            }
+        });
 
         // then
         completed.get(5, TimeUnit.SECONDS);

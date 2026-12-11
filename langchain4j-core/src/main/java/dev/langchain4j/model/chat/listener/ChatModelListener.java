@@ -31,9 +31,7 @@ public interface ChatModelListener {
      *                       The attributes can be used to pass data between methods of this listener
      *                       or between multiple listeners.
      */
-    default void onRequest(ChatModelRequestContext requestContext) {
-
-    }
+    default void onRequest(ChatModelRequestContext requestContext) {}
 
     /**
      * This method is called after the response is received from the model.
@@ -43,9 +41,7 @@ public interface ChatModelListener {
      *                        The attributes can be used to pass data between methods of this listener
      *                        or between multiple listeners.
      */
-    default void onResponse(ChatModelResponseContext responseContext) {
-
-    }
+    default void onResponse(ChatModelResponseContext responseContext) {}
 
     /**
      * This method is called once per streamed call, when the first chunk of the streamed response arrives:
@@ -64,9 +60,7 @@ public interface ChatModelListener {
      *                               or between multiple listeners.
      * @since 1.26.0
      */
-    default void onFirstPartialResponse(ChatModelPartialResponseContext partialResponseContext) {
-
-    }
+    default void onFirstPartialResponse(ChatModelPartialResponseContext partialResponseContext) {}
 
     /**
      * This method is called when an error occurs during interaction with the model.
@@ -79,7 +73,5 @@ public interface ChatModelListener {
      *                     The attributes can be used to pass data between methods of this listener
      *                     or between multiple listeners.
      */
-    default void onError(ChatModelErrorContext errorContext) {
-
-    }
+    default void onError(ChatModelErrorContext errorContext) {}
 }

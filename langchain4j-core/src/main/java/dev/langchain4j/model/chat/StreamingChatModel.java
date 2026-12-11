@@ -1,30 +1,5 @@
 package dev.langchain4j.model.chat;
 
-import dev.langchain4j.internal.ObservabilityListeners;
-import dev.langchain4j.Experimental;
-import dev.langchain4j.exception.AsyncNotSupportedException;
-import dev.langchain4j.internal.AsyncNotSupported;
-import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.internal.CurrentInvocation;
-import dev.langchain4j.internal.StreamingChatHandlerGuard;
-import dev.langchain4j.model.ModelProvider;
-import dev.langchain4j.model.chat.listener.ChatModelListener;
-import dev.langchain4j.model.chat.request.ChatRequest;
-import dev.langchain4j.model.chat.request.ChatRequestParameters;
-import dev.langchain4j.model.chat.request.DefaultChatRequestParameters;
-import dev.langchain4j.model.chat.response.*;
-
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Flow.Publisher;
-import java.util.concurrent.Flow.Subscriber;
-import java.util.concurrent.Flow.Subscription;
-import java.util.concurrent.atomic.AtomicBoolean;
-
 import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.InternalFlowUtils.failPublisherOnThrow;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.notifyListenersIgnoringFailures;
@@ -34,6 +9,30 @@ import static dev.langchain4j.model.ModelProvider.OTHER;
 import static dev.langchain4j.model.chat.ChatModelListenerUtils.onFirstPartialResponse;
 import static dev.langchain4j.model.chat.ChatModelListenerUtils.onRequest;
 import static dev.langchain4j.model.chat.ChatModelListenerUtils.onResponse;
+
+import dev.langchain4j.Experimental;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.internal.AsyncNotSupported;
+import dev.langchain4j.internal.CurrentInvocation;
+import dev.langchain4j.internal.ObservabilityListeners;
+import dev.langchain4j.internal.StreamingChatHandlerGuard;
+import dev.langchain4j.model.ModelProvider;
+import dev.langchain4j.model.chat.listener.ChatModelListener;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.ChatRequestParameters;
+import dev.langchain4j.model.chat.request.DefaultChatRequestParameters;
+import dev.langchain4j.model.chat.response.*;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Flow.Publisher;
+import java.util.concurrent.Flow.Subscriber;
+import java.util.concurrent.Flow.Subscription;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Represents a language model that has a chat API and can stream a response one token at a time.
@@ -344,7 +343,12 @@ public interface StreamingChatModel {
                         public void onComplete() {
                             if (completeResponse != null) {
                                 notifyListenersIgnoringFailures(() -> onResponse(
-                                        completeResponse, finalChatRequest, provider, attributes, invocationId, listeners));
+                                        completeResponse,
+                                        finalChatRequest,
+                                        provider,
+                                        attributes,
+                                        invocationId,
+                                        listeners));
                             }
                             downstream.onComplete();
                         }
@@ -400,7 +404,9 @@ public interface StreamingChatModel {
 
         ChatRequest chatRequest;
         try {
-            chatRequest = ChatRequest.builder().messages(UserMessage.from(userMessage)).build();
+            chatRequest = ChatRequest.builder()
+                    .messages(UserMessage.from(userMessage))
+                    .build();
         } catch (Throwable error) {
             restoreInterruptIfInterrupted(error);
             handler.onError(error);
@@ -449,8 +455,9 @@ public interface StreamingChatModel {
     @Experimental
     default Publisher<String> chat(String userMessage) {
         return failPublisherOnThrow(() -> {
-            ChatRequest chatRequest =
-                    ChatRequest.builder().messages(UserMessage.from(userMessage)).build();
+            ChatRequest chatRequest = ChatRequest.builder()
+                    .messages(UserMessage.from(userMessage))
+                    .build();
 
             return downstream -> chat(chatRequest).subscribe(new Subscriber<>() {
 
@@ -495,7 +502,9 @@ public interface StreamingChatModel {
     @Experimental
     default Publisher<ChatModelStreamingEvent> chat(ChatMessage... messages) {
         return failPublisherOnThrow(
-                this, "chat(ChatRequest)", () -> chat(ChatRequest.builder().messages(messages).build()));
+                this,
+                "chat(ChatRequest)",
+                () -> chat(ChatRequest.builder().messages(messages).build()));
     }
 
     /**
@@ -509,7 +518,9 @@ public interface StreamingChatModel {
     @Experimental
     default Publisher<ChatModelStreamingEvent> chat(List<ChatMessage> messages) {
         return failPublisherOnThrow(
-                this, "chat(ChatRequest)", () -> chat(ChatRequest.builder().messages(messages).build()));
+                this,
+                "chat(ChatRequest)",
+                () -> chat(ChatRequest.builder().messages(messages).build()));
     }
 
     default Set<Capability> supportedCapabilities() {
