@@ -106,6 +106,7 @@ Community integrations (artifacts named `langchain4j-community-*`) have their ow
 While the `langchain4j-bom` version is `1.25.0`,
 many of the modules still have version `1.25.0-beta35`,
 so there might be some breaking changes for these modules in the future.
+See [Stability and Versioning](/stability-and-versioning).
 :::
 </details>
 
