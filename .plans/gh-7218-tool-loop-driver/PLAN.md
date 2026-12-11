@@ -4,6 +4,8 @@
 
 Consolidate the blocking, `CompletableFuture`, `TokenStream`, and `Flow.Publisher` tool loops into one asynchronous driver in `dev.langchain4j.service.tool`. Include approval resume and tool-aware output-guardrail reprompts. Preserve the supported public API and existing observable behavior except for the two round-limit corrections below. [Issue #7218](https://github.com/langchain4j/langchain4j/issues/7218)
 
+Quarkus LangChain4j is an intended consumer. Its generated AI Services should be able to delegate the entire tool loop to this same driver, keeping build-time metadata, CDI wiring, and generated tool invokers in the extension. The downstream guardrail migration is related work. [Quarkus LangChain4j #3162](https://github.com/quarkiverse/quarkus-langchain4j/issues/3162)
+
 ## Before each task
 
 Before starting any task below, rebase the feature branch onto the latest `main` from `langchain4j/langchain4j`. Begin the task once the rebase completes.
@@ -43,7 +45,9 @@ The planning baseline was `1d11759a0`. The prerequisite guardrail PR merged, and
 
 ## Discussion and scope
 
-No outstanding design decision was identified during planning. If characterization uncovers another observable difference, record the reproducing scenario and discuss it before changing the behavior. Handling truncated tool calls and the async cancellation bug remain separate work. [Issue #7169](https://github.com/langchain4j/langchain4j/issues/7169) · [Issue #6711](https://github.com/langchain4j/langchain4j/issues/6711)
+Task 01 must establish whether an existing entry point can serve an external framework. If Quarkus needs an additional API or SPI, discuss its shape, visibility, and compatibility commitment before implementing it. Round lifecycle ownership stays private to the driver. Use the downstream investigation as a starting point and verify it against current source. [Quarkus integration notes](https://github.com/quarkiverse/quarkus-langchain4j/issues/3162#issuecomment-7041587374)
+
+If characterization uncovers another observable difference, record the reproducing scenario and discuss it before changing the behavior. Handling truncated tool calls and the async cancellation bug remain separate work. [Issue #7169](https://github.com/langchain4j/langchain4j/issues/7169) · [Issue #6711](https://github.com/langchain4j/langchain4j/issues/6711)
 
 ## Outcomes
 
