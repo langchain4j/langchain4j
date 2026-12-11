@@ -21,8 +21,8 @@ Each module is either **stable** or **beta**, and its version tells you which:
 
 - A stable module has a plain version. `langchain4j-core`, `langchain4j` and several LLM provider integrations,
   such as `langchain4j-open-ai` and `langchain4j-anthropic`, are stable.
-- A beta module has the same version with a `-beta` suffix (for example `1.24.1-beta34`).
-  The two are released together: `1.24.1-beta34` goes with LangChain4j `1.24.1`.
+- A beta module has the same version with a `-beta` suffix (for example `1.25.0-beta35`).
+  The two are released together: `1.25.0-beta35` goes with LangChain4j `1.25.0`.
 
 To keep the versions of all modules in line, import the `langchain4j-bom`, as shown in [Get Started](/get-started):
 it always contains matching versions of all modules, stable and beta.
