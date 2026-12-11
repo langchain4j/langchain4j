@@ -34,9 +34,9 @@ import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.request.DefaultChatRequestParameters;
 import dev.langchain4j.model.chat.request.ResponseFormat;
 import dev.langchain4j.model.chat.request.ToolChoice;
+import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.PartialThinking;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
-import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.reactive.streaming.ReactiveStreamingDefaults;
 import java.time.Duration;
 import java.util.Arrays;
@@ -67,7 +67,6 @@ import org.slf4j.Logger;
  * Supports caching {@link SystemMessage}s and {@link ToolSpecification}s.
  */
 public class AnthropicStreamingChatModel implements StreamingChatModel {
-
 
     private final AnthropicClient client;
     private final String thinkingDisplay;
@@ -575,6 +574,8 @@ public class AnthropicStreamingChatModel implements StreamingChatModel {
          * Enabled by default.
          * If enabled, the contents of {@link AiMessage#thinking()} will be sent in the API request.
          * If enabled, thinking signatures (inside the {@link AiMessage#attributes()}) will also be sent.
+         * Thinking is only sent together with its signature: thinking text that has no signature
+         * (for example, from another model provider) is left out.
          *
          * @see #thinkingType(String)
          * @see #thinkingBudgetTokens(Integer)
@@ -934,7 +935,9 @@ public class AnthropicStreamingChatModel implements StreamingChatModel {
     @Override
     public Publisher<ChatModelStreamingEvent> doChat(ChatRequest chatRequest) {
         return failPublisherOnThrow(
-                client, "createMessagePublisher(AnthropicCreateMessageRequest, AnthropicCreateMessageOptions, int)", () -> {
+                client,
+                "createMessagePublisher(AnthropicCreateMessageRequest, AnthropicCreateMessageOptions, int)",
+                () -> {
                     AnthropicChatRequestParameters parameters =
                             (AnthropicChatRequestParameters) chatRequest.parameters();
                     AnthropicCreateMessageRequest anthropicRequest = toAnthropicRequest(chatRequest, parameters);
