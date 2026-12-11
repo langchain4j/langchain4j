@@ -8,7 +8,7 @@ description: "Build AI agents in Java with the langchain4j-agentic module: seque
 # Agents and Agentic AI
 
 :::note
-This section describes how to build agentic AI applications using the `langchain4j-agentic` module. Please note that the whole module has to be considered experimental and is subject to change in future releases.
+This section describes how to build agentic AI applications using the `langchain4j-agentic` module. Like most LangChain4j integration modules, the agentic modules have a `-beta` version: their API can still change in a future release.
 :::
 
 ## Agentic systems
