@@ -4,6 +4,16 @@
 
 Consolidate the blocking, `CompletableFuture`, `TokenStream`, and `Flow.Publisher` tool loops into one asynchronous driver in `dev.langchain4j.service.tool`. Include approval resume and tool-aware output-guardrail reprompts. Preserve the supported public API and existing observable behavior except for the two round-limit corrections below. [Issue #7218](https://github.com/langchain4j/langchain4j/issues/7218)
 
+## Before each task
+
+Before starting any task below, rebase the feature branch onto the latest `main` from `langchain4j/langchain4j`. Begin the task once the rebase completes.
+
+```sh
+git switch gh-7218-tool-loop-driver
+git fetch upstream main
+git rebase upstream/main
+```
+
 ## Task plan
 
 - [ ] [01 · Establish the behavior baseline](task-01-establish-baseline.md)
