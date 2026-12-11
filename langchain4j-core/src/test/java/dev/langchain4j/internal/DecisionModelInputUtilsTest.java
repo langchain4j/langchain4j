@@ -34,6 +34,15 @@ class DecisionModelInputUtilsTest {
             .build();
 
     @Test
+    void question_instructions_should_put_request_instructions_in_front() {
+
+        assertThat(DecisionModelInputUtils.questionInstructions("Be strict.", "Is it spam?"))
+                .isEqualTo("Be strict.\n\nIs it spam?");
+        assertThat(DecisionModelInputUtils.questionInstructions(null, "Is it spam?"))
+                .isEqualTo("Is it spam?");
+    }
+
+    @Test
     void window_should_keep_system_messages_the_last_messages_and_the_last_user_message() {
 
         List<ChatMessage> window = DecisionModelInputUtils.window(

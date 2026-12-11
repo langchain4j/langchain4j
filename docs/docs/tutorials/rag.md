@@ -1,5 +1,6 @@
 ---
 sidebar_position: 8
+description: "Retrieval-Augmented Generation in LangChain4j: load, split, embed and store documents, then retrieve relevant content to ground LLM answers."
 ---
 
 # RAG (Retrieval-Augmented Generation)
@@ -58,7 +59,7 @@ However, in some scenarios, end users may want to upload their custom documents 
 In this case, indexing should be performed online and be a part of the main application.
 
 Here is a simplified diagram of the indexing stage:
-![](/img/rag-ingestion.png)
+![Indexing: a DocumentLoader with a DocumentParser loads your files as Documents; optionally, a DocumentTransformer cleans them, a DocumentSplitter splits them into TextSegments and a TextSegmentTransformer enriches the segments; the EmbeddingModel embeds each TextSegment, and the EmbeddingStore stores the TextSegments with their Embeddings](/img/rag-ingestion.svg)
 
 
 ### Retrieval
@@ -71,7 +72,7 @@ and performing a similarity search in the embedding store.
 Relevant segments (pieces of the original documents) are then injected into the prompt and sent to the LLM.
 
 Here is a simplified diagram of the retrieval stage:
-![](/img/rag-retrieval.png)
+![Retrieval: the question is embedded, similar TextSegments are found in the EmbeddingStore and added to the prompt for the ChatModel](/img/rag-retrieval.svg)
 
 
 ## RAG Flavours in LangChain4j
@@ -106,7 +107,7 @@ adjusting and customizing more and more aspects.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-easy-rag</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 On Windows, Easy RAG needs a recent JDK, because it runs an in-process embedding model.
@@ -681,7 +682,7 @@ It is in the `langchain4j-embedding-store-filter-parser-sql` module:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-embedding-store-filter-parser-sql</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -817,7 +818,7 @@ EmbeddingStoreIngestor ingestor = EmbeddingStoreIngestor.builder()
     })
 
     // splitting each Document into TextSegments of 1000 tokens each, with a 200-token overlap
-    .documentSplitter(DocumentSplitters.recursive(1000, 200, new OpenAiTokenCountEstimator("gpt-4o-mini")))
+    .documentSplitter(DocumentSplitters.recursive(1000, 200, new OpenAiTokenCountEstimator("gpt-6-luna")))
 
     // adding a name of the Document to each TextSegment to improve the quality of search
     .textSegmentTransformer(textSegment -> TextSegment.from(
@@ -883,7 +884,7 @@ Advanced RAG can be implemented with LangChain4j with the following core compone
 - `ContentInjector`
 
 The following diagram shows how these components work together:
-![](/img/advanced-rag.png)
+![Advanced RAG: the QueryTransformer turns the user's query into one or more queries, the QueryRouter sends each query to one or more ContentRetrievers, the ContentAggregator combines and ranks what they return, and the ContentInjector adds it to the original UserMessage, which is sent to the LLM](/img/advanced-rag.svg)
 
 The process is as follows:
 1. The user produces a `UserMessage`, which is converted into a `Query`

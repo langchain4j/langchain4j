@@ -8,12 +8,16 @@ import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.agentic.AgenticServices.AgentConfigurator;
 import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.declarative.ChatModelSupplier;
 import dev.langchain4j.agentic.declarative.SequenceAgent;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.TextContent;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -21,12 +25,16 @@ import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
+import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.test.mock.MockChatModel;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
@@ -206,6 +214,53 @@ public class CrossAgentCompensationTest {
     }
 
     @Test
+    void should_compensate_the_whole_hierarchy_including_the_tool_whose_output_a_guardrail_rejected() {
+        compensationLog.clear();
+        CreditService creditService = new CreditService();
+        DebitService debitService = new DebitService();
+
+        var creditModel = MockChatModel.thatCallsTool("credit", Map.of("amount", 100)).thenResponds("done");
+        var creditAgent = AgenticServices.agentBuilder(CreditAgentService.class)
+                .chatModel(creditModel)
+                .tools(creditService)
+                .name("creditAgent")
+                .build();
+
+        // the debit tool runs, then the output guardrail turns its successful result into an error result
+        var debitModel = MockChatModel.thatCallsTool("debit", Map.of("amount", 100)).thenResponds("done");
+        var debitAgent = AgenticServices.agentBuilder(DebitAgentService.class)
+                .chatModel(debitModel)
+                .tools(debitService)
+                .toolOutputGuardrails((ToolOutputGuardrail)
+                        request -> ToolOutputGuardrailResult.successWith(List.of(TextContent.from("blocked")), true))
+                .name("debitAgent")
+                .build();
+
+        interface TestAgent {
+            String run(@V("request") String request);
+        }
+
+        TestAgent sequenceAgent = AgenticServices.<TestAgent>sequenceBuilder(TestAgent.class)
+                .subAgents(creditAgent, debitAgent)
+                .compensateOnError(true)
+                .name("sequenceAgent")
+                .build();
+
+        // the rejected result is an error result the LLM answers on, so the invocation itself does not fail
+        sequenceAgent.run("test");
+
+        assertThat(creditService.credited).isTrue();
+        assertThat(debitService.debited).isTrue();
+        // the tool of the rejected result ran, so it is rolled back with the tools other agents ran before it
+        assertThat(debitService.compensated).isTrue();
+        assertThat(creditService.compensated).isTrue();
+        assertThat(compensationLog).contains("undebit:100", "uncredit:100");
+        // each agent called the model once for the tool call and once for its answer, and no more
+        assertThat(creditModel.requests()).hasSize(2);
+        assertThat(debitModel.requests()).hasSize(2);
+    }
+
+    @Test
     void should_not_compensate_when_flag_is_not_set() {
         compensationLog.clear();
         CreditService creditService = new CreditService();
@@ -273,6 +328,47 @@ public class CrossAgentCompensationTest {
 
         assertThat(creditService.compensated).isTrue();
         assertThat(compensationLog).containsExactly("credit:100", "noCompensation:test", "uncredit:100");
+    }
+
+    @Test
+    void should_compensate_a_tool_with_a_programmatic_compensating_action() {
+        compensationLog.clear();
+        AiServiceTool credit = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("credit").build())
+                .toolExecutor((request, memoryId) -> {
+                    compensationLog.add("credit");
+                    return "credited";
+                })
+                .compensatingAction(toolExecution -> {
+                    compensationLog.add("uncredit:" + toolExecution.result());
+                    return CompletableFuture.completedFuture(null);
+                })
+                .build();
+
+        var creditAgent = AgenticServices.agentBuilder(CreditAgentService.class)
+                .chatModel(modelThatCallsTool("credit", "{\"amount\": 100}"))
+                .toolProvider(request -> ToolProviderResult.builder().add(credit).build())
+                .name("creditAgent")
+                .build();
+
+        var failAgent = AgenticServices.agentBuilder(FailingAgentService.class)
+                .chatModel(throwingModel())
+                .name("failAgent")
+                .build();
+
+        interface TestAgent {
+            String run(@V("request") String request);
+        }
+
+        TestAgent sequenceAgent = AgenticServices.<TestAgent>sequenceBuilder(TestAgent.class)
+                .subAgents(creditAgent, failAgent)
+                .compensateOnError(true)
+                .name("sequenceAgent")
+                .build();
+
+        assertThrows(AgentInvocationException.class, () -> sequenceAgent.run("test"));
+
+        assertThat(compensationLog).containsExactly("credit", "uncredit:credited");
     }
 
     @Test

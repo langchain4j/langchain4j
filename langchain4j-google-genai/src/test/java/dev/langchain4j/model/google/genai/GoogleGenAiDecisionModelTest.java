@@ -425,6 +425,52 @@ class GoogleGenAiDecisionModelTest {
     }
 
     @Test
+    void should_add_request_instructions_in_front_of_each_question_and_keep_the_input() throws Exception {
+        enqueueJson(answers(
+                "\"q0\": {\"type\": \"noul\", \"noul\": 0.9, \"confidence\": 0.9}",
+                "\"q1\": {\"type\": \"choice\", \"choice\": \"billing\", \"confidence\": 0.9}",
+                "\"q2\": {\"type\": \"score\", \"score\": 0.2, \"confidence\": 0.9}"));
+        DecisionRequest request = DecisionRequest.builder()
+                .instructions("Any message that asks for money back is a refund request, also a partial refund.")
+                .input("I want 20 euros back.")
+                .question(
+                        "refund",
+                        YesNoQuestion.builder()
+                                .text("Is this a refund request?")
+                                .yesWhen("They ask for money back")
+                                .build())
+                .question(
+                        "team",
+                        ChoiceQuestion.builder()
+                                .text("Which team should handle this?")
+                                .option("billing", "Payments and refunds")
+                                .option("support", "Problems using the product")
+                                .build())
+                .question(
+                        "severity",
+                        ScaleQuestion.builder()
+                                .text("How severe is it?")
+                                .level("Minor")
+                                .level("Major")
+                                .build())
+                .build();
+
+        model().decide(request);
+
+        JsonNode body = OBJECT_MAPPER.readTree(recordedRequests.get(0).body());
+        assertThat(body.get("input").asText()).isEqualTo("I want 20 euros back.");
+        JsonNode questions = body.get("questions");
+        assertThat(questions.get("q0").get("instructions").asText())
+                .isEqualTo("Any message that asks for money back is a refund request, also a partial refund.\n\nIs this a refund request?");
+        assertThat(questions.get("q0").get("criteria").get("true_description").asText())
+                .isEqualTo("They ask for money back");
+        assertThat(questions.get("q1").get("instructions").asText())
+                .isEqualTo("Any message that asks for money back is a refund request, also a partial refund.\n\nWhich team should handle this?");
+        assertThat(questions.get("q2").get("instructions").asText())
+                .isEqualTo("Any message that asks for money back is a refund request, also a partial refund.\n\nHow severe is it?");
+    }
+
+    @Test
     void should_send_only_the_given_yes_no_criteria() throws Exception {
         enqueueJson(answers(
                 "\"q0\": {\"type\": \"noul\", \"noul\": 0.9, \"confidence\": 0.9}",
@@ -882,7 +928,10 @@ class GoogleGenAiDecisionModelTest {
 
         DecisionRequest unsupportedQuestion = DecisionRequest.builder()
                 .input("Hello")
-                .question("custom", (Question) () -> "custom")
+                .question("custom", (Question) () -> {
+                    // the type is checked first, so the text of an unsupported question is never read
+                    throw new IllegalStateException("text() must not be called");
+                })
                 .build();
         assertThatThrownBy(() -> model.decide(unsupportedQuestion)).isInstanceOf(UnsupportedFeatureException.class);
         assertThat(model.decideAsync(unsupportedQuestion))

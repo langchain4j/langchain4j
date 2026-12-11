@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.beforeAgenticScopeDestroyed;
 import static dev.langchain4j.agentic.scope.DefaultAgenticScope.ephemeralAgenticScope;
@@ -24,8 +25,18 @@ public class AgenticScopeRegistry {
     private final Map<AgenticScopeKey, DefaultAgenticScope> inMemoryAgenticScope = new ConcurrentHashMap<>();
 
     public AgenticScopeRegistry(String agentId) {
+        this(agentId, null);
+    }
+
+    /**
+     * @param agentId the name of the type of the root agent, which identifies its scopes in the store together with
+     *        their memory ids
+     * @param store the store where the scopes are persisted, or {@code null} to use the global store of
+     *        {@link AgenticScopePersister}, if there is one
+     */
+    public AgenticScopeRegistry(String agentId, @Nullable AgenticScopeStore store) {
         this.agentId = agentId;
-        this.store = AgenticScopePersister.store;
+        this.store = store != null ? store : AgenticScopePersister.store;
     }
 
     private boolean hasStore() {

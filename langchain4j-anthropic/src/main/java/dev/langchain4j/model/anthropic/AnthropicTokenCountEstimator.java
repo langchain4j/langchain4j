@@ -219,7 +219,7 @@ public class AnthropicTokenCountEstimator implements TokenCountEstimator {
          * This field is required.
          * See {@link AnthropicChatModelName} for available model constants.
          *
-         * @param modelName the model ID, e.g. {@code "claude-opus-4-5"}
+         * @param modelName the model ID, e.g. {@code "claude-opus-4-8"}
          * @return {@code this}
          */
         public Builder modelName(String modelName) {

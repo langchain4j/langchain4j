@@ -74,6 +74,21 @@ class ToolSearchServiceTest {
         assertThat(context.effectiveTools()).extracting(ToolSpecification::name).containsOnlyOnce("weather");
     }
 
+    @Test
+    void knows_the_executors_of_its_own_tool_search_tools_only() {
+        ToolServiceContext context =
+                adjust(List.of(tool("weather", "Returns the weather forecast")), List.of(userMessage()));
+        ToolSearchService otherService = new ToolSearchService(SimpleToolSearchStrategy.builder().build());
+
+        assertThat(context.toolExecutors().values())
+                .isNotEmpty()
+                .allSatisfy(executor -> {
+                    assertThat(toolSearchService.isToolSearchExecutor(executor)).isTrue();
+                    assertThat(otherService.isToolSearchExecutor(executor)).isFalse();
+                });
+        assertThat(toolSearchService.isToolSearchExecutor(null)).isFalse();
+    }
+
     private ToolServiceContext adjust(List<ToolSpecification> availableTools, List<ChatMessage> messages) {
         ToolServiceContext context = ToolServiceContext.builder()
                 .availableTools(availableTools)

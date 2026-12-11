@@ -1,30 +1,23 @@
 ---
 sidebar_position: 6
+description: "AI Services let you declare a plain Java interface and have LangChain4j implement it, with chat memory, tools, RAG and structured outputs."
 ---
 
 # AI Services
 
-So far, we have been covering low-level components like `ChatModel`, `ChatMessage`, `ChatMemory`, etc.
+LangChain4j offers low-level components such as `ChatModel`, `ChatMessage` and `ChatMemory`.
 Working at this level is very flexible and gives you total freedom, but it also forces you to write a lot of boilerplate code.
 Since LLM-powered applications usually require not just a single component but multiple components working together
 (e.g., prompt templates, chat memory, LLMs, output parsers, RAG components: embedding models and stores)
 and often involve multiple interactions, orchestrating them all becomes even more cumbersome.
 
 We want you to focus on business logic, not on low-level implementation details.
-Thus, there are currently two high-level concepts in LangChain4j that can help with that: AI Services and Chains.
-
-## Chains (legacy)
-
-The concept of Chains originates from Python's LangChain (before the introduction of LCEL).
-The idea is to have a `Chain` for each common use case, like a chatbot, RAG, etc.
-Chains combine multiple low-level components and orchestrate interactions between them.
-The main problem with them is that they are too rigid if you need to customize something.
-LangChain4j has only two Chains implemented (`ConversationalChain` and `ConversationalRetrievalChain`),
-and we do not plan to add more at this moment.
+AI Services, the high-level API of LangChain4j, help with that.
+The older [Chains](#chains-legacy) are described at the end of this page.
 
 ## AI Services
 
-We propose another solution called AI Services, tailored for Java.
+AI Services are tailored for Java.
 The idea is to hide the complexities of interacting with LLMs and other components behind a simple API.
 
 This approach is very similar to Spring Data JPA or Retrofit: you declaratively define an interface with the desired API,
@@ -411,6 +404,7 @@ the LLM (e.g., because tools were executed), it will sum token usages of all cal
 - `FinishReason` of the final chat response
 - All intermediate `ChatResponse`s
 - The final `ChatResponse`
+- The tool calls that wait for approval, when the invocation was suspended for [tool approval](/tutorials/tool-approval)
 
 An example:
 ```java
@@ -562,7 +556,7 @@ but now we have the JSON mode feature, which is more suitable for this purpose.
 Here is how to enable JSON mode:
 
 - For OpenAI:
-  - For newer models that support [Structured Outputs](https://openai.com/index/introducing-structured-outputs-in-the-api/) (e.g., `gpt-4o-mini`, `gpt-4o-2024-08-06`):
+  - For newer models that support [Structured Outputs](https://openai.com/index/introducing-structured-outputs-in-the-api/) (e.g., `gpt-6-luna`):
     ```java
     OpenAiChatModel.builder()
         ...
@@ -571,7 +565,7 @@ Here is how to enable JSON mode:
         .build();
     ```
     See more details [here](/integrations/language-models/open-ai#structured-outputs).
-  - For older models (e.g. gpt-3.5-turbo, gpt-4):
+  - For older models without Structured Outputs support:
     ```java
     OpenAiChatModel.builder()
         ...
@@ -719,9 +713,15 @@ for example if neither or both of `onError(...)` and `ignoreErrors()` are called
 or if your `onRetrieved` callback or the chat request transformer of the AI Service throws.
 If your `onError` callback throws an exception, it is logged and not thrown from `start()`,
 but an `Error` that it throws on the calling thread before `start()` returns comes out of `start()`.
-If you call `ignoreErrors()` instead of `onError(...)`, failures are only logged,
+If you call `ignoreErrors()` instead of `onError(...)`, failures are only logged
+(except a [tool approval](/tutorials/tool-approval) `ToolApprovalStateException`, for example for a new message while
+tool calls wait for approval, which `start()` throws),
 and after a failure of the model call no other callback is called,
 so code that waits for `onCompleteResponse` (like the `futureResponse.join()` above) would wait forever.
+
+When tool calls can wait for [tool approval](/tutorials/tool-approval), also register `onToolApprovalRequested(...)`:
+it is called instead of `onCompleteResponse(...)` when the invocation suspends. See
+[Streaming and asynchronous AI Services](/tutorials/tool-approval#streaming-and-asynchronous-ai-services).
 
 ### Streaming Cancellation
 
@@ -748,12 +748,20 @@ so the response that is being streamed delivers no further partial responses.
 Work that is already under way still reports through its callbacks:
 - a tool call that is already running calls `onToolExecuted` when it finishes;
 - a response that had fully arrived and is being processed when you cancel is processed to the end:
-  `onIntermediateResponse`, `beforeToolExecution` and `onToolExecuted` for its tool calls,
+  `onIntermediateResponse`, `beforeToolExecution` and `onToolExecuted` for the tool calls that started,
   `onCompleteResponse` when it is the final answer,
   and `onError` when one of its tool calls fails with an error that ends the call.
 
-If the AI Service is built with `.compensateOnToolErrors(true)`, such a response is the last one:
-no further request is sent to the LLM, and cancelling also rolls back the tool calls that already succeeded
+A tool call that has not started when you cancel does not start, for example one that is still waiting for a
+thread of the tool executor of `executeToolsConcurrently(..)`: its tool does not run, and it calls neither
+`beforeToolExecution` nor `onToolExecuted`.
+Tool calls that are executed one after the other (the default, without `executeToolsConcurrently(..)`) never wait
+for a thread of an executor, so the remaining tool calls of a response that is being processed when you cancel
+still run.
+
+A response that arrives after the cancellation is not processed: no further request is sent to the LLM, and
+nothing more is delivered. If the AI Service is built with `.compensateOnToolErrors(true)`, cancelling also
+rolls back the tool calls that already succeeded
 (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)).
 
 ### Flux
@@ -765,7 +773,7 @@ For this, please import `langchain4j-reactor` module:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-reactor</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 ```java
@@ -1112,6 +1120,15 @@ or, in the long run, even fine-tune a small specialized model for each specific 
 ## Testing
 
 - [Testing](/tutorials/testing): how to test AI Services, with model mocks, checks of what they did and model judges
+
+
+## Chains (legacy)
+
+The idea of Chains is to have a `Chain` for each common use case, like a chatbot, RAG, etc.
+Chains combine multiple low-level components and orchestrate interactions between them.
+The main problem with them is that they are too rigid if you need to customize something.
+LangChain4j has only two Chains implemented (`ConversationalChain` and `ConversationalRetrievalChain`),
+and we do not plan to add more at this moment.
 
 
 ## Related Tutorials

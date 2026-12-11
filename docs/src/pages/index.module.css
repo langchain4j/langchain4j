@@ -5,7 +5,6 @@
 
 .heroBanner {
   padding: 4rem 0;
-  text-align: center;
   position: relative;
   overflow: hidden;
 }
@@ -16,8 +15,45 @@
   }
 }
 
+.heroText {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.logo {
+  max-width: 8rem;
+  margin-bottom: 0.5rem;
+}
+
+.heroText h1 {
+  font-size: 3rem !important;
+}
+
+.heroDescription {
+  font-size: 1.1rem;
+}
+
+.heroCode {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: left;
+}
+
+.heroCode pre {
+  margin-bottom: 0;
+}
+
+@media screen and (max-width: 996px) {
+  .heroCode {
+    margin-top: 2rem;
+  }
+}
+
 .buttons {
   display: flex;
   align-items: center;
-  justify-content: center;
+  flex-wrap: wrap;
+  gap: 1rem;
 }

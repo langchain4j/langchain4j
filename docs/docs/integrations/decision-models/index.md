@@ -27,6 +27,10 @@ Notes:
 - "conversation" input is a list of `ChatMessage`s (`inputMessages(...)`), including tool calls and their results,
   sent as a JSON transcript (see [Conversations](/tutorials/decision-models#conversations)).
 - Images on Ollama need a model with vision, such as Clef.
+- [Instructions for all questions](/tutorials/decision-models#instructions-for-all-questions)
+  (`instructions(...)`): OpenAI and OpenAI Official send them as a `developer` message in front of the input. The APIs
+  of Google AI Gemini, Google Gen AI, Ollama and TypeSafe have no separate place for them, so they are added in front
+  of the text of each question.
 - Google AI Gemini and Google Gen AI refuse either the whole input or nothing: when they block the input, every
   question is refused.
 - Every implementation reports token usage. OpenAI also reports cached input tokens.

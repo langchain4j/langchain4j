@@ -69,7 +69,7 @@ StreamingChatModel streamingModel = CohereStreamingChatModel.builder()
 |----------------------------|-------------------------------------------------------------------------------------------------|----------------------------|
 | `baseUrl`                  | The URL to connect to the Cohere API.                                                           | https://api.cohere.com/v2/ |
 | `apiKey`                   | The API Key.                                                                                    |                            |
-| `modelName`                | The model to use, e.g. `command-r7b-12-2024` or `command-r-plus`.                               |                            |
+| `modelName`                | The model to use, e.g. `command-r7b-12-2024` or `command-a-03-2025`.                            |                            |
 | `timeout`                  | HTTP client timeout for requests.                                                               |                            |
 | `maxRetries`               | Maximum number of retries per request. Only available on `CohereChatModel`.                     | 3                          |
 | `temperature`              | Sampling temperature.                                                                           |                            |

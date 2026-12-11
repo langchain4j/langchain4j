@@ -1,5 +1,6 @@
 package dev.langchain4j.model.typesafe.internal;
 
+import static dev.langchain4j.internal.DecisionModelInputUtils.questionInstructions;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
@@ -34,6 +35,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Maps {@link DecisionRequest}s to the System One request format and System One responses to
@@ -56,10 +58,18 @@ public final class TypeSafeMapper {
         typeSafeRequest.model = request.modelName();
         typeSafeRequest.state = state(request.input());
         typeSafeRequest.questions = new LinkedHashMap<>();
-        request.questions().forEach((name, question) -> typeSafeRequest.questions.put(name, toQuestion(question)));
+        request.questions()
+                .forEach((name, question) ->
+                        typeSafeRequest.questions.put(name, toQuestion(question, request.instructions())));
         if (request.parameters() instanceof TypeSafeDecisionRequestParameters parameters
                 && !isNullOrEmpty(parameters.customParameters())) {
             Map<String, Object> customParameters = parameters.customParameters();
+            if (customParameters.containsKey("questions") && request.instructions() != null) {
+                throw new IllegalArgumentException("The instructions of the DecisionRequest cannot be combined with "
+                        + "the custom parameter 'questions': they are added to the text of each question in 'questions'. "
+                        + "Either add the instructions to the questions in the custom 'questions', "
+                        + "or remove the custom 'questions'");
+            }
             typeSafeRequest.customParameters = customParameters;
             // a custom parameter replaces the field of the same name, which is then omitted (not sent twice)
             if (customParameters.containsKey("model")) typeSafeRequest.model = null;
@@ -116,9 +126,9 @@ public final class TypeSafeMapper {
         return text.toString();
     }
 
-    private static TypeSafeQuestion toQuestion(Question question) {
+    private static TypeSafeQuestion toQuestion(Question question, @Nullable String instructions) {
         TypeSafeQuestion result = new TypeSafeQuestion();
-        result.instructions = question.text();
+        result.instructions = questionInstructions(instructions, question.text());
         if (question instanceof YesNoQuestion yesNo) {
             result.type = "noul";
             if (yesNo.yesWhen() != null || yesNo.noWhen() != null) {

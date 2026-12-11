@@ -204,6 +204,56 @@ class GoogleAiGeminiDecisionModelTest {
     }
 
     @Test
+    void should_add_request_instructions_in_front_of_each_question_and_keep_the_input() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(answers(
+                "\"q0\": {\"type\": \"noul\", \"noul\": 0.9}",
+                "\"q1\": {\"type\": \"choice\", \"choice\": \"billing\"}",
+                "\"q2\": {\"type\": \"score\", \"score\": 0.2}")));
+        DecisionRequest request = DecisionRequest.builder()
+                .instructions("Any message that asks for money back is a refund request, also a partial refund.")
+                .input("I want 20 euros back.")
+                .question(
+                        "refund",
+                        YesNoQuestion.builder()
+                                .text("Is this a refund request?")
+                                .yesWhen("They ask for money back")
+                                .build())
+                .question(
+                        "team",
+                        ChoiceQuestion.builder()
+                                .text("Which team should handle this?")
+                                .option("billing", "Payments and refunds")
+                                .option("support", "Problems using the product")
+                                .build())
+                .question(
+                        "severity",
+                        ScaleQuestion.builder()
+                                .text("How severe is it?")
+                                .level("Minor")
+                                .level("Major")
+                                .build())
+                .build();
+
+        // when
+        model(httpClient).decide(request);
+
+        // then
+        assertThat(body(httpClient.request()).get("input")).isEqualTo("I want 20 euros back.");
+        Map<String, Object> questions = questions(httpClient.request());
+        assertThat(questions.get("q0"))
+                .isEqualTo(map(
+                        "type", "noul",
+                        "instructions", "Any message that asks for money back is a refund request, also a partial refund.\n\nIs this a refund request?",
+                        "criteria", map("true_description", "They ask for money back")));
+        assertThat(((Map<?, ?>) questions.get("q1")).get("instructions"))
+                .isEqualTo("Any message that asks for money back is a refund request, also a partial refund.\n\nWhich team should handle this?");
+        assertThat(((Map<?, ?>) questions.get("q2")).get("instructions"))
+                .isEqualTo("Any message that asks for money back is a refund request, also a partial refund.\n\nHow severe is it?");
+    }
+
+    @Test
     void should_send_only_the_given_yes_no_criteria() {
 
         // given
@@ -747,13 +797,20 @@ class GoogleAiGeminiDecisionModelTest {
     void should_reject_unsupported_question_type_without_calling_the_api() {
 
         // given
-        record RankQuestion(String text) implements Question {}
+        class RankQuestion implements Question {
+
+            @Override
+            public String text() {
+                // the type is checked first, so the text of an unsupported question is never read
+                throw new IllegalStateException("text() must not be called");
+            }
+        }
 
         MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
         GoogleAiGeminiDecisionModel model = model(httpClient);
         DecisionRequest request = DecisionRequest.builder()
                 .input("Refactor the parser")
-                .question("next_step", new RankQuestion("Which step is best?"))
+                .question("next_step", new RankQuestion())
                 .build();
 
         // when-then

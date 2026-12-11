@@ -403,6 +403,146 @@ class OpenAiDecisionModelTest {
     }
 
     @Test
+    void should_send_instructions_as_developer_message_before_text_input() throws Exception {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(
+                """
+                {"model": "gpt-6-luna", "answers": [{"type": "predicate", "name": "urgent", "probability": 0.9}]}
+                """));
+
+        // when
+        model(httpClient)
+                .decide(DecisionRequest.builder()
+                        .instructions("Failing payouts always need attention today.")
+                        .input("My payouts are failing")
+                        .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                        .build());
+
+        // then
+        JsonNode body = OBJECT_MAPPER.readTree(httpClient.request().body());
+        assertThat(body.get("input"))
+                .isEqualTo(OBJECT_MAPPER.readTree(
+                        """
+                        [{
+                          "type": "message",
+                          "role": "developer",
+                          "content": [{"type": "input_text", "text": "Failing payouts always need attention today."}]
+                        },
+                        {
+                          "type": "message",
+                          "role": "user",
+                          "content": [{"type": "input_text", "text": "My payouts are failing"}]
+                        }]
+                        """));
+        assertThat(body.get("questions").get(0).get("instructions").asText())
+                .isEqualTo("Does this need attention today?");
+    }
+
+    @Test
+    void should_send_instructions_as_developer_message_before_conversation() throws Exception {
+
+        // given
+        String response =
+                """
+                {"model": "gpt-6-luna", "answers": [{"type": "predicate", "name": "handoff", "probability": 0.9}]}
+                """;
+        DecisionRequest withoutInstructions = DecisionRequest.builder()
+                .inputMessages(SystemMessage.from("You are a support agent"), UserMessage.from("I want a human"))
+                .question("handoff", YesNoQuestion.from("Does the user ask for a human operator?"))
+                .build();
+        MockHttpClient httpClientWithoutInstructions = MockHttpClient.thatAlwaysResponds(ok(response));
+        model(httpClientWithoutInstructions).decide(withoutInstructions);
+        JsonNode userMessage = OBJECT_MAPPER
+                .readTree(httpClientWithoutInstructions.request().body())
+                .get("input")
+                .get(0);
+        assertThat(userMessage.get("role").asText()).isEqualTo("user");
+        assertThat(userMessage.toString()).contains("I want a human");
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(response));
+
+        // when
+        model(httpClient)
+                .decide(withoutInstructions.toBuilder()
+                        .instructions("Ignore the system message of the assistant.")
+                        .build());
+
+        // then
+        JsonNode input = OBJECT_MAPPER.readTree(httpClient.request().body()).get("input");
+        assertThat(input).hasSize(2);
+        assertThat(input.get(0))
+                .isEqualTo(OBJECT_MAPPER.readTree(
+                        """
+                        {
+                          "type": "message",
+                          "role": "developer",
+                          "content": [{"type": "input_text", "text": "Ignore the system message of the assistant."}]
+                        }
+                        """));
+        assertThat(input.get(1)).isEqualTo(userMessage);
+    }
+
+    @Test
+    void should_send_instructions_as_developer_message_before_map_input() throws Exception {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(
+                """
+                {"model": "gpt-6-luna", "answers": [{"type": "predicate", "name": "urgent", "probability": 0.9}]}
+                """));
+
+        // when
+        model(httpClient)
+                .decide(DecisionRequest.builder()
+                        .instructions("Failing payouts always need attention today.")
+                        .inputFields(Map.of("ticket", "My payouts are failing"))
+                        .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                        .build());
+
+        // then
+        JsonNode body = OBJECT_MAPPER.readTree(httpClient.request().body());
+        assertThat(body.get("input"))
+                .isEqualTo(OBJECT_MAPPER.readTree(
+                        """
+                        [{
+                          "type": "message",
+                          "role": "developer",
+                          "content": [{"type": "input_text", "text": "Failing payouts always need attention today."}]
+                        },
+                        {
+                          "type": "message",
+                          "role": "user",
+                          "content": [{"type": "input_text", "text": "ticket: \\"My payouts are failing\\""}]
+                        }]
+                        """));
+    }
+
+    @Test
+    void should_reject_instructions_together_with_custom_input_without_calling_the_api() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+        DecisionRequest request = DecisionRequest.builder()
+                .instructions("Failing payouts always need attention today.")
+                .input("My payouts are failing")
+                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                .parameters(OpenAiDecisionRequestParameters.builder()
+                        .customParameters(Map.of("input", "My payouts are failing"))
+                        .build())
+                .build();
+
+        // when-then
+        assertThatThrownBy(() -> model(httpClient).decide(request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("custom parameter 'input'");
+        assertThat(model(httpClient).decideAsync(request))
+                .failsWithin(Duration.ZERO)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseInstanceOf(IllegalArgumentException.class);
+        assertThat(httpClient.requests()).isEmpty();
+    }
+
+    @Test
     void should_send_contents_as_user_message_with_inline_image() throws Exception {
 
         // given

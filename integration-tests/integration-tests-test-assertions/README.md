@@ -29,5 +29,5 @@ Maven profile `test-assertions-frameworks` (`-Ptest-assertions-frameworks`), whi
 they never block other builds. Their versions are Maven
 properties in the module poms (`langchain4j-spring.version` and `spring-boot.version`, `quarkus-langchain4j.version`
 and `quarkus.version`), pinned to released versions. The nightly build (`latest-frameworks` job in
-`.github/workflows/nightly_jdk17.yaml`) also runs both modules on the latest releases from Maven Central, by setting
+`.github/workflows/nightly.yaml`) also runs both modules on the latest releases from Maven Central, by setting
 these properties with `-D`, so a new release that does not work with the current LangChain4j is noticed early.

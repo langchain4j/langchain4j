@@ -35,11 +35,16 @@ jobs:
   compile_and_unit_test:
     runs-on: ubuntu-latest
     strategy:
+      # a failure on one JDK must not cancel the others: it would hide whether they pass
+      fail-fast: false
       matrix:
+        # 17 (the Java release LangChain4j compiles for), every newer LTS, and the latest GA release.
+        # Keep it in sync with the JDKs in nightly.yaml.
         java_version:
           - 17
           - 21
           - 25
+          - 27
     steps:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -216,8 +221,12 @@ jobs:
     needs: compile_and_unit_test
     runs-on: ubuntu-latest
     continue-on-error: true
+    permissions:
+      contents: read
+      id-token: write
     env:
       GCP_CREDENTIALS_JSON: ${{ secrets.GCP_CREDENTIALS_JSON }}
+      AWS_CI_ROLE_ARN: ${{ secrets.AWS_CI_ROLE_ARN }}
     strategy:
       fail-fast: false
       matrix:
@@ -243,7 +252,7 @@ jobs:
 
       - name: Skip the image generation ITs unless a Google module changed
         # Image generation is expensive. Changes to the core modules or to the root POM select every module,
-        # so without this check each of them would generate images too. The JDK 21 nightly always runs them.
+        # so without this check each of them would generate images too. The nightly build runs them once a week.
         run: |
           if git rev-parse --verify --quiet __branch_before > /dev/null \
               && ! git diff --name-only __branch_before HEAD | grep -qE '^langchain4j-(google|vertex)-'; then
@@ -277,6 +286,18 @@ jobs:
           project_id: ${{ secrets.GCP_PROJECT_ID }}
           credentials_json: ${{ secrets.GCP_CREDENTIALS_JSON }}
 
+      - name: Authenticate to AWS
+        # Required for Bedrock module
+        # Skipped on pull requests: the IAM role trusts only main and release/**
+        # If this step fails or is skipped, only the Bedrock ITs are skipped
+        if: ${{ env.AWS_CI_ROLE_ARN != '' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) }}
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_CI_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 21600
+
       - name: Setup JBang
         # Required for MCP module
         uses: jbangdev/setup-jbang@2b1b465a7b75f4222b81426f23a01e013aa7b95c # v0.1.1
@@ -294,18 +315,20 @@ jobs:
           ## (the slowest module takes ~80 min)
           mvn -B -U verify \
             -Dfailsafe.timeout=7200 \
-            -Dgib.disable=false -Dgib.referenceBranch=__branch_before \
+            -Dgib.disable=false -Dgib.referenceBranch=__branch_before -Dgib.buildDownstream="$GIB_BUILD_DOWNSTREAM" \
             -Djunit.jupiter.extensions.autodetection.enabled=true \
             -DskipAzureAiSearchITs -DskipJlamaITs -DskipLocalAiITs -DskipMilvusITs -DskipOllamaITs -DskipOracleITs -DskipVespaITs \
             --fail-at-end \
             -DembeddingsSkipCache \
             -Dtinylog.writer.level=info 2>&1 | tee maven-output.log
         env:
+          # After a merge (push), test only the modules the merge changed, not the modules that depend on them: the
+          # pull request run already tested those with the same change, and the nightly build tests every module.
+          # Their integration tests call paid provider APIs, and a change to the core modules selects all of them.
+          GIB_BUILD_DOWNSTREAM: ${{ github.event_name == 'push' && 'false' || 'always' }}
           LC4J_GLOBAL_TEST_RETRY_ENABLED: true
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_CACHING_BASE_URL: ${{ secrets.ANTHROPIC_CACHING_BASE_URL }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AZURE_OPENAI_AUDIO_DEPLOYMENT_NAME: ${{ secrets.AZURE_OPENAI_AUDIO_DEPLOYMENT_NAME }}
           AZURE_OPENAI_AUDIO_ENDPOINT: ${{ secrets.AZURE_OPENAI_AUDIO_ENDPOINT }}
           AZURE_OPENAI_AUDIO_KEY: ${{ secrets.AZURE_OPENAI_AUDIO_KEY }}
@@ -340,8 +363,6 @@ jobs:
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
           VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
-          WEAVIATE_API_KEY: ${{ secrets.WEAVIATE_API_KEY }}
-          WEAVIATE_HOST: ${{ secrets.WEAVIATE_HOST }}
 
       - name: Publish test summary
         if: always()
