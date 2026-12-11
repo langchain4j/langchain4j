@@ -116,7 +116,8 @@ public interface AgenticService<T, A> {
     /**
      * Enables or disables cross-agent compensation. When enabled and any agent
      * in the hierarchy fails, all previously successful tool invocations that
-     * have {@code @CompensateFor} actions are compensated in reverse
+     * have a compensating action (a {@code @CompensateFor} method
+     * or one set on the tool's {@code AiServiceTool}) are compensated in reverse
      * chronological order, making the workflow's side effects atomic.
      * Defaults to {@code false}.
      *

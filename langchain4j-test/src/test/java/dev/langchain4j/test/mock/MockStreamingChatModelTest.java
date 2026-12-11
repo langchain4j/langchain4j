@@ -763,6 +763,26 @@ public class MockStreamingChatModelTest {
     }
 
     @Test
+    void should_publish_tool_calls_without_an_id_when_ids_are_as_given() {
+
+        ToolExecutionRequest call = MockChatModel.toolCall("a", Map.of("x", 1));
+        MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
+                        AiMessage.from(call, call), AiMessage.from("done"))
+                .withToolCallIdsAsGiven();
+
+        List<ChatModelStreamingEvent> events = collect(model);
+
+        assertThat(events.stream().filter(CompleteToolCall.class::isInstance).map(CompleteToolCall.class::cast))
+                .extracting(CompleteToolCall::toolExecutionRequest)
+                .containsExactly(call, call);
+        assertThat(((CompleteResponse) events.get(events.size() - 1))
+                        .chatResponse()
+                        .aiMessage()
+                        .toolExecutionRequests())
+                .containsExactly(call, call);
+    }
+
+    @Test
     void should_publish_thinking_then_text_then_partial_and_complete_tool_calls() {
 
         AiMessage answer = AiMessage.builder()

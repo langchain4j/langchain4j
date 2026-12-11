@@ -263,7 +263,9 @@ public abstract class McpToolsTestBase extends AbstractAiServicesWithToolErrorHa
         var response = service.chat("Run echoString and errorResponse");
 
         assertThat(response).isEqualTo("done");
-        var expectedSource = ToolSource.mcp(mcpClient.key());
+        // a generated client key changes at every start, so it is not part of the tool source
+        var expectedSource =
+                mcpClient.hasExplicitKey() ? ToolSource.mcp(mcpClient.key()) : ToolSource.mcp(List.of());
         assertThat(seenRequests)
                 .extracting(
                         ToolOutputGuardrailRequest::toolName,

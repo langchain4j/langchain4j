@@ -15,6 +15,7 @@ import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.UntypedAgent;
+import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.MissingArgumentException;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentRequest;
@@ -877,7 +878,9 @@ class McpAgentTest {
                 AgenticServices.sequenceBuilder().subAgents(records).build();
 
         assertThatThrownBy(() -> pipeline.invoke(Map.of("limit", "not-a-number")))
-                .isInstanceOf(NumberFormatException.class);
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'limit'")
+                .hasCauseInstanceOf(NumberFormatException.class);
     }
 
     public interface TranslatorWithAnotherMethod {

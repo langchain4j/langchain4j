@@ -16,7 +16,7 @@ LangChain4j provides 3 different integrations with OpenAI for using chat models,
 
 :::
 
-Azure OpenAI provides language models from OpenAI (`gpt-4`, `gpt-4o`, etc.) hosted on Azure, using the [Azure OpenAI Java SDK](https://learn.microsoft.com/en-us/java/api/overview/azure/ai-openai-readme).
+Azure OpenAI provides language models from OpenAI (`gpt-6-luna`, `gpt-6-sol`, etc.) hosted on Azure, using the [Azure OpenAI Java SDK](https://learn.microsoft.com/en-us/java/api/overview/azure/ai-openai-readme).
 
 ## Azure OpenAI Documentation
 
@@ -32,7 +32,7 @@ The `langchain4j-azure-open-ai` library is available on Maven Central.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-azure-open-ai</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.0</version>
 </dependency>
 ```
 
@@ -44,7 +44,7 @@ A Spring Boot starter is available to configure the `langchain4j-azure-open-ai` 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-azure-open-ai-spring-boot4-starter</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -65,7 +65,7 @@ Before using any of the Azure OpenAI models, you need to [deploy](https://learn.
 ChatModel model = AzureOpenAiChatModel.builder()
         .endpoint(System.getenv("AZURE_OPENAI_URL"))
         .apiKey(System.getenv("AZURE_OPENAI_KEY"))
-        .deploymentName("gpt-4o")
+        .deploymentName("gpt-6-luna")
         ...
         .build();
 ```
@@ -81,7 +81,7 @@ langchain4j.azure-open-ai.chat-model.endpoint=${AZURE_OPENAI_URL}
 langchain4j.azure-open-ai.chat-model.service-version=...
 langchain4j.azure-open-ai.chat-model.api-key=${AZURE_OPENAI_KEY}
 langchain4j.azure-open-ai.chat-model.non-azure-api-key=${OPENAI_API_KEY}
-langchain4j.azure-open-ai.chat-model.deployment-name=gpt-4o
+langchain4j.azure-open-ai.chat-model.deployment-name=gpt-6-luna
 langchain4j.azure-open-ai.chat-model.max-completion-tokens=...
 langchain4j.azure-open-ai.chat-model.max-tokens=...
 langchain4j.azure-open-ai.chat-model.temperature=...
@@ -141,7 +141,7 @@ Then, you can create an `AzureOpenAiChatModel` using the [DefaultAzureCredential
 
 ```java
 ChatModel model = AzureOpenAiChatModel.builder()
-        .deploymentName("gpt-4o")
+        .deploymentName("gpt-6-luna")
         .endpoint(System.getenv("AZURE_OPENAI_URL"))
         .tokenCredential(new DefaultAzureCredentialBuilder().build())
         .build();
@@ -219,7 +219,7 @@ The model needs to be configured with the `strictJsonSchema` parameter set to `t
 ChatModel model = AzureOpenAiChatModel.builder()
         .endpoint(System.getenv("AZURE_OPENAI_URL"))
         .apiKey(System.getenv("AZURE_OPENAI_KEY"))
-        .deploymentName("gpt-4o")
+        .deploymentName("gpt-6-luna")
         .strictJsonSchema(true)
         .supportedCapabilities(Set.of(RESPONSE_FORMAT_JSON_SCHEMA))
         .build();
@@ -320,7 +320,7 @@ This implementation is similar to the `AzureOpenAiChatModel` above, but it strea
 StreamingChatModel model = AzureOpenAiStreamingChatModel.builder()
         .endpoint(System.getenv("AZURE_OPENAI_URL"))
         .apiKey(System.getenv("AZURE_OPENAI_KEY"))
-        .deploymentName("gpt-4o")
+        .deploymentName("gpt-6-luna")
         ...
         .build();
 ```
@@ -331,7 +331,7 @@ Add to the `application.properties`:
 langchain4j.azure-open-ai.streaming-chat-model.endpoint=${AZURE_OPENAI_URL}
 langchain4j.azure-open-ai.streaming-chat-model.service-version=...
 langchain4j.azure-open-ai.streaming-chat-model.api-key=${AZURE_OPENAI_KEY}
-langchain4j.azure-open-ai.streaming-chat-model.deployment-name=gpt-4o
+langchain4j.azure-open-ai.streaming-chat-model.deployment-name=gpt-6-luna
 langchain4j.azure-open-ai.streaming-chat-model.max-completion-tokens=...
 langchain4j.azure-open-ai.streaming-chat-model.max-tokens=...
 langchain4j.azure-open-ai.streaming-chat-model.temperature=...
@@ -363,7 +363,7 @@ The audio transcription feature is included in the main `langchain4j-azure-open-
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-azure-open-ai</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.0</version>
 </dependency>
 ```
 

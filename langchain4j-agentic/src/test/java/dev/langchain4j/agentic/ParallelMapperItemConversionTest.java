@@ -8,6 +8,8 @@ import dev.langchain4j.agentic.observability.AgentRequest;
 import dev.langchain4j.service.V;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
 
@@ -32,6 +34,14 @@ class ParallelMapperItemConversionTest {
         @Agent(outputKey = "square")
         public int square(@V("number") int number) {
             return number * number;
+        }
+    }
+
+    public static class TeamAgent {
+
+        @Agent(outputKey = "roster")
+        public String team(@V("team") Set<Person> team) {
+            return "team " + new TreeSet<>(team.stream().map(Person::name).toList());
         }
     }
 
@@ -73,6 +83,21 @@ class ParallelMapperItemConversionTest {
         assertThat(sequence.invoke(Map.of("person", mario))).isEqualTo("Mario is aries");
         assertThat(mapper.invoke(Map.of("persons", List.of(mario, luigi))))
                 .isEqualTo(List.of("Mario is aries", "Luigi is leo"));
+    }
+
+    @Test
+    void list_items_are_converted_to_a_set_of_records_argument() {
+        Map<String, Object> mario = Map.of("name", "Mario", "sign", "aries");
+        Map<String, Object> luigi = Map.of("name", "Luigi", "sign", "leo");
+
+        UntypedAgent mapper = AgenticServices.parallelMapperBuilder()
+                .subAgents(new TeamAgent())
+                .itemsProvider("teams")
+                .outputKey("names")
+                .build();
+
+        assertThat(mapper.invoke(Map.of("teams", List.of(List.of(mario, luigi)))))
+                .isEqualTo(List.of("team [Luigi, Mario]"));
     }
 
     @Test

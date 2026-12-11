@@ -32,25 +32,25 @@ public class McpToolMetadataKeys {
 
     /**
      * Indicates whether the tool is read-only.
-     * Value type: boolean
+     * Value type: boolean. Set only when the server sends {@code true} or {@code false} in the tool annotations.
      */
     public static final String READ_ONLY_HINT = "readOnlyHint";
 
     /**
      * Indicates whether the tool is destructive.
-     * Value type: boolean
+     * Value type: boolean. Set only when the server sends {@code true} or {@code false} in the tool annotations.
      */
     public static final String DESTRUCTIVE_HINT = "destructiveHint";
 
     /**
      * Indicates whether the tool is idempotent.
-     * Value type: boolean
+     * Value type: boolean. Set only when the server sends {@code true} or {@code false} in the tool annotations.
      */
     public static final String IDEMPOTENT_HINT = "idempotentHint";
 
     /**
      * Indicates whether the tool may interact with the open world (like internet resources).
-     * Value type: boolean
+     * Value type: boolean. Set only when the server sends {@code true} or {@code false} in the tool annotations.
      */
     public static final String OPEN_WORLD_HINT = "openWorldHint";
 

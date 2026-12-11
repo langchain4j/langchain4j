@@ -1,10 +1,16 @@
 package dev.langchain4j.store.embedding.vespa;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
+import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.github.tomakehurst.wiremock.WireMockServer;
 import dev.langchain4j.data.embedding.Embedding;
+import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import java.lang.reflect.Field;
 import java.nio.file.Paths;
 import java.time.Duration;
@@ -108,6 +114,31 @@ class VespaEmbeddingStoreTest {
 
         // When + Then - empty input returns before any feeder/server interaction
         assertThatCode(() -> store.addAll(List.of(), List.of(), null)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void should_fail_search_with_filter_without_sending_any_request() {
+        WireMockServer wireMockServer = new WireMockServer(0);
+        wireMockServer.start();
+        try {
+            VespaEmbeddingStore store = VespaEmbeddingStore.builder()
+                    .url(wireMockServer.baseUrl())
+                    .build();
+
+            EmbeddingSearchRequest request = EmbeddingSearchRequest.builder()
+                    .queryEmbedding(Embedding.from(new float[] {1f, 2f}))
+                    .filter(metadataKey("userId").isEqualTo("1"))
+                    .build();
+
+            assertThatThrownBy(() -> store.search(request))
+                    .isExactlyInstanceOf(UnsupportedFeatureException.class)
+                    .hasMessage("VespaEmbeddingStore does not support EmbeddingSearchRequest.filter(). "
+                            + "Use an embedding store that supports filtering by metadata.");
+
+            wireMockServer.verify(0, anyRequestedFor(anyUrl()));
+        } finally {
+            wireMockServer.stop();
+        }
     }
 
     private Object getFieldValue(Object object, String fieldName) throws Exception {

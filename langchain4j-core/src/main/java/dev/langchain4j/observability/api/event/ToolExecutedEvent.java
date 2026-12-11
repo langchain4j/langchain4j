@@ -15,7 +15,9 @@ import java.util.List;
 public interface ToolExecutedEvent extends AiServiceEvent {
 
     /**
-     * Gets the {@link ToolExecutionRequest} that initiated the tool execution.
+     * Gets the {@link ToolExecutionRequest} that initiated the tool execution, after the input guardrails. When a
+     * streaming model announces a tool call and its final response gives that call another id or other arguments, it
+     * is the call of the final response, which the chat memory keeps.
      */
     ToolExecutionRequest request();
 

@@ -81,7 +81,7 @@ class SpringProxiedToolGuardrailsTests {
         @Override
         public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
             CALLS.add("class input guardrail");
-            return successWithArguments(Map.of("q", request.argumentsAsMap().get("q") + "-checked"));
+            return successWithArguments(Map.of("q", request.toolArgumentsAsMap().get("q") + "-checked"));
         }
     }
 

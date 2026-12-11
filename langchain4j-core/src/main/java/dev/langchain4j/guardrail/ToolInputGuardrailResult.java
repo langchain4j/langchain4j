@@ -85,7 +85,7 @@ public final class ToolInputGuardrailResult implements GuardrailResult<ToolInput
     /**
      * Produces a successful result with rewritten tool arguments, given as a map of argument names to values. The map
      * is serialized to a JSON object right away, with the same JSON codec that
-     * {@link ToolInputGuardrailRequest#argumentsAsMap()} parses the arguments with, so quotes and other special
+     * {@link ToolInputGuardrailRequest#toolArgumentsAsMap()} parses the arguments with, so quotes and other special
      * characters in the values need no escaping.
      * <p>
      *     Unlike {@link #successWith(String)}, a {@code null} map is rejected: a guardrail that redacts the arguments

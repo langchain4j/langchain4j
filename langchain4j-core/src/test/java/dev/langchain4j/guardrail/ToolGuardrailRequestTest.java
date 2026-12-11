@@ -103,7 +103,7 @@ class ToolGuardrailRequestTest {
         assertThat(request.toolSpecification()).isSameAs(SPEC);
         assertThat(request.toolSource()).isSameAs(ToolSource.programmatic());
         assertThat(request.toolName()).isEqualTo("search");
-        assertThat(request.arguments()).isEqualTo("{\"q\":\"a\"}");
+        assertThat(request.toolArguments()).isEqualTo("{\"q\":\"a\"}");
         assertThat(request.invocationContext()).isNull();
         assertThat(request.memoryId()).isNull();
         assertThat(request.requestParams()).isSameAs(PARAMS);
@@ -135,12 +135,12 @@ class ToolGuardrailRequestTest {
 
         ToolInputGuardrailRequest rewritten = request.withText("{\"q\":\"b\"}");
 
-        assertThat(rewritten.arguments()).isEqualTo("{\"q\":\"b\"}");
+        assertThat(rewritten.toolArguments()).isEqualTo("{\"q\":\"b\"}");
         assertThat(rewritten.toolExecutionRequest().id()).isEqualTo("id1");
         assertThat(rewritten.toolName()).isEqualTo("search");
         assertThat(rewritten.toolSpecification()).isSameAs(spec);
         assertThat(rewritten.toolSource()).isEqualTo(ToolSource.mcp("s1"));
-        assertThat(request.arguments()).isEqualTo("{\"q\":\"a\"}");
+        assertThat(request.toolArguments()).isEqualTo("{\"q\":\"a\"}");
     }
 
     private static ToolInputGuardrailRequest inputWithArguments(String arguments) {
@@ -157,7 +157,7 @@ class ToolGuardrailRequestTest {
     void input_arguments_as_map_nested_and_null_values() {
         Map<String, Object> map = inputWithArguments(
                         "{\"a\":\"x\",\"n\":null,\"num\":3,\"o\":{\"k\":[1,null,{\"z\":true}]}}")
-                .argumentsAsMap();
+                .toolArgumentsAsMap();
 
         assertThat(map).containsEntry("a", "x").containsEntry("n", null);
         assertThat(map.get("num")).isInstanceOf(Number.class);
@@ -181,8 +181,8 @@ class ToolGuardrailRequestTest {
                         EXEC.toBuilder().arguments(arguments).build())
                 .build();
 
-        assertThat(output.argumentsAsMap())
-                .isEqualTo(inputWithArguments(arguments).argumentsAsMap());
+        assertThat(output.toolArgumentsAsMap())
+                .isEqualTo(inputWithArguments(arguments).toolArgumentsAsMap());
     }
 
     @Test
@@ -191,23 +191,23 @@ class ToolGuardrailRequestTest {
                         EXEC.toBuilder().arguments("{not json").build())
                 .build();
 
-        assertThatThrownBy(output::argumentsAsMap)
+        assertThatThrownBy(output::toolArgumentsAsMap)
                 .isExactlyInstanceOf(ToolArgumentsException.class)
                 .hasMessageStartingWith("Tool arguments are not a valid JSON object");
     }
 
     @Test
     void input_arguments_as_map_blank_and_empty() {
-        assertThat(inputWithArguments("").argumentsAsMap()).isEmpty();
-        assertThat(inputWithArguments("  ").argumentsAsMap()).isEmpty();
-        assertThat(inputWithArguments("{}").argumentsAsMap()).isEmpty();
-        assertThat(inputWithArguments("null").argumentsAsMap()).isEmpty();
+        assertThat(inputWithArguments("").toolArgumentsAsMap()).isEmpty();
+        assertThat(inputWithArguments("  ").toolArgumentsAsMap()).isEmpty();
+        assertThat(inputWithArguments("{}").toolArgumentsAsMap()).isEmpty();
+        assertThat(inputWithArguments("null").toolArgumentsAsMap()).isEmpty();
     }
 
     @Test
     void input_arguments_as_map_rejects_invalid_and_non_object_with_a_tool_arguments_exception() {
         for (String bad : List.of("{not json", "[1,2]", "42")) {
-            assertThatThrownBy(() -> inputWithArguments(bad).argumentsAsMap())
+            assertThatThrownBy(() -> inputWithArguments(bad).toolArgumentsAsMap())
                     .as(bad)
                     .isExactlyInstanceOf(ToolArgumentsException.class)
                     .hasMessageStartingWith("Tool arguments are not a valid JSON object");
@@ -216,10 +216,10 @@ class ToolGuardrailRequestTest {
 
     @Test
     void input_arguments_as_map_accepts_lenient_forms() {
-        assertThat(inputWithArguments("{\"foo\":\"bar\",}").argumentsAsMap()).containsEntry("foo", "bar");
-        assertThat(inputWithArguments("\"{\\\"foo\\\":\\\"bar\\\"}\"").argumentsAsMap())
+        assertThat(inputWithArguments("{\"foo\":\"bar\",}").toolArgumentsAsMap()).containsEntry("foo", "bar");
+        assertThat(inputWithArguments("\"{\\\"foo\\\":\\\"bar\\\"}\"").toolArgumentsAsMap())
                 .containsEntry("foo", "bar");
-        assertThat(inputWithArguments("{\"l\":[1,2,],}").argumentsAsMap()).containsEntry("l", List.of(1, 2));
+        assertThat(inputWithArguments("{\"l\":[1,2,],}").toolArgumentsAsMap()).containsEntry("l", List.of(1, 2));
     }
 
     @ParameterizedTest
@@ -233,7 +233,7 @@ class ToolGuardrailRequestTest {
                 "  "
             })
     void input_arguments_as_map_matches_tool_arguments_parser(String arguments) {
-        assertThat(inputWithArguments(arguments).argumentsAsMap())
+        assertThat(inputWithArguments(arguments).toolArgumentsAsMap())
                 .isEqualTo(ToolArgumentsParser.argumentsAsMap(arguments));
     }
 
@@ -241,9 +241,9 @@ class ToolGuardrailRequestTest {
     void input_arguments_as_map_reflects_with_text_and_to_builder() {
         ToolInputGuardrailRequest request = inputWithArguments("{\"q\":\"a\"}");
 
-        assertThat(request.withText("{\"q\":\"b\"}").argumentsAsMap()).containsEntry("q", "b");
-        assertThat(request.toBuilder().build().argumentsAsMap()).containsEntry("q", "a");
-        assertThat(request.argumentsAsMap()).containsEntry("q", "a");
+        assertThat(request.withText("{\"q\":\"b\"}").toolArgumentsAsMap()).containsEntry("q", "b");
+        assertThat(request.toBuilder().build().toolArgumentsAsMap()).containsEntry("q", "a");
+        assertThat(request.toolArgumentsAsMap()).containsEntry("q", "a");
     }
 
     @Test
@@ -312,7 +312,7 @@ class ToolGuardrailRequestTest {
         assertThat(request.toolSource()).isSameAs(ToolSource.programmatic());
         assertThat(request.toolSpecification()).isSameAs(SPEC);
         assertThat(request.toolName()).isEqualTo("search");
-        assertThat(request.arguments()).isEqualTo("{\"q\":\"a\"}");
+        assertThat(request.toolArguments()).isEqualTo("{\"q\":\"a\"}");
         assertThat(request.memoryId()).isNull();
         assertThat(request.invocationContext()).isNull();
     }
