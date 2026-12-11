@@ -2409,6 +2409,7 @@ class AiServiceToolCompensationTest {
         ToolExecutionRequest credit = MockChatModel.toolCall("credit", Map.of("name", "Mario"));
         ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
         List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+        CountDownLatch responseReceived = new CountDownLatch(1);
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
             TokenStreamAssistant assistant = AiServices.builder(TokenStreamAssistant.class)
@@ -2420,6 +2421,8 @@ class AiServiceToolCompensationTest {
                     .executeToolsConcurrently(executor)
                     .compensateOnToolErrors(true)
                     .registerListener((ToolCompensatedEventListener) compensatedEvents::add)
+                    // fired once the processing of the response has claimed it, before it waits for the running tools
+                    .registerListener((AiServiceResponseReceivedListener) event -> responseReceived.countDown())
                     .build();
 
             AtomicReference<StreamingHandle> streamingHandle = new AtomicReference<>();
@@ -2430,6 +2433,9 @@ class AiServiceToolCompensationTest {
                     .onError(ignored -> {})
                     .start();
 
+            // the tools start as their calls stream in, before the response is claimed: without waiting for the
+            // claim, the cancellation could come first, and then the response, with its results, is never saved
+            assertThat(responseReceived.await(10, SECONDS)).isTrue();
             assertThat(bothStarted.await(10, SECONDS)).isTrue();
             streamingHandle.get().cancel();
             release.countDown();

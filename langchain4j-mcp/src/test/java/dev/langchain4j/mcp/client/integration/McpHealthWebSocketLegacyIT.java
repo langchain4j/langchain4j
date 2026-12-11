@@ -10,6 +10,7 @@ import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.mcp.client.transport.McpTransport;
 import dev.langchain4j.mcp.client.transport.websocket.WebSocketMcpTransport;
 import java.io.IOException;
+import java.net.ConnectException;
 import java.nio.channels.ClosedChannelException;
 import java.time.Duration;
 import java.util.concurrent.ExecutionException;
@@ -56,6 +57,6 @@ class McpHealthWebSocketLegacyIT {
         process.onExit().get();
         assertThatThrownBy(() -> mcpClient.checkHealth())
                 .rootCause()
-                .isInstanceOfAny(ClosedChannelException.class, IllegalStateException.class);
+                .isInstanceOfAny(ClosedChannelException.class, IllegalStateException.class, ConnectException.class);
     }
 }

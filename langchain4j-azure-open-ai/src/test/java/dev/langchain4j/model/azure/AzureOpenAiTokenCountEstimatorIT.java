@@ -33,7 +33,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-@Disabled("this test is very long and expensive, we will need to set a schedule for it to run maybe 1 time per month")
+@Disabled("Needs existing deployments for the tested models: check which deployments the test resource has, then update the model list and enable this test")
 @EnabledIfEnvironmentVariable(named = "AZURE_OPENAI_KEY", matches = ".+")
 class AzureOpenAiTokenCountEstimatorIT {
 

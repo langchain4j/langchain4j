@@ -122,7 +122,7 @@ class AnthropicStreamingChatModelIT {
         AnthropicStreamingChatModel model = AnthropicStreamingChatModel.builder()
                 .baseUrl(null) // caching test requires no other caching
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_HAIKU_4_5_20251001)
+                .modelName("claude-haiku-5-5")
                 .cacheSystemMessages(true)
                 .logRequests(true)
                 .logResponses(true)
@@ -151,7 +151,7 @@ class AnthropicStreamingChatModelIT {
         AnthropicStreamingChatModel model = AnthropicStreamingChatModel.builder()
                 .baseUrl(null) // caching test requires no other caching
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_HAIKU_4_5_20251001)
+                .modelName("claude-haiku-5-5")
                 .cacheTools(true)
                 .logRequests(true)
                 .logResponses(true)
