@@ -17,8 +17,8 @@ Identify the observable contract for each return style before moving the loops.
 
 ## Done when
 
-- [ ] The plan records how Quarkus can delegate the whole loop, or identifies the concrete gap and decision needed before Task 03.
-- [ ] Each applicable entry path has a baseline test or a recorded coverage gap.
-- [ ] The baseline distinguishes the two approved round-limit corrections from all other observed behavior.
+- [x] The plan records how Quarkus can delegate the whole loop, or identifies the concrete gap and decision needed before Task 03.
+- [x] Each applicable entry path has a baseline test or a recorded coverage gap.
+- [x] The baseline distinguishes the two approved round-limit corrections from all other observed behavior.
 
 [Return to the task plan](PLAN.md)
