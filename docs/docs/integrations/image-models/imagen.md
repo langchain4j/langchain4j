@@ -21,8 +21,3 @@ sidebar_position: 4
 ## APIs
 
 - `VertexAiImageModel`
-
-
-## Examples
-
-- [VertexAiImageModelIT](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-vertex-ai/src/test/java/dev/langchain4j/model/vertexai/VertexAiImageModelIT.java)

@@ -19,7 +19,7 @@ public class OracleEmbeddingModelIT extends OracleContainerTestBase {
 
     // NB: Test requires ALL-MINILM-L6-V2.onnx to be downloaded
     // and copied into the resource dir /models
-    @Disabled("Run test manually")
+    @Disabled("Needs the ONNX model file ALL-MINILM-L6-V2.onnx in src/test/resources/models, which is not in the repository: download it to run this test locally")
     @Test
     @DisplayName("embed with provider=database")
     void testEmbedONNX() throws SQLException {

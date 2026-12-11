@@ -57,6 +57,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.DisabledIf;
 import org.junit.jupiter.api.condition.EnabledIf;
@@ -1094,11 +1095,17 @@ public abstract class AbstractAiServiceWithToolsIT {
         checkMemoryWithImmediateTool(messages.subList(3, 6), "Now use the tool to add 47 to the previous result", "171");
     }
 
-    static class FailingToolWithPrimitiveParameters {
+    static class ToolFailingOnFirstCall {
+
+        private final AtomicBoolean failed = new AtomicBoolean();
 
         @Tool
         public int add(int a, int b) {
-            throw new IllegalStateException("The calculator is not available");
+            if (failed.compareAndSet(false, true)) {
+                throw new IllegalStateException("The calculator is not available");
+            }
+            // some models (e.g. llama3.1) call the tool again in the next call, although asked not to
+            return a + b;
         }
     }
 
@@ -1109,7 +1116,7 @@ public abstract class AbstractAiServiceWithToolsIT {
 
         var assistant = AiServices.builder(Assistant.class)
                 .chatModel(model)
-                .tools(new FailingToolWithPrimitiveParameters())
+                .tools(new ToolFailingOnFirstCall())
                 .toolExecutionErrorHandler(ToolExecutionErrorHandler.failInvocation())
                 .chatMemory(chatMemory)
                 .build();

@@ -104,7 +104,7 @@ internal class VirtualThreadUtilsTest {
     @Test
     fun `Test isVirtualThreadsSupported()`() {
         // get java version
-        val javaVersion = System.getProperty("java.version").substringBefore(".").toInt()
+        val javaVersion = Runtime.version().feature()
         VirtualThreadUtils.isVirtualThreadsSupported() shouldBe (javaVersion >= 21)
     }
 }

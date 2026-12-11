@@ -2,6 +2,7 @@ package dev.langchain4j.model.bedrock.common;
 
 import static dev.langchain4j.model.bedrock.TestedModels.AWS_NOVA_MICRO;
 import static dev.langchain4j.model.bedrock.TestedModels.MISTRAL_LARGE;
+import static dev.langchain4j.model.bedrock.TestedModels.thinkingDisabled;
 import static dev.langchain4j.model.bedrock.common.BedrockAiServicesIT.sleepIfNeeded;
 
 import dev.langchain4j.model.bedrock.BedrockChatModel;
@@ -51,7 +52,8 @@ class BedrockChatModelWithoutVisionIT extends AbstractChatModelIT {
         BedrockChatModel.Builder builder = BedrockChatModel.builder().defaultRequestParameters(parameters);
         if (parameters.modelName() == null) {
             // Claude excludes the stop sequence from the response, as should_respect_stopSequences_* expects
-            builder.modelId("us.anthropic.claude-haiku-4-5-20251001-v1:0");
+            builder.modelId("global.anthropic.claude-haiku-5-5")
+                    .defaultRequestParameters(thinkingDisabled().overrideWith(parameters).build());
         }
         return builder.build();
     }
