@@ -155,8 +155,7 @@ Projects maintained by a foundation or a well-known company that use LangChain4j
 ## Versions and compatibility
 
 - LangChain4j needs Java 17 or newer.
-- A new minor version is released about every three weeks.
-  [Release notes](https://github.com/langchain4j/langchain4j/releases).
+- [Release notes](https://github.com/langchain4j/langchain4j/releases) for every version.
 - Use the `langchain4j-bom` to keep the versions of the LangChain4j modules in line, including the Spring Boot
   starters. Community integrations have their own `langchain4j-community-bom`. The
   [Get Started guide](https://docs.langchain4j.dev/get-started) shows how. With Quarkus, use the LangChain4j version
