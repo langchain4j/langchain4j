@@ -2,6 +2,7 @@ package dev.langchain4j.data.document.transformer.jsoup;
 
 import static dev.langchain4j.data.document.Document.URL;
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static java.lang.String.format;
 import static java.util.stream.Collectors.joining;
 import static org.jsoup.internal.StringUtil.in;
@@ -66,6 +67,13 @@ public class HtmlToTextDocumentTransformer implements DocumentTransformer {
         this.includeLinks = includeLinks;
     }
 
+    /**
+     * Extracts plain text from the HTML of the given document.
+     *
+     * @param document The document containing HTML.
+     * @return A document with the extracted text, or {@code null} if no text could be extracted
+     * (for example, when the CSS selector matches no element), so that the document is filtered out.
+     */
     @Override
     public Document transform(Document document) {
         String html = document.text();
@@ -77,6 +85,11 @@ public class HtmlToTextDocumentTransformer implements DocumentTransformer {
             text = extractText(jsoupDocument, cssSelector, includeLinks);
         } else {
             text = extractText(jsoupDocument, includeLinks);
+        }
+        if (isNullOrBlank(text)) {
+            // a Document cannot be blank, so filter out a page without text instead of failing every document
+            log.debug("No text extracted from the HTML document, so it is filtered out");
+            return null;
         }
 
         Metadata metadata = document.metadata().copy();
