@@ -14,13 +14,22 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.net.http.WebSocket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -135,7 +144,8 @@ class WebSocketMcpTransportTest {
             try (Socket oldConnection = connect(transport, server)) {
                 transport.stop();
                 try (Socket newConnection = connect(transport, server)) {
-                    CompletableFuture<WebSocket> current = webSocketRef(transport).get();
+                    CompletableFuture<WebSocket> current =
+                            webSocketRef(transport).get();
 
                     sendCloseFrame(oldConnection);
                     Thread.sleep(500); // the client handles the frame asynchronously
@@ -147,15 +157,193 @@ class WebSocketMcpTransportTest {
         }
     }
 
+    @Test
+    void staleConnectionErrorShouldNotAffectReplacementConnection() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try (ServerSocket server = new ServerSocket(0)) {
+            WebSocketMcpTransport transport = transportConnectingTo(server, executor);
+            Map<Long, CompletableFuture<String>> pending = new ConcurrentHashMap<>();
+            McpOperationHandler handler = operationHandler(pending, transport);
+            AtomicInteger failureCount = new AtomicInteger();
+
+            try (Socket oldConnection = connect(transport, server, handler);
+                    Socket newConnection = connect(transport, server, handler)) {
+                transport.onFailure(failureCount::incrementAndGet);
+                CompletableFuture<WebSocket> current = webSocketRef(transport).get();
+                CompletableFuture<String> inFlight = transport.sendRequest(new McpPingRequest(1L));
+                assertThat(pending).containsKey(1L);
+
+                sendInvalidFrame(oldConnection);
+                awaitSocketEof(oldConnection);
+                executor.submit(() -> {}).get(5, TimeUnit.SECONDS);
+
+                assertThat(webSocketRef(transport).get()).isSameAs(current);
+                assertThat(inFlight.isDone()).isFalse();
+                assertThat(pending).containsKey(1L);
+                assertThat(failureCount.get()).isZero();
+            } finally {
+                transport.close();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void protocolErrorShouldFailInFlightRequestClearConnectionAndNotifyFailure() throws Exception {
+        try (ServerSocket server = new ServerSocket(0)) {
+            WebSocketMcpTransport transport = transportConnectingTo(server);
+            Map<Long, CompletableFuture<String>> pending = new ConcurrentHashMap<>();
+            McpOperationHandler handler = operationHandler(pending, transport);
+            CountDownLatch failureLatch = new CountDownLatch(1);
+            AtomicInteger failureCount = new AtomicInteger();
+
+            try (Socket connection = connect(transport, server, handler)) {
+                transport.onFailure(() -> {
+                    failureCount.incrementAndGet();
+                    failureLatch.countDown();
+                });
+
+                CompletableFuture<String> inFlight = transport.sendRequest(new McpPingRequest(1L));
+                assertThat(pending).containsKey(1L);
+
+                sendInvalidFrame(connection);
+
+                assertThatThrownBy(() -> inFlight.get(5, TimeUnit.SECONDS))
+                        .isInstanceOf(ExecutionException.class)
+                        .hasCauseInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("Operation cancelled due to transport failure");
+                assertThat(failureLatch.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(failureCount.get()).isEqualTo(1);
+                assertThat(pending).isEmpty();
+                assertThat(webSocketRef(transport).get()).isNull();
+            } finally {
+                transport.close();
+            }
+        }
+    }
+
+    @Test
+    void protocolErrorWithoutFailureCallbackShouldFailInFlightRequestAndClearConnection() throws Exception {
+        try (ServerSocket server = new ServerSocket(0)) {
+            WebSocketMcpTransport transport = transportConnectingTo(server);
+            Map<Long, CompletableFuture<String>> pending = new ConcurrentHashMap<>();
+            McpOperationHandler handler = operationHandler(pending, transport);
+
+            try (Socket connection = connect(transport, server, handler)) {
+                CompletableFuture<String> inFlight = transport.sendRequest(new McpPingRequest(1L));
+                assertThat(pending).containsKey(1L);
+
+                sendInvalidFrame(connection);
+
+                assertThatThrownBy(() -> inFlight.get(5, TimeUnit.SECONDS))
+                        .isInstanceOf(ExecutionException.class)
+                        .hasCauseInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("Operation cancelled due to transport failure");
+                synchronized (handler) {
+                    // Ensure cancelAllPendingOperations has finished pendingOperations.clear()
+                }
+                assertThat(pending).isEmpty();
+                assertThat(webSocketRef(transport).get()).isNull();
+
+                CompletableFuture<Socket> reconnected = CompletableFuture.supplyAsync(() -> acceptHandshake(server));
+                CompletableFuture<String> retried = transport.sendRequest(new McpPingRequest(2L));
+                try (Socket replacementConnection = reconnected.get(5, TimeUnit.SECONDS)) {
+                    assertThat(retried.isDone()).isFalse();
+                    assertThat(webSocketRef(transport).get()).isNotNull();
+                }
+            } finally {
+                transport.close();
+            }
+        }
+    }
+
+    @Test
+    void protocolErrorAfterCloseShouldNotInvokeFailureCallback() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try (ServerSocket server = new ServerSocket(0)) {
+            WebSocketMcpTransport transport = transportConnectingTo(server, executor);
+            AtomicInteger failureCount = new AtomicInteger();
+            CountDownLatch cancelled = new CountDownLatch(1);
+            AtomicReference<String> cancelReason = new AtomicReference<>();
+            McpOperationHandler handler =
+                    new McpOperationHandler(
+                            new ConcurrentHashMap<>(),
+                            Collections::emptyList,
+                            transport,
+                            msg -> {},
+                            () -> {},
+                            () -> {},
+                            () -> {},
+                            uri -> {},
+                            null,
+                            () -> {},
+                            () -> {},
+                            (id, reason) -> {},
+                            (id, message) -> {}) {
+                        @Override
+                        public synchronized void cancelAllPendingOperations(String reason) {
+                            super.cancelAllPendingOperations(reason);
+                            cancelReason.set(reason);
+                            cancelled.countDown();
+                        }
+                    };
+
+            try (Socket connection = connect(transport, server, handler)) {
+                transport.onFailure(failureCount::incrementAndGet);
+                transport.close();
+
+                sendInvalidFrame(connection);
+
+                assertThat(cancelled.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(cancelReason.get()).doesNotStartWith("Status ");
+                executor.submit(() -> {}).get(5, TimeUnit.SECONDS);
+                assertThat(failureCount.get()).isZero();
+            } finally {
+                transport.close();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static McpOperationHandler operationHandler(
+            Map<Long, CompletableFuture<String>> pending, McpTransport transport) {
+        return new McpOperationHandler(
+                pending,
+                Collections::emptyList,
+                transport,
+                msg -> {},
+                () -> {},
+                () -> {},
+                () -> {},
+                uri -> {},
+                null,
+                () -> {},
+                () -> {},
+                (id, reason) -> {},
+                (id, message) -> {});
+    }
+
     private static WebSocketMcpTransport transportConnectingTo(ServerSocket server) {
+        return transportConnectingTo(server, null);
+    }
+
+    private static WebSocketMcpTransport transportConnectingTo(ServerSocket server, Executor executor) {
         return WebSocketMcpTransport.builder()
                 .url("ws://localhost:" + server.getLocalPort() + "/mcp")
+                .executor(executor)
                 .build();
     }
 
     private static Socket connect(WebSocketMcpTransport transport, ServerSocket server) throws Exception {
+        return connect(transport, server, mock(McpOperationHandler.class));
+    }
+
+    private static Socket connect(WebSocketMcpTransport transport, ServerSocket server, McpOperationHandler handler)
+            throws Exception {
         CompletableFuture<Socket> accepted = CompletableFuture.supplyAsync(() -> acceptHandshake(server));
-        transport.start(mock(McpOperationHandler.class));
+        transport.start(handler);
         Socket connection = accepted.get(10, TimeUnit.SECONDS);
         webSocketRef(transport).get().get(10, TimeUnit.SECONDS);
         return connection;
@@ -189,6 +377,29 @@ class WebSocketMcpTransportTest {
             connection.getOutputStream().flush();
         } catch (IOException e) {
             // the client has already dropped this connection, so there is nobody to receive the frame
+        }
+    }
+
+    private static void sendInvalidFrame(Socket connection) {
+        try {
+            // Setting reserved RSV1 bit (0x40) without a negotiated extension triggers WebSocket.Listener.onError
+            connection.getOutputStream().write(new byte[] {(byte) 0xC1, 0x00});
+            connection.getOutputStream().flush();
+        } catch (IOException e) {
+            // the client has already dropped this connection, so there is nobody to receive the frame
+        }
+    }
+
+    private static void awaitSocketEof(Socket connection) throws IOException {
+        connection.setSoTimeout(5_000);
+        try {
+            while (connection.getInputStream().read() != -1) {
+                // drain close frame / remaining bytes until client aborts the socket
+            }
+        } catch (SocketTimeoutException e) {
+            throw e;
+        } catch (IOException expected) {
+            // connection reset/closed by client abort
         }
     }
 
