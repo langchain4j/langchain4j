@@ -37,6 +37,7 @@ import dev.langchain4j.model.output.Response;
  * </pre>
  */
 @Deprecated(forRemoval = true, since = "1.7.0-beta13")
+@SuppressWarnings("removal")
 public class HuggingFaceChatModel implements ChatModel {
 
     private final HuggingFaceClient client;
@@ -118,6 +119,11 @@ public class HuggingFaceChatModel implements ChatModel {
 
     @Override
     public ChatResponse chat(ChatRequest chatRequest) {
+        return ChatModel.super.chat(chatRequest); // kept because revapi reports its removal; the logic is in doChat
+    }
+
+    @Override
+    public ChatResponse doChat(ChatRequest chatRequest) {
         ChatRequestValidationUtils.validateMessages(chatRequest.messages());
         ChatRequestParameters parameters = chatRequest.parameters();
         ChatRequestValidationUtils.validateParameters(parameters);
