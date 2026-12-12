@@ -36,6 +36,10 @@ public class StdioMcpTransport implements McpTransport {
     private static final Logger log = LoggerFactory.getLogger(StdioMcpTransport.class);
     private volatile McpOperationHandler messageHandler;
     private volatile ProcessStderrHandler stderrHandler;
+    /**
+     * Long-lived stdin/stderr reader tasks outlive any one caller, so they are left unwrapped: see
+     * {@link dev.langchain4j.spi.ExecutorProvider#captureContext()}.
+     */
     private final Executor executor;
 
     public StdioMcpTransport(Builder builder) {
@@ -281,5 +285,4 @@ public class StdioMcpTransport implements McpTransport {
             return new StdioMcpTransport(this);
         }
     }
-
 }

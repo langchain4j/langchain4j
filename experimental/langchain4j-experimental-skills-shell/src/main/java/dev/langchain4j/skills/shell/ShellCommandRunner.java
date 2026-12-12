@@ -1,7 +1,8 @@
 package dev.langchain4j.skills.shell;
 
-import dev.langchain4j.internal.DefaultExecutorProvider;
+import static dev.langchain4j.internal.Utils.getOrDefault;
 
+import dev.langchain4j.internal.DefaultExecutorProvider;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -16,8 +17,6 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-
-import static dev.langchain4j.internal.Utils.getOrDefault;
 
 class ShellCommandRunner {
 
@@ -53,30 +52,34 @@ class ShellCommandRunner {
 
     static Result run(String command, Path workingDirectory, Integer timeoutSeconds)
             throws IOException, InterruptedException {
-        return run(command, workingDirectory, timeoutSeconds, DEFAULT_MAX_OUTPUT_BYTES, DefaultExecutorProvider.getDefaultExecutor());
+        return run(
+                command,
+                workingDirectory,
+                timeoutSeconds,
+                DEFAULT_MAX_OUTPUT_BYTES,
+                DefaultExecutorProvider.getDefaultExecutor());
     }
 
     static Result run(String command, Path workingDirectory, Integer timeoutSeconds, int maxOutputBytes)
             throws IOException, InterruptedException {
-        return run(command, workingDirectory, timeoutSeconds, maxOutputBytes, DefaultExecutorProvider.getDefaultExecutor());
+        return run(
+                command,
+                workingDirectory,
+                timeoutSeconds,
+                maxOutputBytes,
+                DefaultExecutorProvider.getDefaultExecutor());
     }
 
-    static Result run(String command,
-                      Path workingDirectory, Integer timeoutSeconds, Executor executor)
+    static Result run(String command, Path workingDirectory, Integer timeoutSeconds, Executor executor)
             throws IOException, InterruptedException {
         return run(command, workingDirectory, timeoutSeconds, DEFAULT_MAX_OUTPUT_BYTES, executor);
     }
 
-    static Result run(String command,
-                      Path workingDirectory,
-                      Integer timeoutSeconds,
-                      int maxOutputBytes,
-                      Executor executor)
+    static Result run(
+            String command, Path workingDirectory, Integer timeoutSeconds, int maxOutputBytes, Executor executor)
             throws IOException, InterruptedException {
 
-        List<String> shellCommand = isWindows()
-                ? List.of("cmd", "/c", command)
-                : List.of("sh", "-c", command);
+        List<String> shellCommand = isWindows() ? List.of("cmd", "/c", command) : List.of("sh", "-c", command);
 
         ProcessBuilder pb = new ProcessBuilder(shellCommand);
         if (workingDirectory != null) {
@@ -86,11 +89,13 @@ class ShellCommandRunner {
         Process process = pb.start();
         try {
             AtomicBoolean timedOut = new AtomicBoolean(false);
+            Executor callExecutor =
+                    DefaultExecutorProvider.wrapping(executor, DefaultExecutorProvider.captureContext());
 
             Future<String> stdOutFuture = CompletableFuture.supplyAsync(
-                    () -> readStreamUnchecked(process.getInputStream(), maxOutputBytes, timedOut), executor);
+                    () -> readStreamUnchecked(process.getInputStream(), maxOutputBytes, timedOut), callExecutor);
             Future<String> stdErrFuture = CompletableFuture.supplyAsync(
-                    () -> readStreamUnchecked(process.getErrorStream(), maxOutputBytes, timedOut), executor);
+                    () -> readStreamUnchecked(process.getErrorStream(), maxOutputBytes, timedOut), callExecutor);
 
             timeoutSeconds = getOrDefault(timeoutSeconds, DEFAULT_TIMEOUT_SECONDS);
             if (timeoutSeconds > DEFAULT_MAX_TIMEOUT_SECONDS) {
@@ -126,10 +131,7 @@ class ShellCommandRunner {
                 stdOutFuture.cancel(true);
                 stdErrFuture.cancel(true);
                 throw new TimeoutException(
-                        "Command timed out after " + timeoutSeconds + " seconds",
-                        partialStdOut,
-                        partialStdErr
-                );
+                        "Command timed out after " + timeoutSeconds + " seconds", partialStdOut, partialStdErr);
             }
 
             try {
@@ -192,8 +194,11 @@ class ShellCommandRunner {
         int droppedLines = totalLines - lines.size();
         StringBuilder sb = new StringBuilder();
         if (droppedLines > 0) {
-            sb.append("[truncated: showing last ").append(lines.size())
-                    .append(" of ").append(totalLines).append(" lines]\n");
+            sb.append("[truncated: showing last ")
+                    .append(lines.size())
+                    .append(" of ")
+                    .append(totalLines)
+                    .append(" lines]\n");
         }
         for (String line : lines) {
             if (!sb.isEmpty() && sb.charAt(sb.length() - 1) != '\n') {

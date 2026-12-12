@@ -30,10 +30,10 @@ import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
+import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
-import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
 import dev.langchain4j.agentic.scope.PersistedDecisionAnswers;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.agentic.workflow.impl.ParallelMapperServiceImpl;
@@ -44,6 +44,7 @@ import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.ParameterNameResolver;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
+import dev.langchain4j.spi.CapturedContext;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
@@ -513,6 +514,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         private final Planner planner;
         private final DefaultAgenticScope agenticScope;
         private final AgenticScopeRegistry registry;
+        private final CapturedContext capturedContext;
         private final ReentrantLock lock = new ReentrantLock();
         // the agents of the action in flight that completed: a planner resumed while that action was in flight must
         // not call them again
@@ -528,6 +530,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             this.planner = planner;
             this.agenticScope = agenticScope;
             this.registry = registry;
+            this.capturedContext = DefaultExecutorProvider.captureContext();
         }
 
         @SuppressWarnings("unchecked")
@@ -665,7 +668,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         }
 
         private void parallelExecution(List<AgentExecutor> agents) {
-            Executor exec = executor != null ? executor : DefaultExecutorProvider.getDefaultExecutor();
+            Executor exec = DefaultExecutorProvider.wrapping(
+                    executor != null ? executor : DefaultExecutorProvider.getDefaultExecutor(), capturedContext);
             var tasks = agents.stream()
                     .map(agentExecutor ->
                             CompletableFuture.supplyAsync(() -> agentExecutor.execute(agenticScope, this), exec))
@@ -728,7 +732,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             Map<String, Object> execState = new HashMap<>();
             Action action = nextAction;
             boolean actionCompleted = agentsInFlight == 0;
-            if (actionCompleted && action != null && action.isDone() && !action.isSuspended() && resultCanBeSaved(action)) {
+            if (actionCompleted
+                    && action != null
+                    && action.isDone()
+                    && !action.isSuspended()
+                    && resultCanBeSaved(action)) {
                 // the planner completed: a call resuming from this state returns its result without asking it again
                 execState.put(DONE_KEY, true);
                 if (output == null && action.result() != null) {
@@ -772,7 +780,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 String subagentOutputKey = subagent.outputKey();
                 if (subagentOutputKey != null
                         && !subagentOutputKey.isBlank()
-                        && !DefaultAgenticScope.isSerializable(agenticScope.state().get(subagentOutputKey))) {
+                        && !DefaultAgenticScope.isSerializable(
+                                agenticScope.state().get(subagentOutputKey))) {
                     return false;
                 }
             }

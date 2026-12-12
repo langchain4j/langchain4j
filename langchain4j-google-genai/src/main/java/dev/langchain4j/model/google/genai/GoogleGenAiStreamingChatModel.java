@@ -198,7 +198,8 @@ public class GoogleGenAiStreamingChatModel implements StreamingChatModel {
         MappingTrackingStreamingChatResponseHandler trackingHandler =
                 new MappingTrackingStreamingChatResponseHandler(handler);
 
-        executor.execute(() -> {
+        Executor callExecutor = DefaultExecutorProvider.wrapping(executor, DefaultExecutorProvider.captureContext());
+        callExecutor.execute(() -> {
             GoogleGenAiStreamingHandle streamingHandle = null;
             try (ResponseStream<GenerateContentResponse> stream =
                     client.models.generateContentStream(modelName, contents, config)) {

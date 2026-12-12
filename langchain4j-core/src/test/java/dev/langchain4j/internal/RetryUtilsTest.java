@@ -1,5 +1,6 @@
 package dev.langchain4j.internal;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -7,20 +8,24 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
-import static java.util.concurrent.TimeUnit.SECONDS;
 
 import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.exception.AuthenticationException;
 import dev.langchain4j.exception.HttpException;
 import dev.langchain4j.exception.InternalServerException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.spi.CapturedContext;
 import dev.langchain4j.spi.ExecutorProvider;
 import java.time.Duration;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class RetryUtilsTest {
@@ -307,6 +312,43 @@ class RetryUtilsTest {
     }
 
     @Test
+    void withRetryAsync_retries_with_the_context_captured_at_the_entry_point() throws Exception {
+        ThreadLocal<String> requestId = new ThreadLocal<>();
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicReference<String> seenOnRetry = new AtomicReference<>();
+        ExecutorService other = Executors.newSingleThreadExecutor();
+        ExecutorProvider previous = ExecutorProvider.get();
+        ExecutorProvider.set(capturingProvider(requestId));
+        try {
+            requestId.set("request-42");
+            String result = fastPolicy()
+                    .withRetryAsync(
+                            () -> {
+                                if (attempts.incrementAndGet() == 1) {
+                                    return CompletableFuture.supplyAsync(
+                                            () -> {
+                                                requestId.set("other-thread");
+                                                throw new HttpException(503, "unavailable");
+                                            },
+                                            other);
+                                }
+                                seenOnRetry.set(requestId.get());
+                                return CompletableFuture.completedFuture("ok");
+                            },
+                            1,
+                            ExceptionMapper.DEFAULT)
+                    .get(10, SECONDS);
+            assertThat(result).isEqualTo("ok");
+            assertThat(seenOnRetry.get()).isEqualTo("request-42");
+            assertThat(attempts).hasValue(2);
+        } finally {
+            ExecutorProvider.set(previous);
+            requestId.remove();
+            other.shutdownNow();
+        }
+    }
+
+    @Test
     void withRetryAsync_does_not_retry_a_non_retriable_failure() {
         AtomicInteger attempts = new AtomicInteger();
 
@@ -328,10 +370,13 @@ class RetryUtilsTest {
     void does_not_retry_an_unsupported_feature() {
         AtomicInteger attempts = new AtomicInteger();
 
-        assertThatThrownBy(() -> fastPolicy().withRetry(() -> {
-                    attempts.incrementAndGet();
-                    throw new UnsupportedFeatureException("'topK' is not supported");
-                }, 5))
+        assertThatThrownBy(() -> fastPolicy()
+                        .withRetry(
+                                () -> {
+                                    attempts.incrementAndGet();
+                                    throw new UnsupportedFeatureException("'topK' is not supported");
+                                },
+                                5))
                 .isExactlyInstanceOf(UnsupportedFeatureException.class);
 
         // a provider does not begin to support a feature on a retry
@@ -403,5 +448,28 @@ class RetryUtilsTest {
 
         assertThat(result).isCancelled();
         assertThat(attempts).as("no further attempts after cancellation").hasValue(1);
+    }
+
+    private static ExecutorProvider capturingProvider(ThreadLocal<String> requestId) {
+        return new ExecutorProvider() {
+            @Override
+            public Executor executor() {
+                return null;
+            }
+
+            @Override
+            public CapturedContext captureContext() {
+                String captured = requestId.get();
+                return task -> () -> {
+                    String previous = requestId.get();
+                    requestId.set(captured);
+                    try {
+                        task.run();
+                    } finally {
+                        requestId.set(previous);
+                    }
+                };
+            }
+        };
     }
 }

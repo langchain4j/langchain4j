@@ -56,6 +56,10 @@ public class DockerMcpTransport implements McpTransport {
     private final List<String> binds;
     private final Duration attachTimeout;
     private final Duration responseTimeout;
+    /**
+     * Long-lived container I/O work outlives any one caller, so tasks submitted here are left
+     * unwrapped: see {@link dev.langchain4j.spi.ExecutorProvider#captureContext()}.
+     */
     private final ExecutorService executorService;
 
     private volatile McpOperationHandler messageHandler;
