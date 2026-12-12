@@ -43,20 +43,33 @@ public class AgenticScopeRegistry {
     }
 
     /**
-     * Saves the scope with the next version, expecting the store to still hold the version this instance was loaded
-     * from or last saved as. When the store refuses the save, another instance saved this scope in the meantime,
-     * for example by resuming the same call: this instance stops using the scope, which is dropped from memory
-     * without being saved again, and the call fails with an {@link AgenticScopeConflictException}.
+     * Saves the scope. When the store checks versions, see {@link AgenticScopeStore#checksVersion()}, the scope is
+     * saved with the next version, expecting the store to still hold the version this instance was loaded from or
+     * last saved as. When the store refuses the save, another instance saved this scope in the meantime, for example
+     * by resuming the same call: this instance stops using the scope, which is dropped from memory without being
+     * saved again, and the call fails with an {@link AgenticScopeConflictException}. When the save fails with an
+     * exception, the scope keeps its version, so that the next save expects the copy still in the store.
      */
     public void update(DefaultAgenticScope agenticScope) {
         if (!hasStore()) {
             return;
         }
         AgenticScopeKey key = new AgenticScopeKey(agentId, agenticScope.memoryId());
+        if (!store.checksVersion()) {
+            store.save(key, agenticScope);
+            return;
+        }
         long expectedVersion = agenticScope.version();
         agenticScope.version(expectedVersion + 1);
-        if (!store.save(key, agenticScope, expectedVersion)) {
-            agenticScope.version(expectedVersion);
+        boolean saved = false;
+        try {
+            saved = store.save(key, agenticScope, expectedVersion);
+        } finally {
+            if (!saved) {
+                agenticScope.version(expectedVersion);
+            }
+        }
+        if (!saved) {
             agenticScope.markEvicted();
             inMemoryAgenticScope.remove(key, agenticScope);
             throw new AgenticScopeConflictException(key, expectedVersion);

@@ -1,14 +1,17 @@
 package dev.langchain4j.agentic.resume;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.scope.AgenticScopeConflictException;
 import dev.langchain4j.agentic.scope.AgenticScopeKey;
+import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
 import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.exception.LangChain4jException;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
 import java.util.List;
@@ -37,6 +40,11 @@ class ConcurrentResumeTest {
     /** Saves a scope only when the copy it holds still has the version the scope was loaded from. */
     static class VersionedStore implements AgenticScopeStore {
         final Map<AgenticScopeKey, String> json = new ConcurrentHashMap<>();
+
+        @Override
+        public boolean checksVersion() {
+            return true;
+        }
 
         @Override
         public boolean save(AgenticScopeKey key, DefaultAgenticScope scope) {
@@ -140,5 +148,85 @@ class ConcurrentResumeTest {
         assertThat(shipped.get()).as("ship runs").isEqualTo(1);
         assertThat(failures).hasSize(1);
         assertThat(failures.get(0)).hasRootCauseInstanceOf(AgenticScopeConflictException.class);
+    }
+
+    @Test
+    void a_failed_save_keeps_the_version_so_the_next_save_is_no_conflict() {
+        AtomicBoolean failNext = new AtomicBoolean();
+        VersionedStore store = new VersionedStore() {
+            @Override
+            public boolean save(AgenticScopeKey key, DefaultAgenticScope scope, long expectedVersion) {
+                if (failNext.getAndSet(false)) {
+                    throw new IllegalStateException("store down");
+                }
+                return super.save(key, scope, expectedVersion);
+            }
+        };
+        AgenticScopeRegistry registry = new AgenticScopeRegistry("agent", store);
+        DefaultAgenticScope scope = registry.create("id");
+        assertThat(scope.version()).isEqualTo(1);
+
+        failNext.set(true);
+        assertThatThrownBy(() -> registry.update(scope)).hasMessage("store down");
+        assertThat(scope.version()).isEqualTo(1);
+
+        registry.update(scope);
+        assertThat(scope.version()).isEqualTo(2);
+        assertThat(registry.getInMemory("id")).isSameAs(scope);
+    }
+
+    @Test
+    void the_second_instance_saving_the_same_version_gets_a_conflict() {
+        VersionedStore store = new VersionedStore();
+        new AgenticScopeRegistry("agent", store).create("id");
+
+        AgenticScopeRegistry first = new AgenticScopeRegistry("agent", store);
+        AgenticScopeRegistry second = new AgenticScopeRegistry("agent", store);
+        DefaultAgenticScope firstScope = first.get("id");
+        DefaultAgenticScope secondScope = second.get("id");
+
+        first.update(firstScope);
+        assertThatThrownBy(() -> second.update(secondScope))
+                .isInstanceOf(AgenticScopeConflictException.class)
+                .isInstanceOf(LangChain4jException.class);
+        assertThat(second.getInMemory("id")).isNull();
+        assertThat(secondScope.version()).isEqualTo(1);
+    }
+
+    @Test
+    void a_store_not_checking_versions_keeps_last_write_wins_and_saves_no_version() {
+        Map<AgenticScopeKey, String> saved = new ConcurrentHashMap<>();
+        AgenticScopeStore store = new VersionedStore() {
+            @Override
+            public boolean checksVersion() {
+                return false;
+            }
+
+            @Override
+            public boolean save(AgenticScopeKey key, DefaultAgenticScope scope) {
+                saved.put(key, AgenticScopeSerializer.toJson(scope));
+                return false;
+            }
+        };
+        AgenticScopeRegistry registry = new AgenticScopeRegistry("agent", store);
+        DefaultAgenticScope scope = registry.create("id");
+        registry.update(scope);
+
+        assertThat(scope.version()).isZero();
+        assertThat(registry.getInMemory("id")).isSameAs(scope);
+        assertThat(saved.get(new AgenticScopeKey("agent", "id"))).doesNotContain("version");
+    }
+
+    @Test
+    void a_saved_copy_with_an_unknown_field_still_loads() {
+        DefaultAgenticScope scope = new AgenticScopeRegistry("agent", new VersionedStore()).create("id");
+        scope.writeState("k", "v");
+        String json =
+                AgenticScopeSerializer.toJson(scope).replace("\"memoryId\"", "\"fieldOfALaterRelease\":1,\"memoryId\"");
+        assertThat(json).contains("fieldOfALaterRelease");
+
+        DefaultAgenticScope loaded = AgenticScopeSerializer.fromJson(json);
+        assertThat(loaded.readState("k")).isEqualTo("v");
+        assertThat(loaded.version()).isEqualTo(1);
     }
 }

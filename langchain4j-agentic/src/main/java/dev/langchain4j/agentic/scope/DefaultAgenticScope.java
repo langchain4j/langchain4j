@@ -1,11 +1,13 @@
 package dev.langchain4j.agentic.scope;
 
+import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT;
 import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
 import static dev.langchain4j.agentic.internal.AgentUtil.keyDefaultValue;
 import static dev.langchain4j.agentic.internal.AgentUtil.keyName;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.onAgenticSystemSuspended;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import dev.langchain4j.Internal;
@@ -54,6 +56,7 @@ import org.slf4j.LoggerFactory;
 
 @Internal
 @JsonInclude(NON_NULL)
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class DefaultAgenticScope implements AgenticScope {
 
     private static final Logger LOG = LoggerFactory.getLogger(DefaultAgenticScope.class);
@@ -104,8 +107,10 @@ public class DefaultAgenticScope implements AgenticScope {
 
     /**
      * The version of the copy of this scope in the store that this instance was loaded from or last saved as, 0 when
-     * it was never saved: see {@link AgenticScopeStore#save(AgenticScopeKey, DefaultAgenticScope, long)}.
+     * it was never saved or its store does not check versions: see {@link AgenticScopeStore#checksVersion()}. Left out
+     * of the saved copy while 0, so that the copies saved by a store not checking versions are read by older releases.
      */
+    @JsonInclude(NON_DEFAULT)
     private volatile long version;
 
     private static Predicate<Object> serializableStateFilter = Predicate.not(DefaultAgenticScope::isProxy)
@@ -202,7 +207,7 @@ public class DefaultAgenticScope implements AgenticScope {
 
     /**
      * @return the version of the copy of this scope in the store that this instance was loaded from or last saved
-     *         as, 0 when it was never saved
+     *         as, 0 when it was never saved or its store does not check versions
      */
     public long version() {
         return version;
