@@ -43,6 +43,16 @@ class ClassPathSourceTests {
                 .isEqualTo("This is %s".formatted(filename));
     }
 
+    @Test
+    void null_class_loader_falls_back_to_context_class_loader() throws IOException {
+        var classPathSource = ClassPathSource.from("classPathSourceTests/file1.txt", null);
+
+        assertThat(classPathSource.classLoader())
+                .isSameAs(Thread.currentThread().getContextClassLoader());
+        assertThat(new String(classPathSource.inputStream().readAllBytes()).trim())
+                .isEqualTo("This is file1.txt");
+    }
+
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
       classPathSourceTests                               | false
