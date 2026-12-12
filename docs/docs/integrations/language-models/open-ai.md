@@ -1,5 +1,6 @@
 ---
 sidebar_position: 15
+description: "Use OpenAI models in Java with LangChain4j: chat and streaming models, structured outputs, reasoning, the Responses API, prompt caching, moderation, speech and Spring Boot."
 ---
 
 # OpenAI
@@ -31,7 +32,7 @@ LangChain4j provides 3 different integrations with OpenAI for using chat models,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.0</version>
 </dependency>
 ```
 
@@ -40,7 +41,7 @@ LangChain4j provides 3 different integrations with OpenAI for using chat models,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -60,7 +61,7 @@ You can create one [here](https://platform.openai.com/api-keys).
 ```java
 ChatModel model = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 
 
@@ -68,7 +69,7 @@ ChatModel model = OpenAiChatModel.builder()
 ChatModel model = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
         .defaultRequestParameters(OpenAiChatRequestParameters.builder()
-                .modelName("gpt-4o-mini")
+                .modelName("gpt-6-luna")
                 .build())
         .build();
 ```
@@ -79,7 +80,7 @@ Add to the `application.properties`:
 ```properties
 # Mandatory properties:
 langchain4j.open-ai.chat-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.chat-model.model-name=gpt-4o-mini
+langchain4j.open-ai.chat-model.model-name=gpt-6-luna
 
 # Optional properties:
 langchain4j.open-ai.chat-model.base-url=...
@@ -198,14 +199,14 @@ By default, the `reasoning_content` field name is used.
 ```java
 StreamingChatModel model = OpenAiStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 
 // You can also specify default chat request parameters using ChatRequestParameters or OpenAiChatRequestParameters
 StreamingChatModel model = OpenAiStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
         .defaultRequestParameters(OpenAiChatRequestParameters.builder()
-                .modelName("gpt-4o-mini")
+                .modelName("gpt-6-luna")
                 .build())
         .build();
 ```
@@ -215,7 +216,7 @@ Add to the `application.properties`:
 ```properties
 # Mandatory properties:
 langchain4j.open-ai.streaming-chat-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.streaming-chat-model.model-name=gpt-4o-mini
+langchain4j.open-ai.streaming-chat-model.model-name=gpt-6-luna
 
 # Optional properties:
 langchain4j.open-ai.streaming-chat-model.base-url=...
@@ -257,7 +258,7 @@ langchain4j.open-ai.streaming-chat-model.custom-parameters.<key>=<value>
 ```java
 ModerationModel model = OpenAiModerationModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("text-moderation-stable")
+        .modelName("omni-moderation-latest")
         .build();
 ```
 
@@ -266,7 +267,7 @@ Add to the `application.properties`:
 ```properties
 # Mandatory properties:
 langchain4j.open-ai.moderation-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.moderation-model.model-name=text-moderation-stable
+langchain4j.open-ai.moderation-model.model-name=omni-moderation-latest
 
 # Optional properties:
 langchain4j.open-ai.moderation-model.base-url=...
@@ -374,7 +375,7 @@ URL-based audio is not supported by this integration; download it before creatin
 ## Creating `OpenAiTokenCountEstimator`
 
 ```java
-TokenCountEstimator tokenCountEstimator = new OpenAiTokenCountEstimator("gpt-4o-mini");
+TokenCountEstimator tokenCountEstimator = new OpenAiTokenCountEstimator("gpt-6-luna");
 ```
 
 ## Setting custom chat request parameters
@@ -392,7 +393,7 @@ Map<String, Object> customParameters = Map.of("web_search_options", webSearchOpt
 ChatRequest chatRequest = ChatRequest.builder()
     .messages(UserMessage.from("Where can I buy good coffee?"))
     .parameters(OpenAiChatRequestParameters.builder()
-        .modelName("gpt-4o-mini-search-preview")
+        .modelName("gpt-5-search-api")
         .customParameters(customParameters)
         .build())
     .build();
@@ -408,7 +409,7 @@ ChatResponse chatResponse = model.chat(chatRequest);
 This will produce an HTTP request with the following body:
 ```json
 {
-  "model" : "gpt-4o-mini-search-preview",
+  "model" : "gpt-5-search-api",
   "messages" : [ {
     "role" : "user",
     "content" : "Where can I buy good coffee?"
@@ -591,9 +592,13 @@ ChatModel model = OpenAiResponsesChatModel.builder()
 ```java
 StreamingChatModel model = OpenAiResponsesStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```
+
+For streamed function calls, `PartialToolCall.index()` and `CompleteToolCall.index()` identify the call's
+zero-based position among function calls. Reasoning and message items do not consume a position. The final
+`AiMessage.toolExecutionRequests()` lists completed calls in index order, even if a later call finishes first.
 
 ### Custom HTTP headers
 
@@ -602,7 +607,7 @@ these headers can be set on the builder. They are sent with every request:
 ```java
 ChatModel model = OpenAiResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .customHeaders(Map.of("Proxy-Authorization", "Basic dXNlcjpwYXNz"))
         .build();
 ```
@@ -612,7 +617,7 @@ a `Supplier` can be provided instead. It is called before each request:
 ```java
 ChatModel model = OpenAiResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .customHeaders(() -> Map.of("Authorization", "Bearer " + tokenProvider.currentToken()))
         .build();
 ```
@@ -636,7 +641,7 @@ or passed per-request via `ChatRequest` (per-request parameters override the def
 ChatRequest chatRequest = ChatRequest.builder()
         .messages(UserMessage.from("Hello"))
         .parameters(OpenAiResponsesChatRequestParameters.builder()
-                .modelName("gpt-4o-mini")
+                .modelName("gpt-6-luna")
                 .previousResponseId("resp_abc123")
                 .store(true)
                 .build())

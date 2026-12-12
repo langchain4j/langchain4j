@@ -11,11 +11,19 @@ import java.util.List;
 /**
  * Invoked after the tool is executed.
  * It is important to note that this can be invoked multiple times within a single AI Service invocation.
+ * <p>
+ * The LLM can call several tools in one response. AI Services fire the events of these tool calls together, once
+ * every tool of the response has ended, in the order of the tool calls in the response, also when the tools ran
+ * concurrently or one of them failed the invocation. So an event is not fired at the time its tool ended, and it
+ * carries no time: to measure a tool, use {@code AiServices.beforeToolExecution(...)} and
+ * {@code AiServices.afterToolExecution(...)}, which are called right before and right after each tool.
  */
 public interface ToolExecutedEvent extends AiServiceEvent {
 
     /**
-     * Gets the {@link ToolExecutionRequest} that initiated the tool execution.
+     * Gets the {@link ToolExecutionRequest} that initiated the tool execution, after the input guardrails. When a
+     * streaming model announces a tool call and its final response gives that call another id or other arguments, it
+     * is the call of the final response, which the chat memory keeps.
      */
     ToolExecutionRequest request();
 

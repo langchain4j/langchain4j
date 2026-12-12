@@ -7,6 +7,7 @@ import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
+import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.exception.HttpException;
@@ -86,6 +87,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import dev.langchain4j.agent.tool.ToolSource;
+import dev.langchain4j.mcp.McpToolCallPolicy;
 import dev.langchain4j.mcp.McpToolProvider;
 
 public class DefaultMcpClient implements McpClient {
@@ -106,10 +108,13 @@ public class DefaultMcpClient implements McpClient {
     private final AtomicLong idGenerator = new AtomicLong(0);
     private final McpTransport transport;
     private final String key;
+    private final boolean hasExplicitKey;
+    private final boolean trustToolHints;
     private final String clientName;
     private final String clientVersion;
     private final String protocolVersion;
     private volatile boolean modernProtocol;
+    private volatile String modernProtocolVersion;
     private final Duration initializationTimeout;
     private final Duration protocolDetectionTimeout;
     private final Duration toolExecutionTimeout;
@@ -171,6 +176,8 @@ public class DefaultMcpClient implements McpClient {
                 "maxToolSchemaSize");
         try {
             key = getOrDefault(builder.key, () -> UUID.randomUUID().toString());
+            hasExplicitKey = builder.key != null;
+            trustToolHints = getOrDefault(builder.trustToolHints, false);
             clientName = getOrDefault(builder.clientName, "langchain4j");
             clientVersion = getOrDefault(builder.clientVersion, "1.0");
             protocolVersion = builder.protocolVersion;
@@ -294,15 +301,29 @@ public class DefaultMcpClient implements McpClient {
         transport.start(messageHandler);
         String resolvedVersion = protocolVersion;
 
-        if (resolvedVersion == null || resolvedVersion.isEmpty()) {
-            autoDetect(PROTOCOL_VERSION_MODERN, PROTOCOL_VERSION_LEGACY);
-        } else if (isModernVersion(resolvedVersion)) {
-            initializeModern(resolvedVersion, false);
-        } else if (PROTOCOL_VERSION_LEGACY.equals(resolvedVersion)
-                || PROTOCOL_VERSION_LEGACY_OLD.equals(resolvedVersion)) {
-            initializeLegacy(resolvedVersion);
-        } else {
-            autoDetect(resolvedVersion, resolvedVersion);
+        try {
+            if (resolvedVersion == null || resolvedVersion.isEmpty()) {
+                autoDetect(PROTOCOL_VERSION_MODERN, PROTOCOL_VERSION_LEGACY);
+            } else if (isModernVersion(resolvedVersion)) {
+                initializeModern(resolvedVersion, false);
+            } else if (PROTOCOL_VERSION_LEGACY.equals(resolvedVersion)
+                    || PROTOCOL_VERSION_LEGACY_OLD.equals(resolvedVersion)) {
+                initializeLegacy(resolvedVersion);
+            } else {
+                autoDetect(resolvedVersion, resolvedVersion);
+            }
+        } catch (RuntimeException e) {
+            // protocol detection switches the transport mode and version before it knows the outcome, so a
+            // failed reconnection must not leave the transport in a mode or version the client does not use
+            try {
+                transport.setModernProtocol(modernProtocol);
+                if (modernProtocol) {
+                    transport.setProtocolVersion(modernProtocolVersion);
+                }
+            } catch (RuntimeException restoreFailure) {
+                e.addSuppressed(restoreFailure);
+            }
+            throw e;
         }
     }
 
@@ -492,6 +513,7 @@ public class DefaultMcpClient implements McpClient {
             McpServerDiscoverResponse.Result discovered = McpJson.deserialize(response, McpServerDiscoverResponse.class)
                     .getResult();
             initializeResult = toInitializeResultFromDiscover(response, discovered);
+            modernProtocolVersion = versionToAdvertise;
             modernProtocol = true;
             McpDiscoverResult discoverResult = toDiscoverResult(discovered);
             notifyListeners(l -> l.afterServerDiscover(context, discoverResult));
@@ -885,6 +907,16 @@ public class DefaultMcpClient implements McpClient {
     @Override
     public String key() {
         return key;
+    }
+
+    @Override
+    public boolean hasExplicitKey() {
+        return hasExplicitKey;
+    }
+
+    @Override
+    public boolean trustsToolHints() {
+        return trustToolHints;
     }
 
     @Override
@@ -2039,6 +2071,7 @@ public class DefaultMcpClient implements McpClient {
         private String toolExecutionTimeoutErrorMessage;
         private McpTransport transport;
         private String key;
+        private Boolean trustToolHints;
         private String clientName;
         private String clientVersion;
         private String protocolVersion;
@@ -2089,13 +2122,36 @@ public class DefaultMcpClient implements McpClient {
          * UUID will be automatically generated.
          * <p>
          * {@link McpToolProvider} uses this key for the
-         * {@link ToolSource} of tools obtained from this client, so set an
-         * explicit key if tool guardrails need to identify the server via
-         * {@link ToolSource.Mcp#serverKeys()} or
-         * {@link ToolSource.Mcp#involves(String)}.
+         * {@link ToolSource} of tools obtained from this client, but only
+         * when it was set here: a generated key changes at every start. So
+         * set an explicit key if tool guardrails need to identify the server
+         * via {@link ToolSource.Mcp#serverKeys()} or
+         * {@link ToolSource.Mcp#involves(String)}, or so that a tool approval
+         * that waits across a restart can tell this server from others.
          */
         public Builder key(String key) {
             this.key = key;
+            return this;
+        }
+
+        /**
+         * Sets whether the hints that the MCP server gives about its tools (the tool annotations of the MCP
+         * specification, such as {@code readOnlyHint}) can be trusted. The MCP specification says: "clients MUST
+         * consider tool annotations to be untrusted unless they come from trusted servers". Set it to {@code true}
+         * only for a server you control or trust.
+         * <p>
+         * {@link McpToolCallPolicy#requireApprovalForSideEffects()} relaxes approval only for the tools of a client
+         * that trusts the hints of its server; the hints are in the {@link ToolSpecification#metadata() metadata} of
+         * each tool in both cases. The default is {@code false}.
+         *
+         * @param trustToolHints whether the hints of the MCP server can be trusted
+         * @return this builder
+         * @see McpClient#trustsToolHints()
+         * @since 1.25.0
+         */
+        @Experimental
+        public Builder trustToolHints(boolean trustToolHints) {
+            this.trustToolHints = trustToolHints;
             return this;
         }
 

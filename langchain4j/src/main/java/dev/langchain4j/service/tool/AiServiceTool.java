@@ -6,11 +6,15 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNoNullElements;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
+import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.ReturnBehavior;
+import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.guardrail.ToolInputGuardrail;
 import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.List;
@@ -38,6 +42,8 @@ public class AiServiceTool {
     private final @Nullable ToolSource explicitToolSource;
     private final List<ToolInputGuardrail> toolInputGuardrails;
     private final List<ToolOutputGuardrail> toolOutputGuardrails;
+    private final boolean requiresApproval;
+    private final @Nullable ToolCompensatingAction compensatingAction;
 
     private AiServiceTool(Builder builder) {
         this.toolSpecification = ensureNotNull(builder.toolSpecification, "toolSpecification");
@@ -47,6 +53,21 @@ public class AiServiceTool {
         this.explicitToolSource = builder.toolSource;
         this.toolInputGuardrails = copy(builder.toolInputGuardrails);
         this.toolOutputGuardrails = copy(builder.toolOutputGuardrails);
+        this.requiresApproval = builder.requiresApproval || annotatedAsRequiringApproval(builder.toolExecutor);
+        this.compensatingAction = builder.compensatingAction;
+    }
+
+    /**
+     * Whether the tool runs a {@code @Tool} method that requires approval, whatever the way it was registered: a
+     * framework can register a proxied {@code @Tool} bean through {@code tools(Map)}, with a {@link DefaultToolExecutor}
+     * that knows the original method. The annotation cannot be weakened by the builder.
+     */
+    static boolean annotatedAsRequiringApproval(ToolExecutor toolExecutor) {
+        if (!(toolExecutor instanceof DefaultToolExecutor defaultToolExecutor)) {
+            return false;
+        }
+        Tool tool = defaultToolExecutor.originalMethod().getAnnotation(Tool.class);
+        return tool != null && tool.requiresApproval();
     }
 
     public String name() {
@@ -122,6 +143,43 @@ public class AiServiceTool {
     }
 
     /**
+     * Whether every call of this tool must be approved before it runs, as with
+     * {@link Tool#requiresApproval()}: the AI Service runs the tool only after the call was approved. The automatic
+     * tool call approver ({@link ToolCallApprover}), if the AI Service has one, can approve or reject the call on behalf
+     * of a person, without suspending; otherwise, or when it escalates the call, the AI Service suspends the invocation
+     * and your application approves or rejects it. When a {@link ToolCallPolicy} allows the call, it still must be
+     * approved.
+     *
+     * @return {@code true} if every call of this tool must be approved before it runs.
+     * @since 1.25.0
+     */
+    @Experimental
+    public boolean requiresApproval() {
+        return requiresApproval;
+    }
+
+    /**
+     * Returns the action that undoes one successful execution of this tool.
+     * <p>
+     * The action has an effect only when the AI Service is built with
+     * {@link AiServices#compensateOnToolErrors(boolean) compensateOnToolErrors(true)} (then it runs when another
+     * tool fails or the invocation is cancelled), or when the tool belongs to an agent configured with
+     * {@code compensateOnError} in langchain4j-agentic (cross-agent compensation).
+     * Otherwise it is never called.
+     * <p>
+     * A {@link Tool @Tool} method declares its compensating action with a {@link CompensateFor @CompensateFor}
+     * method instead. When the tool has both, the {@link CompensateFor @CompensateFor} method is used and this
+     * action is ignored. See {@link ToolCompensatingAction} for how the action must behave.
+     *
+     * @return the compensating action, or {@code null} if this tool has none
+     * @since 1.25.0
+     */
+    @Experimental
+    public @Nullable ToolCompensatingAction compensatingAction() {
+        return compensatingAction;
+    }
+
+    /**
      * @deprecated use {@link #returnBehavior()} instead
      */
     @Deprecated(since = "1.14.0")
@@ -138,30 +196,42 @@ public class AiServiceTool {
                 && returnBehavior == that.returnBehavior
                 && Objects.equals(toolSource, that.toolSource)
                 && Objects.equals(toolInputGuardrails, that.toolInputGuardrails)
-                && Objects.equals(toolOutputGuardrails, that.toolOutputGuardrails);
+                && Objects.equals(toolOutputGuardrails, that.toolOutputGuardrails)
+                && requiresApproval == that.requiresApproval
+                && Objects.equals(compensatingAction, that.compensatingAction);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(
-                toolSpecification, toolExecutor, returnBehavior, toolSource, toolInputGuardrails, toolOutputGuardrails);
+                toolSpecification,
+                toolExecutor,
+                returnBehavior,
+                toolSource,
+                toolInputGuardrails,
+                toolOutputGuardrails,
+                requiresApproval,
+                compensatingAction);
     }
 
     /**
-     * The guardrails are shown by their class names, not by their own {@code toString}, which may print what they
-     * hold (a token, an API key).
+     * The guardrails and the compensating action are shown by their class names, not by their own {@code toString},
+     * which may print what they hold (a token, an API key).
      */
     @Override
     public String toString() {
         return ("AiServiceTool{toolSpecification=%s, toolExecutor=%s, returnBehavior=%s, toolSource=%s, "
-                        + "toolInputGuardrails=%s, toolOutputGuardrails=%s}")
+                        + "toolInputGuardrails=%s, toolOutputGuardrails=%s, requiresApproval=%s, "
+                        + "compensatingAction=%s}")
                 .formatted(
                         toolSpecification,
                         toolExecutor,
                         returnBehavior,
                         toolSource,
                         classNames(toolInputGuardrails),
-                        classNames(toolOutputGuardrails));
+                        classNames(toolOutputGuardrails),
+                        requiresApproval,
+                        compensatingAction == null ? null : compensatingAction.getClass().getName());
     }
 
     private static List<String> classNames(List<?> guardrails) {
@@ -177,7 +247,9 @@ public class AiServiceTool {
                 .returnBehavior(returnBehavior)
                 .toolSource(explicitToolSource)
                 .toolInputGuardrails(toolInputGuardrails)
-                .toolOutputGuardrails(toolOutputGuardrails);
+                .toolOutputGuardrails(toolOutputGuardrails)
+                .requiresApproval(requiresApproval)
+                .compensatingAction(compensatingAction);
     }
 
     public static Builder builder() {
@@ -192,6 +264,8 @@ public class AiServiceTool {
         private ToolSource toolSource;
         private List<ToolInputGuardrail> toolInputGuardrails;
         private List<ToolOutputGuardrail> toolOutputGuardrails;
+        private boolean requiresApproval;
+        private @Nullable ToolCompensatingAction compensatingAction;
 
         public Builder toolSpecification(ToolSpecification toolSpecification) {
             this.toolSpecification = toolSpecification;
@@ -281,6 +355,47 @@ public class AiServiceTool {
         @Experimental
         public Builder toolOutputGuardrails(ToolOutputGuardrail... toolOutputGuardrails) {
             return toolOutputGuardrails((toolOutputGuardrails != null) ? Arrays.asList(toolOutputGuardrails) : null);
+        }
+
+        /**
+         * Sets whether every call of the tool must be approved before it runs (see
+         * {@link AiServiceTool#requiresApproval()}). Default: {@code false}.
+         * <p>
+         * A tool whose {@code @Tool} method has {@code requiresApproval = true} always requires approval, whatever is
+         * set here.
+         * <p>
+         * For a tool that a tool provider returns, the AI Service must also be able to suspend: it needs a
+         * {@link ToolCallPolicy} that can require approval (for example {@code ToolCallPolicy.requireApprovalFor(...)}),
+         * a {@link ToolCallApprover}, or one of its own tools (not from a tool provider) that requires approval.
+         * Otherwise, the invocation fails with an {@code IllegalConfigurationException} as soon as the tool provider
+         * returns this tool.
+         *
+         * @param requiresApproval {@code true} if every call of the tool must be approved before it runs.
+         * @return This builder.
+         * @since 1.25.0
+         */
+        @Experimental
+        public Builder requiresApproval(boolean requiresApproval) {
+            this.requiresApproval = requiresApproval;
+            return this;
+        }
+
+        /**
+         * Sets the action that undoes a successful execution of this tool. Default: none.
+         * <p>
+         * It has an effect only with {@link AiServices#compensateOnToolErrors(boolean)
+         * compensateOnToolErrors(true)}, or with cross-agent compensation in langchain4j-agentic.
+         * A {@link CompensateFor @CompensateFor} method of the tool takes precedence over it.
+         * See {@link AiServiceTool#compensatingAction()}.
+         *
+         * @param compensatingAction the compensating action; {@code null} means none
+         * @return this builder
+         * @since 1.25.0
+         */
+        @Experimental
+        public Builder compensatingAction(@Nullable ToolCompensatingAction compensatingAction) {
+            this.compensatingAction = compensatingAction;
+            return this;
         }
 
         /**

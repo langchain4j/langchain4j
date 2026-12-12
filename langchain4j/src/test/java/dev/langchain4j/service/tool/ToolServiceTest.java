@@ -6,6 +6,7 @@ import static dev.langchain4j.service.tool.ToolService.shouldReturnImmediately;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 
+import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -15,23 +16,54 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.ToolExecutionException;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.ChatRequestParameters;
+import dev.langchain4j.model.chat.request.ToolChoice;
+import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
+import dev.langchain4j.observability.api.listener.AiServiceRequestIssuedListener;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
+import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.tool.ToolService.CompensableToolExecution;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ToolServiceTest {
+
+    @Test
+    void tools_with_immediate_return_names_registers_through_the_overridable_tools_method() {
+        List<String> registered = new ArrayList<>();
+        ToolService toolService = new ToolService() {
+            @Override
+            public void tools(Map<ToolSpecification, ToolExecutor> tools) {
+                tools.keySet().forEach(specification -> registered.add(specification.name()));
+                super.tools(tools);
+            }
+        };
+        ToolSpecification notify = ToolSpecification.builder().name("notify").build();
+
+        toolService.tools(Map.of(notify, (request, memoryId) -> "notified"), Set.of("notify"));
+
+        assertThat(registered).containsExactly("notify");
+        assertThat(toolService.toolSpecifications()).containsExactly(notify);
+    }
 
     private static final ToolExecutionRequest DUMMY_REQUEST =
             ToolExecutionRequest.builder().name("test").arguments("{}").build();
@@ -296,6 +328,60 @@ class ToolServiceTest {
                 .build();
     }
 
+    @ParameterizedTest
+    @CsvSource({",AUTO", "REQUIRED,REQUIRED"})
+    void requests_after_a_round_of_tools_default_to_the_parameters_of_the_tool_context(
+            ToolChoice toolChoiceOfTheInvocation, ToolChoice expectedToolChoice) {
+        ToolSpecification lookup = ToolSpecification.builder().name("lookup").build();
+        ToolServiceContext toolServiceContext = ToolServiceContext.builder()
+                .effectiveTools(List.of(lookup))
+                .availableTools(List.of(lookup))
+                .toolExecutors(Map.of("lookup", (request, memoryId) -> "found"))
+                .requestParametersAfterTools(ChatRequestParameters.builder()
+                        .toolChoice(ToolChoice.AUTO)
+                        .build())
+                .build();
+        AiServiceContext context = AiServiceContext.create(Object.class);
+        List<ChatRequest> issued = new ArrayList<>();
+        context.eventListenerRegistrar.register((AiServiceRequestIssuedListener) event -> issued.add(event.request()));
+        UserMessage userMessage = UserMessage.from("Look it up");
+        ChatResponse responseCallingTheTool = ChatResponse.builder()
+                .aiMessage(AiMessage.from(ToolExecutionRequest.builder()
+                        .id("1")
+                        .name("lookup")
+                        .arguments("{}")
+                        .build()))
+                .build();
+        List<ChatRequest> sent = new ArrayList<>();
+
+        ToolServiceResult result = context.toolService.executeInferenceAndToolsLoop(
+                context,
+                "default",
+                responseCallingTheTool,
+                // the parameters of the invocation win over the ones of the context
+                ChatRequestParameters.builder()
+                        .toolSpecifications(lookup)
+                        .toolChoice(toolChoiceOfTheInvocation)
+                        .build(),
+                new ArrayList<>(List.of(userMessage)),
+                null,
+                InvocationContext.builder().userMessage(userMessage).build(),
+                toolServiceContext,
+                request -> {
+                    sent.add(request);
+                    return ChatResponse.builder().aiMessage(AiMessage.from("Found")).build();
+                });
+
+        assertThat(result.finalResponse().aiMessage().text()).isEqualTo("Found");
+        assertThat(sent)
+                .singleElement()
+                .extracting(request -> request.parameters().toolChoice())
+                .isEqualTo(expectedToolChoice);
+        assertThat(sent.get(0).parameters().toolSpecifications()).containsExactly(lookup);
+        // the event carries the request that is sent
+        assertThat(issued).containsExactlyElementsOf(sent);
+    }
+
     @Test
     void refreshDynamicProviders_uses_invocation_user_message_when_evicted_from_messages() {
         List<ChatMessage> messages = List.of(
@@ -350,6 +436,204 @@ class ToolServiceTest {
     }
 
     @Test
+    void should_report_a_call_as_compensable_when_it_has_a_programmatic_compensating_action() {
+        List<String> calls = new ArrayList<>();
+        AiServiceTool credit = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("credit").build())
+                .toolExecutor((request, memoryId) -> {
+                    calls.add("credit");
+                    return "credited";
+                })
+                .compensatingAction(toolExecution -> {
+                    calls.add("uncredit:" + toolExecution.result());
+                    return CompletableFuture.completedFuture(null);
+                })
+                .build();
+        ToolService toolService = new ToolService();
+        toolService.tools(List.<AiServiceTool>of(credit));
+        toolService.tools(Map.of(ToolSpecification.builder().name("balance").build(), (request, memoryId) -> "42"));
+        List<ToolExecution> compensableExecutions = new ArrayList<>();
+        List<Consumer<ToolExecution>> compensatingActions = new ArrayList<>();
+        toolService.onCompensableToolExecution((toolExecution, compensatingAction) -> {
+            compensableExecutions.add(toolExecution);
+            compensatingActions.add(compensatingAction);
+        });
+        ToolExecutionRequest creditCall =
+                ToolExecutionRequest.builder().id("1").name("credit").arguments("{}").build();
+        ToolExecutionRequest balanceCall =
+                ToolExecutionRequest.builder().id("2").name("balance").arguments("{}").build();
+        UserMessage userMessage = UserMessage.from("transfer");
+        ToolServiceContext toolServiceContext =
+                toolService.createContext(DUMMY_CONTEXT, userMessage, List.of(userMessage));
+        AiServiceContext context = AiServiceContext.create(ToolServiceTest.class);
+        ToolExecutionRound round =
+                toolService.startRound(toolServiceContext, DUMMY_CONTEXT, context.eventListenerRegistrar);
+        round.executeTool(0, creditCall, null, null);
+        round.executeTool(1, balanceCall, null, null);
+
+        toolService.processToolResults(
+                context, round.complete(), new ArrayList<>(), DUMMY_CONTEXT, toolServiceContext);
+
+        // the tool without a compensating action is not reported
+        assertThat(compensableExecutions).singleElement().satisfies(toolExecution -> {
+            assertThat(toolExecution.request()).isEqualTo(creditCall);
+            assertThat(toolExecution.result()).isEqualTo("credited");
+        });
+        compensatingActions.get(0).accept(compensableExecutions.get(0));
+        assertThat(calls).containsExactly("credit", "uncredit:credited");
+    }
+
+    @Test
+    void should_report_a_compensable_call_with_the_request_it_was_executed_with_when_reported_with_another_one() {
+        List<String> compensatedArguments = new ArrayList<>();
+        AiServiceTool credit = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("credit").build())
+                .toolExecutor((request, memoryId) -> "credited")
+                .compensatingAction(toolExecution -> {
+                    compensatedArguments.add(toolExecution.request().arguments());
+                    return CompletableFuture.completedFuture(null);
+                })
+                .build();
+        ToolService toolService = new ToolService();
+        toolService.tools(List.<AiServiceTool>of(credit));
+        List<ToolExecution> compensableExecutions = new ArrayList<>();
+        List<Consumer<ToolExecution>> compensatingActions = new ArrayList<>();
+        toolService.onCompensableToolExecution((toolExecution, compensatingAction) -> {
+            compensableExecutions.add(toolExecution);
+            compensatingActions.add(compensatingAction);
+        });
+        // a streaming model announces the call, which starts the tool, and gives it other arguments in its response
+        ToolExecutionRequest announcedCall = ToolExecutionRequest.builder()
+                .id("announced")
+                .name("credit")
+                .arguments("{\"amount\":10}")
+                .build();
+        ToolExecutionRequest finalCall = ToolExecutionRequest.builder()
+                .id("final")
+                .name("credit")
+                .arguments("{\"amount\":20}")
+                .build();
+        UserMessage userMessage = UserMessage.from("transfer");
+        ToolServiceContext toolServiceContext =
+                toolService.createContext(DUMMY_CONTEXT, userMessage, List.of(userMessage));
+        AiServiceContext context = AiServiceContext.create(ToolServiceTest.class);
+        ToolExecutionRound round =
+                toolService.startRound(toolServiceContext, DUMMY_CONTEXT, context.eventListenerRegistrar);
+        round.executeTool(0, announcedCall, null, null);
+        List<ToolExecution> toolExecutions = new ArrayList<>();
+
+        toolService.processToolResults(
+                context,
+                round.completeAsync(List.of(finalCall)).join(),
+                toolExecutions,
+                DUMMY_CONTEXT,
+                toolServiceContext);
+
+        assertThat(toolExecutions).singleElement().satisfies(toolExecution -> assertThat(toolExecution.request())
+                .isEqualTo(finalCall));
+        assertThat(compensableExecutions).singleElement().satisfies(toolExecution -> assertThat(toolExecution.request())
+                .isEqualTo(announcedCall));
+        compensatingActions.get(0).accept(compensableExecutions.get(0));
+        assertThat(compensatedArguments).containsExactly("{\"amount\":10}");
+    }
+
+    @Test
+    void annotated_compensating_method_takes_precedence_over_programmatic_action() {
+        List<String> calls = new ArrayList<>();
+        Object bank = new Object() {
+            @Tool
+            String credit() {
+                return "credited";
+            }
+
+            @CompensateFor("credit")
+            void uncredit(ToolExecution execution) {
+                calls.add("annotated:" + execution.result());
+            }
+        };
+        ToolService toolService = new ToolService();
+        toolService.tools(List.<Object>of(bank));
+        UserMessage userMessage = UserMessage.from("transfer");
+        ToolServiceContext context = toolService.createContext(DUMMY_CONTEXT, userMessage, List.of(userMessage));
+        AiServiceTool credit = context.tools().get("credit").toBuilder()
+                .compensatingAction(execution -> {
+                    calls.add("programmatic");
+                    return CompletableFuture.completedFuture(null);
+                })
+                .build();
+        ToolServiceContext roundContext = context.toBuilder().tools(Map.of("credit", credit)).build();
+        List<Runnable> compensations = new ArrayList<>();
+        toolService.onCompensableToolExecution((execution, action) -> compensations.add(() -> action.accept(execution)));
+        AiServiceContext serviceContext = AiServiceContext.create(ToolServiceTest.class);
+        ToolExecutionRound round =
+                toolService.startRound(roundContext, DUMMY_CONTEXT, serviceContext.eventListenerRegistrar);
+        round.executeTool(0, ToolExecutionRequest.builder().id("1").name("credit").arguments("{}").build(), null, null);
+        toolService.processToolResults(
+                serviceContext, round.complete(), new ArrayList<>(), DUMMY_CONTEXT, roundContext);
+
+        assertThat(compensations).singleElement().satisfies(Runnable::run);
+        assertThat(calls).containsExactly("annotated:credited");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cross_agent_compensation_should_wrap_a_thrown_error_or_null_future(boolean throwsError) {
+        List<String> calls = new ArrayList<>();
+        AssertionError failure = new AssertionError("cannot compensate");
+        AiServiceTool failing = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("second").build())
+                .toolExecutor((request, memoryId) -> "ok")
+                .compensatingAction(execution -> {
+                    if (throwsError) {
+                        throw failure;
+                    }
+                    return null;
+                })
+                .build();
+        AiServiceTool succeeding = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("first").build())
+                .toolExecutor((request, memoryId) -> "ok")
+                .compensatingAction(execution -> {
+                    calls.add("compensated");
+                    return CompletableFuture.completedFuture(null);
+                })
+                .build();
+        ToolService toolService = new ToolService();
+        toolService.tools(List.<AiServiceTool>of(succeeding, failing));
+        List<Runnable> compensations = new ArrayList<>();
+        toolService.onCompensableToolExecution((execution, action) -> compensations.add(() -> action.accept(execution)));
+        UserMessage userMessage = UserMessage.from("transfer");
+        ToolServiceContext toolServiceContext =
+                toolService.createContext(DUMMY_CONTEXT, userMessage, List.of(userMessage));
+        AiServiceContext context = AiServiceContext.create(ToolServiceTest.class);
+        ToolExecutionRound round =
+                toolService.startRound(toolServiceContext, DUMMY_CONTEXT, context.eventListenerRegistrar);
+        round.executeTool(0, ToolExecutionRequest.builder().id("1").name("first").arguments("{}").build(), null, null);
+        round.executeTool(1, ToolExecutionRequest.builder().id("2").name("second").arguments("{}").build(), null, null);
+        toolService.processToolResults(
+                context, round.complete(), new ArrayList<>(), DUMMY_CONTEXT, toolServiceContext);
+
+        List<Exception> failures = new ArrayList<>();
+        for (int i = compensations.size() - 1; i >= 0; i--) {
+            try {
+                compensations.get(i).run();
+            } catch (Exception e) {
+                failures.add(e);
+            }
+        }
+
+        assertThat(calls).containsExactly("compensated");
+        assertThat(failures).singleElement().satisfies(error -> {
+            assertThat(error).isInstanceOf(CompletionException.class);
+            if (throwsError) {
+                assertThat(error.getCause()).isSameAs(failure);
+            } else {
+                assertThat(error.getCause()).isInstanceOf(IllegalStateException.class).hasMessageContaining("returned null");
+            }
+        });
+    }
+
+    @Test
     void should_attach_a_failing_listener_exception_to_the_tool_error_of_a_failed_round() {
         AiServiceListenerRegistrar registrar = AiServiceListenerRegistrar.newInstance(true);
         RuntimeException listenerError = new RuntimeException("listener failed");
@@ -370,5 +654,139 @@ class ToolServiceTest {
                 registrar);
 
         assertThat(toolError.getSuppressed()).containsExactly(listenerError);
+    }
+
+    private static final Map<String, ToolExecutor> BOOK_ROOM_EXECUTORS =
+            Map.of("bookRoom", (request, memoryId) -> "booked");
+
+    // separate but equal tool calls, as from a provider that sends no tool call ids (for example Gemini)
+    private static ToolExecutionRequest bookRoomWithoutId() {
+        return ToolExecutionRequest.builder().name("bookRoom").arguments("{}").build();
+    }
+
+    private static List<String> toolResultTexts(ChatMemory memory) {
+        return memory.messages().stream()
+                .map(message -> ((ToolExecutionResultMessage) message).text())
+                .toList();
+    }
+
+    // a call of a round as the round reports it when it ended normally
+    private static ToolExecutionRoundCall succeeded(ToolExecutionRequest call, String resultText) {
+        return ToolExecutionRoundCall.unguarded(
+                call, ToolExecutionResult.builder().resultText(resultText).build());
+    }
+
+    // a call of a round as the round reports it when it failed with an exception: an error result with its message
+    private static ToolExecutionRoundCall failed(ToolExecutionRequest call, Throwable error) {
+        ToolExecutionResult errorResult = ToolExecutionResult.builder()
+                .isError(true)
+                .resultText(error.getMessage())
+                .build();
+        return new ToolExecutionRoundCall(call, errorResult, null, null, null, false, true, null, call);
+    }
+
+    private static ToolExecutionRound.Outcome outcome(Throwable firstError, ToolExecutionRoundCall... calls) {
+        return new DefaultToolExecutionRoundOutcome(List.of(calls), firstError);
+    }
+
+    @Test
+    void failRoundBeforeRethrow_should_not_store_a_successful_result_for_an_equal_tool_call_that_failed() {
+        ToolExecutionRequest first = bookRoomWithoutId();
+        ToolExecutionRequest second = bookRoomWithoutId();
+        RuntimeException toolError = new RuntimeException("No room left in hotel 42");
+        ToolService toolService = new ToolService();
+        ToolExecutionRound round = toolService.startRound(
+                ToolServiceContext.builder().toolExecutors(BOOK_ROOM_EXECUTORS).build(),
+                DUMMY_CONTEXT,
+                AiServiceListenerRegistrar.newInstance(false));
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+
+        toolService.failRoundBeforeRethrow(
+                round,
+                outcome(toolError, succeeded(first, "booked"), failed(second, toolError)),
+                true,
+                toolError,
+                null,
+                memory,
+                null);
+
+        assertThat(toolResultTexts(memory))
+                .containsExactly("booked", "Tool 'bookRoom' failed, so the request was stopped");
+    }
+
+    @Test
+    void saveResultsOfFailedRoundAsync_should_not_store_the_tool_error_of_equal_tool_calls() {
+        ToolExecutionRequest first = bookRoomWithoutId();
+        ToolExecutionRequest second = bookRoomWithoutId();
+        RuntimeException toolError = new RuntimeException("No room left in hotel 42");
+        ToolExecutionResultMessage withToolError = ToolExecutionResultMessage.builder()
+                .toolName("bookRoom")
+                .text(toolError.getMessage())
+                .isError(true)
+                .build();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+
+        assertThat(new ToolService()
+                        .saveResultsOfFailedRoundAsync(
+                                memory,
+                                outcome(toolError, failed(first, toolError), failed(second, toolError)),
+                                List.of(withToolError, withToolError),
+                                BOOK_ROOM_EXECUTORS,
+                                toolError))
+                .succeedsWithin(Duration.ofSeconds(1));
+
+        assertThat(toolResultTexts(memory))
+                .containsExactly(
+                        "Tool 'bookRoom' failed, so the request was stopped",
+                        "Tool 'bookRoom' failed, so the request was stopped");
+    }
+
+    // a memory whose asynchronous add fails with the given error
+    private static class FailingChatMemory implements ChatMemory {
+
+        private final RuntimeException error;
+
+        FailingChatMemory(RuntimeException error) {
+            this.error = error;
+        }
+
+        @Override
+        public Object id() {
+            return "default";
+        }
+
+        @Override
+        public void add(ChatMessage message) {
+            throw error;
+        }
+
+        @Override
+        public List<ChatMessage> messages() {
+            return List.of();
+        }
+
+        @Override
+        public void clear() {}
+
+        @Override
+        public CompletableFuture<Void> addAsync(List<ChatMessage> messages) {
+            return CompletableFuture.failedFuture(error);
+        }
+    }
+
+    @Test
+    void saveResultsOfFailedRoundAsync_should_not_suppress_the_tool_error_in_itself() {
+        ToolExecutionRequest request = bookRoomWithoutId();
+        RuntimeException error = new RuntimeException("the store and the tool share this error");
+        CompletableFuture<Void> saved = new ToolService()
+                .saveResultsOfFailedRoundAsync(
+                        new FailingChatMemory(error),
+                        outcome(error, failed(request, error)),
+                        List.of(ToolExecutionResultMessage.from(request, error.getMessage())),
+                        BOOK_ROOM_EXECUTORS,
+                        error);
+
+        assertThat(saved).succeedsWithin(Duration.ofSeconds(1));
+        assertThat(error.getSuppressed()).isEmpty();
     }
 }

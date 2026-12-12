@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import org.jspecify.annotations.Nullable;
 import dev.langchain4j.agent.tool.ToolSource;
+import dev.langchain4j.mcp.McpToolCallPolicy;
 import dev.langchain4j.mcp.McpToolProvider;
 
 /**
@@ -23,11 +24,50 @@ public interface McpClient extends AutoCloseable {
     /**
      * Returns the unique key of this client.
      * <p>
-     * {@link McpToolProvider} stamps this key onto the {@link ToolSource}
-     * of every tool obtained from this client. Note that {@link DefaultMcpClient} defaults the key to a random UUID;
-     * configure an explicit key via {@link DefaultMcpClient.Builder#key(String)} if tool guardrails route on the server key.
+     * {@link McpToolProvider} stamps this key onto the {@link ToolSource} of every tool obtained from this client,
+     * when the key was set explicitly (see {@link #hasExplicitKey()}). Note that {@link DefaultMcpClient} defaults the
+     * key to a random UUID, which changes at every start and is not stamped; configure an explicit key via
+     * {@link DefaultMcpClient.Builder#key(String)} if tool guardrails route on the server key, or so that a tool
+     * approval that waits across a restart can tell this server from others.
      */
     String key();
+
+    /**
+     * Returns whether the {@link #key() key} of this client was chosen by the application, so that it stays the same
+     * across restarts and instances. {@link McpToolProvider} stamps only such a key onto the {@link ToolSource} of the
+     * tools of this client: the tools of a client with a generated key get an MCP source without server keys.
+     * <p>
+     * A client that wraps another client (to add logging or metrics, for example) must delegate this method to the
+     * wrapped client: otherwise the default value is used, whatever the wrapped client returns.
+     *
+     * @return {@code true} by default; {@link DefaultMcpClient} returns {@code false} when no key was set with
+     * {@link DefaultMcpClient.Builder#key(String)}.
+     * @since 1.25.0
+     */
+    @Experimental
+    default boolean hasExplicitKey() {
+        return true;
+    }
+
+    /**
+     * Returns whether the hints that the MCP server gives about its tools (the tool annotations of the MCP
+     * specification, such as {@code readOnlyHint}) can be trusted. The MCP specification says: "clients MUST consider
+     * tool annotations to be untrusted unless they come from trusted servers".
+     * <p>
+     * {@link McpToolCallPolicy#requireApprovalForSideEffects()} relaxes approval only for the tools of a client that
+     * returns {@code true}: a call of a tool of any other client must be approved, whatever its hints say.
+     * <p>
+     * A client that wraps another client (to add logging or metrics, for example) must delegate this method to the
+     * wrapped client: otherwise the default value is used, so the hints of a trusted server are not trusted.
+     *
+     * @return {@code false} by default; {@link DefaultMcpClient} returns the value set with
+     * {@link DefaultMcpClient.Builder#trustToolHints(boolean)}.
+     * @since 1.25.0
+     */
+    @Experimental
+    default boolean trustsToolHints() {
+        return false;
+    }
 
     /**
      * Returns the server instructions from the initialize result, or null if the server did not provide any.

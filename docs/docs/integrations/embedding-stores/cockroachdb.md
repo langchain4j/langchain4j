@@ -43,7 +43,7 @@ available starting from version `1.16.0-beta26` or later.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-cockroachdb</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 

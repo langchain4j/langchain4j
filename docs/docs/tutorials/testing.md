@@ -1,6 +1,8 @@
 ---
 sidebar_position: 34
-description: "Test LangChain4j applications: unit tests with mock models, checks on what an AI Service did, judging answers with a model, and real-model tests."
+title: "Testing LLM Applications in Java"
+sidebar_label: "Testing"
+description: "Test LLM applications in Java: unit tests with mock models, checks on what an AI Service did, judging answers with a model, and tests with real models."
 ---
 
 import Tabs from '@theme/Tabs';
@@ -54,7 +56,7 @@ Add `langchain4j-test` to your test dependencies. Its version comes from the `la
         <dependency>
           <groupId>dev.langchain4j</groupId>
           <artifactId>langchain4j-bom</artifactId>
-          <version>1.24.1</version>
+          <version>1.25.0</version>
           <type>pom</type>
           <scope>import</scope>
         </dependency>
@@ -72,19 +74,19 @@ Add `langchain4j-test` to your test dependencies. Its version comes from the `la
   </TabItem>
   <TabItem value="gradleGroovy" label="Gradle (Groovy)">
     ```groovy
-    testImplementation platform('dev.langchain4j:langchain4j-bom:1.24.1')
+    testImplementation platform('dev.langchain4j:langchain4j-bom:1.25.0')
     testImplementation 'dev.langchain4j:langchain4j-test'
     ```
   </TabItem>
   <TabItem value="gradleKotlin" label="Gradle (Kotlin)">
     ```kotlin
-    testImplementation(platform("dev.langchain4j:langchain4j-bom:1.24.1"))
+    testImplementation(platform("dev.langchain4j:langchain4j-bom:1.25.0"))
     testImplementation("dev.langchain4j:langchain4j-test")
     ```
   </TabItem>
 </Tabs>
 
-Without the BOM, note that `langchain4j-test` has a beta version: `1.24.1-beta34` goes with LangChain4j `1.24.1`.
+Without the BOM, note that `langchain4j-test` has a beta version: `1.25.0-beta35` goes with LangChain4j `1.25.0`.
 The examples also use JUnit and the `langchain4j` module, which provides [AI Services](/tutorials/ai-services).
 
 All assertions on this page, including the AssertJ ones, come with a single static import:

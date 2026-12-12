@@ -68,7 +68,7 @@ First, make sure you have the OpenAI module in your `pom.xml` or Gradle build fi
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.0</version>
 </dependency>
 ```
 
@@ -77,7 +77,7 @@ First, make sure you have the OpenAI module in your `pom.xml` or Gradle build fi
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -115,7 +115,7 @@ You can find available model names on the [OrcaRouter models page](https://www.o
 ChatModel model = OpenAiChatModel.builder()
         .baseUrl("https://api.tuningengines.com/v1")
         .apiKey(System.getenv("TUNING_ENGINES_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```
 

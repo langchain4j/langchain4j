@@ -48,7 +48,7 @@ https://github.com/googleapis/java-genai
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-google-genai</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -70,7 +70,7 @@ ChatModel gemini = GoogleGenAiChatModel.builder()
     // .googleCredentials(...) // Optional: explicitly provide credentials
     .projectId("your-google-cloud-project-id")
     .location("us-central1")
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .build();
 ```
 
@@ -82,7 +82,7 @@ The clients that LangChain4j builds call version `v1beta` of the Gemini Develope
 ```java
 ChatModel gemini = GoogleGenAiChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .apiVersion("v1")
     .build();
 ```
@@ -104,7 +104,7 @@ Client client = Client.builder()
 
 ChatModel gemini = GoogleGenAiChatModel.builder()
     .client(client)
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .build();
 ```
 
@@ -156,13 +156,11 @@ they continue to use their SDK client's retry policy.
 
 Check the list of [available models](https://ai.google.dev/gemini-api/docs/models/gemini) in the documentation.
 
+* `gemini-4-carbon`
+* `gemini-3.8-flash`
+* `gemini-3.6-flash`
+* `gemini-3.5-flash-lite`
 * `gemini-3.1-pro-preview`
-* `gemini-3.1-flash-lite`
-* `gemini-3-pro-preview`
-* `gemini-3-flash-preview`
-* `gemini-2.5-pro`
-* `gemini-2.5-flash`
-* `gemini-2.5-flash-lite`
 
 (See the [official documentation](https://ai.google.dev/gemini-api/docs/models) for the full list of specialized preview models like `-image`, `-tts`, and `-live`).
 
@@ -173,7 +171,7 @@ The usual `chat(...)` methods are available:
 ```java
 ChatModel gemini = GoogleGenAiChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .build();
 
 String response = gemini.chat("Hello Gemini!");
@@ -184,7 +182,7 @@ As well as the `ChatResponse chat(ChatRequest req)` method:
 ```java
 ChatModel gemini = GoogleGenAiChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .build();
 
 ChatResponse chatResponse = gemini.chat(ChatRequest.builder()
@@ -203,7 +201,7 @@ ChatModel gemini = GoogleGenAiChatModel.builder()
     // or .googleCredentials(...)
     .projectId(...)
     .location(...)
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .temperature(1.0)
     .topP(0.95)
     .topK(64)
@@ -236,7 +234,7 @@ ones while the per-request tools and system instruction are preserved.
 ```java
 ChatModel gemini = GoogleGenAiChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .generateContentConfigCustomizer(config -> config.responseLogprobs(true).logprobs(5))
     .build();
 ```
@@ -252,7 +250,7 @@ To capture these logs, configure `.logRequests(true)`, `.logResponses(true)` (or
 ```java
 ChatModel gemini = GoogleGenAiChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .logRequests(true)
     .logResponses(true)
     // Or: .logRequestsAndResponses(true)
@@ -346,7 +344,7 @@ The response must be handled by a `StreamingChatResponseHandler`.
 ```java
 StreamingChatModel gemini = GoogleGenAiStreamingChatModel.builder()
         .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-        .modelName("gemini-2.5-flash")
+        .modelName("gemini-3.8-flash")
         .build();
 
 CompletableFuture<ChatResponse> futureResponse = new CompletableFuture<>();
@@ -385,7 +383,7 @@ ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor(); // or yo
 
 StreamingChatModel gemini = GoogleGenAiStreamingChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .executor(executor)
     .build();
 ```
@@ -410,7 +408,7 @@ WeatherForecastService weatherForecastService = new WeatherForecastService();
 
 ChatModel gemini = GoogleGenAiChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .temperature(0.0)
     .build();
 
@@ -449,7 +447,7 @@ String response = weatherAssistant.chat("Which city hosts the next Summer Olympi
   as the Gemini API requires. Without them, a model can run the search again or repeat the call to your tool,
   so keep the `AiMessage` in the chat memory as it was returned.
 - They also count as input tokens in every later request of the conversation: from a few dozen tokens for a search
-  on `gemini-3.8-flash` to several thousand for Google Maps results on `gemini-4-argon`.
+  on `gemini-3.8-flash` to several thousand for Google Maps results.
 
 ## Code Execution
 
@@ -528,7 +526,7 @@ interface WeatherForecastAssistant {
 
 ChatModel gemini = GoogleGenAiChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .build();
 
 WeatherForecastAssistant forecastAssistant = AiServices.builder(WeatherForecastAssistant.class)
@@ -557,7 +555,7 @@ String cachedContentUri = "projects/123456/locations/us-central1/cachedContents/
 
 ChatModel gemini = GoogleGenAiChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-pro")
+    .modelName("gemini-3.8-flash")
     .cachedContent(cachedContentUri)
     .build();
 
@@ -578,7 +576,7 @@ GoogleGenAiCaches caches = GoogleGenAiCaches.builder()
 
 // Cache a large, reusable context (a system instruction plus a long document)
 CachedContent cache = caches.createCache(
-    "gemini-2.5-flash",
+    "gemini-3.8-flash",
     List.of(
         SystemMessage.from("You are a precise assistant answering questions about the attached document."),
         UserMessage.from(longDocumentText)),
@@ -587,7 +585,7 @@ CachedContent cache = caches.createCache(
 // Reuse it across many requests via cachedContent
 ChatModel gemini = GoogleGenAiChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .cachedContent(cache.name().orElseThrow())
     .build();
 
@@ -682,7 +680,7 @@ via `GoogleGenAiChatRequestParameters`:
 ```java
 ChatModel gemini = GoogleGenAiChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .automaticContinuation(false)
     .build();
 ```
@@ -733,7 +731,7 @@ The `GoogleGenAiImageModel` allows you to generate images from text prompts. It 
 ```java
 ImageModel imageModel = GoogleGenAiImageModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-3.1-flash-image-preview")
+    .modelName("gemini-3.1-flash-image")
     .aspectRatio("16:9")
     .build();
 
@@ -759,7 +757,7 @@ Files.write(Path.of("speech.wav"), response.audio().binaryData());
 - `voice`: the prebuilt voice to speak with, such as `Kore` or `Puck`. A voice set on the `TextToSpeechRequest` takes precedence. When no voice is set, the API chooses one.
 - `languageCode`: the BCP-47 code of the language to speak, such as `de-DE`. When it is not set, the language is detected from the text.
 
-The audio is returned as WAV. Preview models such as `gemini-3.1-flash-tts-preview` answer with raw 16-bit PCM, which is wrapped in a WAV header so that every model returns a file you can play.
+The audio is returned as WAV. Some preview models answer with raw 16-bit PCM, which is wrapped in a WAV header so that every model returns a file you can play.
 
 With `gemini-3.8-flash-tts`, the whole text is spoken, including directions such as "Say cheerfully:".
 
@@ -817,7 +815,7 @@ You can create batch jobs inline or from an uploaded file on Google Cloud.
 ```java
 GoogleGenAiBatchChatModel batchChatModel = GoogleGenAiBatchChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .build();
 
 BatchResponse<ChatResponse> batchResponse = batchChatModel.submit(
@@ -840,7 +838,7 @@ If you enable Google Search grounding or use a Vertex AI Search datastore, the G
 ```java
 ChatModel gemini = GoogleGenAiChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .enableGoogleSearch(true)
     .build();
 
@@ -873,7 +871,7 @@ You can apply custom key-value labels to your Google Gen AI requests, which can 
 ```java
 ChatModel gemini = GoogleGenAiChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .labels(Map.of("environment", "production", "team", "backend"))
     .build();
 ```
@@ -907,7 +905,7 @@ String uploadedFileUri = fileApi.uploadFile(
 // You can now use this URI in your chat requests
 ChatModel gemini = GoogleGenAiChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .build();
 
 ChatResponse response = gemini.chat(ChatRequest.builder()
@@ -925,7 +923,7 @@ The integration fully supports LangChain4j's multimodal content types. The under
 ```java
 ChatModel gemini = GoogleGenAiChatModel.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .build();
 
 ChatResponse response = gemini.chat(ChatRequest.builder()
@@ -1012,7 +1010,7 @@ so use `GoogleGenAiChatModel` when you need timestamps or speaker labels.
 
 ## Speech / Audio Generation Output
 
-Gemini TTS models (such as `gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts`, or `gemini-3.1-flash-tts-preview`) can synthesize speech audio from text. Configure `speechConfig` (including single-speaker or multi-speaker voices, language code, and custom pronunciation dictionaries via `PronunciationDictionaryConfig`) along with `responseModalities(List.of("AUDIO"))`:
+Gemini TTS models (such as `gemini-3.8-flash-tts` or `gemini-3.8-flash-lite-tts`) can synthesize speech audio from text. Configure `speechConfig` (including single-speaker or multi-speaker voices, language code, and custom pronunciation dictionaries via `PronunciationDictionaryConfig`) along with `responseModalities(List.of("AUDIO"))`:
 
 ```java
 ChatModel ttsModel = GoogleGenAiChatModel.builder()
@@ -1078,7 +1076,7 @@ You can accurately estimate the number of tokens in your prompts and messages us
 ```java
 TokenCountEstimator estimator = GoogleGenAiTokenCountEstimator.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-    .modelName("gemini-2.5-flash")
+    .modelName("gemini-3.8-flash")
     .build();
 
 int tokenCount = estimator.estimateTokenCount("How many tokens is this sentence?");

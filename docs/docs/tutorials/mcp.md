@@ -1,5 +1,7 @@
 ---
-description: "Connect to Model Context Protocol (MCP) servers over Streamable HTTP or stdio and use their tools, resources and prompts in LangChain4j."
+title: "Java MCP Client: Model Context Protocol (MCP)"
+sidebar_label: "Model Context Protocol (MCP)"
+description: "Use LangChain4j as a Java MCP client: connect to Model Context Protocol servers over Streamable HTTP or stdio, and use their tools, resources and prompts."
 ---
 
 # Model Context Protocol (MCP)
@@ -11,7 +13,7 @@ website](https://modelcontextprotocol.io/).
 
 :::note
 Looking to build an MCP **server** in Java?
-See [Building a Java MCP server](./mcp-stdio-server).
+See [Building a Java MCP server](./mcp-stdio-server.md).
 :::
 
 The protocol specifies two types of transport, both of these are supported:
@@ -381,7 +383,7 @@ Bot bot = AiServices.builder(Bot.class)
 ```
 
 `ToolSource.mcp(..)` requires a non-blank key. Set the key of the client with `DefaultMcpClient.Builder#key(..)`:
-without it, the key is a random UUID, which a guardrail cannot recognize the server by.
+without it, the key is a random UUID that changes at every start, so a guardrail cannot recognize the server by it.
 
 More information on tool support in LangChain4j can be found [here](/tutorials/tools).
 
@@ -406,7 +408,8 @@ own tool guardrails (see [Tool Guardrails](/tutorials/tool-guardrails)).
 
 Set the guardrails on the `AiServices` builder. They apply to every tool, so they tell the tools apart by the
 [`ToolSource`](/tutorials/tool-guardrails#telling-the-tools-apart-toolsource) of the request. For an MCP tool, the
-`McpToolProvider` sets it to a `ToolSource.Mcp` whose `serverKeys()` holds the `key` of the `McpClient` of the tool.
+`McpToolProvider` sets it to a `ToolSource.Mcp` whose `serverKeys()` holds the `key` of the `McpClient` of the tool,
+when you set that key (see the warning below).
 
 For a security check, check every tool by default, and skip only the MCP servers that you list as trusted. A
 guardrail that checks only the servers it knows about would silently skip a server that you add later, or a client
@@ -441,12 +444,12 @@ public class UntrustedContentOutputGuardrail implements ToolOutputGuardrail {
 }
 ```
 
-`serverKeys()` holds only the keys that are known: a client without a key adds none, and neither do clients of one
-`McpToolProvider` that share a key (a warning is logged), since a guardrail could not tell their servers apart. So a
-trust decision must check that there is at least one key and that **all** of them are trusted. The key is the only
-thing that tells the servers apart: give each server its own key, chosen by your application (never taken from the
-server or from user input). Clients of different `McpToolProvider`s are not compared, so a client of an untrusted
-server that has the key of a trusted one in another provider is trusted too.
+`serverKeys()` holds only the keys that are known: a client without a key that you set adds none, and neither do
+clients of one `McpToolProvider` that share a key (a warning is logged), since a guardrail could not tell their
+servers apart. So a trust decision must check that there is at least one key and that **all** of them are trusted. The
+key is the only thing that tells the servers apart: give each server its own key, chosen by your application (never
+taken from the server or from user input). Clients of different `McpToolProvider`s are not compared, so a client of an
+untrusted server that has the key of a trusted one in another provider is trusted too.
 
 Give each client a key, and set the guardrail on the AI Service:
 
@@ -476,10 +479,10 @@ The results of the `github` tools are checked, and the results of the `internal-
 
 :::warning
 A `DefaultMcpClient` uses a **random UUID** as its key when you do not set one with
-`DefaultMcpClient.builder().key(...)`, and that key changes at every start. It is never in your list of trusted
-servers, so the tools of that client are checked, but a guardrail cannot recognize the server by it. **Set a stable
-`key(...)` on every client that a guardrail must recognize.** The tools of a client whose key is `null` or blank get
-a `ToolSource.Mcp` with no `serverKeys()`: `involves(...)` is `false` for them, the check above does not skip them,
+`DefaultMcpClient.builder().key(...)`, and that key changes at every start. The `McpToolProvider` does not put such a
+generated key into the source: the tools of that client get a `ToolSource.Mcp` with no `serverKeys()`, so
+`involves(...)` is `false` for them and the check above does not skip them. **Set a stable `key(...)` on every client
+that a guardrail must recognize.** The tools of a client whose key is `null` or blank get no `serverKeys()` either,
 and a warning is logged once for that client.
 :::
 
@@ -535,12 +538,80 @@ Annotations are stored in the map using keys that can be found as
 constants in the `dev.langchain4j.mcp.client.McpToolMetadataKeys` class.
 Contents of the `_meta` field are stored using their original keys, the JSON values are serialized
 as nested maps.
+The hint annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint`) are stored only when the
+server sends `true` or `false`: any other value is left out with a warning, so the default of the MCP specification
+applies. When the `_meta` field has a key with the same name as a hint annotation of the tool, the annotation wins.
 
 The `title` field that exists directly in the MCP tool definition is exposed under 
 `McpToolMetadataKeys.TITLE` key in the metadata map to distinguish it from the title
 that is retrieved from annotations - that one is exposed under the `McpToolMetadataKeys.ANNOTATION_TITLE` key.
 
 If the tool has icons, they are exposed under the `McpToolMetadataKeys.ICONS` key in the metadata map.
+
+### Approving MCP tool calls
+
+`McpToolCallPolicy.requireApprovalForSideEffects()` is a [tool call policy](/tutorials/tool-approval#tool-call-policies)
+that makes calls of MCP tools wait for approval, unless a trusted MCP server marks the tool as read-only
+(`readOnlyHint: true`), or as a tool that only adds data (`destructiveHint: false`) and does not interact with
+external entities (`openWorldHint: false`). So a tool that sends an email or posts a message waits for approval,
+even when the server marks it as non-destructive, while a tool that adds a note to a memory kept by the server does
+not, when the server marks it with both hints.
+
+These hints are only what the server says about its own tools, and a server can mark a destructive tool as read-only.
+The MCP specification says: "clients MUST consider tool annotations to be untrusted unless they come from trusted
+servers". So the policy relies on the hints of a server only when its client trusts them, which is not the default.
+Set `trustToolHints(true)` on the client of each server that you control or trust:
+
+```java
+McpClient trustedClient = DefaultMcpClient.builder()
+        .key("my-server")
+        .transport(transport)
+        .trustToolHints(true)
+        .build();
+```
+
+Give the client to the `McpToolProvider` of the AI Service, for example
+`McpToolProvider.builder().mcpClients(trustedClient).build()`. The explicit `key(...)` stays the same across restarts:
+a tool approval that waits across a restart can then still tell this server apart from others (a client without a
+key gets a random one at each start, see [Guarding MCP tools](#guarding-mcp-tools)).
+
+Every call of a tool of any other server waits for approval, whatever its hints say. The hints stay in the metadata of
+the tools in both cases (see [above](#mcp-tool-metadata)).
+A client of your own that wraps another `McpClient`, for example to add logging or metrics, must delegate
+`trustsToolHints()` and `hasExplicitKey()` to the wrapped client. Otherwise their default values apply: the hints of
+the server are not trusted (`false`), and the key counts as chosen by the application (`true`), even when it is a random one.
+A hint that the server does not send counts as its default in the MCP specification: `readOnlyHint: false`,
+`destructiveHint: true` and `openWorldHint: true`, so a tool without hints waits for approval. A hint that is not in the
+tool annotations but is in the `_meta` field of the tool, with the value `true` or `false`, is used like an annotation.
+Calls of tools that do not come from an MCP server are allowed. A tool counts as an MCP tool only when it has an MCP
+tool source, such as the tools of an `McpToolProvider` (set with `toolProvider(...)`): MCP tools that you give to the AI
+Service in another way, for example with `tools(Map)`, are not recognized as MCP tools, so the policy allows their calls.
+
+The AI Service needs a chat memory, as in the example below, and a method that resumes a suspended invocation, such as
+`Result<String> resume(ToolApprovalResponse response)` (see [Tool Approval](/tutorials/tool-approval)).
+
+```java
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
+        .toolProvider(mcpToolProvider)
+        .toolCallPolicy(McpToolCallPolicy.requireApprovalForSideEffects())
+        .build();
+```
+
+A read-only tool does not wait for approval, even when it reaches external entities, as a web search or fetching a
+URL does: it changes nothing, but its arguments can carry data from the conversation to a third party. Also, even a
+trusted server can describe a tool wrongly. In both cases, require approval by tool name as well:
+
+```java
+ToolCallPolicy policy = ToolCallPolicy.strictest(
+        McpToolCallPolicy.requireApprovalForSideEffects(),
+        ToolCallPolicy.requireApprovalFor("web_search", "delete_file"));
+```
+
+The synthetic `list_resources` and `get_resource` tools (see [below](#exposing-resources-automatically-via-synthetic-tools))
+are marked as read-only. Their hints come from the resources presenter, not from a server, so they are trusted
+whatever the clients trust.
 
 ### MCP tool result conversion
 
@@ -910,7 +981,8 @@ public static void main(String[] args) throws Exception {
 
     ChatModel model = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
+        .reasoningEffort("none") // gpt-6-luna accepts tools only without reasoning
         .logRequests(true)
         .logResponses(true)
         .build();
@@ -1017,6 +1089,17 @@ ToolExecutionRequest request = ToolExecutionRequest.builder()
                 .build();
 String toolResult = mcpClient.executeTool(request);
 ```
+
+When your own code runs the tool calls of the LLM, as above, no [tool call policy](/tutorials/tool-approval) runs.
+To decide which calls must be approved by the same rule as `McpToolCallPolicy.requireApprovalForSideEffects()`, use
+the hints of the tool only when its client trusts them:
+
+```java
+boolean approvalRequired = !mcpClient.trustsToolHints()
+        || McpToolCallPolicy.hasSideEffectsToApprove(toolSpecification);
+```
+
+`toolSpecification` is the specification of the called tool, from `mcpClient.listTools()`.
 
 :::note
 An MCP client can execute tools without blocking a thread via `executeToolAsync(...)`, used by the asynchronous

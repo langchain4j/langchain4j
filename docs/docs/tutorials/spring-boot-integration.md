@@ -1,6 +1,6 @@
 ---
 sidebar_position: 27
-description: "Use LangChain4j with Spring Boot 3 and 4: starters for models and stores, declarative AI Services with @AiService, observability and testing."
+description: "Use LangChain4j with Spring Boot 3 and 4: Spring Boot starters for LLMs and embedding stores, declarative AI Services with @AiService, observability and testing."
 ---
 
 # Spring Boot Integration
@@ -32,7 +32,7 @@ For example, for OpenAI (`langchain4j-open-ai`):
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -41,18 +41,23 @@ For example, for OpenAI (`langchain4j-open-ai`):
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot-starter</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
 Then, you can configure model parameters in the `application.properties` file as follows:
 ```
 langchain4j.open-ai.chat-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.chat-model.model-name=gpt-4o
+langchain4j.open-ai.chat-model.model-name=gpt-6-luna
+langchain4j.open-ai.chat-model.reasoning-effort=none
 langchain4j.open-ai.chat-model.log-requests=true
 langchain4j.open-ai.chat-model.log-responses=true
 ...
 ```
+
+`reasoning-effort=none` turns off the model's reasoning. You need it for the tools below:
+with `gpt-6-luna`, the OpenAI API that `OpenAiChatModel` uses (Chat Completions) accepts tools
+only without reasoning.
 
 In this case, an instance of `OpenAiChatModel` (an implementation of a `ChatModel`) will be automatically created,
 and you can autowire it where needed:
@@ -94,7 +99,7 @@ import `langchain4j-spring-boot4-starter` (Spring Boot 4) or `langchain4j-spring
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-spring-boot4-starter</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -103,7 +108,7 @@ import `langchain4j-spring-boot4-starter` (Spring Boot 4) or `langchain4j-spring
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-spring-boot-starter</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -186,7 +191,7 @@ Let's say we have two `ChatModel`s configured:
 ```properties
 # OpenAI
 langchain4j.open-ai.chat-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.chat-model.model-name=gpt-4o-mini
+langchain4j.open-ai.chat-model.model-name=gpt-6-luna
 
 # Ollama
 langchain4j.ollama.chat-model.base-url=http://localhost:11434
@@ -448,12 +453,12 @@ For Maven:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-micrometer-metrics</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 For Gradle:
 ```gradle
-implementation 'dev.langchain4j:langchain4j-micrometer-metrics:1.24.1-beta34'
+implementation 'dev.langchain4j:langchain4j-micrometer-metrics:1.25.0-beta35'
 ```
 
 #### Micrometer (Actuator) Configuration

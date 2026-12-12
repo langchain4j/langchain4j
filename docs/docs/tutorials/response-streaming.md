@@ -1,6 +1,6 @@
 ---
 sidebar_position: 5
-description: "Stream LLM responses token by token with StreamingChatModel and StreamingChatResponseHandler, using the low-level API."
+description: "Stream LLM responses token by token in Java with StreamingChatModel and StreamingChatResponseHandler, the low-level streaming API of LangChain4j."
 ---
 
 # Response Streaming
@@ -8,6 +8,8 @@ description: "Stream LLM responses token by token with StreamingChatModel and St
 :::note
 This page describes response streaming with a low-level LLM API.
 See [AI Services](/tutorials/ai-services#streaming) for a high-level LLM API.
+A streaming AI Service with [tool approval](/tutorials/tool-approval) also needs `onToolApprovalRequested(...)`:
+see [Streaming and asynchronous AI Services](/tutorials/tool-approval#streaming-and-asynchronous-ai-services).
 :::
 
 LLMs generate text one token at a time, so many LLM providers offer a way to stream the response
@@ -302,3 +304,6 @@ model.chat(userMessage, new StreamingChatResponseHandler() {
 
 When `StreamingHandle.cancel()` is called, LangChain4j will close the connection and stop the streaming.
 Once `StreamingHandle.cancel()` has been called, `StreamingChatResponseHandler` will not receive any further callbacks.
+
+To cancel a streaming [AI Service](/tutorials/ai-services), call `cancel()` on its `TokenStream`
+(see [Streaming Cancellation](/tutorials/ai-services#streaming-cancellation)).

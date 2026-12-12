@@ -25,7 +25,7 @@ LangChain4j provides 3 different integrations with OpenAI for generating images,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.0</version>
 </dependency>
 ```
 
@@ -34,7 +34,7 @@ LangChain4j provides 3 different integrations with OpenAI for generating images,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -47,7 +47,7 @@ See [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versi
 :::note
 
 OpenAI has deprecated the DALL·E 2 and DALL·E 3 models in favor of the new GPT image models
-(`gpt-image-1`, `gpt-image-1-mini`, `gpt-image-1.5`, `gpt-image-2`, `chatgpt-image-latest`).
+(such as `gpt-image-2.6-sunburst` and `gpt-image-2.6-flare`).
 The DALL·E-specific parameters `style` and `response-format` are no longer supported by the API and
 have been removed. New parameters `background`, `output-format`, `output-compression`, and `moderation`
 are available instead.
@@ -60,7 +60,7 @@ are available instead.
 ```java
 ImageModel model = OpenAiImageModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-image-1")
+        .modelName("gpt-image-2.6-flare")
         .build();
 ```
 
@@ -69,7 +69,7 @@ Add to the `application.properties`:
 ```properties
 # Mandatory properties:
 langchain4j.open-ai.image-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.image-model.model-name=gpt-image-1
+langchain4j.open-ai.image-model.model-name=gpt-image-2.6-flare
 
 # Optional properties:
 langchain4j.open-ai.image-model.background=...

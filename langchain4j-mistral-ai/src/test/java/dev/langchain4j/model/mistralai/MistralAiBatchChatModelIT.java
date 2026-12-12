@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.abort;
 
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.exception.ModelNotFoundException;
 import dev.langchain4j.model.batch.BatchPage;
 import dev.langchain4j.model.batch.BatchPagination;
 import dev.langchain4j.model.batch.BatchRequest;
@@ -19,6 +20,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 @EnabledIfEnvironmentVariable(named = "MISTRAL_AI_API_KEY", matches = ".+")
 class MistralAiBatchChatModelIT {
+
+    private static final Duration NEW_BATCH_VISIBILITY_TIMEOUT = Duration.ofSeconds(30);
 
     private final MistralAiBatchChatModel model = MistralAiBatchChatModel.builder()
             .apiKey(System.getenv("MISTRAL_AI_API_KEY"))
@@ -59,10 +62,11 @@ class MistralAiBatchChatModelIT {
     }
 
     @Test
-    void should_submit_and_cancel_batch() {
+    void should_submit_and_cancel_batch() throws InterruptedException {
         BatchResponse<ChatResponse> submitted = model.submit(new BatchRequest<>(List.of(ChatRequest.builder()
                 .messages(UserMessage.from("Write a very long essay about the ocean."))
                 .build())));
+        retrieveOnceVisible(submitted.batchId());
 
         model.cancel(submitted.batchId());
 
@@ -73,7 +77,7 @@ class MistralAiBatchChatModelIT {
     private BatchResponse<ChatResponse> pollUntilTerminal(String batchId, Duration timeout)
             throws InterruptedException {
         long deadline = System.nanoTime() + timeout.toNanos();
-        BatchResponse<ChatResponse> response = model.retrieve(batchId);
+        BatchResponse<ChatResponse> response = retrieveOnceVisible(batchId);
         while (!response.state().isTerminal() && System.nanoTime() < deadline) {
             SECONDS.sleep(10);
             response = model.retrieve(batchId);
@@ -83,5 +87,20 @@ class MistralAiBatchChatModelIT {
             return abort("Batch %s was still in state %s after %s".formatted(batchId, response.state(), timeout));
         }
         return response;
+    }
+
+    private BatchResponse<ChatResponse> retrieveOnceVisible(String batchId) throws InterruptedException {
+        // right after submit, Mistral can briefly answer 404 for the new batch id
+        long deadline = System.nanoTime() + NEW_BATCH_VISIBILITY_TIMEOUT.toNanos();
+        while (true) {
+            try {
+                return model.retrieve(batchId);
+            } catch (ModelNotFoundException e) {
+                if (System.nanoTime() >= deadline) {
+                    throw e;
+                }
+                SECONDS.sleep(2);
+            }
+        }
     }
 }

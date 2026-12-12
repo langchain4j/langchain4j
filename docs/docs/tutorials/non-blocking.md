@@ -88,6 +88,7 @@ information the callback-based `TokenStream` gives you:
 | `ToolCompensatedEvent` | a completed tool was compensated (rolled back), because another tool call failed (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)) or a [tool guardrail](/tutorials/tool-guardrails#compensation) rejected a call or a result; `compensationError()` returns the error when the rollback failed. A rollback after a cancellation is not in the stream, because nothing is delivered after a cancel: register a `ToolCompensatedEventListener` for it (see [Observability](/tutorials/observability)) |
 | `RawEvent` | a provider-specific event LangChain4j does not map |
 | `FinalResponseEvent` | the final answer |
+| `ToolApprovalRequestedEvent` | the invocation suspended, because tool calls wait for approval: it is the last event, instead of `FinalResponseEvent` (see [Tool Approval](/tutorials/tool-approval)) |
 
 ```java
 assistant.chatEvents("What is the weather in Munich?").subscribe(new Flow.Subscriber<>() {
@@ -248,6 +249,9 @@ AiServices.builder(Assistant.class)
 ```
 
 See [Error Handling](/tutorials/tools#error-handling) for what those handlers can do.
+When a tool error ends the call, a result for every tool call of that LLM response is still saved in the
+`ChatMemory`, so that the next call in the same conversation sends a valid history
+(see [When a Tool Error Ends the Call](/tutorials/tools#when-a-tool-error-ends-the-call)).
 
 ### Tool concurrency
 
@@ -256,6 +260,12 @@ time. If your tools are not safe to run concurrently, pass a single-threaded exe
 `executeToolsConcurrently(Executors.newSingleThreadExecutor())`.
 If the executor rejects a tool call, the other tool calls of the response still run, and the invocation fails once
 all of them have finished (see [Executing Tools Concurrently](/tutorials/tools#executing-tools-concurrently)).
+
+If a streaming model announces a tool call but returns a text-only final response, the reactive publisher and a
+`TokenStream` with concurrent tool execution wait for the started tools and then fail the invocation.
+The same applies when only some calls were announced and an announced position falls outside the final response.
+With [compensation](/tutorials/tools#compensating-tool-actions) enabled, successful compensable calls are rolled
+back before the caller receives the error.
 
 ### Event ordering
 
@@ -409,7 +419,8 @@ Beyond chat models: OpenAI implements asynchronous embeddings (`embedAsync`), Co
 Ollama, TypeSafe, Google AI Gemini and Google GenAI implement asynchronous decisions (`decideAsync`).
 
 A provider that has not opted in is unaffected on the synchronous and `TokenStream` APIs — those keep working
-exactly as before.
+exactly as before. One exception: a `TokenStream` AI Service with a [tool call policy](/tutorials/tool-approval), or
+with a tool that requires approval, decides about the tool calls without blocking (see below).
 
 ### The same applies to everything else in the call
 
@@ -424,6 +435,14 @@ interaction fails the call the same way. In practice that means:
 | Embedding store | `searchAsync` | `InMemoryEmbeddingStore` and `InfinispanEmbeddingStore` already do; for other stores, use the retriever's `offloadBlocking(true)` |
 | Custom `ToolExecutor` | `executeAsync` | `@Tool`-annotated methods are offloaded for you |
 | Chat model router ([`RoutingChatModel`](/tutorials/model-routing)) | `routeAsync` | `DecisionModelChatModelRouter` does, if its decision model supports `decideAsync` |
+| [Tool call policy](/tutorials/tool-approval) | `decideAsync` | the built-in policies do; `DecisionModelToolCallPolicy` if its decision model supports `decideAsync`, and `ChatModelToolCallPolicy` if its chat model supports `chatAsync` |
+| [Tool call approver](/tutorials/tool-approval#tool-call-approvers) | `decideAsync` | `ToolCallApprover.forEachToolCall(...)` does; `DecisionModelToolCallApprover` if its decision model supports `decideAsync`, and `ChatModelToolCallApprover` if its chat model supports `chatAsync` |
+
+A `TokenStream` AI Service with a tool call policy, or with a tool that requires approval, decides about the tool
+calls of each response in the same way,
+without blocking the thread that streams the response of the model: its policy and its approver must implement
+`decideAsync`, and its tool input guardrails `validateAsync`, as in the table above. Its tools and its other guardrails run as usual for a
+`TokenStream`.
 
 A guardrail that does no blocking work can call `validate(...)` directly. Like every asynchronous method, it reports
 a failure through the returned future instead of throwing:

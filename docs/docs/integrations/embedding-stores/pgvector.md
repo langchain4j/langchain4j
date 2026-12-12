@@ -1,5 +1,6 @@
 ---
 sidebar_position: 19
+description: "Use PostgreSQL with pgvector as an embedding store in Java: Maven and Gradle setup, all builder parameters, a complete RAG example, and hybrid (vector + keyword) search."
 ---
 
 # PGVector
@@ -15,13 +16,13 @@ RAG, and more.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-pgvector</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
 ## Gradle Dependency
 
-```implementation 'dev.langchain4j:langchain4j-pgvector:1.24.1-beta34'```
+```implementation 'dev.langchain4j:langchain4j-pgvector:1.25.0-beta35'```
 
 ## APIs
 

@@ -30,6 +30,9 @@ const config = {
     // Set the /<baseUrl>/ pathname under which your site is served
     // For GitHub pages deployment, it is often '/<projectName>/'
     baseUrl: '/',
+    // GitHub Pages serves every page from a folder and redirects /intro to /intro/.
+    // With a trailing slash, links, canonical URLs and the sitemap point to the served URL, not to a redirect.
+    trailingSlash: true,
 
     // GitHub pages deployment config.
     // If you aren't using GitHub pages, you don't need these.
@@ -58,7 +61,22 @@ const config = {
                     editUrl:
                         'https://github.com/langchain4j/langchain4j/blob/main/docs',
                 },
-                blog: false,
+                blog: {
+                    blogTitle: 'LangChain4j Blog',
+                    blogDescription: 'Release highlights and articles about building LLM-powered Java applications and agents with LangChain4j',
+                    showReadingTime: true,
+                    editUrl:
+                        'https://github.com/langchain4j/langchain4j/blob/main/docs',
+                    feedOptions: {
+                        type: ['rss', 'atom'],
+                        title: 'LangChain4j Blog',
+                        description: 'Release highlights and articles about LangChain4j',
+                        copyright: `Copyright © ${new Date().getFullYear()} LangChain4j`,
+                    },
+                    onInlineAuthors: 'throw',
+                    onInlineTags: 'throw',
+                    onUntruncatedBlogPosts: 'throw',
+                },
                 theme: {
                     customCss: './src/css/custom.css',
                 },
@@ -110,6 +128,7 @@ const config = {
                             },
                         ],
                     },
+                    { to: '/blog', label: 'Blog', position: 'left' },
                     {
                         href: 'https://chat.langchain4j.dev/',
                         label: 'Ask AI',

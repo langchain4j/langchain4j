@@ -6,7 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
@@ -38,6 +40,7 @@ import dev.langchain4j.mcp.protocol.McpClientRequest;
 import dev.langchain4j.mcp.protocol.McpListToolsParams;
 import dev.langchain4j.mcp.protocol.McpListToolsRequest;
 import dev.langchain4j.service.tool.ToolExecutionResult;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -184,6 +187,116 @@ public class DefaultMcpClientTest {
     }
 
     @Test
+    public void failed_reconnection_keeps_the_transport_in_the_protocol_mode_of_the_client() {
+        // given: a client connected to a modern server over HTTP
+        McpTransport transport = getModernHttpTransportMock();
+        ArgumentCaptor<Runnable> onFailureCaptor = ArgumentCaptor.forClass(Runnable.class);
+        doNothing().when(transport).onFailure(onFailureCaptor.capture());
+        DefaultMcpClient client = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .autoHealthCheck(false)
+                .reconnectInterval(Duration.ZERO)
+                .build();
+        assertThat(client.isModernProtocol()).isTrue();
+
+        // when: the server goes away, so that both protocol detection and the legacy fallback fail
+        when(transport.sendRequest(any(McpCallContext.class)))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        when(transport.sendInitializeRequest(any()))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        onFailureCaptor.getValue().run();
+
+        // then: the transport is back in modern mode, so later requests still carry the modern headers
+        verify(transport, times(2)).start(any(McpOperationHandler.class));
+        verify(transport).sendInitializeRequest(any());
+        ArgumentCaptor<Boolean> modes = ArgumentCaptor.forClass(Boolean.class);
+        verify(transport, atLeastOnce()).setModernProtocol(modes.capture());
+        assertThat(modes.getAllValues()).contains(false).last().isEqualTo(true);
+        assertThat(client.isModernProtocol()).isTrue();
+    }
+
+    @Test
+    public void failed_reconnection_keeps_the_protocol_version_the_client_negotiated() {
+        // given: a client that negotiated a newer modern version than the one it probes with
+        McpTransport transport = getModernHttpTransportMock();
+        String unsupportedVersion = "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32022,"
+                + "\"message\":\"Unsupported protocol version\",\"data\":{\"supported\":[\"2027-01-01\"]}}}";
+        when(transport.sendRequest(any(McpCallContext.class)))
+                .thenReturn(CompletableFuture.completedFuture(unsupportedVersion))
+                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()));
+        ArgumentCaptor<Runnable> onFailureCaptor = ArgumentCaptor.forClass(Runnable.class);
+        doNothing().when(transport).onFailure(onFailureCaptor.capture());
+        DefaultMcpClient client = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .autoHealthCheck(false)
+                .reconnectInterval(Duration.ZERO)
+                .build();
+        assertThat(client.isModernProtocol()).isTrue();
+
+        // when: the server goes away
+        when(transport.sendRequest(any(McpCallContext.class)))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        when(transport.sendInitializeRequest(any()))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        onFailureCaptor.getValue().run();
+
+        // then: the transport advertises the negotiated version again, not the one the failed probe used
+        ArgumentCaptor<String> versions = ArgumentCaptor.forClass(String.class);
+        verify(transport, atLeastOnce()).setProtocolVersion(versions.capture());
+        assertThat(versions.getAllValues())
+                .contains(DefaultMcpClient.PROTOCOL_VERSION_MODERN)
+                .last()
+                .isEqualTo("2027-01-01");
+    }
+
+    @Test
+    public void failed_reconnection_keeps_a_legacy_client_in_legacy_mode() {
+        // given: a client connected to a legacy server over HTTP
+        McpTransport transport = getLegacyHttpTransportMock();
+        ArgumentCaptor<Runnable> onFailureCaptor = ArgumentCaptor.forClass(Runnable.class);
+        doNothing().when(transport).onFailure(onFailureCaptor.capture());
+        DefaultMcpClient client = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .autoHealthCheck(false)
+                .reconnectInterval(Duration.ZERO)
+                .build();
+        assertThat(client.isModernProtocol()).isFalse();
+
+        // when: the reconnection fails during protocol detection, after the transport was switched to modern
+        String invalidRequest = "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32021,"
+                + "\"message\":\"Invalid request\"}}";
+        when(transport.sendRequest(any(McpCallContext.class)))
+                .thenReturn(CompletableFuture.completedFuture(invalidRequest));
+        onFailureCaptor.getValue().run();
+
+        // then: the transport is back in legacy mode
+        ArgumentCaptor<Boolean> modes = ArgumentCaptor.forClass(Boolean.class);
+        verify(transport, atLeastOnce()).setModernProtocol(modes.capture());
+        assertThat(modes.getAllValues()).contains(true).last().isEqualTo(false);
+        assertThat(client.isModernProtocol()).isFalse();
+    }
+
+    @Test
+    public void failed_initialization_is_not_hidden_by_a_transport_that_fails_to_switch_back() {
+        // given: a server that is down and a custom transport that cannot switch its protocol mode back
+        McpTransport transport = getModernHttpTransportMock();
+        when(transport.sendRequest(any(McpCallContext.class)))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        when(transport.sendInitializeRequest(any()))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        IllegalStateException restoreFailure = new IllegalStateException("cannot switch the protocol mode");
+        doNothing().doNothing().doThrow(restoreFailure).when(transport).setModernProtocol(anyBoolean());
+
+        // when-then: the initialization failure is thrown, with the restore failure attached to it
+        assertThatThrownBy(() -> new DefaultMcpClient.Builder()
+                        .transport(transport)
+                        .autoHealthCheck(false)
+                        .build())
+                .hasStackTraceContaining("Connection refused")
+                .satisfies(e -> assertThat(e.getSuppressed()).containsExactly(restoreFailure));
+    }
+
+    @Test
     public void should_reinitialize_when_health_check_fails() throws Exception {
         final McpTransport transport = getMinimalMcpTransportMock();
         doThrow(new RuntimeException("server unreachable")).when(transport).checkHealth();
@@ -240,6 +353,43 @@ public class DefaultMcpClientTest {
 
         assertThat(restarted.await(2, TimeUnit.SECONDS)).isFalse();
         verify(transport, times(1)).start(any(McpOperationHandler.class));
+    }
+
+    @Test
+    public void has_an_explicit_key_only_when_one_was_set() throws Exception {
+        try (DefaultMcpClient withKey = new DefaultMcpClient.Builder()
+                        .transport(getMinimalMcpTransportMock())
+                        .key("github")
+                        .build();
+                DefaultMcpClient withoutKey = new DefaultMcpClient.Builder()
+                        .transport(getMinimalMcpTransportMock())
+                        .build()) {
+
+            assertThat(withKey.hasExplicitKey()).isTrue();
+            assertThat(withKey.key()).isEqualTo("github");
+            assertThat(withoutKey.hasExplicitKey()).isFalse();
+            assertThat(withoutKey.key()).isNotBlank();
+        }
+    }
+
+    @Test
+    public void trusts_the_tool_hints_of_its_server_only_when_set() throws Exception {
+        try (DefaultMcpClient byDefault = new DefaultMcpClient.Builder()
+                        .transport(getMinimalMcpTransportMock())
+                        .build();
+                DefaultMcpClient trusting = new DefaultMcpClient.Builder()
+                        .transport(getMinimalMcpTransportMock())
+                        .trustToolHints(true)
+                        .build();
+                DefaultMcpClient notTrusting = new DefaultMcpClient.Builder()
+                        .transport(getMinimalMcpTransportMock())
+                        .trustToolHints(false)
+                        .build()) {
+
+            assertThat(byDefault.trustsToolHints()).isFalse();
+            assertThat(trusting.trustsToolHints()).isTrue();
+            assertThat(notTrusting.trustsToolHints()).isFalse();
+        }
     }
 
     @Test

@@ -4,6 +4,7 @@ import static dev.langchain4j.agentic.internal.AgentUtil.getAnnotatedMethodOnCla
 import static dev.langchain4j.agentic.internal.AgentUtil.validateAgentClass;
 
 import dev.langchain4j.Internal;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
@@ -21,6 +22,7 @@ import dev.langchain4j.agentic.planner.AgentCondition;
 import dev.langchain4j.agentic.planner.AgenticService;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
@@ -135,6 +137,13 @@ public class DeclarativeUtil {
         helpers.select(ToolSearchStrategySupplier.class).ifPresent(helper -> {
             checkReturnType(helper.method(), ToolSearchStrategy.class);
             agentBuilder.toolSearchStrategy(invokeSupplierWithResolvers(agentType, helper, ToolSearchStrategy.class));
+        });
+
+        helpers.select(HallucinatedToolNameStrategySupplier.class).ifPresent(helper -> {
+            checkReturnType(helper.method(), ToolExecutionResultMessage.class);
+            ResolvedParameters parameters =
+                    ResolvedParameters.of(agentType, helper).checkFrameworkParameters(ToolExecutionRequest.class);
+            agentBuilder.hallucinatedToolNameStrategy(request -> parameters.invoke(request));
         });
 
         helpers.select(ContentRetrieverSupplier.class).ifPresent(helper -> {
@@ -300,11 +309,12 @@ public class DeclarativeUtil {
         for (Class<? extends Annotation> decisionAnnotation :
                 List.of(DecisionModelSupplier.class, DecisionThresholdSupplier.class)) {
             if (helpers.select(decisionAnnotation).isPresent()) {
-                throw new AgenticSystemConfigurationException("The agent " + helpers.agentType().getName()
-                        + " declares a method annotated with @" + decisionAnnotation.getSimpleName()
-                        + ", but it is not built as a decision agent: a decision agent is an interface with an @Agent method "
-                        + "annotated with @Decide, or declaring a @DecisionModelSupplier, built with "
-                        + "AgenticServices.decisionAgentBuilder or by the declarative API");
+                throw new AgenticSystemConfigurationException(
+                        "The agent " + helpers.agentType().getName()
+                                + " declares a method annotated with @" + decisionAnnotation.getSimpleName()
+                                + ", but it is not built as a decision agent: a decision agent is an interface with an @Agent method "
+                                + "annotated with @Decide, or declaring a @DecisionModelSupplier, built with "
+                                + "AgenticServices.decisionAgentBuilder or by the declarative API");
             }
         }
     }
@@ -369,9 +379,13 @@ public class DeclarativeUtil {
      * Applies to the builder of a workflow, planner or supervisor agent the helpers common to every kind of them:
      * the {@link BeforeCall}, the {@link ErrorHandler}, the {@link AgentListenerSupplier} and the
      * {@link ActivationCondition} without value.
+     *
+     * @throws AgenticSystemConfigurationException if the agent has a helper method applying only to an AI agent or a
+     * decision agent, which would be silently ignored
      */
     public static void buildAgentFeatures(AgentHelpers helpers, AgenticService<?, ?> builder) {
         checkNoDecisionSuppliers(helpers);
+        checkNoHallucinatedToolNameStrategy(helpers);
         buildBeforeCall(helpers).ifPresent(builder::beforeCall);
         buildErrorHandler(helpers).ifPresent(builder::errorHandler);
         buildListener(helpers, builder::listener);
@@ -381,13 +395,25 @@ public class DeclarativeUtil {
         }
     }
 
+    private static void checkNoHallucinatedToolNameStrategy(AgentHelpers helpers) {
+        if (helpers.select(HallucinatedToolNameStrategySupplier.class).isPresent()) {
+            throw new AgenticSystemConfigurationException(
+                    "The agent "
+                            + helpers.agentType().getName() + " declares a method annotated with @"
+                            + HallucinatedToolNameStrategySupplier.class.getSimpleName()
+                            + ", which applies only to an AI agent. It isn't supported on a workflow, supervisor or planner "
+                            + "agent, not even for the chat model of a supervisor: declare it on the AI subagents that need it.");
+        }
+    }
+
     /**
      * Reads the activation condition of the given agent: the method annotated with {@link ActivationCondition}
      * without a value, static on the agent type or an instance method of one of its helper objects. An
      * {@link ActivationCondition} with a value is allowed only on a {@link ConditionalAgent}, where it selects the
      * subagents to activate, and where a condition without value is not allowed.
      *
-     * @return the activation condition of the agent, or {@code null} when it has none
+     * @return the activation condition of the agent, or {@code null} when it has none, or when it is a static method
+     *         already applied
      * @throws AgenticSystemConfigurationException if there is more than one such method, if it doesn't return a
      *         boolean, or if a condition with a value is declared on a class that is not a conditional agent
      */
@@ -428,7 +454,7 @@ public class DeclarativeUtil {
             }
             conditionMethod = helper;
         }
-        return conditionMethod == null
+        return conditionMethod == null || !helpers.isApplicable(conditionMethod)
                 ? null
                 : new AgentCondition(
                         conditionMethod
@@ -496,7 +522,8 @@ public class DeclarativeUtil {
      */
     @Deprecated(since = "1.25.0", forRemoval = true)
     public static Optional<Method> selectMethod(Class<?> agentServiceClass, Predicate<Method> methodSelector) {
-        return AgentHelpers.staticMethods(agentServiceClass, methodSelector).stream().findFirst();
+        return AgentHelpers.staticMethods(agentServiceClass, methodSelector).stream()
+                .findFirst();
     }
 
     public static Predicate<AgenticScope> agenticScopePredicate(Class<?> agentType, HelperMethod predicateMethod) {
