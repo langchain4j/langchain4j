@@ -25,7 +25,8 @@ public class ParallelMapperServiceImpl<T> extends AbstractServiceBuilder<T, Para
     private String itemsProvider;
 
     public ParallelMapperServiceImpl(Class<T> agentServiceClass, Method agenticMethod) {
-        this(agentServiceClass, agenticMethod, List.of());
+        super(agentServiceClass, agenticMethod);
+        configureParallelMapper(AgentHelpers.staticOnly(agentServiceClass));
     }
 
     /**
@@ -33,8 +34,13 @@ public class ParallelMapperServiceImpl<T> extends AbstractServiceBuilder<T, Para
      *        with the static methods of its type
      */
     public ParallelMapperServiceImpl(Class<T> agentServiceClass, Method agenticMethod, List<Object> helperObjects) {
-        super(agentServiceClass, agenticMethod);
-        configureParallelMapper(AgentHelpers.of(agentServiceClass, helperObjects));
+        this(agentServiceClass, agenticMethod);
+        helperObjects(helperObjects);
+    }
+
+    @Override
+    protected void applyHelperObjects(List<Object> helperObjects) {
+        configureParallelMapper(AgentHelpers.instanceOnly(agentServiceClass, helperObjects));
     }
 
     @Override
@@ -50,10 +56,8 @@ public class ParallelMapperServiceImpl<T> extends AbstractServiceBuilder<T, Para
                     "A parallel mapper service requires exactly one subagent, but " + subagents.size()
                             + " were provided.");
         }
-        boolean isArrayResult = isArrayResult();
-        Class<? extends Object[]> arrayclass =
-                isArrayResult ? (Class<? extends Object[]>) agenticMethod.getReturnType() : null;
-        return build(() -> new ParallelMapperPlanner(itemsProvider(), isArrayResult, arrayclass));
+        Class<?> arrayClass = isArrayResult() ? agenticMethod.getReturnType() : null;
+        return build(() -> new ParallelMapperPlanner(itemsProvider(), arrayClass));
     }
 
     private String itemsProvider() {

@@ -13,7 +13,7 @@ sidebar_position: 4
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-vertex-ai</artifactId>
-    <version>1.24.0-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -21,8 +21,3 @@ sidebar_position: 4
 ## APIs
 
 - `VertexAiImageModel`
-
-
-## Examples
-
-- [VertexAiImageModelIT](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-vertex-ai/src/test/java/dev/langchain4j/model/vertexai/VertexAiImageModelIT.java)

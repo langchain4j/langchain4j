@@ -34,7 +34,28 @@ public @interface Tool {
 
     /**
      * Description of the tool.
-     * It should be clear and descriptive to allow language model to understand the tool's purpose and its intended use.
+     * It should be clear and descriptive to allow the language model to understand the tool's purpose
+     * and its intended use. For a description over several lines, use a text block.
+     * <p>
+     * This is an alias for {@link #value()}. Use either {@code value} or {@code description}, but not both:
+     * setting both causes an {@link IllegalArgumentException} when the {@link ToolSpecification} is created.
+     * Reads better when other attributes are set too, for example
+     * {@code @Tool(name = "get_weather", description = "Returns the weather forecast for a city")}.
+     *
+     * @return description of the tool.
+     * @since 1.25.0
+     */
+    String description() default "";
+
+    /**
+     * Description of the tool.
+     * It should be clear and descriptive to allow the language model to understand the tool's purpose
+     * and its intended use.
+     * Several elements are joined with line breaks.
+     * <p>
+     * This is an alias for {@link #description()}. Use either {@code value} or {@code description}, but not both:
+     * setting both causes an {@link IllegalArgumentException} when the {@link ToolSpecification} is created.
+     * Convenient for the shorthand form: {@code @Tool("description here")}.
      *
      * @return description of the tool.
      */
@@ -80,4 +101,25 @@ public @interface Tool {
      */
     @Experimental
     String metadata() default "{}";
+
+    /**
+     * Whether a call of this tool must be approved before it runs. This is enforced by AI Services built with
+     * {@code AiServices}; a framework that builds AI Services with its own tool loop may not support it yet, and then
+     * runs the tool without approval: check its documentation.
+     * <p>
+     * When {@code true}, an AI Service does not run this tool when the LLM calls it, unless the call is approved. If
+     * the AI Service has an automatic tool call approver (a {@code ToolCallApprover}), it decides first: it can approve
+     * or reject the call on behalf of a person, for example after asking a chat or decision model, without suspending the
+     * invocation. Otherwise, or when the approver escalates the call, the AI Service suspends the invocation and hands
+     * the pending call to your application, which approves or rejects it (for example after asking a person). The tool
+     * runs only after it was approved. A rejected call does not run, and the LLM gets the reason as the tool result.
+     * <p>
+     * A {@code ToolCallPolicy} configured on the AI Service can require approval for other tools too, or deny calls;
+     * a policy that allows the call does not make it run without approval.
+     *
+     * @return {@code true} if every call of this tool must be approved before it runs.
+     * @since 1.25.0
+     */
+    @Experimental
+    boolean requiresApproval() default false;
 }

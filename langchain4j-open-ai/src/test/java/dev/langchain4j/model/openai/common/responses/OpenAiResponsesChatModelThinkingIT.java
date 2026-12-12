@@ -54,19 +54,16 @@ class OpenAiResponsesChatModelThinkingIT {
                 .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName("gpt-5-mini")
-                .reasoningEffort("high")
+                .modelName("gpt-6-luna")
+                .reasoningEffort("medium")
                 .reasoningSummary(reasoningSummary)
                 .logRequests(true)
                 .logResponses(true)
                 .build();
 
-        UserMessage userMessage = UserMessage.from(
-                "Alice, Bob and Carol shared a holiday rental for 9 nights and agreed to split every cost equally. "
-                        + "Alice paid the 1260 EUR rent. Bob paid 315 EUR for groceries but 45 EUR of that was a gift "
-                        + "he bought only for himself. Carol paid 210 EUR for fuel and is still owed 60 EUR by Alice "
-                        + "from an earlier trip. Work out the single set of transfers that settles everything, "
-                        + "and state exactly who pays whom and how much.");
+        UserMessage userMessage =
+                UserMessage.from("A bat and ball cost $1.10 in total. The bat costs $1.00 more than the ball. "
+                        + "How much does the ball cost? Think carefully step by step.");
 
         // when
         ChatResponse chatResponse = model.chat(userMessage);
@@ -88,7 +85,7 @@ class OpenAiResponsesChatModelThinkingIT {
                 .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName("gpt-5-mini")
+                .modelName("gpt-6.1-terra")
                 .reasoningEffort("medium")
                 .logRequests(true)
                 .logResponses(true)
@@ -119,14 +116,17 @@ class OpenAiResponsesChatModelThinkingIT {
                 .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName("gpt-5-mini")
+                .modelName("gpt-6.1-terra")
                 .reasoningEffort("medium")
                 .include(include)
                 .logRequests(true)
                 .logResponses(true)
                 .build();
 
-        UserMessage userMessage = UserMessage.from("What is the weather in Munich?");
+        // the question needs a thinking step: gpt-6 models do not reason before an obvious tool call,
+        // so there would be no reasoning to encrypt
+        UserMessage userMessage =
+                UserMessage.from("What is the weather in the German city that hosted the 1972 Summer Olympics?");
 
         ChatRequest chatRequest = ChatRequest.builder()
                 .messages(userMessage)
@@ -184,15 +184,17 @@ class OpenAiResponsesChatModelThinkingIT {
                 .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName("gpt-5-mini")
+                .modelName("gpt-6.1-terra")
                 .reasoningEffort("medium")
                 .include(include)
                 .logRequests(true)
                 .logResponses(true)
                 .build();
 
+        // the question needs a thinking step, as in the single tool call test
         UserMessage userMessage = UserMessage.from(
-                "What is the weather in Munich and the current time in France? Call both tools in parallel.");
+                "What is the weather in the German city that hosted the 1972 Summer Olympics, and the current time "
+                        + "in the country that hosted the 1924 Summer Olympics? Call both tools in parallel.");
 
         ChatRequest chatRequest = ChatRequest.builder()
                 .messages(userMessage)

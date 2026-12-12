@@ -61,6 +61,9 @@ final class ToolErrors {
     }
 
     static RuntimeException asRuntimeException(Throwable error) {
+        if (error instanceof InterruptedException) {
+            Thread.currentThread().interrupt(); // the thread stays interrupted for the code that handles the failure
+        }
         return error instanceof RuntimeException runtimeException ? runtimeException : new RuntimeException(error);
     }
 }

@@ -425,6 +425,18 @@ class MockChatModelTest {
     }
 
     @Test
+    void should_leave_tool_calls_without_an_id_when_ids_are_as_given() {
+
+        MockChatModel model = MockChatModel.thatResponds(AiMessage.from(toolCall("a", Map.of()), toolCall("a", Map.of())))
+                .withToolCallIdsAsGiven();
+
+        List<ToolExecutionRequest> toolCalls = chat(model).toolExecutionRequests();
+
+        assertThat(toolCalls).extracting(ToolExecutionRequest::id).containsExactly(null, null);
+        assertThat(toolCalls.get(0)).isEqualTo(toolCalls.get(1));
+    }
+
+    @Test
     void should_number_the_tool_calls_of_computed_answers_and_given_responses() {
 
         MockChatModel model = MockChatModel.thatResponds(request -> AiMessage.from(toolCall("a", Map.of())))

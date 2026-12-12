@@ -10,7 +10,7 @@ sidebar_position: 1
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-bedrock</artifactId>
-    <version>1.24.0</version>
+    <version>1.25.0</version>
 </dependency>
 ```
 
@@ -95,6 +95,19 @@ StreamingChatModel model = BedrockStreamingChatModel.builder()
 
 - [BedrockStreamingChatModelExample](https://github.com/langchain4j/langchain4j-examples/blob/main/bedrock-examples/src/main/java/converse/BedrockStreamingChatModelExample.java)
 
+## Images and PDF files
+
+This integration sends images and PDF files to Bedrock as content: create it from a local file, for example with
+`ImageContent.from(Path.of("cat.png"), "image/png")` or `PdfFileContent.from(Path.of("report.pdf"))`, or from base64
+data. An image or PDF file given by URL is rejected with an `UnsupportedFeatureException`, see
+[Media given by URL](/tutorials/chat-and-language-models#media-given-by-url).
+
+Bedrock needs a name for each document, and the names in one request must be distinct. A PDF file created from a file
+or from base64 data is named `document-` followed by the first 12 hex digits of the SHA-256 hash of its content, so
+the same document gets the same name in every request and prompt caching keeps working. To refer to a document in a
+prompt, refer to its content or to its position, not to its file name. When a name appears more than once in a
+request, the later ones get a suffix (`-2`, `-3`, and so on) that gives a name not used yet in the request.
+
 ## Amazon Bedrock Guardrails
 
 `BedrockChatModel` and `BedrockStreamingChatModel` support [Amazon Bedrock Guardrails](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails.html).
@@ -158,8 +171,7 @@ and a warning is logged. The same default applies when the request contains no u
 
 `BedrockBatchChatModel` implements the core `BatchChatModel` interface on top of the Bedrock
 [batch inference API](https://docs.aws.amazon.com/bedrock/latest/userguide/batch-inference.html), which processes
-many chat requests asynchronously at a lower price than on-demand inference for supported models. See
-[Batch Processing](/tutorials/batch-processing) for how batching works in LangChain4j.
+many chat requests asynchronously at a lower price than on-demand inference for supported models.
 
 Requests are written as a JSONL file to S3, a model invocation job is submitted, and the results are read back from
 the S3 output location. It requires an S3 bucket in the same region as the job and a
@@ -278,7 +290,7 @@ BedrockChatRequestParameters parameters = BedrockChatRequestParameters.builder()
         .build();
 
 ChatModel model = BedrockChatModel.builder()
-        .modelId("us.anthropic.claude-sonnet-4-20250514-v1:0")
+        .modelId("us.anthropic.claude-sonnet-4-6")
         .defaultRequestParameters(parameters)
         .returnThinking(true)
         .sendThinking(true)

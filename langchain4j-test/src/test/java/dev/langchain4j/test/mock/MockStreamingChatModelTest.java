@@ -763,6 +763,26 @@ public class MockStreamingChatModelTest {
     }
 
     @Test
+    void should_publish_tool_calls_without_an_id_when_ids_are_as_given() {
+
+        ToolExecutionRequest call = MockChatModel.toolCall("a", Map.of("x", 1));
+        MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
+                        AiMessage.from(call, call), AiMessage.from("done"))
+                .withToolCallIdsAsGiven();
+
+        List<ChatModelStreamingEvent> events = collect(model);
+
+        assertThat(events.stream().filter(CompleteToolCall.class::isInstance).map(CompleteToolCall.class::cast))
+                .extracting(CompleteToolCall::toolExecutionRequest)
+                .containsExactly(call, call);
+        assertThat(((CompleteResponse) events.get(events.size() - 1))
+                        .chatResponse()
+                        .aiMessage()
+                        .toolExecutionRequests())
+                .containsExactly(call, call);
+    }
+
+    @Test
     void should_publish_thinking_then_text_then_partial_and_complete_tool_calls() {
 
         AiMessage answer = AiMessage.builder()
@@ -1454,6 +1474,7 @@ public class MockStreamingChatModelTest {
         RuntimeException failure = new IllegalStateException("broken subscriber");
         List<Flow.Subscription> subscriptions = new ArrayList<>();
         CompletableFuture<Thread> streamingThread = new CompletableFuture<>();
+        CompletableFuture<Throwable> uncaught = new CompletableFuture<>();
 
         MockStreamingChatModel.thatResponds("Hello")
                 .chat(ChatRequest.builder().messages(UserMessage.from("Hi")).build())
@@ -1469,6 +1490,8 @@ public class MockStreamingChatModelTest {
                     @Override
                     public void onNext(ChatModelStreamingEvent event) {
                         signals.add(event);
+                        // recorded by the test instead of printed to stderr by the JVM
+                        Thread.currentThread().setUncaughtExceptionHandler((thread, error) -> uncaught.complete(error));
                         streamingThread.complete(Thread.currentThread());
                         throw failure;
                     }
@@ -1489,6 +1512,7 @@ public class MockStreamingChatModelTest {
         subscriptions.get(0).request(10);
 
         assertThat(signals).singleElement().isInstanceOf(PartialResponse.class);
+        assertThat(uncaught).succeedsWithin(5, SECONDS).isSameAs(failure);
     }
 
     @Test

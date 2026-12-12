@@ -16,7 +16,7 @@ This integration is built on top of the **IBM watsonx.ai Java SDK**. Every model
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-watsonx</artifactId>
-    <version>1.24.0-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -31,7 +31,7 @@ the same version as the `com.ibm.watsonx:watsonx-ai` that `langchain4j-watsonx` 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-watsonx</artifactId>
-    <version>1.24.0-beta34</version>
+    <version>1.25.0-beta35</version>
     <exclusions>
         <exclusion>
             <groupId>com.ibm.watsonx</groupId>
@@ -810,7 +810,7 @@ for (ModelDescription model : modelCatalog.listModels()) {
     System.out.println(model.name() + " (" + model.owner() + ")");
 }
 // → gpt-4o (openai)
-// → claude-3-5-sonnet (anthropic)
+// → claude-sonnet-5-5 (anthropic)
 ```
 
 ### How the gateway models are mapped

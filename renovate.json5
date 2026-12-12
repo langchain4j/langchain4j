@@ -31,7 +31,7 @@
             "minimumReleaseAgeBehaviour": "timestamp-optional"
         },
         {
-            // each workflow job pins its JDK major on purpose (the 17, 21 and 25 builds)
+            // each workflow job pins its JDK major on purpose (17, every newer LTS and the latest GA release)
             "matchPackageNames": ["java-jdk"],
             "matchUpdateTypes": ["major"],
             "enabled": false
@@ -247,6 +247,12 @@
             // it in 2.2.0 (a warning, which -Werror turns into an error) and drops it in 2.4.0; lift with the cap above
             "matchPackageNames": ["org.jetbrains.kotlin:kotlin-maven-plugin"],
             "allowedVersions": "(,2.2)"
+        },
+        {
+            // these apps run the tests of their Spring Boot 4 siblings on Spring Boot 3, so that both lines are tested
+            "matchFileNames": ["integration-tests/**/*-spring-boot3/pom.xml"],
+            "matchPackageNames": ["org.springframework.boot:*"],
+            "allowedVersions": "(,4)"
         },
         {
             // the Milvus tests pin one image per server major version; a new major gets its own entry instead

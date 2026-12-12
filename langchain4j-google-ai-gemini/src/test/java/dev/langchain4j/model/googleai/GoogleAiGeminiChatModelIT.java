@@ -13,7 +13,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
-import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -275,7 +274,7 @@ class GoogleAiGeminiChatModelIT {
         // given
         GoogleAiGeminiChatModel gemini = GoogleAiGeminiChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-3.8-flash")
                 .logRequests(true)
                 .logResponses(true)
                 .responseFormat(ResponseFormat.builder()
@@ -364,34 +363,19 @@ class GoogleAiGeminiChatModelIT {
         assertThat(diceRolls.length).isEqualTo(3);
     }
 
-    private static class Color {
-        private String name;
-        private int red;
-        private int green;
-        private int blue;
-        private boolean muted;
-
-        @JsonCreator
-        public Color(
-                @JsonProperty("name") String name,
-                @JsonProperty("red") int red,
-                @JsonProperty("green") int green,
-                @JsonProperty("blue") int blue,
-                @JsonProperty("muted") boolean muted) {
-            this.name = name;
-            this.red = red;
-            this.green = green;
-            this.blue = blue;
-            this.muted = muted;
-        }
-    }
+    private record Color(
+            @JsonProperty(required = true) String name,
+            @JsonProperty(required = true) int red,
+            @JsonProperty(required = true) int green,
+            @JsonProperty(required = true) int blue,
+            @JsonProperty(required = true) boolean muted) {}
 
     @Test
     void should_deserialize_to_POJO() throws JsonProcessingException {
         // given
         GoogleAiGeminiChatModel gemini = GoogleAiGeminiChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-3.8-flash")
                 .logRequests(true)
                 .logResponses(true)
                 .responseFormat(ResponseFormat.builder()
@@ -540,7 +524,7 @@ class GoogleAiGeminiChatModelIT {
     @DisabledIfEnvironmentVariable(
             named = "LC4J_SKIP_IMAGE_GENERATION_ITS",
             matches = "true",
-            disabledReason = "Image generation is expensive: CI runs it only in one nightly and when a Google module changes")
+            disabledReason = "Image generation is expensive: CI runs it once a week in the nightly build and when a Google module changes")
     void should_generate_image() {
 
         // given
@@ -581,7 +565,7 @@ class GoogleAiGeminiChatModelIT {
     @DisabledIfEnvironmentVariable(
             named = "LC4J_SKIP_IMAGE_GENERATION_ITS",
             matches = "true",
-            disabledReason = "Image generation is expensive: CI runs it only in one nightly and when a Google module changes")
+            disabledReason = "Image generation is expensive: CI runs it once a week in the nightly build and when a Google module changes")
     void ai_service_should_generate_image() {
         ImageGenerator imageGenerator = AiServices.builder(ImageGenerator.class)
                 .chatModel(GoogleAiGeminiChatModel.builder()
@@ -613,7 +597,7 @@ class GoogleAiGeminiChatModelIT {
         // given
         ChatModel model = GoogleAiGeminiChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-3.8-flash")
                 .logRequestsAndResponses(true)
                 .build();
 

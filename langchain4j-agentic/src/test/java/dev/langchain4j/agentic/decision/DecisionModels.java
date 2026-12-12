@@ -22,6 +22,7 @@ public class DecisionModels {
 
     public static DecisionModel openAi() {
         return OpenAiDecisionModel.builder()
+                .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .modelName(OpenAiDecisionModelName.GPT_6_LUNA)
                 .logRequests(true)
