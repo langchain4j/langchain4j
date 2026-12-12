@@ -13,13 +13,11 @@ It is implemented based on [Cohere's V2 Chat API](https://docs.cohere.com/refere
 
 ## Maven Dependency
 
-`1.0.0-alpha1` and later:
-
 ```xml
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-cohere</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -27,13 +25,15 @@ Or, you can use BOM to manage dependencies consistently:
 
 ```xml
 <dependencyManagement>
-    <dependency>
-        <groupId>dev.langchain4j</groupId>
-        <artifactId>langchain4j-community-bom</artifactId>
-        <version>${latest version here}</version>
-        <type>pom</type>
-        <scope>import</scope>
-    </dependency>
+    <dependencies>
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-community-bom</artifactId>
+            <version>1.25.0-beta35</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+    </dependencies>
 </dependencyManagement>
 ```
 
@@ -69,7 +69,7 @@ StreamingChatModel streamingModel = CohereStreamingChatModel.builder()
 |----------------------------|-------------------------------------------------------------------------------------------------|----------------------------|
 | `baseUrl`                  | The URL to connect to the Cohere API.                                                           | https://api.cohere.com/v2/ |
 | `apiKey`                   | The API Key.                                                                                    |                            |
-| `modelName`                | The model to use, e.g. `command-r7b-12-2024` or `command-r-plus`.                               |                            |
+| `modelName`                | The model to use, e.g. `command-r7b-12-2024` or `command-a-03-2025`.                            |                            |
 | `timeout`                  | HTTP client timeout for requests.                                                               |                            |
 | `maxRetries`               | Maximum number of retries per request. Only available on `CohereChatModel`.                     | 3                          |
 | `temperature`              | Sampling temperature.                                                                           |                            |

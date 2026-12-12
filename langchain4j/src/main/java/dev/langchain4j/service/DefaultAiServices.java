@@ -3,6 +3,7 @@ package dev.langchain4j.service;
 import dev.langchain4j.exception.AsyncNotSupportedException;
 import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE;
 import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE_IF_LAST;
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.illegalArgument;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
@@ -14,11 +15,13 @@ import static dev.langchain4j.model.chat.request.ResponseFormatType.JSON;
 import static dev.langchain4j.model.output.FinishReason.TOOL_EXECUTION;
 import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
 import static dev.langchain4j.service.AiServiceParamsUtil.findArgumentOfType;
+import static dev.langchain4j.service.AiServiceValidation.isImplementedByModel;
 import static dev.langchain4j.service.AiServiceValidation.validateParameters;
 import static dev.langchain4j.service.IllegalConfigurationException.illegalConfiguration;
 import static dev.langchain4j.service.TypeUtils.getRawClass;
 import static dev.langchain4j.service.TypeUtils.isImageType;
 import static dev.langchain4j.service.TypeUtils.resolveFirstGenericParameterClass;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.TypeUtils.resolveFirstGenericParameterType;
 import static dev.langchain4j.service.TypeUtils.typeHasRawClass;
 import static dev.langchain4j.spi.ServiceHelper.loadFactories;
@@ -26,6 +29,7 @@ import static dev.langchain4j.spi.ServiceHelper.loadFactories;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.data.image.Image;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.ImageContent;
@@ -37,12 +41,15 @@ import dev.langchain4j.guardrail.ChatExecutor;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.guardrail.InputGuardrailRequest;
 import dev.langchain4j.guardrail.OutputGuardrailRequest;
+import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.internal.DefaultExecutorProvider;
 import dev.langchain4j.internal.InternalFlowUtils;
+import dev.langchain4j.invocation.CapturedContextSupport;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
@@ -52,11 +59,11 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.input.Prompt;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.model.moderation.Moderation;
-import dev.langchain4j.observability.api.event.AiServiceCompletedEvent;
 import dev.langchain4j.observability.api.event.AiServiceErrorEvent;
 import dev.langchain4j.observability.api.event.AiServiceRequestIssuedEvent;
 import dev.langchain4j.observability.api.event.AiServiceResponseReceivedEvent;
 import dev.langchain4j.observability.api.event.AiServiceStartedEvent;
+import dev.langchain4j.observability.api.event.RetrievalAugmentedEvent;
 import dev.langchain4j.rag.AugmentationRequest;
 import dev.langchain4j.rag.AugmentationResult;
 import dev.langchain4j.rag.RetrievalAugmentor;
@@ -66,7 +73,16 @@ import dev.langchain4j.service.memory.ChatMemoryAccess;
 import dev.langchain4j.service.memory.ChatMemoryService;
 import dev.langchain4j.service.output.ServiceOutputParser;
 import dev.langchain4j.service.tool.ToolExecution;
+import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
+import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
+import dev.langchain4j.data.segment.TextSegment;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 import dev.langchain4j.service.tool.ToolServiceResult;
 import dev.langchain4j.spi.services.CompletableFutureAdapter;
 import dev.langchain4j.spi.services.PublisherAdapter;
@@ -76,6 +92,7 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
@@ -94,7 +111,9 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Internal
 class DefaultAiServices<T> extends AiServices<T> {
@@ -119,6 +138,30 @@ class DefaultAiServices<T> extends AiServices<T> {
     protected void validate() {
         performBasicValidation();
         AiServiceValidation.validate(context);
+        AiServiceValidation.validateToolApproval(
+                context,
+                type -> findCompletableFutureAdapter(type) != null,
+                type -> findPublisherAdapter(type) != null);
+        AiServiceValidation.validateToolNamesOfToolCallPolicy(context);
+    }
+
+    private Object invokeImplementedByProxy(Object proxy, Method method, Object[] args) throws Throwable {
+        if (method.isDefault()) {
+            return InvocationHandler.invokeDefault(proxy, method, args);
+        }
+        if (method.getDeclaringClass() == Object.class) {
+            return switch (method.getName()) {
+                case "equals" -> proxy == args[0];
+                case "hashCode" -> System.identityHashCode(proxy);
+                case "toString" ->
+                    context.aiServiceClass.getName() + "@" + Integer.toHexString(System.identityHashCode(proxy));
+                default -> throw new IllegalStateException("Unexpected Object method: " + method);
+            };
+        }
+        if (method.getDeclaringClass() == ChatMemoryAccess.class) {
+            return handleChatMemoryAccess(method, args);
+        }
+        throw new IllegalStateException("Unexpected method: " + method);
     }
 
     private Object handleChatMemoryAccess(Method method, Object[] args) {
@@ -161,9 +204,21 @@ class DefaultAiServices<T> extends AiServices<T> {
                 || findPublisherAdapter(returnType) != null;
     }
 
+    /**
+     * Whether the AI Service has a method that calls the model and returns neither an asynchronous
+     * nor a reactive type.
+     */
+    boolean hasBlockingMethod() {
+        return Stream.of(context.aiServiceClass.getMethods())
+                .filter(AiServiceValidation::isImplementedByModel)
+                .anyMatch(method -> !isAsynchronousOrReactive(method.getGenericReturnType()));
+    }
+
     public T build() {
         validate();
-        ToolErrorHandlingNotice.logOnceIfNeeded(context, this::isAsynchronousOrReactive);
+        context.toolService.toolGuardrailService(context.toolGuardrailService());
+        ToolErrorHandlingNotice.logOnceIfNeeded(context, this::hasBlockingMethod);
+        ToolGuardrailAnnotationCheck.check(context.aiServiceClass);
 
         context.streamingBufferSize = ensureGreaterThanZero(
                 getOrDefault(context.streamingBufferSize, AiServiceStreamingEventPublisher.DEFAULT_BUFFER_SIZE),
@@ -176,26 +231,8 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                     @Override
                     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-                        if (method.isDefault()) {
-                            return InvocationHandler.invokeDefault(proxy, method, args);
-                        }
-
-                        if (method.getDeclaringClass() == Object.class) {
-                            switch (method.getName()) {
-                                case "equals":
-                                    return proxy == args[0];
-                                case "hashCode":
-                                    return System.identityHashCode(proxy);
-                                case "toString":
-                                    return context.aiServiceClass.getName() + "@"
-                                            + Integer.toHexString(System.identityHashCode(proxy));
-                                default:
-                                    throw new IllegalStateException("Unexpected Object method: " + method);
-                            }
-                        }
-
-                        if (method.getDeclaringClass() == ChatMemoryAccess.class) {
-                            return handleChatMemoryAccess(method, args);
+                        if (!isImplementedByModel(method)) {
+                            return invokeImplementedByProxy(proxy, method, args);
                         }
 
                         // TODO do it once, when creating AI Service?
@@ -207,8 +244,10 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                         InvocationContext invocationContext = InvocationContext.builder()
                                 .invocationId(UUID.randomUUID())
+                                .parentInvocationId(CurrentInvocation.invocationId())
                                 .interfaceName(context.aiServiceClass.getName())
                                 .methodName(method.getName())
+                                .methodReturnType(method.getGenericReturnType())
                                 .methodArguments(args != null ? Arrays.asList(args) : List.of())
                                 .chatMemoryId(findMemoryId(method, args).orElse(ChatMemoryService.DEFAULT))
                                 .defaultRequestParameters(determineChatRequestParameters(context))
@@ -218,17 +257,23 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 .timestampNow()
                                 .build();
                         try {
-                            return invoke(method, args, invocationContext);
-                        } catch (Exception ex) {
-                            context.eventListenerRegistrar.fireEvent(AiServiceErrorEvent.builder()
-                                    .invocationContext(invocationContext)
-                                    .error(ex)
-                                    .build());
-                            Optional<Object> asyncFailure = asAsyncOrReactiveFailure(method, ex);
-                            if (asyncFailure.isPresent()) {
-                                return asyncFailure.get();
+                            InvocationContext withCapturedContext =
+                                    CapturedContextSupport.captureInto(invocationContext.toBuilder()).build();
+                            return CurrentInvocation.callWithout(() -> invoke(method, args, withCapturedContext));
+                        } catch (VirtualMachineError e) {
+                            throw e;
+                        } catch (Throwable t) {
+                            CurrentInvocation.callWithout(() -> {
+                                TerminalEvents.fireError(context.eventListenerRegistrar, invocationContext, t);
+                                return null;
+                            });
+                            if (t instanceof Exception) {
+                                Optional<Object> asyncFailure = asAsyncOrReactiveFailure(method, t);
+                                if (asyncFailure.isPresent()) {
+                                    return asyncFailure.get();
+                                }
                             }
-                            throw ex;
+                            throw t;
                         }
                     }
 
@@ -236,9 +281,11 @@ class DefaultAiServices<T> extends AiServices<T> {
                      * If {@code method} returns an asynchronous ({@code CompletableFuture}/{@code CompletionStage} or an
                      * adapted type) or reactive ({@code Flow.Publisher} or an adapted type) value, wraps {@code error}
                      * into a matching already-failed future / immediately-failing publisher so a synchronous prologue
-                     * failure is delivered through the returned value rather than thrown. Returns empty for synchronous
-                     * return types (the caller then rethrows) and for a reactive stream of an unsupported element type
-                     * (a configuration error, left to surface synchronously).
+                     * failure is delivered through the returned value rather than thrown. A {@link TokenStream} (or an
+                     * adapted type) gets the same only for a {@link ToolApprovalStateException}: its error handler
+                     * receives it on {@link TokenStream#start()}. Returns empty for other synchronous return types (the
+                     * caller then rethrows) and for a reactive stream of an unsupported element type (a configuration
+                     * error, left to surface synchronously).
                      */
                     private Optional<Object> asAsyncOrReactiveFailure(Method method, Throwable error) {
                         if (error instanceof IllegalConfigurationException) {
@@ -275,14 +322,19 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 subscriber.onSubscribe(NOOP_SUBSCRIPTION);
                                 subscriber.onError(error);
                             };
+                            // No text to hold back for output guardrails, and the guardrail lookup may be what failed
                             Flow.Publisher<?> mapped = elementType == AiServiceStreamingEvent.class
                                     ? failingEvents
                                     : AiServiceStreamingEventPublisher.toTextPublisher(
-                                            failingEvents,
-                                            context.guardrailService().hasOutputGuardrails(method),
-                                            context.streamingBufferSize);
+                                            failingEvents, false, context.streamingBufferSize);
                             return Optional.of(
                                     publisherAdapter != null ? publisherAdapter.fromPublisher(returnType, mapped) : mapped);
+                        }
+
+                        if (error instanceof ToolApprovalStateException stateError
+                                && (returnType == TokenStream.class || canAdaptTokenStreamTo(returnType))) {
+                            TokenStream failed = new FailedTokenStream(stateError);
+                            return Optional.of(returnType == TokenStream.class ? failed : adapt(failed, returnType));
                         }
 
                         return Optional.empty();
@@ -306,20 +358,31 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                     public Object invoke(Method method, Object[] args, InvocationContext invocationContext) {
 
+                        if (isResumeMethod(method)) {
+                            return invokeResume(method, args, invocationContext);
+                        }
+
                         Object memoryId = invocationContext.chatMemoryId();
                         ChatMemory chatMemory = context.hasChatMemory()
-                                ? context.chatMemoryService.getOrCreateChatMemory(memoryId)
+                                ? context.chatMemoryService.getOrCreateInvocationChatMemory(invocationContext)
                                 : null;
 
-                        Optional<SystemMessage> systemMessage = prepareSystemMessage(invocationContext, method, args);
+                        InvocationContext prologueContext = invocationContext;
+                        Optional<SystemMessage> systemMessage = CurrentInvocation.callWith(
+                                prologueContext, () -> prepareSystemMessage(prologueContext, method, args));
                         if (context.systemMessageTransformer != null) {
-                            String transformedSystemMessage = context.systemMessageTransformer.apply(
-                                    systemMessage.map(SystemMessage::text).orElse(null), invocationContext);
+                            String untransformedSystemMessage =
+                                    systemMessage.map(SystemMessage::text).orElse(null);
+                            String transformedSystemMessage = CurrentInvocation.callWith(
+                                    prologueContext,
+                                    () -> context.systemMessageTransformer.apply(
+                                            untransformedSystemMessage, prologueContext));
                             systemMessage = transformedSystemMessage != null
                                     ? Optional.of(SystemMessage.from(transformedSystemMessage))
                                     : Optional.empty();
                         }
-                        var userMessageTemplate = getUserMessageTemplate(memoryId, method, args);
+                        var userMessageTemplate = CurrentInvocation.callWith(
+                                prologueContext, () -> getUserMessageTemplate(memoryId, method, args));
                         var variables = InternalReflectionVariableResolver.findTemplateVariables(
                                 userMessageTemplate, method, args);
                         UserMessage originalUserMessage =
@@ -386,6 +449,13 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                         boolean isReturnTypeResult = typeHasRawClass(returnType, Result.class);
 
+                        if (!asyncReturnType
+                                && !reactiveStreaming
+                                && (chatMemory != null)
+                                && context.toolService.isToolApprovalEnabled()) {
+                            ToolApprovalMarker.ensureNoSuspendedRound(chatMemory.messages(), memoryId);
+                        }
+
                         if (!reactiveStreaming) {
                             context.eventListenerRegistrar.fireEvent(AiServiceStartedEvent.builder()
                                     .invocationContext(invocationContext)
@@ -401,12 +471,17 @@ class DefaultAiServices<T> extends AiServices<T> {
                             final Type asyncReturnType2 = returnType;
                             final boolean asyncAppendOutputFormat = appendOutputFormat;
                             CompletableFuture<Object> result = new CompletableFuture<>();
-                            CompletableFuture<AugmentationResult> augmentation = augmentAsyncIfNeeded(
+                            result.whenComplete((value, error) -> {
+                                if (result.isCancelled()) {
+                                    fireCancelledEvent(baseInvocationContext);
+                                }
+                            });
+                            CompletableFuture<AugmentationResult> augmentation = augmentAsyncAfterSuspensionCheck(
                                     chatMemory, asyncSystemMessage, originalUserMessage, baseInvocationContext);
                             propagateCancellation(result, augmentation);
                             augmentation.whenComplete((augmentationResult, augmentationError) -> {
                                 if (augmentationError != null) {
-                                    completeExceptionallyAsFailure(result, augmentationError);
+                                    failAsync(result, baseInvocationContext, augmentationError);
                                     return;
                                 }
                                 try {
@@ -417,7 +492,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                     ? (UserMessage) augmentationResult.chatMessage()
                                                     : originalUserMessage);
                                     GuardrailRequestParams commonGuardrailParam = GuardrailRequestParams.builder()
-                                            .chatMemory(chatMemory)
+                                            .chatMemory(ChatMemoryService.unwrap(chatMemory))
                                             .augmentationResult(augmentationResult)
                                             .userMessageTemplate(userMessageTemplate)
                                             .invocationContext(baseInvocationContext)
@@ -436,7 +511,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                     asyncAppendOutputFormat))
                                             .whenComplete((guardedInput, guardrailError) -> {
                                                 if (guardrailError != null) {
-                                                    completeExceptionallyAsFailure(result, guardrailError);
+                                                    failAsync(result, baseInvocationContext, guardrailError);
                                                     return;
                                                 }
                                                 assembleMessagesAsync(
@@ -446,7 +521,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                                 originalUserMessage)
                                                         .whenComplete((assembledMessages, assemblyError) -> {
                                                             if (assemblyError != null) {
-                                                                completeExceptionallyAsFailure(result, assemblyError);
+                                                                failAsync(result, baseInvocationContext, assemblyError);
                                                                 return;
                                                             }
                                                             try {
@@ -459,6 +534,13 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                                         chatMemory,
                                                                         assembledMessages,
                                                                         guardedInput.userMessage(),
+                                                                        reviewInput(
+                                                                                method,
+                                                                                args,
+                                                                                originalUserMessage,
+                                                                                augmentationResult,
+                                                                                augmentedUserMessage,
+                                                                                guardedInput.guardedUserMessage()),
                                                                         asyncResponseFormat,
                                                                         commonGuardrailParam,
                                                                         augmentationResult,
@@ -466,12 +548,12 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                                         returnsImage,
                                                                         isReturnTypeResult);
                                                             } catch (Throwable t) {
-                                                                completeExceptionallyAsFailure(result, t);
+                                                                failAsync(result, baseInvocationContext, t);
                                                             }
                                                         });
                                             });
                                 } catch (Throwable t) {
-                                    completeExceptionallyAsFailure(result, t);
+                                    failAsync(result, baseInvocationContext, t);
                                 }
                             });
                             return completableFutureAdapter != null
@@ -496,8 +578,9 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                             final boolean reactiveSingleSubscription = reactiveChatMemory != null;
                             final AtomicBoolean reactiveSubscribed = new AtomicBoolean(false);
+                            final AtomicBoolean reactiveSubscribedBefore = new AtomicBoolean(false);
 
-                            Flow.Publisher<AiServiceStreamingEvent> events = subscriber -> {
+                            Flow.Publisher<AiServiceStreamingEvent> eventsOfSubscription = subscriber -> {
                                 if (reactiveSingleSubscription && !reactiveSubscribed.compareAndSet(false, true)) {
                                     subscriber.onSubscribe(NOOP_SUBSCRIPTION);
                                     subscriber.onError(new IllegalStateException(
@@ -509,17 +592,41 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     return;
                                 }
 
-                                DeferredSubscription subscription = new DeferredSubscription();
-                                subscriber.onSubscribe(subscription);
+                                InvocationContext subscriptionContext = reactiveSubscribedBefore.getAndSet(true)
+                                        ? baseInvocationContext.toBuilder()
+                                                .invocationId(UUID.randomUUID())
+                                                .timestampNow()
+                                                .build()
+                                        : baseInvocationContext;
 
+                                // Fired before onSubscribe so that a subscriber canceling from within onSubscribe
+                                // ends an invocation that has already started
                                 context.eventListenerRegistrar.fireEvent(AiServiceStartedEvent.builder()
-                                        .invocationContext(baseInvocationContext)
+                                        .invocationContext(subscriptionContext)
                                         .systemMessage(reactiveSystemMessage)
                                         .userMessage(originalUserMessage)
                                         .build());
 
-                                CompletableFuture<AugmentationResult> augmentation = augmentAsyncIfNeeded(
-                                        reactiveChatMemory, reactiveSystemMessage, originalUserMessage, baseInvocationContext);
+                                DeferredSubscription subscription = new DeferredSubscription();
+                                AtomicBoolean terminated = new AtomicBoolean();
+                                subscriber.onSubscribe(new Flow.Subscription() {
+
+                                    @Override
+                                    public void request(long n) {
+                                        subscription.request(n);
+                                    }
+
+                                    @Override
+                                    public void cancel() {
+                                        subscription.cancel();
+                                        if (terminated.compareAndSet(false, true)) {
+                                            fireCancelledEvent(subscriptionContext);
+                                        }
+                                    }
+                                });
+
+                                CompletableFuture<AugmentationResult> augmentation = augmentAsyncAfterSuspensionCheck(
+                                        reactiveChatMemory, reactiveSystemMessage, originalUserMessage, subscriptionContext);
                                 subscription.setCancelAction(() -> augmentation.cancel(true));
 
                                 augmentation.whenComplete((augmentationResult, augmentationError) -> {
@@ -527,7 +634,11 @@ class DefaultAiServices<T> extends AiServices<T> {
                                         return;
                                     }
                                     if (augmentationError != null) {
-                                        subscriber.onError(unwrapCompletionException(augmentationError));
+                                        failReactive(
+                                                subscriber,
+                                                terminated,
+                                                subscriptionContext,
+                                                unwrapCompletionException(augmentationError));
                                         return;
                                     }
                                     final UserMessage reactiveInputUserMessage;
@@ -540,15 +651,19 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                         ? (UserMessage) augmentationResult.chatMessage()
                                                         : originalUserMessage);
                                         commonGuardrailParam = GuardrailRequestParams.builder()
-                                                .chatMemory(reactiveChatMemory)
+                                                .chatMemory(ChatMemoryService.unwrap(reactiveChatMemory))
                                                 .augmentationResult(augmentationResult)
                                                 .userMessageTemplate(userMessageTemplate)
-                                                .invocationContext(baseInvocationContext)
+                                                .invocationContext(subscriptionContext)
                                                 .aiServiceListenerRegistrar(context.eventListenerRegistrar)
                                                 .variables(variables)
                                                 .build();
                                     } catch (Throwable t) {
-                                        subscriber.onError(unwrapCompletionException(t));
+                                        failReactive(
+                                                subscriber,
+                                                terminated,
+                                                subscriptionContext,
+                                                unwrapCompletionException(t));
                                         return;
                                     }
                                     CompletableFuture<UserMessage> inputGuardrails = invokeInputGuardrailsAsync(
@@ -557,7 +672,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     inputGuardrails
                                             .thenApply(guardedUserMessage -> prepareGuardedInput(
                                                     guardedUserMessage,
-                                                    baseInvocationContext,
+                                                    subscriptionContext,
                                                     reactiveReturnType,
                                                     reactiveAppendOutputFormat))
                                             .whenComplete((guardedInput, guardrailError) -> {
@@ -565,7 +680,11 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                     return;
                                                 }
                                                 if (guardrailError != null) {
-                                                    subscriber.onError(unwrapCompletionException(guardrailError));
+                                                    failReactive(
+                                                            subscriber,
+                                                            terminated,
+                                                            subscriptionContext,
+                                                            unwrapCompletionException(guardrailError));
                                                     return;
                                                 }
                                                 assembleMessagesAsync(
@@ -578,24 +697,37 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                                 return;
                                                             }
                                                             if (assemblyError != null) {
-                                                                subscriber.onError(unwrapCompletionException(assemblyError));
+                                                                failReactive(
+                                                                        subscriber,
+                                                                        terminated,
+                                                                        subscriptionContext,
+                                                                        unwrapCompletionException(assemblyError));
                                                                 return;
                                                             }
                                                             AiServiceStreamingEventPublisher publisher;
                                                             try {
                                                                 ToolServiceContext reactiveToolServiceContext =
-                                                                        context.toolService.createContext(
-                                                                                guardedInput.invocationContext(),
-                                                                                guardedInput.userMessage(),
-                                                                                assembledMessages);
+                                                                        withReviewInput(
+                                                                                withMethodKey(
+                                                                                        context.toolService.createContext(
+                                                                                                guardedInput
+                                                                                                        .invocationContext(),
+                                                                                                guardedInput.userMessage(),
+                                                                                                assembledMessages,
+                                                                                                commonGuardrailParam),
+                                                                                        method),
+                                                                                reviewInput(
+                                                                                        method,
+                                                                                        args,
+                                                                                        originalUserMessage,
+                                                                                        augmentationResult,
+                                                                                        reactiveInputUserMessage,
+                                                                                        guardedInput
+                                                                                                .guardedUserMessage()));
                                                                 var streamingEventStreamParameters =
                                                                         AiServiceTokenStreamParameters.builder()
                                                                                 .messages(assembledMessages)
                                                                                 .toolServiceContext(reactiveToolServiceContext)
-                                                                                .toolArgumentsErrorHandler(context.toolService
-                                                                                        .argumentsErrorHandler())
-                                                                                .toolExecutionErrorHandler(context.toolService
-                                                                                        .executionErrorHandler())
                                                                                 .toolExecutor(context.toolService.executor())
                                                                                 .retrievedContents(augmentationResult != null
                                                                                         ? augmentationResult.contents()
@@ -610,7 +742,11 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                                         streamingEventStreamParameters,
                                                                         context.streamingBufferSize);
                                                             } catch (Throwable t) {
-                                                                subscriber.onError(unwrapCompletionException(t));
+                                                                failReactive(
+                                                                        subscriber,
+                                                                        terminated,
+                                                                        subscriptionContext,
+                                                                        unwrapCompletionException(t));
                                                                 return;
                                                             }
                                                             if (subscription.isCancelled()) {
@@ -624,16 +760,26 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                                                                 @Override
                                                                 public void onNext(AiServiceStreamingEvent item) {
+                                                                    if (item instanceof AiServiceStreamingEvent.FinalResponseEvent
+                                                                            || item instanceof AiServiceStreamingEvent.ToolApprovalRequestedEvent) {
+                                                                        terminated.set(true);
+                                                                    }
                                                                     subscriber.onNext(item);
                                                                 }
 
                                                                 @Override
                                                                 public void onError(Throwable error) {
+                                                                    fireErrorIfNotEnded(terminated, subscriptionContext, error);
                                                                     subscriber.onError(error);
                                                                 }
 
                                                                 @Override
                                                                 public void onComplete() {
+                                                                    fireErrorIfNotEnded(
+                                                                            terminated,
+                                                                            subscriptionContext,
+                                                                            new IllegalStateException(
+                                                                                    "The stream completed without a final response"));
                                                                     subscriber.onComplete();
                                                                 }
                                                             });
@@ -641,6 +787,11 @@ class DefaultAiServices<T> extends AiServices<T> {
                                             });
                                 });
                             };
+                            Flow.Publisher<AiServiceStreamingEvent> events =
+                                    subscriber -> CurrentInvocation.callWithout(() -> {
+                                        eventsOfSubscription.subscribe(subscriber);
+                                        return null;
+                                    });
 
                             Flow.Publisher<?> mapped = elementType == AiServiceStreamingEvent.class
                                     ? events
@@ -668,14 +819,17 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     .build();
                             AugmentationRequest augmentationRequest =
                                     new AugmentationRequest(userMessageForAugmentation, metadata);
-                            augmentationResult = context.retrievalAugmentor.augment(augmentationRequest);
+                            augmentationResult = CurrentInvocation.callWith(
+                                    invocationContext, () -> context.retrievalAugmentor.augment(augmentationRequest));
+                            fireRetrievalAugmentedEvent(
+                                    invocationContext, userMessageForAugmentation, augmentationResult);
                             userMessageForAugmentation = (UserMessage) augmentationResult.chatMessage();
                         }
 
                         UserMessage userMessage = addContentsToUserMessage(method, args, userMessageForAugmentation);
 
                         var commonGuardrailParam = GuardrailRequestParams.builder()
-                                .chatMemory(chatMemory)
+                                .chatMemory(ChatMemoryService.unwrap(chatMemory))
                                 .augmentationResult(augmentationResult)
                                 .userMessageTemplate(userMessageTemplate)
                                 .invocationContext(invocationContext)
@@ -683,8 +837,16 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 .variables(variables)
                                 .build();
 
+                        UserMessage beforeInputGuardrails = userMessage;
                         userMessage = invokeInputGuardrails(
                                 context.guardrailService(), method, userMessage, commonGuardrailParam);
+                        ReviewInput reviewInput = reviewInput(
+                                method,
+                                args,
+                                originalUserMessage,
+                                augmentationResult,
+                                beforeInputGuardrails,
+                                userMessage);
                         if (appendOutputFormat) {
                             userMessage = appendOutputFormatInstructions(returnType, userMessage);
                         }
@@ -695,17 +857,20 @@ class DefaultAiServices<T> extends AiServices<T> {
                         List<ChatMessage> messages =
                                 assembleMessages(chatMemory, systemMessage, userMessage, originalUserMessage);
 
-                        CompletableFuture<Moderation> moderationFuture = triggerModerationIfNeeded(method, messages);
+                        CompletableFuture<Moderation> moderationFuture =
+                                triggerModerationIfNeeded(method, messages, invocationContext);
 
-                        ToolServiceContext toolServiceContext =
-                                context.toolService.createContext(invocationContext, userMessage, messages);
+                        ToolServiceContext toolServiceContext = withReviewInput(
+                                withMethodKey(
+                                        context.toolService.createContext(
+                                                invocationContext, userMessage, messages, commonGuardrailParam),
+                                        method),
+                                reviewInput);
 
                         if (streaming) {
                             var tokenStreamParameters = AiServiceTokenStreamParameters.builder()
                                     .messages(messages)
                                     .toolServiceContext(toolServiceContext)
-                                    .toolArgumentsErrorHandler(context.toolService.argumentsErrorHandler())
-                                    .toolExecutionErrorHandler(context.toolService.executionErrorHandler())
                                     .toolExecutor(context.toolService.executor())
                                     .retrievedContents(
                                             augmentationResult != null ? augmentationResult.contents() : null)
@@ -726,7 +891,8 @@ class DefaultAiServices<T> extends AiServices<T> {
                         ChatRequestParameters parameters =
                                 chatRequestParameters(method, args, toolServiceContext, responseFormat);
 
-                        ChatRequest chatRequest = context.chatRequestTransformer.apply(
+                        ChatRequest chatRequest = transformChatRequest(
+                                invocationContext,
                                 ChatRequest.builder()
                                         .messages(messages)
                                         .parameters(parameters)
@@ -770,6 +936,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 toolServiceContext,
                                 toolServiceResult,
                                 chatExecutor,
+                                chatRequest,
                                 memoryId,
                                 parameters,
                                 commonGuardrailParam);
@@ -799,7 +966,8 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                         CompletableFuture<Object> result = new CompletableFuture<>();
 
-                        CompletableFuture<ChatResponse> firstModelCall = context.chatModel.chatAsync(chatRequest);
+                        CompletableFuture<ChatResponse> firstModelCall = CurrentInvocation.callWith(
+                                invocationContext, () -> context.chatModel.chatAsync(chatRequest));
                         propagateCancellation(result, firstModelCall);
 
                         firstModelCall
@@ -836,19 +1004,20 @@ class DefaultAiServices<T> extends AiServices<T> {
                                         toolServiceContext,
                                         toolServiceResult,
                                         chatExecutor,
+                                        chatRequest,
                                         memoryId,
                                         parameters,
                                         commonGuardrailParam))
                                 .whenComplete((value, error) -> {
                                     if (error != null) {
                                         Throwable cause = unwrapCompletionException(error);
-                                        if (!result.isCancelled() && !(cause instanceof CancellationException)) {
-                                            context.eventListenerRegistrar.fireEvent(AiServiceErrorEvent.builder()
-                                                    .invocationContext(invocationContext)
-                                                    .error(cause instanceof Exception exception
+                                        if (!result.isCancelled()) {
+                                            TerminalEvents.fireError(
+                                                    context.eventListenerRegistrar,
+                                                    invocationContext,
+                                                    cause instanceof Exception exception
                                                             ? exception
-                                                            : new RuntimeException(cause))
-                                                    .build());
+                                                            : new RuntimeException(cause));
                                         }
                                         completeExceptionallyAsFailure(result, error);
                                     } else {
@@ -873,6 +1042,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                             ChatMemory chatMemory,
                             List<ChatMessage> messages,
                             UserMessage userMessage,
+                            @Nullable ReviewInput reviewInput,
                             ResponseFormat responseFormat,
                             GuardrailRequestParams commonGuardrailParam,
                             AugmentationResult augmentationResult,
@@ -884,11 +1054,16 @@ class DefaultAiServices<T> extends AiServices<T> {
                             return;
                         }
 
-                        ToolServiceContext toolServiceContext =
-                                context.toolService.createContext(invocationContext, userMessage, messages);
+                        ToolServiceContext toolServiceContext = withReviewInput(
+                                withMethodKey(
+                                        context.toolService.createContext(
+                                                invocationContext, userMessage, messages, commonGuardrailParam),
+                                        method),
+                                reviewInput);
                         ChatRequestParameters parameters =
                                 chatRequestParameters(method, args, toolServiceContext, responseFormat);
-                        ChatRequest chatRequest = context.chatRequestTransformer.apply(
+                        ChatRequest chatRequest = transformChatRequest(
+                                invocationContext,
                                 ChatRequest.builder()
                                         .messages(messages)
                                         .parameters(parameters)
@@ -954,6 +1129,108 @@ class DefaultAiServices<T> extends AiServices<T> {
                     }
 
                     /**
+                     * Fails an asynchronous invocation before its model call (RAG augmentation, input guardrails or
+                     * message assembly failed), firing the {@link AiServiceErrorEvent} that the model call would
+                     * otherwise fire.
+                     */
+                    private void failAsync(
+                            CompletableFuture<Object> result, InvocationContext invocationContext, Throwable error) {
+                        if (!result.isDone()) {
+                            TerminalEvents.fireError(
+                                    context.eventListenerRegistrar,
+                                    invocationContext,
+                                    unwrapCompletionException(error));
+                        }
+                        completeExceptionallyAsFailure(result, error);
+                    }
+
+                    /**
+                     * Fails a reactive invocation before its model call (RAG augmentation, input guardrails or
+                     * message assembly failed), firing the {@link AiServiceErrorEvent} that the model call would
+                     * otherwise fire.
+                     */
+                    private void failReactive(
+                            Flow.Subscriber<?> subscriber,
+                            AtomicBoolean terminated,
+                            InvocationContext invocationContext,
+                            Throwable error) {
+                        fireErrorIfNotEnded(terminated, invocationContext, error);
+                        subscriber.onError(error);
+                    }
+
+                    private void fireErrorIfNotEnded(
+                            AtomicBoolean terminated, InvocationContext invocationContext, Throwable error) {
+                        if (terminated.compareAndSet(false, true)) {
+                            TerminalEvents.fireError(context.eventListenerRegistrar, invocationContext, error);
+                        }
+                    }
+
+                    private void fireCancelledEvent(InvocationContext invocationContext) {
+                        TerminalEvents.fireCancelled(context.eventListenerRegistrar, invocationContext);
+                    }
+
+                    private void fireRetrievalAugmentedEvent(
+                            InvocationContext invocationContext,
+                            UserMessage userMessage,
+                            AugmentationResult augmentationResult) {
+                        context.eventListenerRegistrar.fireEvent(RetrievalAugmentedEvent.builder()
+                                .invocationContext(invocationContext)
+                                .chatMessage(userMessage)
+                                .contents(augmentationResult.contents())
+                                .build());
+                    }
+
+                    private ChatRequest transformChatRequest(
+                            InvocationContext invocationContext, ChatRequest chatRequest, Object memoryId) {
+                        return CurrentInvocation.callWith(
+                                invocationContext, () -> context.chatRequestTransformer.apply(chatRequest, memoryId));
+                    }
+
+                    /**
+                     * Like {@link #augmentAsyncIfNeeded}, after failing fast when tool calls wait for approval: as in
+                     * the blocking mode, a new message while suspended reaches neither the content retriever nor the
+                     * input guardrails.
+                     */
+                    private CompletableFuture<AugmentationResult> augmentAsyncAfterSuspensionCheck(
+                            ChatMemory chatMemory,
+                            Optional<SystemMessage> systemMessage,
+                            UserMessage originalUserMessage,
+                            InvocationContext invocationContext) {
+                        if (chatMemory == null || !context.toolService.isToolApprovalEnabled()) {
+                            return augmentAsyncIfNeeded(chatMemory, systemMessage, originalUserMessage, invocationContext);
+                        }
+                        CompletableFuture<AugmentationResult> result = new CompletableFuture<>();
+                        CompletableFuture<List<ChatMessage>> read = failOnThrow(chatMemory::messagesAsync);
+                        propagateCancellation(result, read);
+                        read.whenComplete((history, readError) -> {
+                            if (result.isDone()) {
+                                return; // cancelled
+                            }
+                            CompletableFuture<AugmentationResult> augmentation;
+                            try {
+                                if (readError != null) {
+                                    throw unwrapCompletionException(readError);
+                                }
+                                ToolApprovalMarker.ensureNoSuspendedRound(history, invocationContext.chatMemoryId());
+                                augmentation = augmentAsyncIfNeeded(
+                                        chatMemory, systemMessage, originalUserMessage, invocationContext);
+                            } catch (Throwable t) {
+                                result.completeExceptionally(t);
+                                return;
+                            }
+                            propagateCancellation(result, augmentation);
+                            augmentation.whenComplete((value, error) -> {
+                                if (error != null) {
+                                    result.completeExceptionally(unwrapCompletionException(error));
+                                } else {
+                                    result.complete(value);
+                                }
+                            });
+                        });
+                        return result;
+                    }
+
+                    /**
                      * Runs RAG augmentation off the calling thread for the asynchronous and reactive return-type
                      * modes: reads the chat memory via the asynchronous {@code messagesAsync} and delegates to
                      * {@code RetrievalAugmentor.augmentAsync}. Completes with {@code null} when no
@@ -973,9 +1250,19 @@ class DefaultAiServices<T> extends AiServices<T> {
                             CompletableFuture<List<ChatMessage>> chatMemoryMessages = chatMemory != null
                                     ? chatMemory.messagesAsync()
                                     : CompletableFuture.completedFuture(null);
-                            async = chatMemoryMessages.thenCompose(memoryMessages -> augmentor.augmentAsync(
-                                    augmentationRequest(
-                                            originalUserMessage, systemMessage, memoryMessages, invocationContext)));
+                            async = chatMemoryMessages
+                                    .thenCompose(memoryMessages -> CurrentInvocation.callWith(
+                                            invocationContext,
+                                            () -> augmentor.augmentAsync(augmentationRequest(
+                                                    originalUserMessage,
+                                                    systemMessage,
+                                                    memoryMessages,
+                                                    invocationContext))))
+                                    .thenApply(augmentationResult -> {
+                                        fireRetrievalAugmentedEvent(
+                                                invocationContext, originalUserMessage, augmentationResult);
+                                        return augmentationResult;
+                                    });
                         } catch (Throwable t) {
                             async = CompletableFuture.failedFuture(t);
                         }
@@ -1026,6 +1313,7 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                         CompletableFuture<List<ChatMessage>> assembled;
                         try {
+                            // the suspension was checked before the retrieval (augmentAsyncAfterSuspensionCheck)
                             CompletionStage<Void> addSystem = systemMessage.isPresent()
                                     ? chatMemory.addAsync(List.of(systemMessage.get()))
                                     : CompletableFuture.completedFuture(null);
@@ -1055,8 +1343,6 @@ class DefaultAiServices<T> extends AiServices<T> {
                         });
                     }
 
-                    private final Object fallThroughToOutputProcessing = new Object();
-
                     private Object processToolServiceResult(
                             Method method,
                             InvocationContext invocationContext,
@@ -1067,12 +1353,18 @@ class DefaultAiServices<T> extends AiServices<T> {
                             ToolServiceContext toolServiceContext,
                             ToolServiceResult toolServiceResult,
                             ChatExecutor chatExecutor,
+                            ChatRequest chatRequest,
                             Object memoryId,
                             ChatRequestParameters parameters,
                             GuardrailRequestParams commonGuardrailParam) {
 
+                        if (toolServiceResult.toolApprovalRequest() != null) {
+                            return suspendedResult(
+                                    method, invocationContext, isReturnTypeResult, augmentationResult, toolServiceResult);
+                        }
+
                         if (toolServiceResult.immediateToolReturn()) {
-                            Object immediate = immediateToolReturnResult(
+                            return immediateToolReturnResult(
                                     method,
                                     invocationContext,
                                     returnType,
@@ -1080,9 +1372,6 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     augmentationResult,
                                     toolServiceContext,
                                     toolServiceResult);
-                            if (immediate != fallThroughToOutputProcessing) {
-                                return immediate;
-                            }
                         }
 
                         ChatResponse aggregateResponse = toolServiceResult.aggregateResponse();
@@ -1100,8 +1389,10 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 context.guardrailService(),
                                 method,
                                 aggregateResponse,
+                                lastChatRequest(toolServiceResult, chatRequest),
                                 toolAwareRepromptExecutor,
-                                commonGuardrailParam);
+                                outputGuardrailParams(
+                                        context.guardrailService(), method, commonGuardrailParam, toolServiceResult));
 
                         return finishToolServiceResult(
                                 response,
@@ -1129,22 +1420,25 @@ class DefaultAiServices<T> extends AiServices<T> {
                             ToolServiceContext toolServiceContext,
                             ToolServiceResult toolServiceResult,
                             ChatExecutor chatExecutor,
+                            ChatRequest chatRequest,
                             Object memoryId,
                             ChatRequestParameters parameters,
                             GuardrailRequestParams commonGuardrailParam) {
 
+                        if (toolServiceResult.toolApprovalRequest() != null) {
+                            return CompletableFuture.completedFuture(suspendedResult(
+                                    method, invocationContext, isReturnTypeResult, augmentationResult, toolServiceResult));
+                        }
+
                         if (toolServiceResult.immediateToolReturn()) {
-                            Object immediate = immediateToolReturnResult(
+                            return CompletableFuture.completedFuture(immediateToolReturnResult(
                                     method,
                                     invocationContext,
                                     returnType,
                                     isReturnTypeResult,
                                     augmentationResult,
                                     toolServiceContext,
-                                    toolServiceResult);
-                            if (immediate != fallThroughToOutputProcessing) {
-                                return CompletableFuture.completedFuture(immediate);
-                            }
+                                    toolServiceResult));
                         }
 
                         ChatResponse aggregateResponse = toolServiceResult.aggregateResponse();
@@ -1163,8 +1457,13 @@ class DefaultAiServices<T> extends AiServices<T> {
                                         context.guardrailService(),
                                         method,
                                         aggregateResponse,
+                                        lastChatRequest(toolServiceResult, chatRequest),
                                         toolAwareRepromptExecutor,
-                                        commonGuardrailParam)
+                                        outputGuardrailParams(
+                                                context.guardrailService(),
+                                                method,
+                                                commonGuardrailParam,
+                                                toolServiceResult))
                                 .thenApply(response -> finishToolServiceResult(
                                         response,
                                         invocationContext,
@@ -1175,13 +1474,495 @@ class DefaultAiServices<T> extends AiServices<T> {
                                         toolServiceResult));
                     }
 
+                    /**
+                     * Resumes a suspended invocation with the decisions of a {@link ToolApprovalResponse}: runs the
+                     * suspended round as decided, then continues the conversation like the suspended method would have,
+                     * with its response format and its output guardrails, until a final answer or another suspension. The
+                     * resume method only picks the mode (blocking, asynchronous, streaming or reactive).
+                     */
+                    private Object invokeResume(Method resumeMethod, Object[] args, InvocationContext invocationContext) {
+                        Type resumeReturnType = resumeMethod.getGenericReturnType();
+                        if (typeHasRawClass(resumeReturnType, CompletableFuture.class)
+                                || typeHasRawClass(resumeReturnType, CompletionStage.class)) {
+                            return resumeAsync(resumeMethod, args, invocationContext);
+                        }
+                        CompletableFutureAdapter resumeFutureAdapter = findCompletableFutureAdapter(resumeReturnType);
+                        if (resumeFutureAdapter != null) {
+                            return resumeFutureAdapter.fromCompletableFuture(
+                                    resumeReturnType, resumeAsync(resumeMethod, args, invocationContext));
+                        }
+                        PublisherAdapter resumePublisherAdapter = findPublisherAdapter(resumeReturnType);
+                        if (typeHasRawClass(resumeReturnType, Flow.Publisher.class) || resumePublisherAdapter != null) {
+                            Flow.Publisher<AiServiceStreamingEvent> events =
+                                    resumeReactive(resumeMethod, args, invocationContext);
+                            return (resumePublisherAdapter != null)
+                                    ? resumePublisherAdapter.fromPublisher(resumeReturnType, events)
+                                    : events;
+                        }
+                        if (resumeReturnType == TokenStream.class) {
+                            return resumeStreaming(
+                                    resumeMethod, args, suspendedMethodOf(resumeMethod, args), invocationContext);
+                        }
+                        if (!typeHasRawClass(resumeReturnType, Result.class)) {
+                            throw illegalConfiguration(
+                                    "The AI Service method '%s' resumes a suspended invocation, so it must return"
+                                            + " Result<T>, CompletableFuture<Result<T>>, TokenStream or a publisher of"
+                                            + " AiServiceStreamingEvent",
+                                    resumeMethod.getName());
+                        }
+                        Method suspendedMethod = suspendedMethodOf(resumeMethod, args);
+                        ChatMemory chatMemory =
+                                context.chatMemoryService.getOrCreateInvocationChatMemory(invocationContext);
+                        AtomicReference<ResumeSetup> prepared = new AtomicReference<>();
+                        ToolService.ResumeStart start = context.toolService.startResume(
+                                resumeArgument(resumeMethod, args),
+                                invocationContext.chatMemoryId(),
+                                chatMemory,
+                                messages -> {
+                                    prepared.set(resumeSetup(
+                                            resumeMethod, args, suspendedMethod, invocationContext, chatMemory, messages));
+                                    return prepared.get().toolServiceContext();
+                                });
+                        ResumeSetup setup = prepared.get().started(start);
+                        ToolServiceResult toolServiceResult;
+                        try {
+                            toolServiceResult = context.toolService.resumeInferenceAndToolsLoop(
+                                    context,
+                                    setup.memoryId(),
+                                    setup.suspendedAiMessage(),
+                                    setup.response(),
+                                    setup.parameters(),
+                                    setup.messages(),
+                                    chatMemory,
+                                    setup.invocationContext(),
+                                    setup.toolServiceContext(),
+                                    context.chatModel::chat);
+                        } catch (Throwable failure) {
+                            if (!(failure instanceof VirtualMachineError)) {
+                                // the suspension is off: no call of the resumed LLM response may stay without a result
+                                ToolApprovalMarker.storeMissingResults(chatMemory, setup.suspendedAiMessage(), failure);
+                            }
+                            throw failure;
+                        }
+                        return processToolServiceResult(
+                                suspendedMethod,
+                                setup.invocationContext(),
+                                setup.returnType(),
+                                setup.returnsImage(),
+                                true,
+                                null,
+                                setup.toolServiceContext(),
+                                toolServiceResult,
+                                chatExecutor(setup),
+                                setup.chatRequest(),
+                                setup.memoryId(),
+                                setup.parameters(),
+                                setup.commonGuardrailParam());
+                    }
+
+                    /**
+                     * Starts the resume (see {@link ToolService#startResumeAsync}): the suspension is checked and taken
+                     * off before any call runs. A resume cancelled before that keeps the suspension, so it can still be
+                     * resumed.
+                     */
+                    private CompletableFuture<ResumeSetup> startResumeAsync(
+                            Method resumeMethod,
+                            Object[] args,
+                            Method suspendedMethod,
+                            InvocationContext invocationContext,
+                            ChatMemory chatMemory,
+                            CompletableFuture<Object> result) {
+                        AtomicReference<ResumeSetup> prepared = new AtomicReference<>();
+                        return context.toolService
+                                .startResumeAsync(
+                                        resumeArgument(resumeMethod, args),
+                                        invocationContext.chatMemoryId(),
+                                        chatMemory,
+                                        messages -> {
+                                            if (result.isCancelled()) {
+                                                // the suspension stays: nothing ran, it can still be resumed
+                                                throw new CancellationException();
+                                            }
+                                            prepared.set(resumeSetup(
+                                                    resumeMethod,
+                                                    args,
+                                                    suspendedMethod,
+                                                    invocationContext,
+                                                    chatMemory,
+                                                    messages));
+                                            return prepared.get().toolServiceContext();
+                                        })
+                                .thenApply(start -> prepared.get().started(start));
+                    }
+
+                    /**
+                     * Non-blocking counterpart of {@link #invokeResume}: nothing is thrown, every failure fails the
+                     * returned future.
+                     */
+                    private CompletableFuture<Object> resumeAsync(
+                            Method resumeMethod, Object[] args, InvocationContext invocationContext) {
+                        CompletableFuture<Object> result = new CompletableFuture<>();
+                        failOnThrow(() -> {
+                                    Method suspendedMethod = suspendedMethodOf(resumeMethod, args);
+                                    ChatMemory chatMemory = context.chatMemoryService.getOrCreateInvocationChatMemory(
+                                            invocationContext);
+                                    CompletableFuture<ResumeSetup> unmarked =
+                                            startResumeAsync(resumeMethod, args, suspendedMethod, invocationContext,
+                                                    chatMemory, result);
+                                    return unmarked.thenCompose(setup -> ToolApprovalMarker
+                                                        .storeMissingResultsOnFailure(
+                                                                chatMemory,
+                                                                setup.suspendedAiMessage(),
+                                                                context.toolService.resumeInferenceAndToolsLoopAsync(
+                                                                        context,
+                                                                        setup.memoryId(),
+                                                                        setup.suspendedAiMessage(),
+                                                                        setup.response(),
+                                                                        setup.parameters(),
+                                                                        setup.messages(),
+                                                                        chatMemory,
+                                                                        setup.invocationContext(),
+                                                                        setup.toolServiceContext(),
+                                                                        result))
+                                                        .thenCompose(toolServiceResult ->
+                                                                processToolServiceResultAsync(
+                                                                        suspendedMethod,
+                                                                        setup.invocationContext(),
+                                                                        setup.returnType(),
+                                                                        setup.returnsImage(),
+                                                                        true,
+                                                                        null,
+                                                                        setup.toolServiceContext(),
+                                                                        toolServiceResult,
+                                                                        chatExecutor(setup),
+                                                                        setup.chatRequest(),
+                                                                        setup.memoryId(),
+                                                                        setup.parameters(),
+                                                                        setup.commonGuardrailParam())));
+                                })
+                                .whenComplete((value, error) -> {
+                                    if (error != null) {
+                                        Throwable cause = unwrapCompletionException(error);
+                                        if (!result.isCancelled()) {
+                                            TerminalEvents.fireError(
+                                                    context.eventListenerRegistrar,
+                                                    invocationContext,
+                                                    cause instanceof Exception exception
+                                                            ? exception
+                                                            : new RuntimeException(cause));
+                                        }
+                                        completeExceptionallyAsFailure(result, cause);
+                                    } else {
+                                        result.complete(value);
+                                    }
+                                });
+                        return result;
+                    }
+
+                    /**
+                     * The method that suspended, after checking what does not need the chat memory: the resume method
+                     * and its argument, that both return the same type, and that the AI Service has a chat memory.
+                     * When the AI Service no longer has the method that suspended (for example after a rename), the
+                     * resume method takes its place, so that the suspended calls can still be decided about.
+                     */
+                    private Method suspendedMethodOf(Method resumeMethod, Object[] args) {
+                        ToolApprovalResponse response = resumeArgument(resumeMethod, args);
+                        Method suspendedMethod = suspendedMethod(response.toolApprovalRequest().suspendedMethodKey())
+                                .orElse(resumeMethod);
+                        ensureResumable(resumeMethod, suspendedMethod);
+                        if (!context.hasChatMemory()) {
+                            throw illegalConfiguration(
+                                    "The AI Service method '%s' resumes a suspended invocation, which needs a chat memory:"
+                                            + " configure one on the AI Service",
+                                    resumeMethod.getName());
+                        }
+                        return suspendedMethod;
+                    }
+
+                    /**
+                     * What a streaming resume needs before its stream starts: checks that the conversation ends with
+                     * the round the response answers and that its calls can still run as approved, and prepares the
+                     * requests like the suspended method would. The stream checks again when it starts the resume.
+                     */
+                    private ResumeSetup checkedResumeSetup(
+                            Method resumeMethod,
+                            Object[] args,
+                            Method suspendedMethod,
+                            InvocationContext invocationContext,
+                            ChatMemory chatMemory,
+                            List<ChatMessage> messages) {
+                        ToolApprovalMarker.suspendedReplyAnsweredBy(
+                                resumeArgument(resumeMethod, args), messages, invocationContext.chatMemoryId());
+                        ResumeSetup setup = resumeSetup(
+                                resumeMethod, args, suspendedMethod, invocationContext, chatMemory, messages);
+                        context.toolService.ensureResumable(setup.response(), setup.toolServiceContext());
+                        return setup;
+                    }
+
+                    /**
+                     * What a resume needs, once the conversation is read and found to end with the suspended round
+                     * the response answers: prepares the requests like the suspended method would.
+                     */
+                    private ResumeSetup resumeSetup(
+                            Method resumeMethod,
+                            Object[] args,
+                            Method suspendedMethod,
+                            InvocationContext invocationContext,
+                            ChatMemory chatMemory,
+                            List<ChatMessage> messages) {
+                        ToolApprovalResponse response = resumeArgument(resumeMethod, args);
+                        Object memoryId = invocationContext.chatMemoryId();
+                        AiMessage suspendedAiMessage = (AiMessage) messages.get(messages.size() - 1);
+                        UserMessage userMessage = UserMessage.findLast(messages).orElse(null);
+                        InvocationContext resumeContext = invocationContext.toBuilder()
+                                .userMessage(userMessage)
+                                .originalUserMessage(userMessage)
+                                .build();
+
+                        Type returnType = suspensionContentType(suspendedMethod.getGenericReturnType());
+                        boolean returnsImage = isImage(returnType);
+                        ResponseFormat responseFormat = null;
+                        if (supportsJsonSchema() && !returnsImage) {
+                            Optional<JsonSchema> jsonSchema = serviceOutputParser.jsonSchema(returnType);
+                            if (jsonSchema.isPresent()) {
+                                responseFormat = ResponseFormat.builder()
+                                        .type(JSON)
+                                        .jsonSchema(jsonSchema.get())
+                                        .build();
+                            }
+                        }
+
+                        if (userMessage != null) {
+                            // a small memory window can have dropped the user message: the resume goes on without
+                            // the event, as a TokenStream started again does
+                            context.eventListenerRegistrar.fireEvent(AiServiceStartedEvent.builder()
+                                    .invocationContext(resumeContext)
+                                    .systemMessage(Optional.empty())
+                                    .userMessage(userMessage)
+                                    .build());
+                        }
+
+                        var commonGuardrailParam = GuardrailRequestParams.builder()
+                                .chatMemory(ChatMemoryService.unwrap(chatMemory))
+                                .userMessageTemplate("")
+                                .invocationContext(resumeContext)
+                                .aiServiceListenerRegistrar(context.eventListenerRegistrar)
+                                .variables(Map.of())
+                                .build();
+                        ToolServiceContext toolServiceContext = withMethodKey(
+                                context.toolService.createContext(
+                                        resumeContext, userMessage, messages, commonGuardrailParam),
+                                suspendedMethod);
+                        ToolService.recordCallsOfTheTurn(
+                                toolServiceContext, ToolCallPolicyUtils.callsSinceTheUserMessage(messages));
+                        ChatRequestParameters parameters =
+                                chatRequestParameters(resumeMethod, args, toolServiceContext, responseFormat);
+                        return new ResumeSetup(
+                                response,
+                                memoryId,
+                                resumeContext,
+                                suspendedAiMessage,
+                                messages,
+                                returnType,
+                                returnsImage,
+                                commonGuardrailParam,
+                                toolServiceContext,
+                                parameters,
+                                ChatRequest.builder()
+                                        .messages(messages)
+                                        .parameters(parameters)
+                                        .build());
+                    }
+
+                    /**
+                     * The executor a resume with a {@link ChatModel} gives the output guardrails, to reprompt.
+                     */
+                    private ChatExecutor chatExecutor(ResumeSetup setup) {
+                        return ChatExecutor.builder(context.chatModel)
+                                .chatRequest(setup.chatRequest())
+                                .invocationContext(setup.invocationContext())
+                                .eventListenerRegistrar(context.eventListenerRegistrar)
+                                .build();
+                    }
+
+                    /**
+                     * Resumes a suspended invocation as a publisher of {@link AiServiceStreamingEvent}s: nothing happens
+                     * before a subscriber subscribes, nothing blocks, and every failure goes to the subscriber. The
+                     * subscriber gets its subscription at once, so it can cancel while the chat memory is read.
+                     */
+                    private Flow.Publisher<AiServiceStreamingEvent> resumeReactive(
+                            Method resumeMethod, Object[] args, InvocationContext invocationContext) {
+                        AtomicBoolean subscribed = new AtomicBoolean(false);
+                        return subscriber -> {
+                            if (!subscribed.compareAndSet(false, true)) {
+                                subscriber.onSubscribe(NOOP_SUBSCRIPTION);
+                                subscriber.onError(new IllegalStateException("This resumed AI Service reactive stream"
+                                        + " cannot be subscribed to more than once: the suspended invocation is resumed"
+                                        + " only once"));
+                                return;
+                            }
+                            DeferredSubscription subscription = new DeferredSubscription();
+                            subscriber.onSubscribe(subscription);
+                            if (subscription.isCancelled()) {
+                                return;
+                            }
+                            Method suspendedMethod;
+                            ChatMemory chatMemory;
+                            try {
+                                suspendedMethod = suspendedMethodOf(resumeMethod, args);
+                                chatMemory = context.chatMemoryService.getOrCreateInvocationChatMemory(
+                                        invocationContext);
+                            } catch (Throwable t) {
+                                failResumeBeforeStart(subscriber, invocationContext, t);
+                                return;
+                            }
+                            CompletableFuture<List<ChatMessage>> messages = failOnThrow(chatMemory::messagesAsync);
+                            subscription.setCancelAction(() -> messages.cancel(true));
+                            messages.whenComplete((history, readError) -> {
+                                if (subscription.isCancelled()) {
+                                    return;
+                                }
+                                AiServiceStreamingEventPublisher publisher;
+                                try {
+                                    if (readError != null) {
+                                        throw unwrapCompletionException(readError);
+                                    }
+                                    ResumeSetup setup = checkedResumeSetup(
+                                            resumeMethod, args, suspendedMethod, invocationContext, chatMemory, history);
+                                    publisher = new AiServiceStreamingEventPublisher(
+                                            AiServiceTokenStreamParameters.builder()
+                                                    .messages(setup.messages())
+                                                    .toolServiceContext(setup.toolServiceContext())
+                                                    .context(context)
+                                                    .invocationContext(setup.invocationContext())
+                                                    .commonGuardrailParams(setup.commonGuardrailParam())
+                                                    .methodKey(suspendedMethod)
+                                                    .toolApprovalResponse(setup.response())
+                                                    .build(),
+                                            context.streamingBufferSize);
+                                } catch (Throwable t) {
+                                    failResumeBeforeStart(subscriber, invocationContext, t);
+                                    return;
+                                }
+                                if (subscription.isCancelled()) {
+                                    return;
+                                }
+                                publisher.subscribe(new Flow.Subscriber<>() {
+
+                                    @Override
+                                    public void onSubscribe(Flow.Subscription real) {
+                                        subscription.setSubscription(real);
+                                    }
+
+                                    @Override
+                                    public void onNext(AiServiceStreamingEvent item) {
+                                        subscriber.onNext(item);
+                                    }
+
+                                    @Override
+                                    public void onError(Throwable error) {
+                                        subscriber.onError(error);
+                                    }
+
+                                    @Override
+                                    public void onComplete() {
+                                        subscriber.onComplete();
+                                    }
+                                });
+                            });
+                        };
+                    }
+
+                    /**
+                     * Fails a reactive resume that could not start, once its subscriber got its subscription, and
+                     * reports it like the other modes do.
+                     */
+                    private void failResumeBeforeStart(
+                            Flow.Subscriber<? super AiServiceStreamingEvent> subscriber,
+                            InvocationContext invocationContext,
+                            Throwable failure) {
+                        try {
+                            TerminalEvents.fireError(
+                                    context.eventListenerRegistrar,
+                                    invocationContext,
+                                    failure instanceof Exception exception ? exception : new RuntimeException(failure));
+                        } finally {
+                            subscriber.onError(failure);
+                        }
+                    }
+
+                    /**
+                     * Resumes a suspended invocation as a {@link TokenStream}: the stream checks the suspended round again
+                     * when it is started, then runs it as decided and continues with the streaming model.
+                     */
+                    private TokenStream resumeStreaming(
+                            Method resumeMethod, Object[] args, Method suspendedMethod, InvocationContext invocationContext) {
+                        ChatMemory chatMemory =
+                                context.chatMemoryService.getOrCreateInvocationChatMemory(invocationContext);
+                        ResumeSetup setup = checkedResumeSetup(
+                                resumeMethod, args, suspendedMethod, invocationContext, chatMemory, chatMemory.messages());
+                        return new AiServiceTokenStream(AiServiceTokenStreamParameters.builder()
+                                .messages(setup.messages())
+                                .toolServiceContext(setup.toolServiceContext())
+                                .toolExecutor(context.toolService.executor())
+                                .context(context)
+                                .invocationContext(setup.invocationContext())
+                                .commonGuardrailParams(setup.commonGuardrailParam())
+                                .methodKey(suspendedMethod)
+                                .toolApprovalResponse(setup.response())
+                                .build());
+                    }
+
+                    /**
+                     * The result of an invocation that suspended because a tool call requires approval: the output
+                     * guardrails do not run, since there is no final answer yet.
+                     */
+                    private Object suspendedResult(
+                            Method method,
+                            InvocationContext invocationContext,
+                            boolean isReturnTypeResult,
+                            AugmentationResult augmentationResult,
+                            ToolServiceResult toolServiceResult) {
+                        if (!isReturnTypeResult) {
+                            throw illegalConfiguration(
+                                    "A tool call requires approval, but the AI Service method '%s' cannot return a"
+                                            + " suspended invocation: use %s as its return type",
+                                    method.getName(), Result.class.getName());
+                        }
+                        // a suspension has no final answer, so no final response: the suspended response, which holds
+                        // the tool calls, is the last intermediate response
+                        List<ChatResponse> intermediateResponses =
+                                new ArrayList<>(toolServiceResult.intermediateResponses());
+                        intermediateResponses.add(toolServiceResult.finalResponse());
+                        var result = Result.builder()
+                                .content(null)
+                                .tokenUsage(toolServiceResult.aggregateTokenUsage())
+                                .sources(augmentationResult == null ? null : augmentationResult.contents())
+                                .finishReason(TOOL_EXECUTION)
+                                .toolExecutions(toolServiceResult.toolExecutions())
+                                .intermediateResponses(intermediateResponses)
+                                .finalResponse(null)
+                                .toolApprovalRequest(toolServiceResult.toolApprovalRequest())
+                                .build();
+                        return fireEventAndReturn(invocationContext, result);
+                    }
+
+                    /**
+                     * What the method returns when the tool loop ended with an immediate return. A method that does
+                     * not return a {@link Result} returns the value of the tools of the LLM response that ended the
+                     * loop, which is the response the immediate-return rule was applied to: the tools of the earlier
+                     * rounds do not count.
+                     *
+                     * @param toolServiceContextBeforeLoop the context of the tools before the loop, for a result that
+                     *                                     does not tell the one the loop ended with
+                     */
                     private Object immediateToolReturnResult(
                             Method method,
                             InvocationContext invocationContext,
                             Type returnType,
                             boolean isReturnTypeResult,
                             AugmentationResult augmentationResult,
-                            ToolServiceContext toolServiceContext,
+                            ToolServiceContext toolServiceContextBeforeLoop,
                             ToolServiceResult toolServiceResult) {
 
                         if (isReturnTypeResult) {
@@ -1200,38 +1981,48 @@ class DefaultAiServices<T> extends AiServices<T> {
                         if (returnType == void.class || returnType == Void.class) {
                             return fireEventAndReturn(invocationContext, null);
                         }
-                        Set<ReturnBehavior> returnBehaviors = toolServiceResult.toolExecutions().stream()
-                                .map(execution -> toolServiceContext.returnBehavior(
-                                        execution.request().name()))
-                                .collect(Collectors.toSet());
-                        if (returnBehaviors.stream()
-                                .allMatch(returnBehavior -> returnBehavior == ReturnBehavior.IMMEDIATE
-                                        || returnBehavior == ReturnBehavior.IMMEDIATE_IF_LAST)) {
-                            int numNullResults = 0;
-                            ToolExecution lastNonNull = null;
-                            for (ToolExecution execution : toolServiceResult.toolExecutions()) {
-                                if (execution.resultObject() == null) {
-                                    numNullResults++;
-                                } else {
-                                    lastNonNull = execution;
-                                }
-                            }
-                            if (numNullResults
-                                    == toolServiceResult.toolExecutions().size()) {
-                                return fireEventAndReturn(invocationContext, null);
-                            } else if (numNullResults + 1
-                                            == toolServiceResult
-                                                    .toolExecutions()
-                                                    .size()
-                                    && resolvesToType(lastNonNull.resultObject(), returnType)) {
-                                return fireEventAndReturn(invocationContext, lastNonNull.resultObject());
-                            }
+                        List<ToolExecution> toolExecutions = toolServiceResult.lastRoundToolExecutions();
+                        // the context of the result also has the tools that a dynamic provider added during the loop;
+                        // the result of the tool loop of an integration may not tell it
+                        ToolServiceContext toolServiceContext = toolServiceResult.toolServiceContext() != null
+                                ? toolServiceResult.toolServiceContext()
+                                : toolServiceContextBeforeLoop;
+                        String toolsNotImmediate = toolExecutions.stream()
+                                .map(execution -> execution.request().name())
+                                .distinct()
+                                .filter(toolName -> toolServiceContext.returnBehavior(toolName) == ReturnBehavior.TO_LLM)
+                                .map(toolName -> "'" + toolName + "'")
+                                .collect(Collectors.joining(", "));
+                        if (!toolsNotImmediate.isEmpty()) {
+                            // before a last IMMEDIATE_IF_LAST tool: there is no answer of the LLM to return either
                             throw illegalConfiguration(
-                                    "AI Service method '%s' call cannot resolve return type from tool executions with ReturnBehavior.%s/%s. Use %s as your return type.",
-                                    method.getName(), IMMEDIATE, IMMEDIATE_IF_LAST, Result.class.getName());
+                                    "AI Service method '%s' cannot return the result of a tool with ReturnBehavior.%s/%s, because the LLM also called %s: the result of a tool with ReturnBehavior.%s is meant for the LLM, which was not called again. Use %s as your return type.",
+                                    method.getName(),
+                                    IMMEDIATE,
+                                    IMMEDIATE_IF_LAST,
+                                    toolsNotImmediate,
+                                    ReturnBehavior.TO_LLM,
+                                    Result.class.getName());
                         }
-
-                        return fallThroughToOutputProcessing;
+                        int numNullResults = 0;
+                        Object lastNonNull = null;
+                        for (ToolExecution execution : toolExecutions) {
+                            Object value = immediateResult(execution, returnType, method);
+                            if (value == null) {
+                                numNullResults++;
+                            } else {
+                                lastNonNull = value;
+                            }
+                        }
+                        if (numNullResults == toolExecutions.size()) {
+                            return fireEventAndReturn(invocationContext, null);
+                        } else if (numNullResults + 1 == toolExecutions.size()
+                                && resolvesToType(lastNonNull, returnType)) {
+                            return fireEventAndReturn(invocationContext, lastNonNull);
+                        }
+                        throw illegalConfiguration(
+                                "AI Service method '%s' call cannot resolve return type from tool executions with ReturnBehavior.%s/%s. Use %s as your return type.",
+                                method.getName(), IMMEDIATE, IMMEDIATE_IF_LAST, Result.class.getName());
                     }
 
                     private Object finishToolServiceResult(
@@ -1272,10 +2063,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                     }
 
                     private Object fireEventAndReturn(InvocationContext invocationContext, Object result) {
-                        context.eventListenerRegistrar.fireEvent(AiServiceCompletedEvent.builder()
-                                .invocationContext(invocationContext)
-                                .result(result)
-                                .build());
+                        TerminalEvents.fireCompleted(context.eventListenerRegistrar, invocationContext, result);
                         return result;
                     }
 
@@ -1358,7 +2146,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                         InvocationContext invocationContext = baseInvocationContext.toBuilder()
                                 .userMessage(userMessage)
                                 .build();
-                        return new GuardedInput(userMessage, invocationContext);
+                        return new GuardedInput(userMessage, guardedUserMessage, invocationContext);
                     }
 
                     private UserMessage appendOutputFormatInstructions(Type returnType, UserMessage userMessage) {
@@ -1387,15 +2175,18 @@ class DefaultAiServices<T> extends AiServices<T> {
                     }
 
                     private CompletableFuture<Moderation> triggerModerationIfNeeded(
-                            Method method, List<ChatMessage> messages) {
+                            Method method, List<ChatMessage> messages, InvocationContext invocationContext) {
                         if (method.isAnnotationPresent(Moderate.class)) {
-                            Executor executor = DefaultExecutorProvider.getDefaultExecutor();
+                            Executor executor = CapturedContextSupport.restoringIn(
+                                    DefaultExecutorProvider.getDefaultExecutor(), invocationContext);
                             return CompletableFuture.supplyAsync(
                                     () -> {
                                         List<ChatMessage> messagesToModerate = removeToolMessages(messages);
-                                        return context.moderationModel
-                                                .moderate(messagesToModerate)
-                                                .content();
+                                        return CurrentInvocation.callWith(
+                                                invocationContext,
+                                                () -> context.moderationModel
+                                                        .moderate(messagesToModerate)
+                                                        .content());
                                     },
                                     executor);
                         }
@@ -1419,8 +2210,209 @@ class DefaultAiServices<T> extends AiServices<T> {
         result.completeExceptionally(cause instanceof CancellationException ? new CompletionException(cause) : cause);
     }
 
+    /**
+     * What a resume prepared before it continues the conversation.
+     */
+    private record ResumeSetup(
+            ToolApprovalResponse response,
+            Object memoryId,
+            InvocationContext invocationContext,
+            AiMessage suspendedAiMessage,
+            List<ChatMessage> messages,
+            Type returnType,
+            boolean returnsImage,
+            GuardrailRequestParams commonGuardrailParam,
+            ToolServiceContext toolServiceContext,
+            ChatRequestParameters parameters,
+            ChatRequest chatRequest) {
+
+        /**
+         * The setup once the resume started: the suspended LLM response and the conversation without the suspension.
+         */
+        ResumeSetup started(ToolService.ResumeStart start) {
+            return new ResumeSetup(
+                    response,
+                    memoryId,
+                    invocationContext,
+                    start.suspendedAiMessage(),
+                    start.messages(),
+                    returnType,
+                    returnsImage,
+                    commonGuardrailParam,
+                    toolServiceContext,
+                    parameters,
+                    chatRequest);
+        }
+    }
+
+    /**
+     * Whether an AI Service method resumes a suspended invocation: it takes a {@link ToolApprovalResponse}.
+     */
+    static boolean isResumeMethod(Method method) {
+        return Arrays.stream(method.getParameterTypes()).anyMatch(ToolApprovalResponse.class::equals);
+    }
+
+    /**
+     * The {@link ToolApprovalResponse} argument of a resume method. Besides it, a resume method can only take a
+     * {@link MemoryId} and {@link InvocationParameters}.
+     */
+    private static ToolApprovalResponse resumeArgument(Method method, Object[] args) {
+        AiServiceValidation.ensureResumeParameters(method);
+        Parameter[] parameters = method.getParameters();
+        for (int i = 0; i < parameters.length; i++) {
+            if (parameters[i].getType() == ToolApprovalResponse.class) {
+                return ensureNotNull((ToolApprovalResponse) args[i], "toolApprovalResponse");
+            }
+        }
+        throw new IllegalStateException("The AI Service method '" + method.getName() + "' does not resume");
+    }
+
+    /**
+     * The method of the AI Service that suspended, by the key of its {@link ToolApprovalRequest}; empty when the AI
+     * Service no longer has it, for example after a rename.
+     */
+    private Optional<Method> suspendedMethod(String suspendedMethodKey) {
+        return Arrays.stream(context.aiServiceClass.getMethods())
+                .filter(method -> methodKey(method).equals(suspendedMethodKey))
+                .findFirst();
+    }
+
+    /**
+     * A resume method returns what the suspended method returns, in its own mode: it picks blocking, asynchronous or
+     * streaming, while the content type, the response format and the output guardrails come from the suspended method.
+     */
+    private static void ensureResumable(Method resumeMethod, Method suspendedMethod) {
+        Type resumeContent = suspensionContentType(resumeMethod.getGenericReturnType());
+        Type suspendedContent = suspensionContentType(suspendedMethod.getGenericReturnType());
+        if (!resumeContent.equals(suspendedContent)) {
+            throw illegalConfiguration(
+                    "The AI Service method '%s' cannot resume an invocation of '%s': it returns %s, but '%s' returns"
+                            + " %s. Return the same type, in any mode (Result<T>, CompletableFuture<Result<T>>,"
+                            + " TokenStream or a publisher of AiServiceStreamingEvent)",
+                    resumeMethod.getName(),
+                    suspendedMethod.getName(),
+                    resumeContent.getTypeName(),
+                    suspendedMethod.getName(),
+                    suspendedContent.getTypeName());
+        }
+    }
+
+    /**
+     * The type of what an invocation that can suspend returns, without the mode around it: {@code T} of
+     * {@code Result<T>} and {@code CompletableFuture<Result<T>>}, and the streaming type of a streaming method.
+     */
+    private static Type resolveFirstGenericParameterTypeOrNull(Type type) {
+        return (type instanceof ParameterizedType parameterized && parameterized.getActualTypeArguments().length > 0)
+                ? parameterized.getActualTypeArguments()[0]
+                : null;
+    }
+
+    static Type suspensionContentType(Type returnType) {
+        if (returnType == TokenStream.class
+                || resolveFirstGenericParameterTypeOrNull(returnType) == AiServiceStreamingEvent.class) {
+            return String.class; // a stream of text
+        }
+        Type type = returnType;
+        Type firstParameter = resolveFirstGenericParameterTypeOrNull(type);
+        if (!typeHasRawClass(type, Result.class) && firstParameter != null && typeHasRawClass(firstParameter, Result.class)) {
+            type = firstParameter; // CompletableFuture, CompletionStage or an adapted type, such as Mono<Result<T>>
+        }
+        if (typeHasRawClass(type, Result.class)) {
+            type = resolveFirstGenericParameterType(type);
+        }
+        return type;
+    }
+
+    /**
+     * The tool context of an invocation, with the key of its method, which a suspended invocation reports.
+     */
+    private static ToolServiceContext withMethodKey(ToolServiceContext toolServiceContext, Method method) {
+        return (toolServiceContext instanceof ToolServiceContext.Empty)
+                ? toolServiceContext
+                : toolServiceContext.toBuilder().methodKey(methodKey(method)).build();
+    }
+
+    /**
+     * What the model-based tool call policies review instead of the stored user message, when retrieved content was
+     * added to it: the message as the user wrote it, and the retrieved texts, which the policies mark as not written by
+     * the user. {@code null} when tool approval is off, when nothing was retrieved, and when an input guardrail changed
+     * the message: the policies then review the stored message, so that what a guardrail removed, such as personal
+     * data, never reaches them.
+     */
+    private @Nullable ReviewInput reviewInput(
+            Method method,
+            Object[] args,
+            UserMessage originalUserMessage,
+            @Nullable AugmentationResult augmentationResult,
+            UserMessage beforeInputGuardrails,
+            UserMessage afterInputGuardrails) {
+        if (!context.toolService.isToolApprovalEnabled()
+                || augmentationResult == null
+                || isNullOrEmpty(augmentationResult.contents())
+                || !afterInputGuardrails.equals(beforeInputGuardrails)) {
+            return null;
+        }
+        List<String> retrievedTexts = augmentationResult.contents().stream()
+                .map(content -> content.textSegment())
+                .filter(Objects::nonNull)
+                .map(TextSegment::text)
+                .toList();
+        return new ReviewInput(addContentsToUserMessage(method, args, originalUserMessage), retrievedTexts);
+    }
+
+    private record ReviewInput(UserMessage userMessage, List<String> retrievedTexts) {}
+
+    private static ToolServiceContext withReviewInput(
+            ToolServiceContext toolServiceContext, @Nullable ReviewInput reviewInput) {
+        return (toolServiceContext instanceof ToolServiceContext.Empty || reviewInput == null)
+                ? toolServiceContext
+                : toolServiceContext.toBuilder()
+                        .userMessageForReview(reviewInput.userMessage())
+                        .retrievedTextsForReview(reviewInput.retrievedTexts())
+                        .build();
+    }
+
+    /**
+     * The key of an AI Service method, as a suspended invocation reports it in
+     * {@link ToolApprovalRequest#suspendedMethodKey()}: the class that declares the method, its name and its parameter
+     * types, for example {@code com.example.Assistant#chat(java.lang.String,java.lang.String)}.
+     */
+    static String methodKey(Method method) {
+        return method.getDeclaringClass().getName() + "#" + method.getName()
+                + Arrays.stream(method.getParameterTypes())
+                        .map(Class::getTypeName)
+                        .collect(Collectors.joining(",", "(", ")"));
+    }
+
     private static boolean resolvesToType(Object o, Type returnType) {
         return o != null && returnType instanceof Class && ((Class) returnType).isAssignableFrom(o.getClass());
+    }
+
+    /**
+     * What an execution of a tool with an immediate {@link ReturnBehavior} returns from a method whose return type is
+     * not {@link Result}: the object the tool returned. When a tool output guardrail rewrote the result, that object is
+     * gone (it no longer matches what the LLM sees, and returning it would bypass the rewrite), so a {@code String}
+     * method gets the text of the rewritten result, and any other return type fails.
+     */
+    private static Object immediateResult(ToolExecution execution, Type returnType, Method method) {
+        if (!execution.isResultReplaced()) {
+            return execution.resultObject();
+        }
+        if (returnType != String.class) {
+            throw illegalConfiguration(
+                    "AI Service method '%s' cannot return the result of tool '%s' with ReturnBehavior.%s/%s: a tool output guardrail rewrote the result, so there is no object returned by the tool. Use %s as your return type.",
+                    method.getName(), execution.request().name(), IMMEDIATE, IMMEDIATE_IF_LAST, Result.class.getName());
+        }
+        var texts = execution.resultContents().stream()
+                .filter(TextContent.class::isInstance)
+                .map(content -> ((TextContent) content).text())
+                .toList();
+        if (texts.isEmpty()) {
+            throw illegalConfiguration(
+                    "AI Service method '%s' cannot return the result of tool '%s' with ReturnBehavior.%s/%s as a String: a tool output guardrail rewrote the result to contents without text. Use %s as your return type.",
+                    method.getName(), execution.request().name(), IMMEDIATE, IMMEDIATE_IF_LAST, Result.class.getName());
+        }
+        return String.join("\n", texts);
     }
 
     private UserMessage invokeInputGuardrails(
@@ -1447,27 +2439,55 @@ class DefaultAiServices<T> extends AiServices<T> {
             UserMessage userMessage,
             GuardrailRequestParams commonGuardrailParams) {
 
-        if (guardrailService.hasInputGuardrails(method)) {
-            var inputGuardrailRequest = InputGuardrailRequest.builder()
-                    .userMessage(userMessage)
-                    .commonParams(commonGuardrailParams)
-                    .build();
-            return guardrailService.executeGuardrailsAsync(method, inputGuardrailRequest);
-        }
+        return failOnThrow(() -> {
+            if (guardrailService.hasInputGuardrails(method)) {
+                var inputGuardrailRequest = InputGuardrailRequest.builder()
+                        .userMessage(userMessage)
+                        .commonParams(commonGuardrailParams)
+                        .build();
+                return guardrailService.executeGuardrailsAsync(method, inputGuardrailRequest);
+            }
 
-        return CompletableFuture.completedFuture(userMessage);
+            return CompletableFuture.completedFuture(userMessage);
+        });
     }
 
     /**
      * The (possibly rewritten) user message produced by the input guardrails together with the
      * {@link InvocationContext} carrying it, as prepared for dispatch.
      */
-    private record GuardedInput(UserMessage userMessage, InvocationContext invocationContext) {}
+    private record GuardedInput(
+            UserMessage userMessage, UserMessage guardedUserMessage, InvocationContext invocationContext) {}
+
+    /**
+     * Output guardrails retry and reprompt from the chat memory, so without one they get a temporary memory holding
+     * this call's conversation.
+     */
+    private static GuardrailRequestParams outputGuardrailParams(
+            GuardrailService guardrailService,
+            Method method,
+            GuardrailRequestParams commonGuardrailParams,
+            ToolServiceResult toolServiceResult) {
+        if (commonGuardrailParams.chatMemory() != null || !guardrailService.hasOutputGuardrails(method)) {
+            return commonGuardrailParams;
+        }
+        ChatMemory temporaryMemory = MessageWindowChatMemory.withMaxMessages(Integer.MAX_VALUE);
+        temporaryMemory.add(toolServiceResult.messages());
+        return commonGuardrailParams.toBuilder().chatMemory(temporaryMemory).build();
+    }
+
+    /**
+     * The request that produced the final response: the last request of the tool loop, or the request that started it.
+     */
+    private static ChatRequest lastChatRequest(ToolServiceResult toolServiceResult, ChatRequest chatRequest) {
+        return toolServiceResult.lastChatRequest() != null ? toolServiceResult.lastChatRequest() : chatRequest;
+    }
 
     private <T> T invokeOutputGuardrails(
             GuardrailService guardrailService,
             Method method,
             ChatResponse responseFromLLM,
+            ChatRequest chatRequest,
             ChatExecutor chatExecutor,
             GuardrailRequestParams commonGuardrailParams) {
 
@@ -1476,6 +2496,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                     .responseFromLLM(responseFromLLM)
                     .chatExecutor(chatExecutor)
                     .requestParams(commonGuardrailParams)
+                    .chatRequest(chatRequest)
                     .build();
             return guardrailService.executeGuardrails(method, outputGuardrailRequest);
         }
@@ -1487,19 +2508,23 @@ class DefaultAiServices<T> extends AiServices<T> {
             GuardrailService guardrailService,
             Method method,
             ChatResponse responseFromLLM,
+            ChatRequest chatRequest,
             ChatExecutor chatExecutor,
             GuardrailRequestParams commonGuardrailParams) {
 
-        if (guardrailService.hasOutputGuardrails(method)) {
-            var outputGuardrailRequest = OutputGuardrailRequest.builder()
-                    .responseFromLLM(responseFromLLM)
-                    .chatExecutor(chatExecutor)
-                    .requestParams(commonGuardrailParams)
-                    .build();
-            return guardrailService.executeGuardrailsAsync(method, outputGuardrailRequest);
-        }
+        return failOnThrow(() -> {
+            if (guardrailService.hasOutputGuardrails(method)) {
+                var outputGuardrailRequest = OutputGuardrailRequest.builder()
+                        .responseFromLLM(responseFromLLM)
+                        .chatExecutor(chatExecutor)
+                        .requestParams(commonGuardrailParams)
+                        .chatRequest(chatRequest)
+                        .build();
+                return guardrailService.executeGuardrailsAsync(method, outputGuardrailRequest);
+            }
 
-        return CompletableFuture.completedFuture((T) responseFromLLM);
+            return CompletableFuture.completedFuture((T) responseFromLLM);
+        });
     }
 
     private Optional<SystemMessage> prepareSystemMessage(
@@ -1701,6 +2726,7 @@ class DefaultAiServices<T> extends AiServices<T> {
         for (int i = 0; i < parameters.length; i++) {
             if (parameters[i].isAnnotationPresent(dev.langchain4j.service.UserMessage.class)) {
                 if (args[i] instanceof Content content) {
+                    hasTextContent |= content instanceof TextContent;
                     contents.add(content);
                 } else if (isListOfContents(args[i])) {
                     hasTextContent |= ((List<Content>) args[i]).stream().anyMatch(TextContent.class::isInstance);

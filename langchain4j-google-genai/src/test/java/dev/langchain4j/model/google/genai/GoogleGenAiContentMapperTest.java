@@ -10,37 +10,55 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.google.genai.types.Blob;
 import com.google.genai.types.Candidate;
+import com.google.genai.types.CodeExecutionResult;
 import com.google.genai.types.Content;
+import com.google.genai.types.ExecutableCode;
 import com.google.genai.types.FinishReason;
 import com.google.genai.types.FinishReason.Known;
 import com.google.genai.types.FunctionCall;
 import com.google.genai.types.GenerateContentResponse;
 import com.google.genai.types.GenerateContentResponseUsageMetadata;
 import com.google.genai.types.Part;
+import com.google.genai.types.ToolCall;
+import com.google.genai.types.ToolResponse;
 import com.google.genai.types.Transcription;
 import com.google.genai.types.WordInfo;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.audio.Audio;
 import dev.langchain4j.data.image.Image;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.AudioContent;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ChatMessageDeserializer;
+import dev.langchain4j.data.message.ChatMessageSerializer;
 import dev.langchain4j.data.message.ChatMessageType;
 import dev.langchain4j.data.message.ImageContent;
+import dev.langchain4j.data.message.PdfFileContent;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.data.message.VideoContent;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class GoogleGenAiContentMapperTest {
 
@@ -122,17 +140,71 @@ class GoogleGenAiContentMapperTest {
     }
 
     @Test
-    void should_convert_user_message_with_image_file_url(@TempDir Path tempDir) throws Exception {
+    void should_convert_user_message_with_image_read_from_a_local_file(@TempDir Path tempDir) throws Exception {
         Path imgFile = tempDir.resolve("test.png");
         Files.write(imgFile, "fake-image-data".getBytes());
 
-        Image image = Image.builder().url(imgFile.toUri()).build();
-        UserMessage message = UserMessage.from(new ImageContent(image));
+        UserMessage message = UserMessage.from(ImageContent.from(imgFile, "image/png"));
 
         Content result = GoogleGenAiContentMapper.toContent(message);
 
         assertThat(result.role().get()).isEqualTo("user");
-        assertThat(result.parts().get()).hasSize(1);
+        Blob blob = result.parts().get().get(0).inlineData().get();
+        assertThat(blob.data()).hasValue("fake-image-data".getBytes());
+        assertThat(blob.mimeType()).hasValue("image/png");
+    }
+
+    static Stream<Arguments> mediaGivenByUrl() {
+        return Stream.of(
+                Arguments.of(ImageContent.from("https://example.com/photos/cat.png"), "image/png"),
+                Arguments.of(ImageContent.from("http://example.com/photos/cat.png"), "image/png"),
+                Arguments.of(AudioContent.from("https://example.com/audio/speech.mp3"), "audio/mp3"),
+                Arguments.of(VideoContent.from("https://example.com/video/clip.mp4"), "video/mp4"),
+                Arguments.of(PdfFileContent.from("https://example.com/docs/report.pdf"), "application/pdf"),
+                Arguments.of(ImageContent.from("gs://bucket/image.png"), "image/png"),
+                Arguments.of(ImageContent.from("HTTPS://example.com/photos/cat.png"), "image/png"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("mediaGivenByUrl")
+    void should_pass_media_urls_on_to_gemini(dev.langchain4j.data.message.Content content, String mimeType) {
+        Content result = GoogleGenAiContentMapper.toContent(UserMessage.from(content));
+
+        Part part = result.parts().get().get(0);
+        assertThat(part.inlineData()).isEmpty();
+        assertThat(part.fileData().get().fileUri()).hasValue(urlOf(content));
+        assertThat(part.fileData().get().mimeType()).hasValue(mimeType);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"file:///etc/hosts.png", "/home/me/cat.png", "cat.png", "ftp://example.com/cat.png"})
+    void should_reject_media_given_by_other_urls(String url) {
+        for (dev.langchain4j.data.message.Content content : List.of(
+                ImageContent.from(url),
+                AudioContent.from(url),
+                VideoContent.from(url),
+                PdfFileContent.from(url))) {
+
+            assertThatThrownBy(() -> GoogleGenAiContentMapper.toContent(UserMessage.from(content)))
+                    .isExactlyInstanceOf(UnsupportedFeatureException.class)
+                    .hasMessage(GoogleGenAiContentMapper.URL_NOT_SUPPORTED);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"file:///tmp/imagen-image-1.png", "https://example.com/photos/cat.png"})
+    void should_send_the_content_of_media_that_has_both_content_and_a_url(String url) {
+        Image image = Image.builder()
+                .url(url)
+                .base64Data(Base64.getEncoder().encodeToString(new byte[] {1, 2, 3}))
+                .build();
+
+        Content result = GoogleGenAiContentMapper.toContent(UserMessage.from(ImageContent.from(image)));
+
+        Part part = result.parts().get().get(0);
+        assertThat(part.fileData()).isEmpty();
+        assertThat(part.inlineData().get().data()).hasValue(new byte[] {1, 2, 3});
+        assertThat(part.inlineData().get().mimeType()).hasValue("image/png");
     }
 
     @Test
@@ -538,28 +610,29 @@ class GoogleGenAiContentMapperTest {
     }
 
     @Test
-    void should_throw_when_reading_nonexistent_file() {
-        Image image =
-                Image.builder().url(URI.create("file:///nonexistent/file.png")).build();
-        UserMessage message = UserMessage.from(new ImageContent(image));
-
-        assertThatThrownBy(() -> GoogleGenAiContentMapper.toContent(message))
-                .isInstanceOf(RuntimeException.class)
-                .hasMessageContaining("nonexistent")
-                .hasMessageContaining("file.png");
-    }
-
-    @Test
-    void should_convert_user_message_with_image_url_and_explicit_mime_type(@TempDir Path tempDir) throws Exception {
-        Path imgFile = tempDir.resolve("test.dat");
-        Files.write(imgFile, "fake-image-data".getBytes());
-
-        Image image = Image.builder().url(imgFile.toUri()).mimeType("image/png").build();
+    void should_convert_user_message_with_image_url_and_explicit_mime_type() {
+        Image image = Image.builder()
+                .url("https://example.com/photos?id=42")
+                .mimeType("image/png")
+                .build();
         UserMessage message = UserMessage.from(new ImageContent(image));
 
         Content result = GoogleGenAiContentMapper.toContent(message);
 
         assertThat(result.parts().get()).hasSize(1);
+        assertThat(result.parts().get().get(0).fileData().get().fileUri()).hasValue("https://example.com/photos?id=42");
+        assertThat(result.parts().get().get(0).fileData().get().mimeType()).hasValue("image/png");
+    }
+
+    private static String urlOf(dev.langchain4j.data.message.Content content) {
+        if (content instanceof ImageContent image) {
+            return image.image().url().toString();
+        } else if (content instanceof AudioContent audio) {
+            return audio.audio().url().toString();
+        } else if (content instanceof VideoContent video) {
+            return video.video().url().toString();
+        }
+        return ((PdfFileContent) content).pdfFile().url().toString();
     }
 
     @Test
@@ -590,10 +663,22 @@ class GoogleGenAiContentMapperTest {
         assertThat(GoogleGenAiContentMapper.mapFinishReason(new FinishReason(Known.SAFETY)))
                 .isEqualTo(CONTENT_FILTER);
 
+        assertThat(GoogleGenAiContentMapper.mapFinishReason(new FinishReason(Known.ESCALATION)))
+                .isEqualTo(CONTENT_FILTER);
+
+        assertThat(GoogleGenAiContentMapper.mapFinishReason(new FinishReason(Known.MODEL_ARMOR)))
+                .isEqualTo(CONTENT_FILTER);
+
         assertThat(GoogleGenAiContentMapper.mapFinishReason(new FinishReason(Known.OTHER)))
                 .isEqualTo(OTHER);
 
         assertThat(GoogleGenAiContentMapper.mapFinishReason(new FinishReason(Known.TOO_MANY_TOOL_CALLS)))
+                .isEqualTo(OTHER);
+
+        assertThat(GoogleGenAiContentMapper.mapFinishReason(new FinishReason(Known.MISSING_THOUGHT_SIGNATURE)))
+                .isEqualTo(OTHER);
+
+        assertThat(GoogleGenAiContentMapper.mapFinishReason(new FinishReason(Known.PUP_LIMITED_DISABLED)))
                 .isEqualTo(OTHER);
     }
 
@@ -1148,6 +1233,547 @@ class GoogleGenAiContentMapperTest {
                 responseWithParts(Part.builder().inlineData(blob).build()), "gemini-2.5-flash-image");
 
         assertThat(result.aiMessage().images()).isEmpty();
+        assertThat(result.aiMessage().audios()).isEmpty();
+    }
+
+    @Test
+    void should_collect_generated_audio_from_inline_data() {
+        byte[] wavBytes = "fake-wav-bytes".getBytes(StandardCharsets.UTF_8);
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(
+                responseWithParts(imagePart(wavBytes, "audio/wav")), "gemini-3.8-flash-tts");
+
+        assertThat(result.aiMessage().images()).isEmpty();
+        List<Audio> generatedAudio = result.aiMessage().audios();
+        assertThat(generatedAudio).hasSize(1);
+        assertThat(generatedAudio.get(0).mimeType()).isEqualTo("audio/wav");
+        assertThat(generatedAudio.get(0).base64Data())
+                .isEqualTo(Base64.getEncoder().encodeToString(wavBytes));
+    }
+
+    @Test
+    void should_map_initial_prompt_token_count_for_multi_hop_continuation() {
+        GenerateContentResponse response = GenerateContentResponse.builder()
+                .candidates(List.of(Candidate.builder()
+                        .content(Content.builder()
+                                .parts(Part.builder().text("Continued answer").build())
+                                .build())
+                        .build()))
+                .usageMetadata(GenerateContentResponseUsageMetadata.builder()
+                        .promptTokenCount(30)
+                        .firstHopPromptTokenCount(12)
+                        .candidatesTokenCount(15)
+                        .totalTokenCount(45)
+                        .build())
+                .build();
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "test-model");
+
+        GoogleGenAiTokenUsage tokenUsage = (GoogleGenAiTokenUsage) result.tokenUsage();
+        assertThat(tokenUsage.inputTokenCount()).isEqualTo(30);
+        assertThat(tokenUsage.initialPromptTokenCount()).isEqualTo(12);
+        assertThat(tokenUsage.outputTokenCount()).isEqualTo(15);
+        assertThat(tokenUsage.totalTokenCount()).isEqualTo(45);
+    }
+
+    @Test
+    void should_preserve_audio_transcription_segment_start_and_end_offsets() {
+        Transcription firstSegment = Transcription.builder()
+                .text("First segment.")
+                .speakerLabel("spk_1")
+                .startOffset(Duration.ofMillis(100))
+                .endOffset(Duration.ofMillis(1500))
+                .build();
+        Transcription secondSegment = Transcription.builder()
+                .text("Second segment.")
+                .speakerLabel("spk_2")
+                .startOffset(Duration.ofMillis(1600))
+                .endOffset(Duration.ofMillis(3200))
+                .build();
+
+        GenerateContentResponse response =
+                responseWithParts(transcriptionPart(firstSegment), transcriptionPart(secondSegment));
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "gemini-3.5-transcribe");
+
+        assertThat(result.aiMessage().text()).isEqualTo("First segment. Second segment.");
+        GoogleGenAiChatResponseMetadata metadata = (GoogleGenAiChatResponseMetadata) result.metadata();
+        List<Part> rawParts = metadata.rawResponse()
+                .candidates()
+                .orElseThrow()
+                .get(0)
+                .content()
+                .orElseThrow()
+                .parts()
+                .orElseThrow();
+        assertThat(rawParts.get(0).audioTranscription().orElseThrow().startOffset())
+                .hasValue(Duration.ofMillis(100));
+        assertThat(rawParts.get(0).audioTranscription().orElseThrow().endOffset())
+                .hasValue(Duration.ofMillis(1500));
+        assertThat(rawParts.get(1).audioTranscription().orElseThrow().startOffset())
+                .hasValue(Duration.ofMillis(1600));
+        assertThat(rawParts.get(1).audioTranscription().orElseThrow().endOffset())
+                .hasValue(Duration.ofMillis(3200));
+    }
+
+    @Test
+    void should_convert_multimodal_tool_execution_result_message_with_text_and_image() {
+        String base64Png = Base64.getEncoder().encodeToString("png-bytes".getBytes(StandardCharsets.UTF_8));
+        ToolExecutionResultMessage toolMessage = ToolExecutionResultMessage.builder()
+                .id("call-42")
+                .toolName("take_screenshot")
+                .contents(List.of(TextContent.from("Screenshot captured"), ImageContent.from(base64Png, "image/png")))
+                .build();
+
+        List<Content> contents = GoogleGenAiContentMapper.toContents(List.of(toolMessage), false);
+
+        assertThat(contents).hasSize(1);
+        Content content = contents.get(0);
+        assertThat(content.role()).hasValue("user");
+        List<Part> parts = content.parts().orElseThrow();
+        assertThat(parts).hasSize(2);
+        assertThat(parts.get(0).functionResponse()).isPresent();
+        assertThat(parts.get(0).functionResponse().get().id()).hasValue("call-42");
+        assertThat(parts.get(0).functionResponse().get().name()).hasValue("take_screenshot");
+        assertThat(parts.get(0).functionResponse().get().response()).hasValue(Map.of("result", "Screenshot captured"));
+        assertThat(parts.get(1).inlineData()).isPresent();
+        assertThat(parts.get(1).inlineData().get().mimeType()).hasValue("image/png");
+    }
+
+    @Test
+    void should_convert_multimodal_tool_execution_result_message_with_image_only() {
+        String base64Png = Base64.getEncoder().encodeToString("png-bytes".getBytes(StandardCharsets.UTF_8));
+        ToolExecutionResultMessage toolMessage = ToolExecutionResultMessage.builder()
+                .id("call-43")
+                .toolName("take_screenshot")
+                .contents(List.of(ImageContent.from(base64Png, "image/png")))
+                .build();
+
+        List<Content> contents = GoogleGenAiContentMapper.toContents(List.of(toolMessage), false);
+
+        assertThat(contents).hasSize(1);
+        List<Part> parts = contents.get(0).parts().orElseThrow();
+        assertThat(parts).hasSize(2);
+        assertThat(parts.get(0).functionResponse().orElseThrow().response()).hasValue(Map.of("result", ""));
+        assertThat(parts.get(1).inlineData()).isPresent();
+    }
+
+    @Test
+    void should_join_all_texts_of_multimodal_tool_execution_result_message() {
+        String base64Png = Base64.getEncoder().encodeToString("png-bytes".getBytes(StandardCharsets.UTF_8));
+        ToolExecutionResultMessage toolMessage = ToolExecutionResultMessage.builder()
+                .id("call-45")
+                .toolName("take_screenshot")
+                .contents(List.of(
+                        TextContent.from("Screenshot captured"),
+                        ImageContent.from(base64Png, "image/png"),
+                        TextContent.from("Resolution: 1920x1080")))
+                .build();
+
+        List<Content> contents = GoogleGenAiContentMapper.toContents(List.of(toolMessage), false);
+
+        List<Part> parts = contents.get(0).parts().orElseThrow();
+        assertThat(parts).hasSize(2);
+        assertThat(parts.get(0).functionResponse().orElseThrow().response())
+                .hasValue(Map.of("result", "Screenshot captured\nResolution: 1920x1080"));
+        assertThat(parts.get(1).inlineData()).isPresent();
+    }
+
+    @Test
+    void should_reject_unsupported_content_in_tool_execution_result_message() {
+        String base64Wav = Base64.getEncoder().encodeToString("wav-bytes".getBytes(StandardCharsets.UTF_8));
+        ToolExecutionResultMessage toolMessage = ToolExecutionResultMessage.builder()
+                .id("call-44")
+                .toolName("record_audio")
+                .contents(List.of(AudioContent.from(base64Wav, "audio/wav")))
+                .build();
+
+        assertThatThrownBy(() -> GoogleGenAiContentMapper.toContents(List.of(toolMessage), false))
+                .isExactlyInstanceOf(UnsupportedFeatureException.class)
+                .hasMessageContaining("does not support non-text content type 'AUDIO'");
+    }
+
+    @Test
+    void should_add_executed_code_and_its_output_to_text_when_requested() {
+        GenerateContentResponse response = responseWithParts(
+                codePart("PYTHON", "print(2**100)\n"),
+                resultPart("OUTCOME_OK", "1267650600228229401496703205376\n"),
+                Part.fromText("2**100 is 1267650600228229401496703205376."));
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "test-model", false, true);
+
+        assertThat(result.aiMessage().text())
+                .isEqualTo("Code executed:\n```python\nprint(2**100)\n```\n\n"
+                        + "Output:\n```\n1267650600228229401496703205376\n```\n\n"
+                        + "2**100 is 1267650600228229401496703205376.");
+    }
+
+    @Test
+    void should_leave_executed_code_out_of_text_by_default() {
+        GenerateContentResponse response = responseWithParts(
+                codePart("PYTHON", "print(2**100)\n"),
+                resultPart("OUTCOME_OK", "1267650600228229401496703205376\n"),
+                Part.fromText("2**100 is 1267650600228229401496703205376."));
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "test-model", false);
+
+        assertThat(result.aiMessage().text()).isEqualTo("2**100 is 1267650600228229401496703205376.");
+    }
+
+    @Test
+    void should_add_outcome_and_error_output_of_failed_code() {
+        GenerateContentResponse response = responseWithParts(
+                codePart("PYTHON", "print(1/0)"),
+                resultPart("OUTCOME_FAILED", "ZeroDivisionError: division by zero\n"),
+                Part.fromText("The code divides by zero."));
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "test-model", false, true);
+
+        assertThat(result.aiMessage().text())
+                .isEqualTo("Code executed:\n```python\nprint(1/0)\n```\n\n"
+                        + "Code execution failed: **OUTCOME_FAILED**\n```\nZeroDivisionError: division by zero\n```\n\n"
+                        + "The code divides by zero.");
+    }
+
+    @Test
+    void should_add_outcome_of_timed_out_code_without_output() {
+        GenerateContentResponse response =
+                responseWithParts(resultPart("OUTCOME_DEADLINE_EXCEEDED", null), Part.fromText("It took too long."));
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "test-model", false, true);
+
+        assertThat(result.aiMessage().text())
+                .isEqualTo("Code execution failed: **OUTCOME_DEADLINE_EXCEEDED**\n\nIt took too long.");
+    }
+
+    @Test
+    void should_close_code_block_when_output_has_no_trailing_new_line() {
+        GenerateContentResponse response = responseWithParts(resultPart("OUTCOME_OK", "42"));
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "test-model", false, true);
+
+        assertThat(result.aiMessage().text()).isEqualTo("Output:\n```\n42\n```\n\n");
+    }
+
+    @Test
+    void should_use_a_longer_fence_when_output_contains_backticks() {
+        GenerateContentResponse response = responseWithParts(resultPart("OUTCOME_OK", "```\nx = 1\n```\n"));
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "test-model", false, true);
+
+        assertThat(result.aiMessage().text()).isEqualTo("Output:\n````\n```\nx = 1\n```\n````\n\n");
+    }
+
+    @Test
+    void should_omit_empty_output_of_successful_code_and_keep_the_chart() {
+        GenerateContentResponse response = responseWithParts(
+                codePart("PYTHON", "plt.show()"),
+                resultPart("OUTCOME_OK", ""),
+                imagePart(new byte[] {1, 2, 3}, "image/png"),
+                Part.fromText("Here is the chart."));
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "test-model", false, true);
+
+        assertThat(result.aiMessage().text())
+                .isEqualTo("Code executed:\n```python\nplt.show()\n```\n\nHere is the chart.");
+        assertThat(result.aiMessage().images()).hasSize(1);
+    }
+
+    @Test
+    void should_use_python_when_language_is_missing_or_unspecified() {
+        GenerateContentResponse unspecified = responseWithParts(codePart("LANGUAGE_UNSPECIFIED", "x = 1"));
+        GenerateContentResponse missing = responseWithParts(Part.builder()
+                .executableCode(ExecutableCode.builder().code("x = 1"))
+                .build());
+
+        assertThat(GoogleGenAiContentMapper.toChatResponse(unspecified, "test-model", false, true)
+                        .aiMessage()
+                        .text())
+                .isEqualTo("Code executed:\n```python\nx = 1\n```\n\n");
+        assertThat(GoogleGenAiContentMapper.toChatResponse(missing, "test-model", false, true)
+                        .aiMessage()
+                        .text())
+                .isEqualTo("Code executed:\n```python\nx = 1\n```\n\n");
+    }
+
+    @Test
+    void should_keep_the_language_reported_for_the_code() {
+        GenerateContentResponse response = responseWithParts(codePart("JAVASCRIPT", "console.log(1)"));
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "test-model", false, true);
+
+        assertThat(result.aiMessage().text()).isEqualTo("Code executed:\n```javascript\nconsole.log(1)\n```\n\n");
+    }
+
+    @Test
+    void should_keep_thought_signature_of_last_part_when_code_part_has_one() {
+        GenerateContentResponse response = responseWithParts(
+                Part.builder()
+                        .executableCode(
+                                ExecutableCode.builder().language("PYTHON").code("x = 1"))
+                        .thoughtSignature("code-signature".getBytes())
+                        .build(),
+                resultPart("OUTCOME_OK", "1\n"),
+                Part.builder()
+                        .text("x is 1.")
+                        .thoughtSignature("answer-signature".getBytes())
+                        .build());
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "test-model", false, true);
+
+        assertThat(result.aiMessage().attribute("thought_signature", String.class))
+                .isEqualTo(Base64.getEncoder().encodeToString("answer-signature".getBytes()));
+    }
+
+    @Test
+    void should_separate_executed_code_from_preceding_text() {
+        GenerateContentResponse response = responseWithParts(
+                Part.fromText("Let me calculate that with Python:"),
+                codePart("PYTHON", "print(6 * 7)"),
+                resultPart("OUTCOME_OK", "42\n"),
+                Part.fromText("6 times 7 is 42."));
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "test-model", false, true);
+
+        assertThat(result.aiMessage().text())
+                .isEqualTo("Let me calculate that with Python:\n\n"
+                        + "Code executed:\n```python\nprint(6 * 7)\n```\n\n"
+                        + "Output:\n```\n42\n```\n\n"
+                        + "6 times 7 is 42.");
+    }
+
+    @Test
+    void should_complete_the_blank_line_before_executed_code() {
+        GenerateContentResponse oneNewLine = responseWithParts(Part.fromText("First:\n"), codePart("PYTHON", "x = 1"));
+        GenerateContentResponse blankLine = responseWithParts(Part.fromText("First:\n\n"), codePart("PYTHON", "x = 1"));
+
+        assertThat(GoogleGenAiContentMapper.toChatResponse(oneNewLine, "test-model", false, true)
+                        .aiMessage()
+                        .text())
+                .isEqualTo("First:\n\nCode executed:\n```python\nx = 1\n```\n\n");
+        assertThat(GoogleGenAiContentMapper.toChatResponse(blankLine, "test-model", false, true)
+                        .aiMessage()
+                        .text())
+                .isEqualTo("First:\n\nCode executed:\n```python\nx = 1\n```\n\n");
+    }
+
+    @Test
+    void should_separate_each_round_of_code_execution_from_text_in_between() {
+        GenerateContentResponse response = responseWithParts(
+                codePart("PYTHON", "print(6 * 7)"),
+                resultPart("OUTCOME_OK", "42\n"),
+                Part.fromText("Now the square:"),
+                codePart("PYTHON", "print(42 ** 2)"),
+                resultPart("OUTCOME_OK", "1764\n"));
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "test-model", false, true);
+
+        assertThat(result.aiMessage().text())
+                .isEqualTo("Code executed:\n```python\nprint(6 * 7)\n```\n\n"
+                        + "Output:\n```\n42\n```\n\n"
+                        + "Now the square:\n\n"
+                        + "Code executed:\n```python\nprint(42 ** 2)\n```\n\n"
+                        + "Output:\n```\n1764\n```\n\n");
+    }
+
+    @Test
+    void should_separate_code_output_from_preceding_text() {
+        GenerateContentResponse succeeded =
+                responseWithParts(Part.fromText("It printed:"), resultPart("OUTCOME_OK", "42\n"));
+        GenerateContentResponse failed =
+                responseWithParts(Part.fromText("It failed:"), resultPart("OUTCOME_FAILED", null));
+
+        assertThat(GoogleGenAiContentMapper.toChatResponse(succeeded, "test-model", false, true)
+                        .aiMessage()
+                        .text())
+                .isEqualTo("It printed:\n\nOutput:\n```\n42\n```\n\n");
+        assertThat(GoogleGenAiContentMapper.toChatResponse(failed, "test-model", false, true)
+                        .aiMessage()
+                        .text())
+                .isEqualTo("It failed:\n\nCode execution failed: **OUTCOME_FAILED**\n\n");
+    }
+
+    @Test
+    void should_separate_executed_code_from_text_streamed_before_it() {
+        GenerateContentResponse response = responseWithParts(codePart("PYTHON", "x = 1"));
+
+        assertThat(GoogleGenAiContentMapper.toChatResponse(response, "test-model", false, true, "Let me check:")
+                        .aiMessage()
+                        .text())
+                .isEqualTo("\n\nCode executed:\n```python\nx = 1\n```\n\n");
+        assertThat(GoogleGenAiContentMapper.toChatResponse(response, "test-model", false, true, "Let me check:\n\n")
+                        .aiMessage()
+                        .text())
+                .isEqualTo("Code executed:\n```python\nx = 1\n```\n\n");
+    }
+
+    @Test
+    void should_keep_server_side_tool_parts_in_the_order_they_were_received() {
+        Part searchCall = searchCallPart();
+        Part searchResponse = searchResponsePart();
+        GenerateContentResponse response = responseWithParts(searchCall, searchResponse, functionCallPart());
+
+        AiMessage aiMessage =
+                GoogleGenAiContentMapper.toChatResponse(response, "test-model").aiMessage();
+
+        assertThat(aiMessage.attribute("server_side_tool_parts", List.class))
+                .containsExactly(searchCall.toJson(), searchResponse.toJson());
+        assertThat(aiMessage.toolExecutionRequests()).hasSize(1);
+    }
+
+    @Test
+    void should_keep_executed_code_and_its_result_as_server_side_tool_parts() {
+        Part code = Part.builder()
+                .executableCode(ExecutableCode.builder().language("PYTHON").code("print(6 * 7)"))
+                .thoughtSignature("code-signature".getBytes())
+                .build();
+        Part result = resultPart("OUTCOME_OK", "42\n");
+        GenerateContentResponse response = responseWithParts(code, result, functionCallPart());
+
+        AiMessage aiMessage =
+                GoogleGenAiContentMapper.toChatResponse(response, "test-model").aiMessage();
+
+        assertThat(aiMessage.text()).isNull();
+        assertThat(aiMessage.attribute("server_side_tool_parts", List.class))
+                .containsExactly(code.toJson(), result.toJson());
+    }
+
+    @Test
+    void should_not_keep_executed_code_as_server_side_tool_parts_when_it_is_added_to_the_text() {
+        Part searchCall = searchCallPart();
+        GenerateContentResponse response = responseWithParts(
+                searchCall, codePart("PYTHON", "print(6 * 7)"), resultPart("OUTCOME_OK", "42\n"), functionCallPart());
+
+        AiMessage aiMessage = GoogleGenAiContentMapper.toChatResponse(response, "test-model", false, true)
+                .aiMessage();
+
+        assertThat(aiMessage.text()).contains("print(6 * 7)").contains("42");
+        assertThat(aiMessage.attribute("server_side_tool_parts", List.class)).containsExactly(searchCall.toJson());
+    }
+
+    @Test
+    void should_send_back_server_side_tool_parts_before_the_function_call() {
+        Part searchCall = searchCallPart();
+        Part searchResponse = searchResponsePart();
+        GenerateContentResponse response = responseWithParts(searchCall, searchResponse, functionCallPart());
+        AiMessage aiMessage =
+                GoogleGenAiContentMapper.toChatResponse(response, "test-model").aiMessage();
+
+        List<Part> parts =
+                GoogleGenAiContentMapper.toContent(aiMessage, false).parts().orElseThrow();
+
+        assertThat(parts).hasSize(3);
+        assertThat(parts.get(0).toJson()).isEqualTo(searchCall.toJson());
+        assertThat(parts.get(0).thoughtSignature())
+                .hasValueSatisfying(signature -> assertThat(signature).isEqualTo("search-call-signature".getBytes()));
+        assertThat(parts.get(1).toJson()).isEqualTo(searchResponse.toJson());
+        assertThat(parts.get(2).functionCall().orElseThrow().id()).hasValue("call-2");
+        assertThat(parts.get(2).thoughtSignature())
+                .hasValueSatisfying(signature -> assertThat(signature).isEqualTo("function-call-signature".getBytes()));
+    }
+
+    @Test
+    void should_send_back_server_side_tool_parts_after_the_message_is_stored_and_loaded() {
+        Part searchCall = searchCallPart();
+        Part searchResponse = searchResponsePart();
+        GenerateContentResponse response = responseWithParts(searchCall, searchResponse, functionCallPart());
+        AiMessage aiMessage =
+                GoogleGenAiContentMapper.toChatResponse(response, "test-model").aiMessage();
+
+        ChatMessage loaded = ChatMessageDeserializer.messageFromJson(ChatMessageSerializer.messageToJson(aiMessage));
+
+        List<Part> parts =
+                GoogleGenAiContentMapper.toContent(loaded, false).parts().orElseThrow();
+        assertThat(parts).hasSize(3);
+        assertThat(parts.get(0).toJson()).isEqualTo(searchCall.toJson());
+        assertThat(parts.get(1).toJson()).isEqualTo(searchResponse.toJson());
+    }
+
+    @Test
+    void should_send_back_only_the_server_side_tool_parts_stored_as_json_strings() {
+        Part searchCall = searchCallPart();
+        AiMessage aiMessage = AiMessage.builder()
+                .text("It was completed in 1889.")
+                .attributes(Map.of(
+                        "server_side_tool_parts",
+                        Arrays.asList(Map.of("toolCall", Map.of("id", "call-1")), null, searchCall.toJson())))
+                .build();
+
+        List<Part> parts =
+                GoogleGenAiContentMapper.toContent(aiMessage, false).parts().orElseThrow();
+
+        assertThat(parts).hasSize(2);
+        assertThat(parts.get(0).toJson()).isEqualTo(searchCall.toJson());
+        assertThat(parts.get(1).text()).hasValue("It was completed in 1889.");
+    }
+
+    @Test
+    void should_not_capture_the_thought_signature_of_a_server_side_tool_part() {
+        GenerateContentResponse response = responseWithParts(searchCallPart());
+
+        AiMessage aiMessage =
+                GoogleGenAiContentMapper.toChatResponse(response, "test-model").aiMessage();
+
+        assertThat(aiMessage.attributes()).doesNotContainKey("thought_signature");
+    }
+
+    @Test
+    void should_not_add_server_side_tool_parts_when_the_response_has_none() {
+        GenerateContentResponse response = responseWithParts(Part.fromText("42"), functionCallPart());
+
+        AiMessage aiMessage =
+                GoogleGenAiContentMapper.toChatResponse(response, "test-model").aiMessage();
+
+        assertThat(aiMessage.attributes()).doesNotContainKey("server_side_tool_parts");
+        assertThat(GoogleGenAiContentMapper.toContent(aiMessage, false).parts().orElseThrow())
+                .hasSize(2);
+    }
+
+    private static Part searchCallPart() {
+        return Part.builder()
+                .toolCall(ToolCall.builder()
+                        .id("call-1")
+                        .toolType("GOOGLE_SEARCH_WEB")
+                        .args(Map.of("queries", List.of("Eiffel Tower completion year")))
+                        .build())
+                .thoughtSignature("search-call-signature".getBytes())
+                .build();
+    }
+
+    private static Part searchResponsePart() {
+        return Part.builder()
+                .toolResponse(ToolResponse.builder()
+                        .id("call-1")
+                        .toolType("GOOGLE_SEARCH_WEB")
+                        .response(Map.of("search_suggestions", "<div>Eiffel Tower</div>"))
+                        .build())
+                .thoughtSignature("search-response-signature".getBytes())
+                .build();
+    }
+
+    private static Part functionCallPart() {
+        return Part.builder()
+                .functionCall(FunctionCall.builder()
+                        .id("call-2")
+                        .name("record_fact")
+                        .args(Map.of("value", "1889"))
+                        .build())
+                .thoughtSignature("function-call-signature".getBytes())
+                .build();
+    }
+
+    private static Part codePart(String language, String code) {
+        return Part.builder()
+                .executableCode(ExecutableCode.builder().language(language).code(code))
+                .build();
+    }
+
+    private static Part resultPart(String outcome, String output) {
+        CodeExecutionResult.Builder result = CodeExecutionResult.builder().outcome(outcome);
+        if (output != null) {
+            result.output(output);
+        }
+        return Part.builder().codeExecutionResult(result).build();
     }
 
     private static GenerateContentResponse responseWithParts(Part... parts) {

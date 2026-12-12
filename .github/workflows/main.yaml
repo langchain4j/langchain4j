@@ -35,11 +35,16 @@ jobs:
   compile_and_unit_test:
     runs-on: ubuntu-latest
     strategy:
+      # a failure on one JDK must not cancel the others: it would hide whether they pass
+      fail-fast: false
       matrix:
+        # 17 (the Java release LangChain4j compiles for), every newer LTS, and the latest GA release.
+        # Keep it in sync with the JDKs in nightly.yaml.
         java_version:
           - 17
           - 21
           - 25
+          - 27
     steps:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -51,12 +56,33 @@ jobs:
         with:
           java-version: ${{ matrix.java_version }}
           distribution: 'temurin'
-          cache: 'maven'
+
+      - name: Get the month for the Maven cache key
+        id: maven-cache-month
+        # A new month starts a fresh cache, so old dependency versions do not pile up in it
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Maven repository
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-build-${{ steps.maven-cache-month.outputs.month }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-build-${{ steps.maven-cache-month.outputs.month }}-
 
       - name: Compile and unit test with JDK ${{ matrix.java_version }}
         run: |
           set -o pipefail
           mvn -B -U -DembeddingsSkipDownload -T8C test javadoc:aggregate 2>&1 | tee maven-output.log
+
+      - name: Save the Maven repository
+        # JDK 25 builds every module (jdk21 and jdk25 profiles in pom.xml), so it resolves most of what the other jobs need.
+        # Only pushes save: a PR's cache could be used only by that PR, and a 1+ GB entry per PR would evict main's cache.
+        if: github.event_name == 'push' && matrix.java_version == 25 && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
       - name: Publish test summary
         if: always()
@@ -149,7 +175,18 @@ jobs:
         with:
           java-version: 21
           distribution: 'temurin'
-          cache: 'maven'
+
+      - name: Get the month for the Maven cache key
+        id: maven-cache-month
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Maven repository
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-build-${{ steps.maven-cache-month.outputs.month }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-build-${{ steps.maven-cache-month.outputs.month }}-
 
       - name: Check that the profile is still declared somewhere
         run: |
@@ -184,8 +221,12 @@ jobs:
     needs: compile_and_unit_test
     runs-on: ubuntu-latest
     continue-on-error: true
+    permissions:
+      contents: read
+      id-token: write
     env:
       GCP_CREDENTIALS_JSON: ${{ secrets.GCP_CREDENTIALS_JSON }}
+      AWS_CI_ROLE_ARN: ${{ secrets.AWS_CI_ROLE_ARN }}
     strategy:
       fail-fast: false
       matrix:
@@ -209,12 +250,32 @@ jobs:
             git branch __branch_before "$PR_BASE_SHA"
           fi
 
+      - name: Skip the image generation ITs unless a Google module changed
+        # Image generation is expensive. Changes to the core modules or to the root POM select every module,
+        # so without this check each of them would generate images too. The nightly build runs them once a week.
+        run: |
+          if git rev-parse --verify --quiet __branch_before > /dev/null \
+              && ! git diff --name-only __branch_before HEAD | grep -qE '^langchain4j-(google|vertex)-'; then
+            echo "LC4J_SKIP_IMAGE_GENERATION_ITS=true" >> "$GITHUB_ENV"
+          fi
+
       - name: Set up JDK ${{ matrix.java_version }}
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           java-version: ${{ matrix.java_version }}
           distribution: 'temurin'
-          cache: 'maven'
+
+      - name: Get the month for the Maven cache key
+        id: maven-cache-month
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Maven repository
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-build-${{ steps.maven-cache-month.outputs.month }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-build-${{ steps.maven-cache-month.outputs.month }}-
 
       - name: Authenticate to Google Cloud
         # Required for Google modules (e.g., langchain4j-vertex-ai)
@@ -224,6 +285,18 @@ jobs:
         with:
           project_id: ${{ secrets.GCP_PROJECT_ID }}
           credentials_json: ${{ secrets.GCP_CREDENTIALS_JSON }}
+
+      - name: Authenticate to AWS
+        # Required for Bedrock module
+        # Skipped on pull requests: the IAM role trusts only main and release/**
+        # If this step fails or is skipped, only the Bedrock ITs are skipped
+        if: ${{ env.AWS_CI_ROLE_ARN != '' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) }}
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_CI_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 21600
 
       - name: Setup JBang
         # Required for MCP module
@@ -238,18 +311,24 @@ jobs:
           ## reference the latest code (e.g., langchain4j-core and langchain4j)
           mvn -B -U -T8C -DskipTests -DskipITs -DembeddingsSkipCache install 2>&1 | tee maven-output.log
 
+          ## kill a module's integration test JVM after 2 h, so that a hung test does not block the job for 6 h
+          ## (the slowest module takes ~80 min)
           mvn -B -U verify \
-            -Dgib.disable=false -Dgib.referenceBranch=__branch_before \
+            -Dfailsafe.timeout=7200 \
+            -Dgib.disable=false -Dgib.referenceBranch=__branch_before -Dgib.buildDownstream="$GIB_BUILD_DOWNSTREAM" \
             -Djunit.jupiter.extensions.autodetection.enabled=true \
             -DskipAzureAiSearchITs -DskipJlamaITs -DskipLocalAiITs -DskipMilvusITs -DskipOllamaITs -DskipOracleITs -DskipVespaITs \
+            --fail-at-end \
             -DembeddingsSkipCache \
             -Dtinylog.writer.level=info 2>&1 | tee maven-output.log
         env:
+          # After a merge (push), test only the modules the merge changed, not the modules that depend on them: the
+          # pull request run already tested those with the same change, and the nightly build tests every module.
+          # Their integration tests call paid provider APIs, and a change to the core modules selects all of them.
+          GIB_BUILD_DOWNSTREAM: ${{ github.event_name == 'push' && 'false' || 'always' }}
           LC4J_GLOBAL_TEST_RETRY_ENABLED: true
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_CACHING_BASE_URL: ${{ secrets.ANTHROPIC_CACHING_BASE_URL }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AZURE_OPENAI_AUDIO_DEPLOYMENT_NAME: ${{ secrets.AZURE_OPENAI_AUDIO_DEPLOYMENT_NAME }}
           AZURE_OPENAI_AUDIO_ENDPOINT: ${{ secrets.AZURE_OPENAI_AUDIO_ENDPOINT }}
           AZURE_OPENAI_AUDIO_KEY: ${{ secrets.AZURE_OPENAI_AUDIO_KEY }}
@@ -284,8 +363,6 @@ jobs:
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
           VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
-          WEAVIATE_API_KEY: ${{ secrets.WEAVIATE_API_KEY }}
-          WEAVIATE_HOST: ${{ secrets.WEAVIATE_HOST }}
 
       - name: Publish test summary
         if: always()
@@ -373,14 +450,14 @@ jobs:
       - name: Set up JDK 17
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
-          java-version: '17.0.20+101'
+          java-version: '17.0.21+9'
           distribution: 'temurin'
           cache: 'maven'
         # Check we only rely on permissive licenses in the main parts of the library:
       - name: License Compliance
         run: |
           set -o pipefail
-          mvn -P compliance org.honton.chas:license-maven-plugin:compliance 2>&1 | tee maven-output.log
+          ./mvnw -B -P compliance org.honton.chas:license-maven-plugin:compliance 2>&1 | tee maven-output.log
 
       - name: Surface build errors
         if: failure()
@@ -396,6 +473,15 @@ jobs:
             echo '```'
           } >> $GITHUB_STEP_SUMMARY
 
+  # Artifacts are not masked like job logs and summaries, and anyone can download those of a public repository
+  artifact_upload_check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Check that no workflow uploads artifacts
+        run: python3 .github/scripts/check-artifact-uploads.py
+
   spotless:
     runs-on: ubuntu-latest
     steps:
@@ -405,7 +491,7 @@ jobs:
       - name: Set up JDK 17
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
-          java-version: '17.0.20+101'
+          java-version: '17.0.21+9'
           distribution: 'temurin'
           cache: 'maven'
       - name: Spotless Check

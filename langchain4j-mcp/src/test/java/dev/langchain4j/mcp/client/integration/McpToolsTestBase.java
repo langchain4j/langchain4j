@@ -1,19 +1,28 @@
 package dev.langchain4j.mcp.client.integration;
 
+import static dev.langchain4j.data.message.ImageContent.DetailLevel.AUTO;
 import static dev.langchain4j.model.openai.OpenAiChatModelName.GPT_4_O_MINI;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.is;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ImageContent;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.exception.ToolErrorVisibleToLlm;
-import dev.langchain4j.mcp.client.McpApplicationErrorException;
 import dev.langchain4j.exception.ToolExecutionException;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.mcp.McpToolExecutor;
 import dev.langchain4j.mcp.McpToolProvider;
+import dev.langchain4j.mcp.client.McpApplicationErrorException;
 import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
@@ -26,7 +35,10 @@ import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.test.mock.MockChatModel;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -40,7 +52,7 @@ public abstract class McpToolsTestBase extends AbstractAiServicesWithToolErrorHa
         ToolProviderResult toolProviderResult = obtainTools();
 
         Map<ToolSpecification, ToolExecutor> tools = toolProviderResult.tools();
-        assertThat(tools).hasSize(13);
+        assertThat(tools).hasSize(14);
 
         ToolSpecification echoString = toolProviderResult.toolSpecificationByName("echoString");
         assertThat(echoString.description()).isEqualTo("Echoes a string");
@@ -87,6 +99,18 @@ public abstract class McpToolsTestBase extends AbstractAiServicesWithToolErrorHa
                 ToolExecutionRequest.builder().arguments("{\"input\": \"abc\"}").build();
         String toolExecutionResultString = executor.execute(toolExecutionRequest, null);
         assertThat(toolExecutionResultString).isEqualTo("abc");
+    }
+
+    @Test
+    public void executeToolThatReturnsNativeImage() {
+        ToolProviderResult toolProviderResult = obtainTools();
+        McpToolExecutor executor = (McpToolExecutor) toolProviderResult.toolExecutorByName("getImage");
+        ToolExecutionRequest request =
+                ToolExecutionRequest.builder().name("getImage").arguments("{}").build();
+        ToolExecutionResult result =
+                executor.executeWithContext(request, InvocationContext.builder().build());
+        assertThat(result.resultContents()).containsExactly(ImageContent.from("AQID", "image/png", AUTO));
+        assertThat(result.isError()).isFalse();
     }
 
     @Test
@@ -168,6 +192,96 @@ public abstract class McpToolsTestBase extends AbstractAiServicesWithToolErrorHa
     }
 
     @Test
+    public void rewriteToolOutputIncludingErrorResponseWithGlobalGuardrail() {
+        var toolResults = executeEchoAndErrorToolsWithOutputGuardrail(new ToolOutputGuardrail() {
+            @Override
+            public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+                return successWith("[rewritten:%s] %s".formatted(request.isError(), request.text()));
+            }
+        });
+
+        assertThat(toolResults)
+                .extracting(
+                        ToolExecutionResultMessage::toolName,
+                        ToolExecutionResultMessage::isError,
+                        ToolExecutionResultMessage::text)
+                .containsExactly(
+                        tuple("echoString", false, "[rewritten:false] hello"),
+                        tuple("errorResponse", true, "[rewritten:true] This is an actual error"));
+    }
+
+    @Test
+    public void rejectToolOutputIncludingErrorResponseWithGlobalGuardrail() {
+        var toolResults = executeEchoAndErrorToolsWithOutputGuardrail(new ToolOutputGuardrail() {
+            @Override
+            public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+                return failure("rejected %s (isError=%s)".formatted(request.toolName(), request.isError()));
+            }
+        });
+
+        assertThat(toolResults)
+                .extracting(
+                        ToolExecutionResultMessage::toolName,
+                        ToolExecutionResultMessage::isError,
+                        ToolExecutionResultMessage::text)
+                .containsExactly(
+                        tuple("echoString", true, "rejected echoString (isError=false)"),
+                        tuple("errorResponse", true, "rejected errorResponse (isError=true)"));
+    }
+
+    private static List<ToolExecutionResultMessage> executeEchoAndErrorToolsWithOutputGuardrail(
+            ToolOutputGuardrail delegateGuardrail) {
+        var echoRequest = ToolExecutionRequest.builder()
+                .id("1")
+                .name("echoString")
+                .arguments("{\"input\": \"hello\"}")
+                .build();
+        var errorRequest = ToolExecutionRequest.builder()
+                .id("2")
+                .name("errorResponse")
+                .arguments("{}")
+                .build();
+        var chatModel = MockChatModel.thatResponds(
+                AiMessage.from(echoRequest), AiMessage.from(errorRequest), AiMessage.from("done"));
+        var chatMemory = MessageWindowChatMemory.withMaxMessages(10);
+        var seenRequests = new ArrayList<ToolOutputGuardrailRequest>();
+        ToolOutputGuardrail recordingGuardrail = new ToolOutputGuardrail() {
+            @Override
+            public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+                seenRequests.add(request);
+                return delegateGuardrail.validate(request);
+            }
+        };
+
+        var service = AiServices.builder(ChatService.class)
+                .chatModel(chatModel)
+                .chatMemory(chatMemory)
+                .toolProvider(createMcpToolProvider())
+                .toolOutputGuardrails(recordingGuardrail)
+                .build();
+
+        var response = service.chat("Run echoString and errorResponse");
+
+        assertThat(response).isEqualTo("done");
+        // a generated client key changes at every start, so it is not part of the tool source
+        var expectedSource =
+                mcpClient.hasExplicitKey() ? ToolSource.mcp(mcpClient.key()) : ToolSource.mcp(List.of());
+        assertThat(seenRequests)
+                .extracting(
+                        ToolOutputGuardrailRequest::toolName,
+                        ToolOutputGuardrailRequest::toolSource,
+                        ToolOutputGuardrailRequest::isError,
+                        ToolOutputGuardrailRequest::text)
+                .containsExactly(
+                        tuple("echoString", expectedSource, false, "hello"),
+                        tuple("errorResponse", expectedSource, true, "This is an actual error"));
+        return chatMemory.messages().stream()
+                .filter(ToolExecutionResultMessage.class::isInstance)
+                .map(ToolExecutionResultMessage.class::cast)
+                .toList();
+    }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "OPENAI_API_KEY", matches = ".+")
     public void executeToolWithUntypedArrayParameter() {
 
@@ -220,6 +334,16 @@ public abstract class McpToolsTestBase extends AbstractAiServicesWithToolErrorHa
     @Override
     protected void configureGetImageTool(AiServices<?> aiServiceBuilder) {
         aiServiceBuilder.toolProvider(createMcpToolProvider());
+    }
+
+    @Override
+    protected String toolNameThrowingExceptionWithoutCause() {
+        return "getAudio";
+    }
+
+    @Override
+    protected String exceptionWithoutCauseMessage() {
+        return "Unsupported content type: \"audio\"";
     }
 
     private static McpToolProvider createMcpToolProvider() {

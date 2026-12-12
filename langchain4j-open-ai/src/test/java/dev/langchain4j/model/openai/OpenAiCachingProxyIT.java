@@ -38,7 +38,7 @@ class OpenAiCachingProxyIT {
 
         // given
         OpenAiChatModel cachingModel = OpenAiChatModel.builder()
-                .baseUrl("http://langchain4j.dev:8082/v1")
+                .baseUrl("https://langchain4j.dev/v1")
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .modelName("gpt-4o-mini")
                 .maxTokens(10)
@@ -87,7 +87,7 @@ class OpenAiCachingProxyIT {
 
         // given
         OpenAiStreamingChatModel cachingModel = OpenAiStreamingChatModel.builder()
-                .baseUrl("http://langchain4j.dev:8082/v1")
+                .baseUrl("https://langchain4j.dev/v1")
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .modelName("gpt-4o-mini")
                 .maxTokens(10)

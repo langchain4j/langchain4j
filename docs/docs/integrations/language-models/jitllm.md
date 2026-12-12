@@ -11,16 +11,18 @@ No separate inference server is needed.
 
 ## Project setup
 
+These examples target LangChain4j 1.25.0-beta35, the release that updates this integration to jitLLM 3.1.0.
+
 ```xml
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-jitllm</artifactId>
-    <version>1.21.0-beta31</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j-jitllm:1.21.0-beta31'
+implementation 'dev.langchain4j:langchain4j-jitllm:1.25.0-beta35'
 ```
 
 ## Requirements
@@ -30,13 +32,24 @@ implementation 'dev.langchain4j:langchain4j-jitllm:1.21.0-beta31'
   Phi-3, IBM Granite 3.3 / 4.0, Gemma 4 and DeepSeek-R1-Distill.
   Tested models are collected on [Hugging Face](https://huggingface.co/beehive-lab/collections).
 * The JVM option `--add-modules jdk.incubator.vector`.
-* To run on a GPU: a [TornadoVM SDK](https://www.tornadovm.org/downloads) for your JDK line (`jdk21` or `jdk22plus`)
-  and for your GPU's backend, for example installed with SDKMAN! (`sdk install tornadovm`).
+* To run on a GPU: a [TornadoVM SDK](https://www.tornadovm.org/downloads) 8.2.0 for your JDK line
+  (`jdk21` or `jdk22plus`) and for your GPU's backend, for example installed with SDKMAN! (`sdk install tornadovm`).
   The JVM must be started through TornadoVM's `tornado` launcher with `-Duse.tornadovm=true`.
-* To run on the CPU in a plain JVM (without the TornadoVM launcher): `io.github.beehive-lab:tornado-api:7.0.1-jdk22plus`
-  (`7.0.1-jdk21` on JDK 21) as a `runtime` dependency. Leave it out when running through TornadoVM, which already provides it.
+* To run on the CPU in a plain JVM (without the TornadoVM launcher): `io.github.beehive-lab:tornado-api:8.2.0-jdk22plus`
+  (`8.2.0-jdk21` on JDK 21) as a `runtime` dependency. Leave it out when running through TornadoVM, which already provides it.
 
 Only the JVM mode is supported; GraalVM native images are not.
+
+### Breaking Changes
+
+When upgrading from LangChain4j 1.24.1-beta34, install the TornadoVM 8.2.0 SDK for your JDK and GPU backend
+before starting GPU inference. For CPU-only deployments, update the `tornado-api` runtime dependency to the
+matching 8.2.0 build.
+
+jitLLM enables batched prompt processing and vendor libraries by default on supported GPU and model combinations.
+The key/value cache uses FP16 by default. Inference output and memory use can change after the upgrade.
+See the [jitLLM changelog](https://github.com/beehive-lab/jitllm/blob/jitllm-v3.1.0/CHANGELOG.md)
+for changes to individual model families and sampling defaults.
 
 ### Running on JDK 21
 
@@ -48,7 +61,7 @@ because the `jdk21` build uses the Foreign Function & Memory API, which is a pre
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-jitllm</artifactId>
-    <version>1.21.0-beta31</version>
+    <version>1.25.0-beta35</version>
     <exclusions>
         <exclusion>
             <groupId>io.github.beehive-lab</groupId>
@@ -60,7 +73,7 @@ because the `jdk21` build uses the Foreign Function & Memory API, which is a pre
 <dependency>
     <groupId>io.github.beehive-lab</groupId>
     <artifactId>jitllm</artifactId>
-    <version>1.0.2-jdk21</version>
+    <version>3.1.0-jdk21</version>
 </dependency>
 ```
 

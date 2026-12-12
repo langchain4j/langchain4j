@@ -36,14 +36,14 @@ SET CLUSTER SETTING feature.vector_index.enabled = true;
 
 :::note
 Since CockroachDB support is part of `langchain4j-community`, it will be
-available starting from version `1.21.0-beta31` or later.
+available starting from version `1.16.0-beta26` or later.
 :::
 
 ```xml
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-cockroachdb</artifactId>
-    <version>1.21.0-beta31</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -472,8 +472,8 @@ per cluster and pass `CSpannIndex.builder().build()` to the store via
 SET CLUSTER SETTING feature.vector_index.enabled = true;
 ```
 
-A more complete runnable version lives under
-[langchain4j-examples/cockroachdb-example](https://github.com/langchain4j/langchain4j-examples/blob/main/cockroachdb-example/src/main/java/CockroachDbEmbeddingStoreExample.java).
+For complete, runnable code against a real CockroachDB, see
+[CockroachDbEmbeddingStoreIT](https://github.com/langchain4j/langchain4j-community/blob/main/embedding-stores/langchain4j-community-cockroachdb/src/test/java/dev/langchain4j/community/store/embedding/cockroachdb/CockroachDbEmbeddingStoreIT.java).
 
 ## Known Limitations
 

@@ -13,7 +13,7 @@ https://opensearch.org/
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-opensearch</artifactId>
-    <version>1.21.0-beta31</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 

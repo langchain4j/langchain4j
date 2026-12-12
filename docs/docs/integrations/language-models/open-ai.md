@@ -1,5 +1,6 @@
 ---
 sidebar_position: 15
+description: "Use OpenAI models in Java with LangChain4j: chat and streaming models, structured outputs, reasoning, the Responses API, prompt caching, moderation, speech and Spring Boot."
 ---
 
 # OpenAI
@@ -31,7 +32,7 @@ LangChain4j provides 3 different integrations with OpenAI for using chat models,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.21.0</version>
+    <version>1.25.0</version>
 </dependency>
 ```
 
@@ -40,7 +41,7 @@ LangChain4j provides 3 different integrations with OpenAI for using chat models,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.21.0-beta31</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -60,7 +61,7 @@ You can create one [here](https://platform.openai.com/api-keys).
 ```java
 ChatModel model = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 
 
@@ -68,7 +69,7 @@ ChatModel model = OpenAiChatModel.builder()
 ChatModel model = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
         .defaultRequestParameters(OpenAiChatRequestParameters.builder()
-                .modelName("gpt-4o-mini")
+                .modelName("gpt-6-luna")
                 .build())
         .build();
 ```
@@ -79,7 +80,7 @@ Add to the `application.properties`:
 ```properties
 # Mandatory properties:
 langchain4j.open-ai.chat-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.chat-model.model-name=gpt-4o-mini
+langchain4j.open-ai.chat-model.model-name=gpt-6-luna
 
 # Optional properties:
 langchain4j.open-ai.chat-model.base-url=...
@@ -198,14 +199,14 @@ By default, the `reasoning_content` field name is used.
 ```java
 StreamingChatModel model = OpenAiStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 
 // You can also specify default chat request parameters using ChatRequestParameters or OpenAiChatRequestParameters
 StreamingChatModel model = OpenAiStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
         .defaultRequestParameters(OpenAiChatRequestParameters.builder()
-                .modelName("gpt-4o-mini")
+                .modelName("gpt-6-luna")
                 .build())
         .build();
 ```
@@ -215,7 +216,7 @@ Add to the `application.properties`:
 ```properties
 # Mandatory properties:
 langchain4j.open-ai.streaming-chat-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.streaming-chat-model.model-name=gpt-4o-mini
+langchain4j.open-ai.streaming-chat-model.model-name=gpt-6-luna
 
 # Optional properties:
 langchain4j.open-ai.streaming-chat-model.base-url=...
@@ -257,7 +258,7 @@ langchain4j.open-ai.streaming-chat-model.custom-parameters.<key>=<value>
 ```java
 ModerationModel model = OpenAiModerationModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("text-moderation-stable")
+        .modelName("omni-moderation-latest")
         .build();
 ```
 
@@ -266,7 +267,7 @@ Add to the `application.properties`:
 ```properties
 # Mandatory properties:
 langchain4j.open-ai.moderation-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.moderation-model.model-name=text-moderation-stable
+langchain4j.open-ai.moderation-model.model-name=omni-moderation-latest
 
 # Optional properties:
 langchain4j.open-ai.moderation-model.base-url=...
@@ -320,50 +321,61 @@ String mimeType = response.audio().mimeType();      // e.g. "audio/mpeg"
 The input text must not exceed 4096 characters (the OpenAI Speech API limit);
 longer input causes an `IllegalArgumentException`.
 
-## Creating `OpenAiTextToSpeechModel`
+## Creating `OpenAiAudioTranscriptionModel`
 
-`OpenAiTextToSpeechModel` performs text-to-speech (TTS) using the
-[OpenAI Speech API](https://platform.openai.com/docs/api-reference/audio/createSpeech).
-It returns the generated audio as raw bytes wrapped in an `Audio` object.
+:::note
+This feature is experimental and may change in future releases.
+:::
 
-The supported models are `tts-1`, `tts-1-hd`, `gpt-4o-mini-tts`, and `gpt-4o-mini-tts-2025-12-15`
-(see `OpenAiTextToSpeechModelName`). The default voice is `alloy`.
+`OpenAiAudioTranscriptionModel` performs speech-to-text (STT) using the
+[OpenAI Audio Transcriptions API](https://platform.openai.com/docs/api-reference/audio/createTranscription).
+It is available in the same `langchain4j-open-ai` dependency shown above.
 
 ### Plain Java
+
 ```java
-import dev.langchain4j.model.audio.TextToSpeechModel;
-import dev.langchain4j.model.audio.TextToSpeechRequest;
-import dev.langchain4j.model.audio.TextToSpeechResponse;
-import dev.langchain4j.model.openai.OpenAiTextToSpeechModel;
-import dev.langchain4j.model.openai.OpenAiTextToSpeechModelName;
+import dev.langchain4j.data.audio.Audio;
+import dev.langchain4j.model.audio.AudioTranscriptionModel;
+import dev.langchain4j.model.audio.AudioTranscriptionRequest;
+import dev.langchain4j.model.audio.AudioTranscriptionResponse;
+import dev.langchain4j.model.openai.OpenAiAudioTranscriptionModel;
+import dev.langchain4j.model.openai.OpenAiAudioTranscriptionModelName;
 
-TextToSpeechModel model = OpenAiTextToSpeechModel.builder()
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+AudioTranscriptionModel model = OpenAiAudioTranscriptionModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName(OpenAiTextToSpeechModelName.TTS_1)
-        .voice("alloy") // optional, defaults to "alloy"
+        .modelName(OpenAiAudioTranscriptionModelName.WHISPER_1)
         .build();
 
-// Convenience method (uses the model's default voice):
-TextToSpeechResponse response = model.synthesize("Hello world!");
-
-// Or with an explicit request (the voice here overrides the model default):
-TextToSpeechRequest request = TextToSpeechRequest.builder()
-        .text("Hello world!")
-        .voice("nova")
+Audio audio = Audio.builder()
+        .binaryData(Files.readAllBytes(Path.of("sample.wav")))
+        .mimeType("audio/wav")
         .build();
-TextToSpeechResponse response2 = model.synthesize(request);
 
-byte[] audioBytes = response.audio().binaryData(); // e.g. write to an .mp3 file
-String mimeType = response.audio().mimeType();      // e.g. "audio/mpeg"
+// Convenience method returning the transcribed text:
+String text = model.transcribeToText(audio);
+
+// Or an explicit request with an optional language and prompt:
+AudioTranscriptionRequest request = AudioTranscriptionRequest.builder(audio)
+        .language("en")
+        .prompt("A conversation about LangChain4j.")
+        .build();
+AudioTranscriptionResponse response = model.transcribe(request);
+String textWithOptions = response.text();
 ```
 
-The input text must not exceed 4096 characters (the OpenAI Speech API limit);
-longer input causes an `IllegalArgumentException`.
+The example reads a local WAV file and requires handling `IOException`, for example by declaring
+`throws IOException` on the enclosing method. Set the MIME type to match the audio file.
+
+Provide the audio as binary data or as Base64-encoded data using `Audio.builder().base64Data(...)`.
+URL-based audio is not supported by this integration; download it before creating the `Audio`.
 
 ## Creating `OpenAiTokenCountEstimator`
 
 ```java
-TokenCountEstimator tokenCountEstimator = new OpenAiTokenCountEstimator("gpt-4o-mini");
+TokenCountEstimator tokenCountEstimator = new OpenAiTokenCountEstimator("gpt-6-luna");
 ```
 
 ## Setting custom chat request parameters
@@ -381,7 +393,7 @@ Map<String, Object> customParameters = Map.of("web_search_options", webSearchOpt
 ChatRequest chatRequest = ChatRequest.builder()
     .messages(UserMessage.from("Where can I buy good coffee?"))
     .parameters(OpenAiChatRequestParameters.builder()
-        .modelName("gpt-4o-mini-search-preview")
+        .modelName("gpt-5-search-api")
         .customParameters(customParameters)
         .build())
     .build();
@@ -397,7 +409,7 @@ ChatResponse chatResponse = model.chat(chatRequest);
 This will produce an HTTP request with the following body:
 ```json
 {
-  "model" : "gpt-4o-mini-search-preview",
+  "model" : "gpt-5-search-api",
   "messages" : [ {
     "role" : "user",
     "content" : "Where can I buy good coffee?"
@@ -552,7 +564,8 @@ More information can be found [here](/tutorials/customizable-http-client).
 
 ### Spring Boot
 When using the `langchain4j-open-ai-spring-boot4-starter`/`langchain4j-open-ai-spring-boot-starter` Spring Boot starter,
-the Spring's `RestClient` is used as the default HTTP client.
+the Spring's `RestClient` is used as the default HTTP client. It is configured with Spring Boot's HTTP client settings,
+see [Spring Boot Integration](/tutorials/spring-boot-integration#http-client).
 
 You can customize it or use any other HTTP client of your choice.
 More information can be found [here](/tutorials/customizable-http-client).
@@ -579,9 +592,13 @@ ChatModel model = OpenAiResponsesChatModel.builder()
 ```java
 StreamingChatModel model = OpenAiResponsesStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```
+
+For streamed function calls, `PartialToolCall.index()` and `CompleteToolCall.index()` identify the call's
+zero-based position among function calls. Reasoning and message items do not consume a position. The final
+`AiMessage.toolExecutionRequests()` lists completed calls in index order, even if a later call finishes first.
 
 ### Custom HTTP headers
 
@@ -590,7 +607,7 @@ these headers can be set on the builder. They are sent with every request:
 ```java
 ChatModel model = OpenAiResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .customHeaders(Map.of("Proxy-Authorization", "Basic dXNlcjpwYXNz"))
         .build();
 ```
@@ -600,7 +617,7 @@ a `Supplier` can be provided instead. It is called before each request:
 ```java
 ChatModel model = OpenAiResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .customHeaders(() -> Map.of("Authorization", "Bearer " + tokenProvider.currentToken()))
         .build();
 ```
@@ -624,7 +641,7 @@ or passed per-request via `ChatRequest` (per-request parameters override the def
 ChatRequest chatRequest = ChatRequest.builder()
         .messages(UserMessage.from("Hello"))
         .parameters(OpenAiResponsesChatRequestParameters.builder()
-                .modelName("gpt-4o-mini")
+                .modelName("gpt-6-luna")
                 .previousResponseId("resp_abc123")
                 .store(true)
                 .build())
@@ -683,7 +700,7 @@ precedence and replaces the model-level `serverTools` for that request.
 should be provided as regular `Map` / `List` values.
 
 ### Thinking / Reasoning
-OpenAI reasoning models (e.g. `gpt-5.4`, `gpt-5-mini`) support
+OpenAI reasoning models (e.g. `gpt-5.4`, `gpt-6.1-terra`) support
 [reasoning summaries](https://developers.openai.com/api/docs/guides/reasoning#reasoning-summaries)
 that expose a summary of the model's internal reasoning.
 
@@ -694,15 +711,20 @@ You can also control how much effort the model puts into reasoning with `reasoni
 ```java
 ChatModel model = OpenAiResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-5-mini")
-        .reasoningEffort("low")
+        .modelName("gpt-6.1-terra")
+        .reasoningEffort("high")
         .reasoningSummary("auto")
         .build();
 
-ChatResponse response = model.chat("What is the capital of Germany?");
-response.aiMessage().text();     // "The capital of Germany is Berlin."
-response.aiMessage().thinking(); // reasoning summary text
+ChatResponse response = model.chat(UserMessage.from("A bat and a ball cost $1.10 in total. "
+        + "The bat costs $1.00 more than the ball. How much does the ball cost?"));
+response.aiMessage().text();     // "The ball costs $0.05. ..."
+response.aiMessage().thinking(); // reasoning summary text, or null
 ```
+
+The model decides how much to reason, and OpenAI decides whether to return a summary.
+For an easy question the model may answer without reasoning, and a short reasoning may come without a summary.
+In both cases `thinking()` returns `null`.
 
 When `reasoningSummary` is set for `OpenAiResponsesStreamingChatModel`,
 the `StreamingChatResponseHandler.onPartialThinking()` callback will be invoked
@@ -711,8 +733,8 @@ as reasoning summary tokens are streamed:
 ```java
 StreamingChatModel model = OpenAiResponsesStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-5-mini")
-        .reasoningEffort("low")
+        .modelName("gpt-6.1-terra")
+        .reasoningEffort("high")
         .reasoningSummary("auto")
         .build();
 ```
@@ -731,7 +753,7 @@ via the `include` parameter:
 ```java
 ChatModel model = OpenAiResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-5-mini")
+        .modelName("gpt-6.1-terra")
         .reasoningEffort("medium")
         .include(List.of("reasoning.encrypted_content"))
         .build();

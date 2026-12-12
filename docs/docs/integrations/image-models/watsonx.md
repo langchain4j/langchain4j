@@ -14,7 +14,7 @@ sidebar_position: 10
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-watsonx</artifactId>
-    <version>1.21.0-beta31</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -43,7 +43,7 @@ import dev.langchain4j.model.watsonx.WatsonxGatewayImageModel;
 ImageModel imageModel = WatsonxGatewayImageModel.builder()
     .baseUrl(CloudRegion.FRANKFURT)
     .apiKey("your-api-key")
-    .modelName("gpt-image-1")
+    .modelName("gpt-image-2.6-flare")
     .build();
 
 Image image = imageModel.generate("A futuristic city at sunset").content();
@@ -107,7 +107,7 @@ import com.ibm.watsonx.ai.gateway.image.ModelGatewayImageParameters.Size;
 ImageModel imageModel = WatsonxGatewayImageModel.builder()
     .baseUrl(CloudRegion.FRANKFURT)
     .apiKey("your-api-key")
-    .modelName("gpt-image-1")
+    .modelName("gpt-image-2.6-flare")
     .size(Size.SIZE_1024X1024)
     .quality(Quality.LOW)
     .outputFormat(OutputFormat.PNG)
@@ -124,7 +124,7 @@ import com.ibm.watsonx.ai.gateway.image.ModelGatewayImageParameters;
 WatsonxGatewayImageModel imageModel = WatsonxGatewayImageModel.builder()
     .baseUrl(CloudRegion.FRANKFURT)
     .apiKey("your-api-key")
-    .modelName("gpt-image-1")
+    .modelName("gpt-image-2.6-flare")
     .build();
 
 ModelGatewayImageParameters parameters = ModelGatewayImageParameters.builder()
@@ -144,9 +144,7 @@ The gateway forwards the request to the provider of the model, so not every para
 
 | Model | Behavior |
 |---|---|
-| `gpt-image-1` | Always answers with Base64 data, it ignores `responseFormat`. It is the only model that reports the token usage |
-| `dall-e-3` | Honors `responseFormat` and it is the only model that returns a revised prompt, readable with `image.revisedPrompt()` |
-| `dall-e-2` | Honors `responseFormat`, it does not support `quality` or `style` |
+| GPT image models, such as `gpt-image-2.6-flare` | Always answer with Base64 data, they ignore `responseFormat`. They report the token usage |
 
 The defaults applied when a parameter is left unset are `responseFormat` as `url`, `outputFormat` as `jpeg`, `size` as `1024x1024`, `quality` as `auto` and one single image.
 
@@ -184,7 +182,7 @@ The `WatsonxGatewayImageModel` and other service builders accept either a shortc
 WatsonxGatewayImageModel.builder()
     .baseUrl(CloudRegion.FRANKFURT)
     .apiKey("your-api-key") // Simple IBM Cloud authentication
-    .modelName("gpt-image-1")
+    .modelName("gpt-image-2.6-flare")
     .build();
 
 WatsonxGatewayImageModel.builder()
@@ -196,6 +194,6 @@ WatsonxGatewayImageModel.builder()
             .apiKey("api-key")
             .build()
     )
-    .modelName("gpt-image-1")
+    .modelName("gpt-image-2.6-flare")
     .build();
 ```

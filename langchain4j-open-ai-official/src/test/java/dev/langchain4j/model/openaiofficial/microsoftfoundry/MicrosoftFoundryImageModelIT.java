@@ -10,7 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
-@Disabled("Run manually before release. Expensive to run very often.")
+@Disabled("Needs an existing image model deployment: check which deployments the test resource has, then update the deployment name and enable this test")
 class MicrosoftFoundryImageModelIT {
 
     protected List<ImageModel> modelsUrl() {

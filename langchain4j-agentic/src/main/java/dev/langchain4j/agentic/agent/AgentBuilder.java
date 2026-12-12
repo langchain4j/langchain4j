@@ -5,9 +5,12 @@ import static dev.langchain4j.agentic.internal.AgentUtil.argumentsFromMethod;
 import static dev.langchain4j.agentic.internal.AgentUtil.keyName;
 import static dev.langchain4j.agentic.internal.AgentUtil.validateAgentClass;
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.listenerOfType;
+import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.afterAgentToolExecution;
+import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.beforeAgentToolExecution;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static java.util.Arrays.asList;
 
+import dev.langchain4j.Experimental;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -17,13 +20,12 @@ import dev.langchain4j.agentic.internal.AgentUtil;
 import dev.langchain4j.agentic.internal.AgenticScopeOwner;
 import dev.langchain4j.agentic.internal.Context;
 import dev.langchain4j.agentic.internal.InternalAgent;
-import dev.langchain4j.agentic.observability.AfterAgentToolExecution;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
-import dev.langchain4j.agentic.observability.BeforeAgentToolExecution;
 import dev.langchain4j.agentic.observability.ComposedAgentListener;
 import dev.langchain4j.agentic.observability.MonitoredAgent;
 import dev.langchain4j.agentic.planner.AgentArgument;
+import dev.langchain4j.agentic.planner.AgentCondition;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.scope.AgenticScope;
@@ -31,8 +33,12 @@ import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.guardrail.InputGuardrail;
 import dev.langchain4j.guardrail.OutputGuardrail;
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
 import dev.langchain4j.guardrail.config.InputGuardrailsConfig;
 import dev.langchain4j.guardrail.config.OutputGuardrailsConfig;
+import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
+import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
@@ -46,12 +52,16 @@ import dev.langchain4j.rag.RetrievalAugmentor;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.AiServices;
-import dev.langchain4j.service.IllegalConfigurationException;
+import dev.langchain4j.service.guardrail.InputGuardrails;
+import dev.langchain4j.service.guardrail.OutputGuardrails;
+import dev.langchain4j.service.guardrail.ToolInputGuardrails;
+import dev.langchain4j.service.guardrail.ToolOutputGuardrails;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
@@ -63,7 +73,9 @@ import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import dev.langchain4j.service.tool.AiServiceTool;
 
 public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
 
@@ -93,6 +105,7 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
     String outputKey;
     boolean async;
     boolean optional;
+    AgentCondition activationCondition;
 
     private final Map<String, Object> defaultValues = new HashMap<>();
 
@@ -100,7 +113,7 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
     private StreamingChatModel streamingChatModel;
     Function<AgenticScope, ChatModel> chatModelProvider;
     Function<AgenticScope, StreamingChatModel> streamingChatModelProvider;
-    private ChatModel contextSummarizerModel;
+    private Object contextSummarizerModel;
     private Context.ContextSummarizer contextSummarizer;
     private ChatMemory chatMemory;
     private ChatMemoryProvider chatMemoryProvider;
@@ -118,11 +131,18 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
     private Class<? extends OutputGuardrail>[] outputGuardrailClasses;
     private InputGuardrail[] inputGuardrails;
     private OutputGuardrail[] outputGuardrails;
+    private ToolInputGuardrailsConfig toolInputGuardrailsConfig;
+    private ToolOutputGuardrailsConfig toolOutputGuardrailsConfig;
+    private Class<? extends ToolInputGuardrail>[] toolInputGuardrailClasses;
+    private Class<? extends ToolOutputGuardrail>[] toolOutputGuardrailClasses;
+    private ToolInputGuardrail[] toolInputGuardrails;
+    private ToolOutputGuardrail[] toolOutputGuardrails;
 
     private Object[] objectsWithTools;
     private Map<ToolSpecification, ToolExecutor> toolsMap;
     private Set<String> immediateReturnToolNames;
     private final List<ToolProvider> toolProviders = new ArrayList<>();
+    private ToolSearchStrategy toolSearchStrategy;
     private Integer maxToolCallingRoundTrips;
     private Function<ToolExecutionRequest, ToolExecutionResultMessage> hallucinatedToolNameStrategy;
     private boolean executeToolsConcurrently;
@@ -222,15 +242,15 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
                 aiServices.chatRequestTransformer(
                         new Context.AgenticScopeContextGenerator(agenticScope, contextProvider));
             } else {
-                if (model != null) {
+                if (model != null || streamingChatModel != null) {
                     aiServices.chatRequestTransformer(Context.Summarizer.withSummarizer(
                             agenticScope, contextSummarizer(), contextProvidingAgents));
                 } else if (chatModelProvider != null) {
                     aiServices.chatRequestTransformer(Context.Summarizer.withChatModelProvider(
                             agenticScope, chatModelProvider, contextProvidingAgents));
-                } else {
-                    throw new IllegalConfigurationException(
-                            "A ChatModel is required to summarize context for agent '" + this.name + "'.");
+                } else if (streamingChatModelProvider != null) {
+                    aiServices.chatRequestTransformer(Context.Summarizer.withStreamingChatModelProvider(
+                            agenticScope, streamingChatModelProvider, contextProvidingAgents));
                 }
             }
         }
@@ -261,10 +281,10 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
         }
 
         if (agentListener != null) {
-            aiServices.beforeToolExecution(beforeToolExecution ->
-                    agentListener.beforeAgentToolExecution(new BeforeAgentToolExecution(agent, beforeToolExecution)));
-            aiServices.afterToolExecution(afterToolExecution ->
-                    agentListener.afterAgentToolExecution(new AfterAgentToolExecution(agent, afterToolExecution)));
+            aiServices.beforeToolExecution(
+                    beforeToolExecution -> beforeAgentToolExecution(agentListener, agent, beforeToolExecution));
+            aiServices.afterToolExecution(
+                    afterToolExecution -> afterAgentToolExecution(agentListener, agent, afterToolExecution));
         }
 
         if (compensateOnError) {
@@ -281,7 +301,6 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
             InternalAgent.class,
             AgenticScopeOwner.class,
             ChatMemoryAccess.class,
-            ChatMessagesAccess.class,
             AiServiceResponseReceivedListener.class
         };
     }
@@ -316,9 +335,12 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
     protected void build(DefaultAgenticScope agenticScope, AiServiceContext context, AiServices<T> aiServices) {}
 
     private synchronized Context.ContextSummarizer contextSummarizer() {
-        if (contextSummarizer == null || contextSummarizerModel != model) {
-            contextSummarizerModel = model;
-            contextSummarizer = Context.createSummarizer(model);
+        Object summarizerModel = model != null ? model : streamingChatModel;
+        if (contextSummarizer == null || contextSummarizerModel != summarizerModel) {
+            contextSummarizerModel = summarizerModel;
+            contextSummarizer = model != null
+                    ? Context.createSummarizer(model)
+                    : Context.createStreamingSummarizer(streamingChatModel);
         }
         return contextSummarizer;
     }
@@ -342,6 +364,24 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
         if (outputGuardrails != null) {
             aiServices.outputGuardrails(outputGuardrails);
         }
+        if (toolInputGuardrailsConfig != null) {
+            aiServices.toolInputGuardrailsConfig(toolInputGuardrailsConfig);
+        }
+        if (toolOutputGuardrailsConfig != null) {
+            aiServices.toolOutputGuardrailsConfig(toolOutputGuardrailsConfig);
+        }
+        if (toolInputGuardrailClasses != null) {
+            aiServices.toolInputGuardrailClasses(toolInputGuardrailClasses);
+        }
+        if (toolOutputGuardrailClasses != null) {
+            aiServices.toolOutputGuardrailClasses(toolOutputGuardrailClasses);
+        }
+        if (toolInputGuardrails != null) {
+            aiServices.toolInputGuardrails(toolInputGuardrails);
+        }
+        if (toolOutputGuardrails != null) {
+            aiServices.toolOutputGuardrails(toolOutputGuardrails);
+        }
     }
 
     private void setupTools(AiServices<T> aiServices) {
@@ -357,6 +397,9 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
         }
         if (!toolProviders.isEmpty()) {
             aiServices.toolProviders(toolProviders);
+        }
+        if (toolSearchStrategy != null) {
+            aiServices.toolSearchStrategy(toolSearchStrategy);
         }
         if (maxToolCallingRoundTrips != null) {
             aiServices.maxToolCallingRoundTrips(maxToolCallingRoundTrips);
@@ -521,6 +564,21 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
     }
 
     /**
+     * Sets the {@link ToolSearchStrategy} this agent uses to discover its tools, so that the model initially
+     * receives only the tool search tools and the tools marked as always visible, instead of every tool.
+     * Applies to the tools configured with {@code tools(...)} and to those supplied by a {@link ToolProvider}.
+     * Discovered tools stay available for the rest of the invocation and, when the agent has a chat memory,
+     * until the tool search result is evicted from it.
+     *
+     * @param toolSearchStrategy the tool search strategy
+     * @return {@code this}
+     */
+    public B toolSearchStrategy(ToolSearchStrategy toolSearchStrategy) {
+        this.toolSearchStrategy = toolSearchStrategy;
+        return (B) this;
+    }
+
+    /**
      * Sets the maximum number of tool-calling round trips the agent may perform in a single invocation.
      *
      * @param maxToolCallingRoundTrips the maximum number of round trips
@@ -573,6 +631,7 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
 
     /**
      * Sets the configuration for input guardrails applied before sending requests to the model.
+     * It applies to every method of the agent.
      *
      * @param inputGuardrailsConfig the input guardrails configuration
      * @return {@code this}
@@ -584,6 +643,7 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
 
     /**
      * Sets the configuration for output guardrails applied after receiving responses from the model.
+     * It takes precedence over the configuration of any {@link OutputGuardrails} annotation on the agent.
      *
      * @param outputGuardrailsConfig the output guardrails configuration
      * @return {@code this}
@@ -595,6 +655,8 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
 
     /**
      * Sets the input guardrail classes to be instantiated and applied before each request.
+     * Guardrails set this way replace the ones declared in {@link InputGuardrails} annotations on the agent,
+     * see there for the exact rules.
      *
      * @param inputGuardrailClasses the input guardrail classes
      * @param <I> the guardrail type
@@ -607,6 +669,8 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
 
     /**
      * Sets the output guardrail classes to be instantiated and applied after each response.
+     * Guardrails set this way replace the ones declared in {@link OutputGuardrails} annotations on the agent,
+     * see there for the exact rules.
      *
      * @param outputGuardrailClasses the output guardrail classes
      * @param <O> the guardrail type
@@ -619,6 +683,8 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
 
     /**
      * Sets the input guardrail instances applied before each request.
+     * Guardrails set this way replace the ones declared in {@link InputGuardrails} annotations on the agent,
+     * see there for the exact rules.
      *
      * @param inputGuardrails the input guardrails
      * @param <I> the guardrail type
@@ -631,6 +697,8 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
 
     /**
      * Sets the output guardrail instances applied after each response.
+     * Guardrails set this way replace the ones declared in {@link OutputGuardrails} annotations on the agent,
+     * see there for the exact rules.
      *
      * @param outputGuardrails the output guardrails
      * @param <O> the guardrail type
@@ -638,6 +706,118 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
      */
     public <O extends OutputGuardrail> B outputGuardrails(O... outputGuardrails) {
         this.outputGuardrails = outputGuardrails;
+        return (B) this;
+    }
+
+    /**
+     * Sets the configuration of the tool input guardrail executors of the agent. It applies to every tool.
+     * <p>
+     * It sets the arguments rewrite note: when an input guardrail changes the arguments of a tool call, the tool
+     * result that the LLM gets carries a note that says so, since the chat memory keeps the call as the LLM made it.
+     * {@link ToolInputGuardrailsConfig#isArgumentsRewriteNoteEnabled()} turns the note on or off (it is on by default),
+     * and {@link ToolInputGuardrailsConfig#argumentsRewriteNoteTemplate()} is its text.
+     *
+     * @param toolInputGuardrailsConfig the tool input guardrails configuration
+     * @return {@code this}
+     * @since 1.25.0
+     */
+    @Experimental
+    public B toolInputGuardrailsConfig(ToolInputGuardrailsConfig toolInputGuardrailsConfig) {
+        this.toolInputGuardrailsConfig = toolInputGuardrailsConfig;
+        return (B) this;
+    }
+
+    /**
+     * Sets the configuration of the tool output guardrail executors of the agent. It applies to every tool.
+     *
+     * @param toolOutputGuardrailsConfig the tool output guardrails configuration
+     * @return {@code this}
+     * @since 1.25.0
+     */
+    @Experimental
+    public B toolOutputGuardrailsConfig(ToolOutputGuardrailsConfig toolOutputGuardrailsConfig) {
+        this.toolOutputGuardrailsConfig = toolOutputGuardrailsConfig;
+        return (B) this;
+    }
+
+    /**
+     * Sets the {@link ToolInputGuardrail} classes to be instantiated and applied to every tool of the agent.
+     * These guardrails apply to every tool of the agent and run first, followed by the guardrails of the class
+     * annotation, the method annotation and the {@link AiServiceTool}
+     * of each tool. Unlike the guardrails set with {@code inputGuardrails(..)} and {@code outputGuardrails(..)}, which
+     * replace the {@link InputGuardrails} and {@link OutputGuardrails} annotations, they do not replace the ones
+     * declared with the {@link ToolInputGuardrails} and {@link ToolOutputGuardrails} annotations. A guardrail that must not
+     * apply to some tools can skip them by checking {@code toolName()} or {@code toolSource()} of its request.
+     *
+     * @param toolInputGuardrailClasses the tool input guardrail classes
+     * @param <I> the guardrail type
+     * @return {@code this}
+     * @since 1.25.0
+     */
+    @Experimental
+    public <I extends ToolInputGuardrail> B toolInputGuardrailClasses(Class<? extends I>... toolInputGuardrailClasses) {
+        this.toolInputGuardrailClasses = toolInputGuardrailClasses;
+        return (B) this;
+    }
+
+    /**
+     * Sets the {@link ToolInputGuardrail} instances applied to every tool of the agent.
+     * These guardrails apply to every tool of the agent and run first, followed by the guardrails of the class
+     * annotation, the method annotation and the {@link AiServiceTool}
+     * of each tool. Unlike the guardrails set with {@code inputGuardrails(..)} and {@code outputGuardrails(..)}, which
+     * replace the {@link InputGuardrails} and {@link OutputGuardrails} annotations, they do not replace the ones
+     * declared with the {@link ToolInputGuardrails} and {@link ToolOutputGuardrails} annotations. A guardrail that must not
+     * apply to some tools can skip them by checking {@code toolName()} or {@code toolSource()} of its request.
+     *
+     * @param toolInputGuardrails the tool input guardrails
+     * @param <I> the guardrail type
+     * @return {@code this}
+     * @since 1.25.0
+     */
+    @Experimental
+    public <I extends ToolInputGuardrail> B toolInputGuardrails(I... toolInputGuardrails) {
+        this.toolInputGuardrails = toolInputGuardrails;
+        return (B) this;
+    }
+
+    /**
+     * Sets the {@link ToolOutputGuardrail} classes to be instantiated and applied to every tool of the agent.
+     * These guardrails apply to every tool of the agent and run last, after the guardrails of the
+     * {@link AiServiceTool}, the method annotation and the class annotation of each tool, so that they check what the
+     * LLM gets. Unlike the guardrails set with {@code inputGuardrails(..)} and {@code outputGuardrails(..)}, which
+     * replace the {@link InputGuardrails} and {@link OutputGuardrails} annotations, they do not replace the ones
+     * declared with the {@link ToolInputGuardrails} and {@link ToolOutputGuardrails} annotations. A guardrail that must not
+     * apply to some tools can skip them by checking {@code toolName()} or {@code toolSource()} of its request.
+     *
+     * @param toolOutputGuardrailClasses the tool output guardrail classes
+     * @param <O> the guardrail type
+     * @return {@code this}
+     * @since 1.25.0
+     */
+    @Experimental
+    public <O extends ToolOutputGuardrail> B toolOutputGuardrailClasses(
+            Class<? extends O>... toolOutputGuardrailClasses) {
+        this.toolOutputGuardrailClasses = toolOutputGuardrailClasses;
+        return (B) this;
+    }
+
+    /**
+     * Sets the {@link ToolOutputGuardrail} instances applied to every tool of the agent.
+     * These guardrails apply to every tool of the agent and run last, after the guardrails of the
+     * {@link AiServiceTool}, the method annotation and the class annotation of each tool, so that they check what the
+     * LLM gets. Unlike the guardrails set with {@code inputGuardrails(..)} and {@code outputGuardrails(..)}, which
+     * replace the {@link InputGuardrails} and {@link OutputGuardrails} annotations, they do not replace the ones
+     * declared with the {@link ToolInputGuardrails} and {@link ToolOutputGuardrails} annotations. A guardrail that must not
+     * apply to some tools can skip them by checking {@code toolName()} or {@code toolSource()} of its request.
+     *
+     * @param toolOutputGuardrails the tool output guardrails
+     * @param <O> the guardrail type
+     * @return {@code this}
+     * @since 1.25.0
+     */
+    @Experimental
+    public <O extends ToolOutputGuardrail> B toolOutputGuardrails(O... toolOutputGuardrails) {
+        this.toolOutputGuardrails = toolOutputGuardrails;
         return (B) this;
     }
 
@@ -686,6 +866,12 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
 
     /**
      * Controls whether this agent executes asynchronously within an agentic system.
+     * The result is awaited only where it is read: by another agent taking it as an argument, or by the output
+     * function or output key of the agentic system.
+     * <p>
+     * When nothing reads the result, the call to the agentic system returns while the agent is still running, and
+     * the result or the failure of the agent is then reported only to its {@link AgentListener}. The next call on
+     * the same memory id waits for these agents to complete before it starts.
      *
      * @param async {@code true} to run asynchronously
      * @return {@code this}
@@ -703,6 +889,34 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
      */
     public B optional(boolean optional) {
         this.optional = optional;
+        return (B) this;
+    }
+
+    /**
+     * Sets the condition under which this agent runs when it is invoked as a subagent of an agentic system. When the
+     * condition is false the agent is skipped, without writing anything to the {@link AgenticScope}. The condition
+     * is ignored when this agent is invoked directly. It can be evaluated more than once, so it must be free of side
+     * effects.
+     *
+     * @param activationCondition the predicate deciding whether this agent runs
+     * @return {@code this}
+     */
+    public B activationCondition(Predicate<AgenticScope> activationCondition) {
+        return activationCondition("<unknown>", activationCondition);
+    }
+
+    /**
+     * Sets the condition under which this agent runs when it is invoked as a subagent of an agentic system. When the
+     * condition is false the agent is skipped, without writing anything to the {@link AgenticScope}. The condition
+     * is ignored when this agent is invoked directly. It can be evaluated more than once, so it must be free of side
+     * effects.
+     *
+     * @param description a human-readable description of the condition, used in logs, listeners and reports
+     * @param activationCondition the predicate deciding whether this agent runs
+     * @return {@code this}
+     */
+    public B activationCondition(String description, Predicate<AgenticScope> activationCondition) {
+        this.activationCondition = new AgentCondition(description, activationCondition);
         return (B) this;
     }
 
@@ -725,6 +939,10 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
 
     /**
      * Sets the names of other agents whose outputs are summarized and injected as context into this agent's prompt.
+     * <p>
+     * The summary is generated by an additional, blocking call to this agent's model, made before the agent's own
+     * request. If the agent uses a {@link StreamingChatModel}, the summary is fully generated before the agent
+     * starts streaming its response.
      *
      * @param contextProvidingAgents the names of agents whose outputs to summarize
      * @return {@code this}

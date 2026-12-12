@@ -1,5 +1,6 @@
 package dev.langchain4j.guardrail;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
@@ -7,6 +8,7 @@ import dev.langchain4j.Internal;
 import dev.langchain4j.guardrail.GuardrailResult.Failure;
 import dev.langchain4j.guardrail.config.GuardrailsConfig;
 import dev.langchain4j.internal.CancellationChain;
+import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.observability.api.event.GuardrailExecutedEvent;
 import dev.langchain4j.observability.api.event.GuardrailExecutedEvent.GuardrailExecutedEventBuilder;
@@ -16,6 +18,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.UnaryOperator;
 
 /**
  * Abstract base class for {@link GuardrailExecutor}s.
@@ -39,7 +42,8 @@ public abstract sealed class AbstractGuardrailExecutor<
                 G extends Guardrail<P, R>,
                 E extends GuardrailExecutedEvent<P, R, G>,
                 F extends Failure>
-        implements GuardrailExecutor<C, P, R, G, E> permits InputGuardrailExecutor, OutputGuardrailExecutor {
+        implements GuardrailExecutor<C, P, R, G, E>
+        permits InputGuardrailExecutor, OutputGuardrailExecutor, AbstractToolGuardrailExecutor {
 
     private final C config;
     private final List<G> guardrails;
@@ -104,10 +108,15 @@ public abstract sealed class AbstractGuardrailExecutor<
         ensureNotNull(guardrail, "guardrail");
 
         try {
-            return guardrail.validate(request).validatedBy(guardrail.getClass());
+            return CurrentInvocation.callWith(invocationContextOf(request), () -> guardrail.validate(request))
+                    .validatedBy(guardrail.getClass());
         } catch (Exception e) {
             throw createGuardrailException(e.getMessage(), e);
         }
+    }
+
+    static InvocationContext invocationContextOf(GuardrailRequest<?> request) {
+        return request.requestParams() == null ? null : request.requestParams().invocationContext();
     }
 
     /**
@@ -155,7 +164,7 @@ public abstract sealed class AbstractGuardrailExecutor<
                 }
 
                 if (result.hasRewrittenResult()) {
-                    accumulatedRequest = accumulatedRequest.withText(result.successfulText());
+                    accumulatedRequest = rewriteRequest(accumulatedRequest, result);
                 }
 
                 accumulatedResult = composeResult(accumulatedResult, result);
@@ -171,11 +180,15 @@ public abstract sealed class AbstractGuardrailExecutor<
      * mirroring the synchronous error handling.
      */
     protected CompletableFuture<R> validateAsync(P request, G guardrail, CancellationChain chain) {
-        ensureNotNull(request, "request");
-        ensureNotNull(guardrail, "guardrail");
+        return failOnThrow(() -> {
+            ensureNotNull(request, "request");
+            ensureNotNull(guardrail, "guardrail");
 
-        try {
-            CompletableFuture<R> inFlight = guardrail.validateAsync(request);
+            CompletableFuture<R> inFlight = failOnThrow(
+                    guardrail,
+                    "validateAsync(GuardrailRequest)",
+                    () -> CurrentInvocation.callWith(
+                            invocationContextOf(request), () -> guardrail.validateAsync(request)));
             chain.track(inFlight);
             return inFlight.handle((result, error) -> {
                 if (error != null) {
@@ -187,9 +200,7 @@ public abstract sealed class AbstractGuardrailExecutor<
                 }
                 return result.validatedBy(guardrail.getClass());
             });
-        } catch (Exception e) {
-            return CompletableFuture.failedFuture(createGuardrailException(e.getMessage(), e));
-        }
+        });
     }
 
     /**
@@ -198,8 +209,33 @@ public abstract sealed class AbstractGuardrailExecutor<
      * event and short-circuiting on a fatal result, without blocking the calling thread.
      */
     protected CompletableFuture<R> executeGuardrailsAsync(P request, CancellationChain chain) {
-        ensureNotNull(request, "request");
-        return executeGuardrailsAsync(request, request, createSuccess(), 0, chain);
+        return failOnThrow(() -> {
+            ensureNotNull(request, "request");
+            return executeGuardrailsAsync(request, request, createSuccess(), 0, chain);
+        });
+    }
+
+    /**
+     * Runs the guardrails like {@link #executeGuardrailsAsync(GuardrailRequest, CancellationChain)} in a single pass,
+     * then applies {@code finisher} to the result, and returns a future that cancels the in-flight guardrail when it
+     * is canceled. If {@code finisher} throws, the future completes exceptionally with that exception.
+     * <p>
+     *     This is the shared body of the {@code executeAsync} of executors that have no retry loop.
+     * </p>
+     *
+     * @param request The request to validate
+     * @param finisher Applied to the result of the chain, e.g. to throw on a failure the executor does not tolerate
+     * @return A future completing with the result returned by {@code finisher}
+     */
+    CompletableFuture<R> executeGuardrailsAsyncAndFinish(P request, UnaryOperator<R> finisher) {
+        var result = new CompletableFuture<R>();
+        failOnThrow(() -> executeGuardrailsAsync(request, new CancellationChain(result)))
+                .thenApply(finisher)
+                .whenComplete((guardrailResult, error) -> Optional.ofNullable(error)
+                        .ifPresentOrElse(
+                                err -> result.completeExceptionally(unwrapCompletionException(err)),
+                                () -> result.complete(guardrailResult)));
+        return result;
     }
 
     private CompletableFuture<R> executeGuardrailsAsync(
@@ -229,11 +265,25 @@ public abstract sealed class AbstractGuardrailExecutor<
                 return CompletableFuture.completedFuture(handleFatalResult(accumulatedResult, result));
             }
 
-            var nextRequest =
-                    result.hasRewrittenResult() ? currentRequest.withText(result.successfulText()) : currentRequest;
+            var nextRequest = result.hasRewrittenResult() ? rewriteRequest(currentRequest, result) : currentRequest;
             var nextResult = composeResult(accumulatedResult, result);
             return executeGuardrailsAsync(originalRequest, nextRequest, nextResult, index + 1, chain);
         });
+    }
+
+    /**
+     * Produces the request the next guardrail of the chain validates, once a guardrail returned a rewrite.
+     * <p>
+     *     The default implementation replaces the text of the request with {@link GuardrailResult#successfulText()}.
+     *     Executors whose results can carry more than text override it.
+     * </p>
+     *
+     * @param request The request the guardrail validated
+     * @param result The successful result of the guardrail, which {@linkplain GuardrailResult#hasRewrittenResult() carries a rewrite}
+     * @return The request for the next guardrail
+     */
+    P rewriteRequest(P request, R result) {
+        return request.withText(result.successfulText());
     }
 
     /**
@@ -292,7 +342,9 @@ public abstract sealed class AbstractGuardrailExecutor<
                     E extends GuardrailExecutedEvent<P, R, G>,
                     B extends GuardrailExecutorBuilder<C, R, P, G, E, B>>
             permits InputGuardrailExecutor.InputGuardrailExecutorBuilder,
-                    OutputGuardrailExecutor.OutputGuardrailExecutorBuilder {
+                    OutputGuardrailExecutor.OutputGuardrailExecutorBuilder,
+                    ToolInputGuardrailExecutor.ToolInputGuardrailExecutorBuilder,
+                    ToolOutputGuardrailExecutor.ToolOutputGuardrailExecutorBuilder {
 
         private final C defaultConfig;
         private C config;

@@ -66,7 +66,7 @@ class OpenAiResponsesStreamingChatModelThinkingIT {
                 .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName("gpt-5-mini")
+                .modelName("gpt-6-luna")
                 .reasoningEffort("medium")
                 .reasoningSummary(reasoningSummary)
                 .logRequests(true)
@@ -110,7 +110,7 @@ class OpenAiResponsesStreamingChatModelThinkingIT {
                 .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName("gpt-5-mini")
+                .modelName("gpt-6.1-terra")
                 .reasoningEffort("medium")
                 .logRequests(true)
                 .logResponses(true)
@@ -138,21 +138,24 @@ class OpenAiResponsesStreamingChatModelThinkingIT {
         // given
         List<String> include = List.of("reasoning.encrypted_content");
 
-        SpyingHttpClient spyingHttpClient = new SpyingHttpClient(JdkHttpClient.builder().build());
+        SpyingHttpClient spyingHttpClient = new SpyingHttpClient(JdkHttpClient.builder());
 
         StreamingChatModel model = OpenAiResponsesStreamingChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName("gpt-5-mini")
+                .modelName("gpt-6.1-terra")
                 .reasoningEffort("medium")
                 .include(include)
                 .logRequests(true)
                 .logResponses(true)
                 .build();
 
-        UserMessage userMessage = UserMessage.from("What is the weather in Munich?");
+        // the question needs a thinking step: gpt-6 models do not reason before an obvious tool call,
+        // so there would be no reasoning to encrypt
+        UserMessage userMessage =
+                UserMessage.from("What is the weather in the German city that hosted the 1972 Summer Olympics?");
 
         ChatRequest chatRequest = ChatRequest.builder()
                 .messages(userMessage)
@@ -205,22 +208,24 @@ class OpenAiResponsesStreamingChatModelThinkingIT {
         // given
         List<String> include = List.of("reasoning.encrypted_content");
 
-        SpyingHttpClient spyingHttpClient = new SpyingHttpClient(JdkHttpClient.builder().build());
+        SpyingHttpClient spyingHttpClient = new SpyingHttpClient(JdkHttpClient.builder());
 
         StreamingChatModel model = OpenAiResponsesStreamingChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName("gpt-5-mini")
+                .modelName("gpt-6.1-terra")
                 .reasoningEffort("medium")
                 .include(include)
                 .logRequests(true)
                 .logResponses(true)
                 .build();
 
+        // the question needs a thinking step, as in the single tool call test
         UserMessage userMessage = UserMessage.from(
-                "What is the weather in Munich and the current time in France? Call both tools in parallel.");
+                "What is the weather in the German city that hosted the 1972 Summer Olympics, and the current time "
+                        + "in the country that hosted the 1924 Summer Olympics? Call both tools in parallel.");
 
         ChatRequest chatRequest = ChatRequest.builder()
                 .messages(userMessage)

@@ -7,6 +7,7 @@ import static dev.langchain4j.agentic.observability.ComposedAgentListener.listen
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 
 import dev.langchain4j.agentic.Agent;
+import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.agent.ErrorContext;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.declarative.TypedKey;
@@ -14,19 +15,25 @@ import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
 import dev.langchain4j.agentic.observability.ComposedAgentListener;
 import dev.langchain4j.agentic.observability.MonitoredAgent;
+import dev.langchain4j.agentic.planner.AgentCondition;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
+import dev.langchain4j.agentic.workflow.WorkflowAgentsBuilder;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 public abstract class AbstractServiceBuilder<T, S> {
 
@@ -50,11 +57,19 @@ public abstract class AbstractServiceBuilder<T, S> {
 
     protected boolean compensateOnError = false;
 
+    protected AgentCondition activationCondition;
+
     protected Function<InternalAgent, Object> agentInstanceFactory;
 
     protected Supplier<Object> defaultMemoryIdSupplier;
 
     protected Executor executor;
+
+    protected @Nullable AgenticScopeStore agenticScopeStore;
+
+    protected List<Object> helperObjects = List.of();
+
+    private boolean helperObjectsApplied;
 
     protected AbstractServiceBuilder(Class<T> agentServiceClass, Method agenticMethod) {
         this.agentServiceClass = agentServiceClass;
@@ -137,6 +152,15 @@ public abstract class AbstractServiceBuilder<T, S> {
         return (S) this;
     }
 
+    public S activationCondition(Predicate<AgenticScope> activationCondition) {
+        return activationCondition("<unknown>", activationCondition);
+    }
+
+    public S activationCondition(String description, Predicate<AgenticScope> activationCondition) {
+        this.activationCondition = new AgentCondition(description, activationCondition);
+        return (S) this;
+    }
+
     public S listener(AgentListener agentListener) {
         this.agentListener = ComposedAgentListener.compose(this.agentListener, agentListener);
         return (S) this;
@@ -157,6 +181,48 @@ public abstract class AbstractServiceBuilder<T, S> {
         return (S) this;
     }
 
+    public S agenticScopeStore(@Nullable AgenticScopeStore agenticScopeStore) {
+        this.agenticScopeStore = agenticScopeStore;
+        return (S) this;
+    }
+
+    /**
+     * Applies the helper objects of the agent to this builder: the objects whose instance methods, annotated with
+     * the declarative annotations, configure the agent next to the static methods of its type, applied by the
+     * constructor. Used by the declarative API with the helper objects returned by the {@code helperObjectsResolver}
+     * of an {@link AgenticServices.AgentConfigurator}, also on the builders that a
+     * {@link WorkflowAgentsBuilder} creates without knowing them.
+     * <p>
+     * It can be called only once: the helpers it applies cannot be removed afterwards. The builder keeps a copy of
+     * the given list, so changing the list afterwards has no effect.
+     *
+     * @throws IllegalStateException if the helper objects have already been applied to this builder
+     * @throws UnsupportedOperationException if this builder does not support helper objects, see
+     *         {@link #applyHelperObjects(List)}
+     */
+    public S helperObjects(List<Object> helperObjects) {
+        if (helperObjectsApplied) {
+            throw new IllegalStateException(
+                    "The helper objects of the agent " + agentServiceClass.getName() + " have already been applied");
+        }
+        helperObjectsApplied = true;
+        this.helperObjects = Collections.unmodifiableList(new ArrayList<>(helperObjects));
+        applyHelperObjects(this.helperObjects);
+        return (S) this;
+    }
+
+    /**
+     * Applies the instance helper methods of the given helper objects to this builder, whose static helpers have
+     * been applied by its constructor, with {@link AgentHelpers#instanceOnly(Class, List)}. The builders of this
+     * module all do it: the one of an integration that extends this class directly, instead of one of them, has to
+     * override this method, or it rejects the helper objects instead of ignoring them silently.
+     */
+    protected void applyHelperObjects(List<Object> helperObjects) {
+        throw new UnsupportedOperationException("The builder " + getClass().getName()
+                + " cannot apply the helper objects of the agent " + agentServiceClass.getName()
+                + ": it has to override applyHelperObjects.");
+    }
+
     private void addSubagents(List<AgentExecutor> agents) {
         this.subagents.addAll(agents);
     }
@@ -175,6 +241,8 @@ public abstract class AbstractServiceBuilder<T, S> {
     }
 
     public T build(InvocationHandler invocationHandler) {
+        // the helper objects are all known only now: a non-static helper of the type needs one to be invoked on
+        AgentHelpers.checkNonStaticHelpers(agentServiceClass, helperObjects);
         if (agentInstanceFactory != null) {
             return (T) agentInstanceFactory.apply((InternalAgent) invocationHandler);
         }

@@ -1,5 +1,9 @@
 package dev.langchain4j.service;
 
+import java.util.function.Consumer;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
@@ -15,6 +19,7 @@ import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolExecution;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /**
  * An event emitted by the reactive stream of a non-blocking streaming AI Service — that is, an AI Service method
@@ -232,9 +237,11 @@ public interface AiServiceStreamingEvent {
     }
 
     /**
-     * Signals that a successfully-executed tool was compensated (rolled back) — for example because another tool
-     * in the same round failed. It carries the {@link ToolExecution} that was rolled back (its request and original
-     * successful result) and the {@link CompensationReason}.
+     * Signals that the compensating action of a successfully-executed tool has run to roll the tool back - because
+     * another tool failed. It carries the {@link ToolExecution} that was rolled back (its request and its result from
+     * before the rollback, after the tool guardrails and without the note of an input rewrite, as in the
+     * {@code ToolExecutedEvent} of the call) and the {@link CompensationReason}. It is also emitted when the compensating action failed:
+     * then {@link #compensationError()} returns its error, and the effects of the tool may still be in place.
      * <p>
      * Note: this event is <b>not</b> emitted on cancellation. Cancelling the subscription also cancels the stream,
      * and the Reactive Streams contract forbids delivering further events after a cancel; a rollback triggered by
@@ -244,12 +251,40 @@ public interface AiServiceStreamingEvent {
 
         private final ToolExecution toolExecution;
         private final CompensationReason reason;
+        private final @Nullable Throwable compensationError;
+        private final boolean compensationErrorReported;
 
+        /**
+         * @deprecated Use {@link #ToolCompensatedEvent(ToolExecution, CompensationReason, Throwable, InvocationContext)}
+         * instead, which reports whether the compensating action failed. {@link #compensationError()} of an event
+         * created with this constructor throws an {@link UnsupportedOperationException}. This constructor will be
+         * removed in a future release, no earlier than six months after the 1.25.0 release.
+         */
+        @Deprecated(since = "1.25.0", forRemoval = true)
         public ToolCompensatedEvent(
                 ToolExecution toolExecution, CompensationReason reason, InvocationContext invocationContext) {
             super(invocationContext);
             this.toolExecution = toolExecution;
             this.reason = reason;
+            this.compensationError = null;
+            this.compensationErrorReported = false;
+        }
+
+        /**
+         * @param compensationError the error of the compensating action, or {@code null} when the tool was rolled
+         *                          back successfully
+         * @since 1.25.0
+         */
+        public ToolCompensatedEvent(
+                ToolExecution toolExecution,
+                CompensationReason reason,
+                @Nullable Throwable compensationError,
+                InvocationContext invocationContext) {
+            super(invocationContext);
+            this.toolExecution = toolExecution;
+            this.reason = reason;
+            this.compensationError = compensationError;
+            this.compensationErrorReported = true;
         }
 
         public ToolExecution toolExecution() {
@@ -259,11 +294,31 @@ public interface AiServiceStreamingEvent {
         public CompensationReason reason() {
             return reason;
         }
+
+        /**
+         * Returns the error of the compensating action, when it failed: the exception the compensating method threw,
+         * or the error its returned asynchronous result (for example a {@code CompletableFuture}) completed with. When
+         * this is not {@code null}, the tool could not be rolled back, and its effects may still be in place.
+         *
+         * @return the error of the compensating action, or {@code null} when the tool was rolled back successfully
+         * @throws UnsupportedOperationException if this event was created with the deprecated constructor that does
+         *                                       not report it
+         * @since 1.25.0
+         */
+        public @Nullable Throwable compensationError() {
+            if (!compensationErrorReported) {
+                throw new UnsupportedOperationException(
+                        "This ToolCompensatedEvent was created with a deprecated constructor that does not report "
+                                + "whether the compensating action failed");
+            }
+            return compensationError;
+        }
     }
 
     /**
      * The final {@link ChatResponse} of the interaction — the answer. Exactly one is emitted, last, right
-     * before the stream completes. Corresponds to {@link TokenStream#onCompleteResponse}.
+     * before the stream completes, unless the invocation suspends because a tool call requires approval: then a
+     * {@link ToolApprovalRequestedEvent} is emitted last instead. Corresponds to {@link TokenStream#onCompleteResponse}.
      */
     final class FinalResponseEvent extends AbstractEvent {
 
@@ -276,6 +331,40 @@ public interface AiServiceStreamingEvent {
 
         public ChatResponse chatResponse() {
             return chatResponse;
+        }
+    }
+
+    /**
+     * The invocation suspended because a tool call the LLM made requires approval (see
+     * {@link AiServices#toolCallPolicy(ToolCallPolicy)}): no tool call of that LLM response ran. It is emitted last,
+     * instead of a {@link FinalResponseEvent}, right before the stream completes. Let your application approve or reject
+     * the calls of {@link #toolApprovalRequest()}, then continue the conversation with the resume method of the AI
+     * Service, which takes the {@link ToolApprovalResponse}. Corresponds to
+     * {@link TokenStream#onToolApprovalRequested(Consumer)}.
+     *
+     * @since 1.25.0
+     */
+    @Experimental
+    final class ToolApprovalRequestedEvent extends AbstractEvent {
+
+        private final ToolApprovalRequest toolApprovalRequest;
+
+        /**
+         * @param toolApprovalRequest the tool calls that wait for approval; must not be {@code null}.
+         * @param invocationContext   the context of the invocation that suspended.
+         */
+        public ToolApprovalRequestedEvent(ToolApprovalRequest toolApprovalRequest, InvocationContext invocationContext) {
+            super(invocationContext);
+            this.toolApprovalRequest = ensureNotNull(toolApprovalRequest, "toolApprovalRequest");
+        }
+
+        /**
+         * Returns the tool calls that wait for approval.
+         *
+         * @return the tool calls that wait for approval, never {@code null}.
+         */
+        public ToolApprovalRequest toolApprovalRequest() {
+            return toolApprovalRequest;
         }
     }
 }

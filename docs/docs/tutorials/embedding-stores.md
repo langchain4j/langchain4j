@@ -1,8 +1,13 @@
 ---
 sidebar_position: 14
+description: "Embedding (vector) stores in LangChain4j: store the embeddings of your documents in a vector database and search them for RAG in Java. Links to every supported store."
 ---
 
 # Embedding (Vector) Stores
+
+Documentation on embedding stores can be found [here](/tutorials/rag#embedding-store).
+
+All supported embedding stores can be found [here](/integrations/embedding-stores/).
 
 :::note
 An `EmbeddingStore` can implement `searchAsync(...)` so that it does not block a thread when used from a
@@ -10,11 +15,6 @@ non-blocking AI Service. A store that has not implemented it can still be used, 
 into offloading with `offloadBlocking(true)`; otherwise the call fails loudly rather than blocking silently.
 See [Non-blocking and Reactive](/tutorials/non-blocking).
 :::
-
-
-Documentation on embedding stores can be found [here](/tutorials/rag#embedding-store).
-
-All supported embedding stores can be found [here](/integrations/embedding-stores/).
 
 ## Examples
 - [Example of using in-memory embedding store](https://github.com/langchain4j/langchain4j-examples/blob/main/other-examples/src/main/java/embedding/store/InMemoryEmbeddingStoreExample.java)

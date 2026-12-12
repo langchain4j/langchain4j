@@ -4,19 +4,17 @@ import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
-import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
+import dev.langchain4j.agentic.planner.PlanningContext;
+import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
-import dev.langchain4j.agentic.scope.DefaultAgenticScope;
-import dev.langchain4j.data.message.AiMessage;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * A debate planner that orchestrates iterative adversarial rounds among debater agents.
@@ -25,6 +23,10 @@ import java.util.stream.Collectors;
  * each other's reasoning (via a {@code "debateContext"} scope key) and can revise their positions.
  * Rounds continue until the {@link ConvergenceStrategy} reports convergence or {@code maxRounds}
  * is reached, at which point the judge agent (the last registered subagent) renders a final verdict.
+ * <p>
+ * A debate suspended while its judge is running, for example because the judge waits for a human, resumes at the
+ * judge when it is invoked again, so that the verdict is not lost. One interrupted in the middle of a round resumes
+ * that round: the debaters that already spoke in it are not invoked again, and the others see the same context.
  */
 public class DebatePlanner implements Planner {
 
@@ -44,6 +46,7 @@ public class DebatePlanner implements Planner {
     private int completedInRound = 0;
     private final Map<String, Object> lastDebatersMessages = new HashMap<>();
     private boolean judgePhase = false;
+    private boolean resumed = false;
 
     public DebatePlanner() {
         this(DEFAULT_MAX_ROUNDS, ConvergenceStrategy.unanimous());
@@ -75,6 +78,19 @@ public class DebatePlanner implements Planner {
 
     @Override
     public Action firstAction(PlanningContext planningContext) {
+        if (judgePhase) {
+            // a debate suspended while its judge was running, for instance because the judge waits for a human,
+            // resumes at the judge: starting a new debate would skip the debaters that already ran and end it
+            // before the judge has rendered its verdict
+            LOG.info("Resuming the debate at the judge of round {}", currentRound);
+            return call(judge);
+        }
+        if (resumed) {
+            // the context of the round in progress is the one saved in the scope, and the debaters that already
+            // completed in this round are removed from the action by the execution loop
+            LOG.info("Resuming debate round {} with {} of {} debaters done", currentRound, completedInRound, debaters.size());
+            return call(debaters);
+        }
         planningContext.agenticScope().writeState(DEBATE_CONTEXT_KEY, "");
         LOG.info("Starting debate round 1 with {} debaters", debaters.size());
         return call(debaters);
@@ -82,11 +98,16 @@ public class DebatePlanner implements Planner {
 
     @Override
     public Action nextAction(PlanningContext planningContext) {
+        AgentInvocation invocation = planningContext.previousAgentInvocation();
         if (judgePhase) {
-            return done(planningContext.previousAgentInvocation().output());
+            // the output of a skipped judge is the current value of its output key
+            return done(invocation.output());
         }
 
-        lastDebatersMessages.put(planningContext.previousAgentInvocation().agentName(), planningContext.previousAgentInvocation().output());
+        // a skipped debater keeps its position of the previous round, if any
+        if (!invocation.skipped()) {
+            lastDebatersMessages.put(invocation.agentName(), invocation.output());
+        }
         completedInRound++;
 
         if (completedInRound < debaters.size()) {
@@ -125,7 +146,11 @@ public class DebatePlanner implements Planner {
 
     @Override
     public Map<String, Object> executionState() {
-        return Map.of("currentRound", currentRound, "lastDebatersMessages", lastDebatersMessages);
+        return Map.of(
+                "currentRound", currentRound,
+                "completedInRound", completedInRound,
+                "judgePhase", judgePhase,
+                "lastDebatersMessages", new HashMap<>(lastDebatersMessages));
     }
 
     @Override
@@ -133,6 +158,18 @@ public class DebatePlanner implements Planner {
         Object savedRound = state.get("currentRound");
         if (savedRound instanceof Number n) {
             this.currentRound = n.intValue();
+            this.resumed = true;
+        }
+        if (state.get("completedInRound") instanceof Number completed) {
+            this.completedInRound = completed.intValue();
+        }
+        Object savedJudgePhase = state.get("judgePhase");
+        if (savedJudgePhase instanceof Boolean savedJudge) {
+            this.judgePhase = savedJudge;
+        }
+        Object savedMessages = state.get("lastDebatersMessages");
+        if (savedMessages instanceof Map<?, ?> messages) {
+            messages.forEach((name, message) -> lastDebatersMessages.put(String.valueOf(name), message));
         }
     }
 

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 490" width="1240" height="490" role="img" aria-labelledby="title">
+<title id="title">RAG indexing: a DocumentLoader with a DocumentParser loads your files as Documents. Optionally, a DocumentTransformer cleans them, a DocumentSplitter splits them into TextSegments and a TextSegmentTransformer enriches the segments. The EmbeddingModel then embeds each TextSegment, and the EmbeddingStore stores the TextSegments with their Embeddings</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#202124"/></marker></defs>
+<rect x="4" y="4" width="1232" height="482" rx="30" fill="#FFFFFF" stroke="#4285F4" stroke-width="4"/>
+<text x="620.0" y="44.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="central">Indexing</text>
+<rect x="40.0" y="110.0" width="150.0" height="90.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="115.0" y="140.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">Files, web</text>
+<text x="115.0" y="170.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">pages, ...</text>
+<rect x="262.0" y="110.0" width="240.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="382.0" y="140.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">DocumentLoader</text>
+<text x="382.0" y="170.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">+ DocumentParser</text>
+<rect x="616.0" y="110.0" width="280.0" height="90.0" rx="14" fill="#E8F0FE" stroke="#4285F4" stroke-width="3" stroke-dasharray="10 7"/>
+<text x="756.0" y="140.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">DocumentTransformer</text>
+<text x="756.0" y="170.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">(optional)</text>
+<rect x="968.0" y="110.0" width="232.0" height="90.0" rx="14" fill="#E8F0FE" stroke="#4285F4" stroke-width="3" stroke-dasharray="10 7"/>
+<text x="1084.0" y="140.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">DocumentSplitter</text>
+<text x="1084.0" y="170.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">(optional)</text>
+<path d="M190.0,155.0 L262.0,155.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M502.0,155.0 L616.0,155.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="559.0" y="88.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">Documents</text>
+<path d="M896.0,155.0 L968.0,155.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="932.0" y="88.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">Documents</text>
+<rect x="880.0" y="320.0" width="320.0" height="90.0" rx="14" fill="#E8F0FE" stroke="#4285F4" stroke-width="3" stroke-dasharray="10 7"/>
+<text x="1040.0" y="350.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">TextSegmentTransformer</text>
+<text x="1040.0" y="380.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">(optional)</text>
+<rect x="470.0" y="320.0" width="230.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="585.0" y="365.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">EmbeddingModel</text>
+<path d="M40.0,324.0 a120.0,16.0 0 0,0 240.0,0 v82.0 a120.0,16.0 0 0,1 -240.0,0 z" fill="#4285F4"/>
+<ellipse cx="160.0" cy="324.0" rx="120.0" ry="16.0" fill="#1A56C4"/>
+<text x="160.0" y="373.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">EmbeddingStore</text>
+<path d="M1084.0,200.0 L1084.0,320.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="974.0" y="260.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">TextSegments</text>
+<path d="M880.0,365.0 L700.0,365.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="790.0" y="298.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">TextSegments</text>
+<path d="M470.0,365.0 L280.0,365.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="375.0" y="272.9" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">Embeddings</text>
+<text x="375.0" y="299.1" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">+ TextSegments</text>
+<text x="620.0" y="455.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="normal" fill="#5F6368" text-anchor="middle" dominant-baseline="central">EmbeddingStoreIngestor runs every step after loading. Dashed steps are optional.</text>
+</svg>

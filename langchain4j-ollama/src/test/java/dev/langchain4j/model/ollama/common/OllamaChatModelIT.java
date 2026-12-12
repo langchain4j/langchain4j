@@ -11,6 +11,7 @@ import static dev.langchain4j.model.ollama.OllamaImage.OLLAMA_IMAGE;
 import static dev.langchain4j.model.ollama.OllamaImage.localOllamaImage;
 import static dev.langchain4j.model.ollama.OllamaImage.resolve;
 import static java.time.Duration.ofSeconds;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.common.AbstractChatModelIT;
@@ -26,9 +27,9 @@ import dev.langchain4j.model.output.TokenUsage;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.condition.DisabledIf;
-import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -41,13 +42,14 @@ class OllamaChatModelIT extends AbstractChatModelIT {
      */
     private static final Map<String, LC4jOllamaContainer> CONTAINER_MAP = new HashMap<>();
 
-    private static final String MODEL_WITH_TOOLS = LLAMA_3_1;
+    // llama3.1 ignores the result of the tool in should_execute_a_tool_then_answer and invents an answer
+    private static final String MODEL_WITH_TOOLS = LLAMA_3_2;
     private static LC4jOllamaContainer ollamaWithTools;
 
     private static final String MODEL_WITH_VISION = GEMMA_4;
     private static LC4jOllamaContainer ollamaWithVision;
 
-    private static final String CUSTOM_MODEL_NAME = LLAMA_3_2;
+    private static final String CUSTOM_MODEL_NAME = LLAMA_3_1;
 
     static {
         if (isNullOrEmpty(OLLAMA_BASE_URL)) {
@@ -68,6 +70,11 @@ class OllamaChatModelIT extends AbstractChatModelIT {
             CONTAINER_MAP.put(localOllamaImageWithTools, ollamaWithTools);
             CONTAINER_MAP.put(localOllamaImageWithVision, ollamaWithVision);
         }
+    }
+
+    @AfterAll
+    static void stopOllama() {
+        CONTAINER_MAP.values().forEach(LC4jOllamaContainer::stop);
     }
 
     static final OllamaChatModel OLLAMA_CHAT_MODEL_WITH_TOOLS = OllamaChatModel.builder()
@@ -157,17 +164,21 @@ class OllamaChatModelIT extends AbstractChatModelIT {
     @Override
     @ParameterizedTest
     @MethodSource("modelsSupportingImageInputs")
-    @EnabledIf("supportsSingleImageInputAsPublicURL")
-    protected void should_accept_single_image_as_public_URL(ChatModel model) {
-        if (model instanceof OpenAiChatModel) {
-            return; // OpenAI does not implement automatic image download
-        }
-        super.should_accept_single_image_as_public_URL(model);
+    @DisabledIf("supportsSingleImageInputAsPublicURL")
+    protected void should_fail_if_images_as_public_URLs_are_not_supported(ChatModel model) {
+        assumeFalse(
+                model instanceof OpenAiChatModel, "not checked here: the OpenAI integration passes the URL on to Ollama");
+        super.should_fail_if_images_as_public_URLs_are_not_supported(model);
+    }
+
+    @Override
+    protected boolean supportsSingleImageInputAsPublicURL() {
+        return false; // Ollama needs the image content
     }
 
     @Override
     protected ChatModel createModelWith(ChatRequestParameters parameters) {
-        String modelName = getOrDefault(parameters.modelName(), LLAMA_3_1);
+        String modelName = getOrDefault(parameters.modelName(), MODEL_WITH_TOOLS);
         String localOllamaImage = localOllamaImage(modelName);
         if (!CONTAINER_MAP.containsKey(localOllamaImage) && isNullOrEmpty(OLLAMA_BASE_URL)) {
             LC4jOllamaContainer ollamaContainer =

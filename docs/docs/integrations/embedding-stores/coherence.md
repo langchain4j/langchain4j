@@ -12,7 +12,7 @@ https://coherence.community/
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-coherence</artifactId>
-    <version>1.21.0-beta31</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -39,7 +39,7 @@ For example, to use Community Edition (CE), add the Coherence BOM to the depende
     <dependency>
         <groupId>dev.langchain4j</groupId>
         <artifactId>langchain4j-coherence</artifactId>
-        <version>1.21.0-beta31</version>
+        <version>1.25.0-beta35</version>
     </dependency>
     <dependency>
         <groupId>com.oracle.coherence.ce</groupId>
@@ -55,4 +55,4 @@ For example, to use Community Edition (CE), add the Coherence BOM to the depende
 
 ## Examples
 
-- [CoherenceEmbeddingStoreExample](https://github.com/langchain4j/langchain4j-examples/blob/main/oracle-coherence-example/src/main/java/CoherenceEmbeddingStoreExample.java)
+- [CoherenceEmbeddingStoreIT](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-coherence/src/test/java/dev/langchain4j/store/embedding/coherence/CoherenceEmbeddingStoreIT.java)

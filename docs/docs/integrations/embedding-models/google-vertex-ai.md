@@ -6,7 +6,7 @@ sidebar_position: 7
 
 ## Get started
 
-To get started follow the steps outlined in the `Get started` section of [Vertex AI Gemini integration tutorial](../language-models/google-vertex-ai-gemini) to create a
+To get started follow the steps outlined in the `Get started` section of [Vertex AI Gemini integration tutorial](../language-models/google-vertex-ai-gemini.md) to create a
 Google Cloud Platform account and establish a new project with access to Vertex AI API.
 
 ## Add dependencies
@@ -17,14 +17,14 @@ Add the following dependencies to your project's `pom.xml`:
 <dependency>
   <groupId>dev.langchain4j</groupId>
   <artifactId>langchain4j-vertex-ai</artifactId>
-  <version>1.21.0-beta31</version>
+  <version>1.25.0-beta35</version>
 </dependency>
 ```
 
 or project's `build.gradle`:
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j-vertex-ai:1.21.0-beta31'
+implementation 'dev.langchain4j:langchain4j-vertex-ai:1.25.0-beta35'
 ```
 
 ### Try out an example code:
@@ -42,7 +42,7 @@ import dev.langchain4j.model.vertexai.VertexAiEmbeddingModel;
 public class VertexAiEmbeddingModelExample {
     
     private static final String PROJECT_ID = "YOUR-PROJECT-ID";
-    private static final String MODEL_NAME = "textembedding-gecko@latest";
+    private static final String MODEL_NAME = "text-embedding-005";
 
     public static void main(String[] args) {
 
@@ -71,8 +71,7 @@ public class VertexAiEmbeddingModelExample {
 
 |English models|Multilingual models|
 |---|---|
-|`textembedding-gecko@001`|`textembedding-gecko-multilingual@001`|
-|`textembedding-gecko@003`|`text-multilingual-embedding-002`|
+|`text-embedding-005`|`text-multilingual-embedding-002`|
 |`text-embedding-004`|   |
 
 [List of supported languages for multi lingual model](https://cloud.google.com/vertex-ai/generative-ai/docs/embeddings/get-text-embeddings#language_coverage_for_textembedding-gecko-multilingual_models)

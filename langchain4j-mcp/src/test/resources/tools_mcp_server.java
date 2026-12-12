@@ -1,4 +1,5 @@
 ///usr/bin/env jbang "$0" "$@" ; exit $?
+//JAVAC_OPTIONS --release 17
 //DEPS io.quarkus:quarkus-bom:${quarkus.version:3.33.2.1}@pom
 //DEPS io.quarkiverse.mcp:quarkus-mcp-server-stdio:2.0.0.Beta3
 //DEPS io.quarkiverse.mcp:quarkus-mcp-server-http:2.0.0.Beta3
@@ -10,6 +11,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import io.quarkiverse.mcp.server.Cancellation;
+import io.quarkiverse.mcp.server.AudioContent;
 import io.quarkiverse.mcp.server.ImageContent;
 import io.quarkiverse.mcp.server.TextContent;
 import io.quarkiverse.mcp.server.Tool;
@@ -101,6 +103,11 @@ public class tools_mcp_server {
 
     @Tool
     public ToolResponse getImage() {
-        return new ToolResponse(false, List.of(new ImageContent("does not matter", "does not matter")));
+        return new ToolResponse(false, List.of(new ImageContent("AQID", "image/png")));
+    }
+
+    @Tool
+    public ToolResponse getAudio() {
+        return new ToolResponse(false, List.of(new AudioContent("AQID", "audio/wav")));
     }
 }

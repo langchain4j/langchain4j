@@ -6,13 +6,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import dev.langchain4j.exception.InvalidDecisionResponseException;
 import dev.langchain4j.model.decision.listener.DecisionModelErrorContext;
 import dev.langchain4j.model.decision.listener.DecisionModelListener;
-import dev.langchain4j.model.decision.mock.DecisionModelMock;
+import dev.langchain4j.test.mock.MockDecisionModel;
 import dev.langchain4j.model.decision.request.ChoiceQuestion;
 import dev.langchain4j.model.decision.request.DecisionRequest;
 import dev.langchain4j.model.decision.request.ScaleQuestion;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.decision.response.ChoiceAnswer;
 import dev.langchain4j.model.decision.response.DecisionAnswer;
+import dev.langchain4j.model.decision.response.DecisionResponse;
+import dev.langchain4j.model.decision.response.RefusalAnswer;
 import dev.langchain4j.model.decision.response.ScaleAnswer;
 import dev.langchain4j.model.decision.response.YesNoAnswer;
 import java.time.Duration;
@@ -29,28 +31,42 @@ class DecisionResponseValidationTest {
 
     static final DecisionRequest REQUEST = DecisionRequest.builder()
             .input("I was charged twice this month")
-            .question("urgent", YesNoQuestion.of("Does this need attention today?"))
-            .question("team", ChoiceQuestion.of("Which team?", Map.of("billing", "Payments", "support", "Bugs")))
-            .question("frustration", ScaleQuestion.of("How frustrated?", List.of("Calm", "Frustrated", "Angry")))
+            .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+            .question("team", ChoiceQuestion.from("Which team?", Map.of("billing", "Payments", "support", "Bugs")))
+            .question("frustration", ScaleQuestion.from("How frustrated?", List.of("Calm", "Frustrated", "Angry")))
             .build();
 
-    static final YesNoAnswer URGENT = YesNoAnswer.of(0.9);
+    static final YesNoAnswer URGENT = YesNoAnswer.from(0.9);
     static final ChoiceAnswer TEAM = ChoiceAnswer.builder().value("billing").build();
     static final ScaleAnswer FRUSTRATION = ScaleAnswer.builder().mean(1.2).build();
 
     @Test
     void should_accept_matching_response() {
 
-        DecisionModelMock model = DecisionModelMock.thatAlwaysAnswers(
+        MockDecisionModel model = MockDecisionModel.thatAnswers(
                 Map.of("urgent", URGENT, "team", TEAM, "frustration", FRUSTRATION));
 
         assertThat(model.decide(REQUEST).choice("team").value()).isEqualTo("billing");
     }
 
     @Test
+    void should_accept_refusals_for_any_question_type() {
+
+        MockDecisionModel model = MockDecisionModel.thatAnswers(Map.of(
+                "urgent", RefusalAnswer.of(), "team", RefusalAnswer.of(), "frustration", FRUSTRATION));
+
+        DecisionResponse response = model.decide(REQUEST);
+
+        assertThat(response.isRefused("urgent")).isTrue();
+        assertThat(response.isRefused("team")).isTrue();
+        assertThat(response.isRefused("frustration")).isFalse();
+        assertThat(response.scale("frustration").mean()).isEqualTo(1.2);
+    }
+
+    @Test
     void should_attach_offered_options_to_choice_answers_so_that_misspelled_options_are_rejected() {
 
-        DecisionModelMock model = DecisionModelMock.thatAlwaysAnswers(Map.of(
+        MockDecisionModel model = MockDecisionModel.thatAnswers(Map.of(
                 "urgent",
                 URGENT,
                 "team",
@@ -73,23 +89,20 @@ class DecisionResponseValidationTest {
             Map<String, DecisionAnswer> answers, String expectedMessage) {
 
         List<Throwable> errors = new ArrayList<>();
-        DecisionModelMock model = new DecisionModelMock(request -> answers) {
-            @Override
-            public List<DecisionModelListener> listeners() {
-                return List.of(new DecisionModelListener() {
+        MockDecisionModel model = MockDecisionModel.thatAnswers(request -> answers)
+                .thenRepeats()
+                .withListeners(new DecisionModelListener() {
                     @Override
                     public void onError(DecisionModelErrorContext context) {
                         errors.add(context.error());
                     }
                 });
-            }
-        };
 
         assertThatThrownBy(() -> model.decide(REQUEST))
                 .isInstanceOf(InvalidDecisionResponseException.class)
                 .hasMessageContaining(expectedMessage);
         assertThat(model.decideAsync(REQUEST))
-                .failsWithin(Duration.ZERO)
+                .failsWithin(Duration.ofSeconds(5))
                 .withThrowableOfType(ExecutionException.class)
                 .withCauseInstanceOf(InvalidDecisionResponseException.class)
                 .withMessageContaining(expectedMessage);

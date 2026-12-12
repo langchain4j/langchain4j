@@ -1,5 +1,6 @@
 ---
 sidebar_position: 14
+description: "Run local LLMs with Ollama in Java: chat and streaming models, JSON mode and structured outputs, thinking, images, and Ollama in Testcontainers."
 ---
 
 # Ollama
@@ -36,7 +37,7 @@ To get started, add the following dependencies to your project's `pom.xml`:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-ollama</artifactId>
-    <version>1.21.0</version>
+    <version>1.25.0</version>
 </dependency>
 
 <dependency>
@@ -316,7 +317,7 @@ Import the Spring Boot starter for Ollama:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-ollama-spring-boot4-starter</artifactId>
-    <version>1.21.0-beta31</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -500,3 +501,14 @@ ChatResponse chatResponse = ollamaChatModel.chat(ChatRequest.builder().messages(
 
 System.out.println(chatResponse.aiMessage().text()); // "Yes" (meaning risk detected by Granite Guardian)
 ```
+
+### Images
+
+Ollama needs the content of each image: create it from a local file, for example with
+`ImageContent.from(Path.of("cat.png"), "image/png")`, or from base64 data. An image given by URL is rejected with an
+`UnsupportedFeatureException`, see [Media given by URL](/tutorials/chat-and-language-models#media-given-by-url).
+
+### Decision models
+
+Ollama also runs decision models, which answer yes/no, choice and scale questions with probabilities,
+see [Ollama decision models](/integrations/decision-models/ollama).

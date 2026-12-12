@@ -45,10 +45,17 @@ import dev.langchain4j.Experimental;
  * <b>Any tool error forces reprocess</b> regardless of behaviors, so the LLM
  * can react to the error on the next turn.
  * <p>
- * {@link #IMMEDIATE} and {@link #IMMEDIATE_IF_LAST} are only allowed on AI services declaring
- * {@code dev.langchain4j.service.Result} as their return type. Using either on a service with
- * a different return type causes an {@code IllegalConfigurationException} the first time an
- * immediate return would occur.
+ * If the AI Service has a chat memory, the tool results are added to it before the AI Service returns,
+ * whatever the behavior, so they are sent to the LLM on later calls that use the same memory.
+ * <p>
+ * {@link #IMMEDIATE} and {@link #IMMEDIATE_IF_LAST} are meant for AI Service methods declaring
+ * {@code dev.langchain4j.service.Result} as their return type, which holds the result of every tool.
+ * A method with another return type can end with an immediate return too, with the tools of the LLM
+ * response that ended the loop (the tools of the earlier responses do not count): a {@code void}
+ * method returns; any other method returns {@code null} when none of these tools returned a value,
+ * or the value that exactly one of them returned, when it is of the return type of the method. In
+ * every other case (one of these tools is {@link #TO_LLM}, several of them returned a value, the
+ * value is of another type) the invocation fails with an {@code IllegalConfigurationException}.
  */
 @Experimental
 public enum ReturnBehavior {
@@ -78,7 +85,8 @@ public enum ReturnBehavior {
      *   [IMMEDIATE, TO_LLM]                      -&gt; reprocess
      * </pre>
      * <p>
-     * Only allowed on AI services returning {@code dev.langchain4j.service.Result}.
+     * For AI Service methods that do not return {@code dev.langchain4j.service.Result}, see the
+     * {@link ReturnBehavior class-level Javadoc}.
      */
     IMMEDIATE,
 
@@ -107,7 +115,8 @@ public enum ReturnBehavior {
      *   [TO_LLM, IMMEDIATE_IF_LAST, IMMEDIATE]   -&gt; reprocess  (not last; TO_LLM disqualifies all-immediate rule)
      * </pre>
      * <p>
-     * Only allowed on AI services returning {@code dev.langchain4j.service.Result}.
+     * For AI Service methods that do not return {@code dev.langchain4j.service.Result}, see the
+     * {@link ReturnBehavior class-level Javadoc}.
      */
     IMMEDIATE_IF_LAST;
 }

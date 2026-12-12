@@ -15,8 +15,12 @@ import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.model.chat.mock.ChatModelMock;
-import dev.langchain4j.model.chat.mock.StreamingChatModelMock;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.test.mock.MockChatModel;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.IllegalConfigurationException;
@@ -51,6 +55,8 @@ class ReturnBehaviorCombinationsTest {
         CompletableFuture<Result<String>> chatAsync(String message);
 
         String chatString(String message);
+
+        CompletableFuture<String> chatStringAsync(String message);
 
         void chatVoid(String message);
     }
@@ -255,11 +261,14 @@ class ReturnBehaviorCombinationsTest {
 
         // First LLM response: the tool calls under test.
         // Second LLM response: a final text answer, consumed only when the loop reprocesses.
-        ChatModelMock model = ChatModelMock.thatAlwaysResponds(
+        MockChatModel model = MockChatModel.thatResponds(
                 AiMessage.from(toolRequests.toArray(new ToolExecutionRequest[0])), AiMessage.from("final answer"));
+
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
 
         Assistant assistant = AiServices.builder(Assistant.class)
                 .chatModel(model)
+                .chatMemory(memory)
                 .tools(new Tools())
                 .build();
 
@@ -272,6 +281,7 @@ class ReturnBehaviorCombinationsTest {
             assertThat(result.content())
                     .as("immediate return means no LLM-generated text content")
                     .isNull();
+            assertToolResultsAreInMemory(memory, toolRequests);
         } else {
             assertThat(model.requests())
                     .as("REPROCESS means a second LLM call to consume the tool results")
@@ -290,11 +300,14 @@ class ReturnBehaviorCombinationsTest {
 
         // First LLM response: the tool calls under test.
         // Second LLM response: a final text answer, consumed only when the loop reprocesses.
-        ChatModelMock model = ChatModelMock.thatAlwaysResponds(
+        MockChatModel model = MockChatModel.thatResponds(
                 AiMessage.from(toolRequests.toArray(new ToolExecutionRequest[0])), AiMessage.from("final answer"));
+
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
 
         Assistant assistant = AiServices.builder(Assistant.class)
                 .chatModel(model)
+                .chatMemory(memory)
                 .tools(new Tools())
                 .build();
 
@@ -316,6 +329,7 @@ class ReturnBehaviorCombinationsTest {
             assertThat(result.content())
                     .as("immediate return means no LLM-generated text content")
                     .isNull();
+            assertToolResultsAreInMemory(memory, toolRequests);
         } else {
             assertThat(model.requests())
                     .as("REPROCESS means a second LLM call to consume the tool results")
@@ -335,13 +349,16 @@ class ReturnBehaviorCombinationsTest {
 
         // First LLM response: the tool calls under test.
         // Second LLM response: a final text answer, consumed only when the loop reprocesses.
-        ChatModelMock model = ChatModelMock.thatAlwaysResponds(
+        MockChatModel model = MockChatModel.thatResponds(
                 AiMessage.from(toolRequests.toArray(new ToolExecutionRequest[0])), AiMessage.from("final answer"));
+
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
 
         // the tools themselves return CompletableFuture, so the immediate-return/reprocess decision is made
         // when the tool result arrives asynchronously - a different code path than the sync tools above
         Assistant assistant = AiServices.builder(Assistant.class)
                 .chatModel(model)
+                .chatMemory(memory)
                 .tools(new AsyncTools())
                 .executeToolsConcurrently()
                 .build();
@@ -363,6 +380,7 @@ class ReturnBehaviorCombinationsTest {
             assertThat(result.content())
                     .as("immediate return means no LLM-generated text content")
                     .isNull();
+            assertToolResultsAreInMemory(memory, toolRequests);
         } else {
             assertThat(model.requests())
                     .as("REPROCESS means a second LLM call to consume the tool results")
@@ -381,11 +399,14 @@ class ReturnBehaviorCombinationsTest {
 
         // First LLM response: the tool calls under test.
         // Second LLM response: a final text answer, consumed only when the loop reprocesses.
-        StreamingChatModelMock model =
-                StreamingChatModelMock.thatAlwaysStreams(AiMessage.from(toolRequests), AiMessage.from("final answer"));
+        MockStreamingChatModel model =
+                MockStreamingChatModel.thatResponds(AiMessage.from(toolRequests), AiMessage.from("final answer"));
+
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
 
         StreamingAssistant assistant = AiServices.builder(StreamingAssistant.class)
                 .streamingChatModel(model)
+                .chatMemory(memory)
                 .tools(new Tools())
                 .build();
 
@@ -406,6 +427,7 @@ class ReturnBehaviorCombinationsTest {
             assertThat(finalResponse.aiMessage().hasToolExecutionRequests())
                     .as("immediate return means the final response carries the tool calls, not LLM text")
                     .isTrue();
+            assertToolResultsAreInMemory(memory, toolRequests);
         } else {
             assertThat(model.requests())
                     .as("REPROCESS means a second LLM call to consume the tool results")
@@ -461,9 +483,95 @@ class ReturnBehaviorCombinationsTest {
         }
     }
 
+    private static MockChatModel ordinaryRoundThenImmediateTool() {
+        return MockChatModel.thatResponds(
+                AiMessage.from(toolRequestsFor(List.of(ok(TO_LLM)))),
+                AiMessage.from(toolRequestsFor(List.of(ok(IMMEDIATE)))));
+    }
+
+    @Test
+    void should_return_the_value_of_an_immediate_tool_called_after_a_round_of_ordinary_tools() {
+        MockChatModel model = ordinaryRoundThenImmediateTool();
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(model)
+                .tools(new Tools())
+                .build();
+
+        assertThat(assistant.chatString("go")).isEqualTo("immediate");
+
+        assertThat(model.requests()).hasSize(2);
+    }
+
+    @Test
+    void should_return_the_value_of_an_immediate_tool_called_after_a_round_of_ordinary_tools__async()
+            throws Exception {
+        MockChatModel model = ordinaryRoundThenImmediateTool();
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(model)
+                .tools(new Tools())
+                .build();
+
+        assertThat(assistant.chatStringAsync("go").get(10, TimeUnit.SECONDS)).isEqualTo("immediate");
+
+        assertThat(model.requests()).hasSize(2);
+    }
+
+    @Test
+    void should_list_the_tool_executions_of_every_round_in_the_result_of_an_immediate_return() {
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(ordinaryRoundThenImmediateTool())
+                .tools(new Tools())
+                .build();
+
+        Result<String> result = assistant.chat("go");
+
+        assertThat(result.content()).isNull();
+        assertThat(result.toolExecutions())
+                .extracting(execution -> execution.request().name())
+                .containsExactly("to_llm_ok", "immediate_ok");
+    }
+
+    @Test
+    void should_fail_when_an_ordinary_tool_is_in_the_response_that_ends_the_loop() {
+        // the last tool ends the loop, but the response also has a tool whose result was meant for the LLM
+        List<ToolExecutionRequest> toolRequests = toolRequestsFor(List.of(ok(TO_LLM), ok(IMMEDIATE_IF_LAST)));
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(MockChatModel.thatResponds(AiMessage.from(toolRequests)))
+                .chatMemory(memory)
+                .tools(new Tools())
+                .build();
+
+        assertThatThrownBy(() -> assistant.chatString("go"))
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessage("AI Service method 'chatString' cannot return the result of a tool with"
+                        + " ReturnBehavior.IMMEDIATE/IMMEDIATE_IF_LAST, because the LLM also called 'to_llm_ok': the"
+                        + " result of a tool with ReturnBehavior.TO_LLM is meant for the LLM, which was not called"
+                        + " again. Use dev.langchain4j.service.Result as your return type.");
+
+        // the tools ran before the failure: the chat memory has their results, so the conversation can go on
+        assertToolResultsAreInMemory(memory, toolRequests);
+    }
+
+    @Test
+    void should_fail_when_an_ordinary_tool_is_in_the_response_that_ends_the_loop__async() {
+        List<ToolExecutionRequest> toolRequests = toolRequestsFor(List.of(ok(TO_LLM), ok(IMMEDIATE_IF_LAST)));
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(MockChatModel.thatResponds(AiMessage.from(toolRequests)))
+                .tools(new Tools())
+                .build();
+
+        assertThat(assistant.chatStringAsync("go"))
+                .failsWithin(10, TimeUnit.SECONDS)
+                .withThrowableThat()
+                .havingRootCause()
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .withMessageContaining("because the LLM also called 'to_llm_ok'");
+    }
+
     private void testImmediateWithoutResultReturnType(List<ToolStep> toolSteps, Consumer<Assistant> chat) {
         List<ToolExecutionRequest> toolRequests = toolRequestsFor(toolSteps);
-        ChatModelMock model = ChatModelMock.thatAlwaysResponds(AiMessage.from(toolRequests));
+        MockChatModel model = MockChatModel.thatResponds(AiMessage.from(toolRequests));
         Assistant assistant = AiServices.builder(Assistant.class)
                 .chatModel(model)
                 .tools(new Tools())
@@ -474,10 +582,20 @@ class ReturnBehaviorCombinationsTest {
                 .hasSize(1);
     }
 
-    private static ChatModelMock createChatModelMock(List<ToolExecutionRequest> toolRequests) {
-        ChatModelMock model =
-                ChatModelMock.thatAlwaysResponds(AiMessage.from(toolRequests.toArray(new ToolExecutionRequest[0])));
+    private static MockChatModel createChatModelMock(List<ToolExecutionRequest> toolRequests) {
+        MockChatModel model =
+                MockChatModel.thatResponds(AiMessage.from(toolRequests.toArray(new ToolExecutionRequest[0])));
         return model;
+    }
+
+    private static void assertToolResultsAreInMemory(ChatMemory memory, List<ToolExecutionRequest> toolRequests) {
+        List<ChatMessage> messages = memory.messages();
+        assertThat(messages).hasSize(2 + toolRequests.size());
+        assertThat(messages.subList(2, messages.size()))
+                .as("every tool call has its result in memory, in request order")
+                .extracting(message -> ((ToolExecutionResultMessage) message).id())
+                .containsExactlyElementsOf(
+                        toolRequests.stream().map(ToolExecutionRequest::id).toList());
     }
 
     private static List<ToolExecutionRequest> toolRequestsFor(List<ToolStep> steps) {

@@ -16,7 +16,7 @@ Many services and tools expose OpenAI-compatible APIs. The general approach to u
     ChatModel model = OpenAiChatModel.builder()
             .baseUrl("YOUR_API_BASE_URL") // e.g., "http://localhost:8000/v1"
             .apiKey("YOUR_API_KEY_OR_PLACEHOLDER") // e.g., "sk-yourkey" or "none"
-            .modelName("MODEL_NAME_AS_PER_PROVIDER_DOCS") // e.g., "gpt-3.5-turbo" or custom name
+            .modelName("MODEL_NAME_AS_PER_PROVIDER_DOCS") // e.g., "gpt-6.1-terra" or custom name
             // Add other configurations like temperature, timeout, etc. as needed
             .logRequests(true)
             .logResponses(true)
@@ -68,7 +68,7 @@ First, make sure you have the OpenAI module in your `pom.xml` or Gradle build fi
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.21.0</version>
+    <version>1.25.0</version>
 </dependency>
 ```
 
@@ -77,7 +77,7 @@ First, make sure you have the OpenAI module in your `pom.xml` or Gradle build fi
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.21.0-beta31</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -115,7 +115,7 @@ You can find available model names on the [OrcaRouter models page](https://www.o
 ChatModel model = OpenAiChatModel.builder()
         .baseUrl("https://api.tuningengines.com/v1")
         .apiKey(System.getenv("TUNING_ENGINES_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```
 
@@ -203,7 +203,7 @@ ChatModel model = OpenAiChatModel.builder()
 
 **Examples:**
 *   For OpenAI-compatible endpoint usage, adapt general OpenAI examples.
-*   Using the dedicated Ollama module: [langchain4j-examples/.../OllamaChatModelExamples.java](https://github.com/langchain4j/langchain4j-examples/blob/main/src/main/java/dev/langchain4j/model/ollama/OllamaChatModelExamples.java)
+*   Using the dedicated Ollama module: [langchain4j-examples/.../OllamaChatModelTest.java](https://github.com/langchain4j/langchain4j-examples/blob/main/ollama-examples/src/main/java/OllamaChatModelTest.java)
 
 
 ## LM Studio
@@ -217,31 +217,12 @@ ChatModel model = OpenAiChatModel.builder()
 2. Download your desired model(s) through the LM Studio UI (Search tab), for example `smollm2-135m-instruct`.
 3. Go to the "Developer" tab (icon like `>_` on the left) and toggle the server status on to 'running'
 4. When the server runs, you get to see the address on the top right (e.g., `http://127.0.0.1:1234`). Alternatively, the cURL call will give you the full URL.
-5. LMStudio as for now does not support HTTP2, hence we need to enforce the use of HTTP1.1. For that, we need to add the correct maven or gradle dependency:
-```xml
-<dependency>
-    <groupId>dev.langchain4j</groupId>
-    <artifactId>langchain4j-http-client-jdk</artifactId>
-    <version>1.21.0</version>
-</dependency>
-```
-6. Configure LangChain4j and specify the `httpClientBuilder`
+5. Configure LangChain4j with the server address:
 ```java
-import java.net.http.HttpClient;
-import dev.langchain4j.http.client.jdk.JdkHttpClientBuilder;
-import dev.langchain4j.http.client.jdk.JdkHttpClient;
-
-...
-
-HttpClient.Builder httpClientBuilder = HttpClient.newBuilder()
-        .version(HttpClient.Version.HTTP_1_1) ;
-
-JdkHttpClientBuilder jdkHttpClientBuilder = JdkHttpClient.builder()
-        .httpClientBuilder(httpClientBuilder);
-
 ChatModel model = OpenAiChatModel.builder()
         .baseUrl("http://127.0.0.1:1234/v1")
         .modelName("smollm2-135m-instruct")
-        .httpClientBuilder(jdkHttpClientBuilder)
         .build();
 ```
+
+With LangChain4j versions before 1.23.0, configure HTTP/1.1 explicitly, see [HTTP version](/tutorials/customizable-http-client#http-version).
