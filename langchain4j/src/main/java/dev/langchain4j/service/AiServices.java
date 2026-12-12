@@ -1762,6 +1762,9 @@ public abstract class AiServices<T> {
             try {
                 verifyModeration(moderationFuture.get());
             } catch (InterruptedException | ExecutionException e) {
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
                 throw new RuntimeException(e);
             }
         }
