@@ -1,5 +1,6 @@
 package dev.langchain4j.store.embedding.qdrant;
 
+import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.Utils.randomUUID;
 import static dev.langchain4j.internal.ValidationUtils.ensureConsistentSizes;
@@ -514,7 +515,7 @@ public class QdrantEmbeddingStore implements EmbeddingStore<TextSegment> {
                         : TextSegment.from(textSegmentValue.getStringValue(), new Metadata(metadata)));
     }
 
-    private Embedding extractDenseEmbedding(ScoredPoint scoredPoint) {
+    Embedding extractDenseEmbedding(ScoredPoint scoredPoint) {
         if (!scoredPoint.hasVectors()) {
             throw new IllegalStateException("with_vectors=true but ScoredPoint has no vectors");
         }
@@ -525,21 +526,20 @@ public class QdrantEmbeddingStore implements EmbeddingStore<TextSegment> {
                     scoredPoint.getVectors().getVectors().getVectorsMap();
             Points.VectorOutput dense = vectorsMap.get(denseVectorName);
             if (dense != null) {
-                return Embedding.from(dense.getDataList());
+                return toEmbedding(dense);
             }
         }
 
         // Unnamed single-vector collections
         if (scoredPoint.getVectors().hasVector()) {
-            Points.VectorOutput v = scoredPoint.getVectors().getVector();
-            List<Float> data = v.getDense().getDataList();
-            if (data.isEmpty()) {
-                data = v.getDataList();
-            }
-            return Embedding.from(data);
+            return toEmbedding(scoredPoint.getVectors().getVector());
         }
 
         throw new IllegalStateException("ScoredPoint vectors present, but no dense vector data found");
+    }
+
+    private static Embedding toEmbedding(Points.VectorOutput vectorOutput) {
+        return Embedding.from(getOrDefault(vectorOutput.getDense().getDataList(), vectorOutput.getDataList()));
     }
 
     private static void validateHybridConfig(

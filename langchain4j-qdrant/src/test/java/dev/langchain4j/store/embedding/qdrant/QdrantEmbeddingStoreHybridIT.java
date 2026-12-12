@@ -4,11 +4,13 @@ import static dev.langchain4j.internal.Utils.randomUUID;
 import static io.qdrant.client.grpc.Collections.Distance.Cosine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2q.AllMiniLmL6V2QuantizedEmbeddingModel;
+import dev.langchain4j.store.embedding.CosineSimilarity;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.filter.MetadataFilterBuilder;
@@ -129,6 +131,26 @@ class QdrantEmbeddingStoreHybridIT {
         assertThat(matches)
                 .allSatisfy(m ->
                         assertThat(m.embedded().metadata().getString("tag")).isEqualTo("include"));
+    }
+
+    @Test
+    void should_return_dense_vector_of_each_match() {
+        addTexts(List.of("Thermal mud eases knee osteoarthritis.", "Sulphur springs rise in volcanic areas."), null);
+
+        String query = "thermal mud knee";
+        EmbeddingSearchRequest request = EmbeddingSearchRequest.builder()
+                .query(query)
+                .queryEmbedding(EMBEDDING_MODEL.embed(query).content())
+                .maxResults(3)
+                .build();
+
+        List<EmbeddingMatch<TextSegment>> matches = store.search(request).matches();
+
+        assertThat(matches).isNotEmpty().allSatisfy(m -> {
+            Embedding stored = EMBEDDING_MODEL.embed(m.embedded().text()).content();
+            assertThat(m.embedding().dimension()).isEqualTo(EMBEDDING_MODEL.dimension());
+            assertThat(CosineSimilarity.between(m.embedding(), stored)).isCloseTo(1.0, within(1e-4));
+        });
     }
 
     @Test
