@@ -19,12 +19,20 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.mcp.client.logging.DefaultMcpLogMessageHandler;
 import dev.langchain4j.mcp.client.logging.McpLogMessageHandler;
 import dev.langchain4j.mcp.client.progress.McpProgressHandler;
+import dev.langchain4j.mcp.client.task.McpTaskCancelledException;
+import dev.langchain4j.mcp.client.task.McpTaskError;
+import dev.langchain4j.mcp.client.task.McpTaskExecutionException;
+import dev.langchain4j.mcp.client.task.McpTaskInputHandler;
+import dev.langchain4j.mcp.client.task.McpTaskSnapshot;
+import dev.langchain4j.mcp.client.task.McpTaskStatus;
+import dev.langchain4j.mcp.client.task.McpTaskTimeoutException;
 import dev.langchain4j.mcp.client.transport.McpHeaderEncoding;
 import dev.langchain4j.mcp.client.transport.McpJson;
 import dev.langchain4j.mcp.client.transport.McpOperationHandler;
 import dev.langchain4j.mcp.client.transport.McpTransport;
 import dev.langchain4j.mcp.protocol.McpCallToolParams;
 import dev.langchain4j.mcp.protocol.McpCallToolRequest;
+import dev.langchain4j.mcp.protocol.McpCancelTaskRequest;
 import dev.langchain4j.mcp.protocol.McpCancellationNotification;
 import dev.langchain4j.mcp.protocol.McpClientMessage;
 import dev.langchain4j.mcp.protocol.McpClientNotification;
@@ -33,6 +41,7 @@ import dev.langchain4j.mcp.protocol.McpClientRequest;
 import dev.langchain4j.mcp.protocol.McpErrorResponse;
 import dev.langchain4j.mcp.protocol.McpGetPromptParams;
 import dev.langchain4j.mcp.protocol.McpGetPromptRequest;
+import dev.langchain4j.mcp.protocol.McpGetTaskRequest;
 import dev.langchain4j.mcp.protocol.McpImplementation;
 import dev.langchain4j.mcp.protocol.McpInitializeParams;
 import dev.langchain4j.mcp.protocol.McpInitializeRequest;
@@ -52,24 +61,31 @@ import dev.langchain4j.mcp.protocol.McpServerDiscoverResponse;
 import dev.langchain4j.mcp.protocol.McpSubscribeResourceRequest;
 import dev.langchain4j.mcp.protocol.McpSubscriptionsListenParams;
 import dev.langchain4j.mcp.protocol.McpSubscriptionsListenRequest;
+import dev.langchain4j.mcp.protocol.McpTaskResponse;
 import dev.langchain4j.mcp.protocol.McpUnsubscribeResourceRequest;
+import dev.langchain4j.mcp.protocol.McpUpdateTaskRequest;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.spi.CapturedContext;
 import dev.langchain4j.spi.ExecutorProvider;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -122,6 +138,7 @@ public class DefaultMcpClient implements McpClient {
     private final Duration promptsTimeout;
     private final Duration pingTimeout;
     private static final String MCP_SERVER_INFO_META_KEY = "io.modelcontextprotocol/serverInfo";
+    private static final String MCP_TASKS_EXTENSION = "io.modelcontextprotocol/tasks";
 
     private final String toolExecutionTimeoutErrorMessage;
     private final Map<Long, CompletableFuture<String>> pendingOperations = new ConcurrentHashMap<>();
@@ -168,6 +185,22 @@ public class DefaultMcpClient implements McpClient {
     private final AtomicInteger listChangeRetryAttempt = new AtomicInteger();
     private final Executor listChangeResubscribeExecutor;
     private volatile CapturedContext listChangeSubscribeContext = CapturedContext.NONE;
+    private final boolean tasksEnabled;
+    private final Duration taskTimeout;
+    private final Duration taskPollInterval;
+    private final @Nullable McpTaskInputHandler taskInputHandler;
+    private final @Nullable ScheduledExecutorService taskScheduler;
+    private final boolean ownsTaskScheduler;
+    private final Set<TaskRun> activeTaskRuns = ConcurrentHashMap.newKeySet();
+    private volatile Map<String, Object> discoveredCapabilities = Map.of();
+    private static final Duration DEFAULT_TASK_TIMEOUT = Duration.ofMinutes(10);
+    private static final Duration DEFAULT_TASK_POLL_INTERVAL = Duration.ofSeconds(1);
+    /**
+     * How long {@link #close()} waits for in-flight {@code tasks/cancel} requests before closing the
+     * transport. This is long enough for the request to be written, and short enough that shutdown
+     * does not block for the full per-request timeout.
+     */
+    private static final Duration TASK_CANCELLATION_CLOSE_TIMEOUT = Duration.ofSeconds(5);
 
     public DefaultMcpClient(Builder builder) {
         transport = ensureNotNull(builder.transport, "transport");
@@ -219,6 +252,24 @@ public class DefaultMcpClient implements McpClient {
             subscribeToToolListChanges = getOrDefault(builder.subscribeToToolListChanges, Boolean.TRUE);
             subscribeToPromptListChanges = getOrDefault(builder.subscribeToPromptListChanges, Boolean.TRUE);
             subscribeToResourceListChanges = getOrDefault(builder.subscribeToResourceListChanges, Boolean.TRUE);
+            tasksEnabled = getOrDefault(builder.tasksEnabled, Boolean.FALSE);
+            taskTimeout = positiveDuration(
+                    getOrDefault(builder.taskTimeout, DEFAULT_TASK_TIMEOUT),
+                    "taskTimeout");
+            taskPollInterval = positiveDuration(
+                    getOrDefault(builder.taskPollInterval, DEFAULT_TASK_POLL_INTERVAL),
+                    "taskPollInterval");
+            taskInputHandler = builder.taskInputHandler;
+            ownsTaskScheduler = tasksEnabled && builder.taskScheduler == null;
+            taskScheduler = !tasksEnabled
+                    ? null
+                    : builder.taskScheduler != null
+                            ? builder.taskScheduler
+                            : Executors.newSingleThreadScheduledExecutor(r -> {
+                                Thread thread = new Thread(r, "mcp-task-poller");
+                                thread.setDaemon(true);
+                                return thread;
+                            });
             messageHandler = new McpOperationHandler(
                     pendingOperations,
                     mcpRoots::get,
@@ -428,6 +479,7 @@ public class DefaultMcpClient implements McpClient {
             log.debug("MCP server capabilities: {}", capabilities);
             initializeResult = toInitializeResult(capabilities);
             modernProtocol = false;
+            discoveredCapabilities = Map.of();
             notifyListeners(l -> l.afterInitialize(context));
         } catch (Exception e) {
             notifyListeners(l -> l.onInitializeError(context, e));
@@ -515,6 +567,9 @@ public class DefaultMcpClient implements McpClient {
             initializeResult = toInitializeResultFromDiscover(response, discovered);
             modernProtocolVersion = versionToAdvertise;
             modernProtocol = true;
+            discoveredCapabilities = discovered == null || discovered.getCapabilities() == null
+                    ? Map.of()
+                    : Map.copyOf(discovered.getCapabilities());
             McpDiscoverResult discoverResult = toDiscoverResult(discovered);
             notifyListeners(l -> l.afterServerDiscover(context, discoverResult));
             // Auto-start list-change subscriptions if enabled
@@ -573,7 +628,10 @@ public class DefaultMcpClient implements McpClient {
         clientInfoMap.put("name", clientName);
         clientInfoMap.put("version", clientVersion);
         meta.put("io.modelcontextprotocol/clientInfo", clientInfoMap);
-        meta.put("io.modelcontextprotocol/clientCapabilities", Map.of());
+        Map<String, Object> clientCapabilities = tasksEnabled
+                ? Map.of("extensions", Map.of(MCP_TASKS_EXTENSION, Map.of()))
+                : Map.of();
+        meta.put("io.modelcontextprotocol/clientCapabilities", clientCapabilities);
         params.setMeta(meta);
     }
 
@@ -961,6 +1019,20 @@ public class DefaultMcpClient implements McpClient {
     @Override
     public ToolExecutionResult executeTool(ToolExecutionRequest executionRequest, InvocationContext invocationContext) {
         assertNotClosed();
+        if (tasksEnabled) {
+            try {
+                return executeToolAsync(executionRequest, invocationContext).get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new RuntimeException(e);
+            } catch (ExecutionException e) {
+                Throwable cause = unwrapCompletionException(e);
+                if (cause instanceof RuntimeException runtimeException) {
+                    throw runtimeException;
+                }
+                throw new ToolExecutionException(cause);
+            }
+        }
         Map<String, Object> arguments = parseToolArguments(executionRequest);
         long operationId = idGenerator.getAndIncrement();
         String progressToken = progressHandler != null ? String.valueOf(operationId) : null;
@@ -1021,7 +1093,10 @@ public class DefaultMcpClient implements McpClient {
     @Override
     public CompletableFuture<ToolExecutionResult> executeToolAsync(
             ToolExecutionRequest executionRequest, InvocationContext invocationContext) {
-        return failOnThrow(() -> doExecuteToolAsync(executionRequest, invocationContext));
+        if (!tasksEnabled) {
+            return failOnThrow(() -> doExecuteToolAsync(executionRequest, invocationContext));
+        }
+        return failOnThrow(() -> startTaskToolExecution(executionRequest, invocationContext));
     }
 
     private CompletableFuture<ToolExecutionResult> doExecuteToolAsync(
@@ -1089,6 +1164,232 @@ public class DefaultMcpClient implements McpClient {
             }
         });
         return handledFuture;
+    }
+
+    private CompletableFuture<ToolExecutionResult> startTaskToolExecution(
+            ToolExecutionRequest executionRequest, InvocationContext invocationContext) {
+        assertTasksAvailable();
+        Map<String, Object> arguments = parseToolArguments(executionRequest);
+        long operationId = idGenerator.getAndIncrement();
+        String progressToken = progressHandler != null ? String.valueOf(operationId) : null;
+        McpCallToolRequest operation =
+                new McpCallToolRequest(operationId, executionRequest.name(), arguments, progressToken);
+        Map<String, String> paramHeaders = buildMcpParamHeaders(executionRequest.name(), arguments);
+        McpCallContext context = new McpCallContext(invocationContext, operation, paramHeaders);
+
+        TaskRun run = new TaskRun(operationId, operation, context, invocationContext);
+        activeTaskRuns.add(run);
+        run.start();
+        return run.result();
+    }
+
+    private CompletableFuture<String> executeInitialTaskAwareToolCall(
+            McpCallToolRequest request, McpCallContext context) {
+        try {
+            notifyListeners(l -> l.beforeExecuteTool(context));
+            applyMeta(request, context);
+            CompletableFuture<String> future = executeViaTransport(context);
+            future.whenComplete((ignored, error) -> pendingOperations.remove(request.getId()));
+            return future;
+        } catch (Throwable error) {
+            pendingOperations.remove(request.getId());
+            return CompletableFuture.failedFuture(error);
+        }
+    }
+
+    @Override
+    public CompletableFuture<McpTaskSnapshot> getTask(final String taskId, @Nullable final InvocationContext invocationContext) {
+        assertTasksAvailable();
+        String requiredTaskId = ensureNotNull(taskId, "taskId");
+        long operationId = idGenerator.getAndIncrement();
+        McpGetTaskRequest request = new McpGetTaskRequest(operationId, requiredTaskId);
+        return McpJson.map(
+                executeTaskRequest(request, invocationContext),
+                response -> parseTaskSnapshot(response, "complete"));
+    }
+
+    @Override
+    public CompletableFuture<Void> updateTask(final String taskId, final Map<String, Object> inputResponses, @Nullable final InvocationContext invocationContext) {
+        assertTasksAvailable();
+        String requiredTaskId = ensureNotNull(taskId, "taskId");
+        Map<String, Object> requiredResponses = Map.copyOf(ensureNotNull(inputResponses, "inputResponses"));
+        long operationId = idGenerator.getAndIncrement();
+        McpUpdateTaskRequest request = new McpUpdateTaskRequest(operationId, requiredTaskId, requiredResponses);
+        return McpJson.map(
+                executeTaskRequest(request, invocationContext),
+                response -> {
+                    validateTaskAcknowledgement(response, "tasks/update");
+                    return null;
+                }
+        );
+    }
+
+    @Override
+    public CompletableFuture<Void> cancelTask(final String taskId, @Nullable final InvocationContext invocationContext) {
+        assertTasksAvailable();
+        String requiredTaskId = ensureNotNull(taskId,"taskId");
+        long operationId = idGenerator.getAndIncrement();
+        McpCancelTaskRequest request = new McpCancelTaskRequest(operationId, requiredTaskId);
+        return McpJson.map(
+                executeTaskRequest(request, invocationContext),
+                response -> {
+                    validateTaskAcknowledgement(response, "tasks/cancel");
+                    return null;
+                }
+        );
+    }
+
+    private CompletableFuture<String> executeTaskRequest(
+            McpClientRequest request, @Nullable InvocationContext invocationContext) {
+        McpCallContext context = new McpCallContext(invocationContext, request);
+        applyMeta(request, context);
+
+        CompletableFuture<String> transportFuture;
+        try {
+            transportFuture = executeViaTransport(context);
+        } catch (RuntimeException e) {
+            pendingOperations.remove(request.getId());
+            return CompletableFuture.failedFuture(e);
+        }
+
+        CompletableFuture<String> result = toolExecutionTimeout.isZero()
+                ? transportFuture
+                : transportFuture.orTimeout(
+                        toolExecutionTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        result.whenComplete((ignored, error) -> {
+            pendingOperations.remove(request.getId());
+            if (unwrapCompletionException(error) instanceof TimeoutException) {
+                transportFuture.cancel(true);
+            }
+        });
+        return result;
+    }
+
+    private McpTaskSnapshot parseTaskSnapshot(String response, String expectedResultType) {
+        McpErrorHelper.checkForErrors(response);
+        McpTaskResponse taskResponse =
+                McpJson.deserialize(response, McpTaskResponse.class);
+        McpTaskResponse.Result result = taskResponse.getResult();
+        if (result == null) {
+            throw new McpException(-32603, "MCP task response has no result");
+        }
+        if (!expectedResultType.equals(result.getResultType())) {
+            throw new McpException(
+                    -32603,
+                    "Expected resultType "
+                            + expectedResultType
+                            + " but got "
+                            + result.getResultType());
+        }
+        String taskId = ensureNotNull(result.getTaskId(), "task result.taskId");
+        McpTaskStatus status = McpTaskStatus.fromWireValue(
+                ensureNotNull(result.getStatus(), "task result.status"));
+        Instant createdAt = Instant.parse(
+                ensureNotNull(result.getCreatedAt(), "task result.createdAt"));
+        Instant lastUpdatedAt = Instant.parse(
+                ensureNotNull(result.getLastUpdatedAt(), "task result.lastUpdatedAt"));
+
+        McpTaskError error = toTaskError(result.getError());
+        validateTaskPayload(status, result.getInputRequests(), result.getResult(), error);
+
+        return new McpTaskSnapshot(
+                taskId,
+                status,
+                result.getStatusMessage(),
+                createdAt,
+                lastUpdatedAt,
+                result.getTtlMs(),
+                result.getPollIntervalMs(),
+                result.getInputRequests(),
+                result.getResult(),
+                error,
+                result.getMeta());
+    }
+
+    private static String resultType(String response) {
+        McpErrorHelper.checkForErrors(response);
+        Object rawResult = McpJson.toMap(response).get("result");
+        if (!(rawResult instanceof Map<?,?> result)) {
+            throw new McpException(-32603, "MCP response has no result");
+        }
+        Object value = result.get("resultType");
+        return value == null ? "complete" : String.valueOf(value);
+    }
+
+    private static String completedTaskResponse(
+            long originalOperationId, McpTaskSnapshot snapshot) {
+        return McpJson.serialize(Map.of(
+                "jsonrpc", "2.0",
+                "id", originalOperationId,
+                "result", ensureNotNull(
+                        snapshot.result(), "completed task result")));
+    }
+
+    private static @Nullable McpTaskError toTaskError(
+            @Nullable Map<String, Object> rawError) {
+        if (rawError == null) {
+            return null;
+        }
+        Object rawCode = rawError.get("code");
+        Object rawMessage = rawError.get("message");
+        if (!(rawCode instanceof Number code) || !(rawMessage instanceof String message)) {
+            throw new McpException(-32603, "Failed task contains an invalid JSON-RPC error");
+        }
+        return new McpTaskError(code.intValue(), message, rawError.get("data"));
+    }
+
+    private static void validateTaskPayload(
+            McpTaskStatus status,
+            @Nullable Map<String, Object> inputRequests,
+            @Nullable Map<String, Object> result,
+            @Nullable McpTaskError error) {
+        if (status == McpTaskStatus.INPUT_REQUIRED && inputRequests == null) {
+            throw new McpException(-32603, "input_required task has no inputRequests");
+        }
+        if (status == McpTaskStatus.COMPLETED && result == null) {
+            throw new McpException(-32603, "completed task has no result");
+        }
+        if (status == McpTaskStatus.FAILED && error == null) {
+            throw new McpException(-32603, "failed task has no error");
+        }
+    }
+
+    private static void validateTaskAcknowledgement(
+            String response, String operationName) {
+        McpErrorHelper.checkForErrors(response);
+        Map<String, Object> envelope = McpJson.toMap(response);
+        Object rawResult = envelope.get("result");
+        if (!(rawResult instanceof Map<?, ?> result)) {
+            throw new McpException(-32603, operationName + " response has no result");
+        }
+        Object resultType = result.get("resultType");
+        if (!"complete".equals(resultType)) {
+            throw new McpException(
+                    -32603,
+                    operationName + " returned unexpected resultType: " + resultType);
+        }
+    }
+
+    private void assertTasksAvailable() {
+        assertNotClosed();
+        if (!tasksEnabled) {
+            throw new UnsupportedOperationException(
+                    "MCP Tasks support is disabled; enable it with Builder.tasksEnabled(true)");
+        }
+        if (!modernProtocol) {
+            throw new UnsupportedOperationException(
+                    "MCP Tasks requires protocol version 2026-07-28 or later");
+        }
+        if (!serverSupportsTasks()) {
+            throw new UnsupportedOperationException(
+                    "The MCP server did not advertise io.modelcontextprotocol/tasks");
+        }
+    }
+
+    private boolean serverSupportsTasks() {
+        Object extensions = discoveredCapabilities.get("extensions");
+        return extensions instanceof Map<?,?> map
+                && map.containsKey(MCP_TASKS_EXTENSION);
     }
 
     private static Map<String, Object> parseToolArguments(ToolExecutionRequest executionRequest) {
@@ -1892,7 +2193,15 @@ public class DefaultMcpClient implements McpClient {
 
     @Override
     public void close() {
+        // Cancel while the client is still open, so a known remote task can receive
+        // a best-effort tasks/cancel request.
+        List<CompletableFuture<Void>> remoteCancellations = new ArrayList<>();
+        for (TaskRun run : List.copyOf(activeTaskRuns)) {
+            run.result().cancel(false);
+            remoteCancellations.add(run.remoteCancellation());
+        }
         releaseResources();
+        awaitTaskCancellations(remoteCancellations);
         try {
             transport.close();
         } catch (Exception e) {
@@ -1921,6 +2230,25 @@ public class DefaultMcpClient implements McpClient {
         activeSubscriptions.clear();
         if (healthCheckScheduler != null) {
             healthCheckScheduler.shutdownNow();
+        }
+        if (ownsTaskScheduler && taskScheduler != null) {
+            taskScheduler.shutdownNow();
+        }
+    }
+
+    private void awaitTaskCancellations(List<CompletableFuture<Void>> cancellations) {
+        if (cancellations.isEmpty()) {
+            return;
+        }
+        try {
+            CompletableFuture.allOf(cancellations.toArray(CompletableFuture[]::new))
+                    .get(TASK_CANCELLATION_CLOSE_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException ignored) {
+            log.debug("MCP task cancellation did not finish before the client closed");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+            log.debug("MCP task cancellation failed while closing the client", e.getCause());
         }
     }
 
@@ -2101,6 +2429,60 @@ public class DefaultMcpClient implements McpClient {
         private Boolean subscribeToToolListChanges;
         private Boolean subscribeToPromptListChanges;
         private Boolean subscribeToResourceListChanges;
+        private Boolean tasksEnabled;
+        private Duration taskTimeout;
+        private Duration taskPollInterval;
+        private McpTaskInputHandler taskInputHandler;
+        private ScheduledExecutorService taskScheduler;
+
+        /**
+         * Enables the MCP Tasks extension for protocol version 2026-07-28 and later.
+         *
+         * <p>When enabled, every modern-protocol request declares
+         * {@code io.modelcontextprotocol/tasks} in the per-request client capabilities.
+         * Disabled by default.
+         */
+        public Builder tasksEnabled(boolean tasksEnabled) {
+            this.tasksEnabled = tasksEnabled;
+            return this;
+        }
+
+        /**
+         * Sets the total timeout covering the initial {@code tools/call}, all polls,
+         * input handling and task updates. The default is 10 minutes.
+         */
+        public Builder taskTimeout(Duration taskTimeout) {
+            this.taskTimeout = taskTimeout;
+            return this;
+        }
+
+        /**
+         * Sets the polling delay used only when a task snapshot omits
+         * {@code pollIntervalMs}. A value supplied by the server is used unchanged.
+         * The default is 1 second.
+         */
+        public Builder taskPollInterval(Duration taskPollInterval) {
+            this.taskPollInterval = taskPollInterval;
+            return this;
+        }
+
+        /**
+         * Sets the asynchronous handler used when a task requires client input.
+         */
+        public Builder taskInputHandler(McpTaskInputHandler taskInputHandler) {
+            this.taskInputHandler = ensureNotNull(taskInputHandler, "taskInputHandler");
+            return this;
+        }
+
+        /**
+         * Sets the scheduler used for task polling and total timeouts.
+         *
+         * <p>The client does not own a caller-supplied scheduler and will not shut it down.
+         */
+        public Builder taskScheduler(ScheduledExecutorService taskScheduler) {
+            this.taskScheduler = ensureNotNull(taskScheduler, "taskScheduler");
+            return this;
+        }
 
         /**
          * Sets the transport protocol to use for communicating with the
@@ -2535,5 +2917,428 @@ public class DefaultMcpClient implements McpClient {
 
     private CompletableFuture<String> initializeViaTransport(McpInitializeRequest request) {
         return transport.sendInitializeRequest(request);
+    }
+
+    private static Duration positiveDuration(Duration value, String name) {
+        ensureNotNull(value, name);
+        if (value.isZero() || value.isNegative()) {
+            throw new IllegalArgumentException(name + " must be greater than zero");
+        }
+        return value;
+    }
+
+    private final class TaskRun {
+
+        private final long originalOperationId;
+        private final McpCallToolRequest initialRequest;
+        private final McpCallContext toolCallContext;
+        private final @Nullable InvocationContext invocationContext;
+        private final AtomicBoolean finished = new AtomicBoolean();
+        private final AtomicReference<String> taskId = new AtomicReference<>();
+        private final AtomicReference<McpTaskSnapshot> lastSnapshot = new AtomicReference<>();
+        private final AtomicReference<CompletableFuture<?>> inFlight = new AtomicReference<>();
+        private final AtomicReference<ScheduledFuture<?>> scheduledPoll = new AtomicReference<>();
+        private final AtomicReference<ScheduledFuture<?>> scheduledTimeout = new AtomicReference<>();
+        private final Set<String> answeredInputRequestKeys = ConcurrentHashMap.newKeySet();
+        private final AtomicReference<CompletableFuture<Void>> remoteCancellation =
+                new AtomicReference<>(CompletableFuture.completedFuture(null));
+        private final CompletableFuture<ToolExecutionResult> result =
+                new CompletableFuture<>() {
+                    @Override
+                    public boolean cancel(final boolean mayInterruptIfRunning) {
+                        boolean cancelled = super.cancel(mayInterruptIfRunning);
+                        if (cancelled) {
+                            cancelFromCaller(mayInterruptIfRunning);
+                        }
+                        return cancelled;
+                    }
+                };
+
+        private TaskRun(
+                long originalOperationId,
+                McpCallToolRequest initialRequest,
+                McpCallContext toolCallContext,
+                @Nullable InvocationContext invocationContext) {
+            this.originalOperationId = originalOperationId;
+            this.initialRequest = initialRequest;
+            this.toolCallContext = toolCallContext;
+            this.invocationContext = invocationContext;
+        }
+
+        private CompletableFuture<ToolExecutionResult> result() {
+            return result;
+        }
+
+        private CompletableFuture<Void> remoteCancellation() {
+            return remoteCancellation.get();
+        }
+
+        private void start() {
+            try {
+                ScheduledExecutorService scheduler = ensureNotNull(taskScheduler,"taskScheduler");
+                scheduledTimeout.set(scheduler.schedule(
+                        this::timeout,
+                        taskTimeout.toMillis(),
+                        TimeUnit.MILLISECONDS));
+
+                CompletableFuture<String> initial = executeInitialTaskAwareToolCall(initialRequest, toolCallContext);
+                track(initial);
+                initial.whenComplete((response, error) -> {
+                    clearInFlight(initial);
+                    if (finished.get()) {
+                        return;
+                    }
+                    if (error != null) {
+                        fail(unwrapCompletionException(error));
+                        return;
+                    }
+                    handleInitialResponse(response);
+                });
+            } catch (Throwable error) {
+                fail(error);
+            }
+        }
+
+        private void handleInitialResponse(String response) {
+            try {
+                String type = resultType(response);
+                if ("complete".equals(type)) {
+                    finishWithCallToolResponse(response);
+                    return;
+                }
+                if (!"task".equals(type)) {
+                    fail(new McpException(
+                            -32603,
+                            "tools/call returned unexpected resultType: " + type));
+                    return;
+                }
+
+                McpTaskSnapshot created = parseTaskSnapshot(response, "task");
+                taskId.set(created.taskId());
+                lastSnapshot.set(created);
+                notifyListeners(listener -> listener.onTaskCreated(toolCallContext, created));
+                handleSnapshot(created, true);
+            } catch (Throwable error) {
+                fail(error);
+            }
+        }
+
+        private void poll() {
+            try {
+                if (finished.get()) {
+                    return;
+                }
+                String currentTaskId = taskId.get();
+                if (currentTaskId == null) {
+                    fail(new IllegalStateException(
+                            "Cannot poll an MCP task before receiving its taskId"));
+                    return;
+                }
+
+                CompletableFuture<McpTaskSnapshot> poll = getTask(currentTaskId, invocationContext);
+                track(poll);
+                poll.whenComplete((snapshot, error) -> runCallback(() -> {
+                    clearInFlight(poll);
+                    if (finished.get()) {
+                        return;
+                    }
+                    if (error != null) {
+                        fail(unwrapCompletionException(error));
+                        return;
+                    }
+                    handleSnapshot(snapshot, false);
+                }));
+            } catch (Throwable error) {
+                fail(unwrapCompletionException(error));
+            }
+        }
+
+        private void handleSnapshot(McpTaskSnapshot snapshot, boolean creationSnapShot) {
+            if (finished.get()) {
+                return;
+            }
+
+            McpTaskSnapshot previous = lastSnapshot.getAndSet(snapshot);
+            if (!creationSnapShot && previous != null && previous.status() != snapshot.status()) {
+                notifyListeners(listener -> listener.onTaskStatusChanged(
+                        toolCallContext, previous, snapshot));
+            }
+
+            switch (snapshot.status()) {
+                case WORKING -> schedulePoll(snapshot);
+                case INPUT_REQUIRED -> handleInputRequired(snapshot);
+                case COMPLETED -> {
+                    notifyListeners(listener -> listener.onTaskTerminal(toolCallContext, snapshot));
+                    finishWithCallToolResponse(completedTaskResponse(
+                            originalOperationId, snapshot));
+                }
+                case FAILED -> {
+                    notifyListeners(listener -> listener.onTaskTerminal(
+                            toolCallContext, snapshot));
+                    fail(new McpTaskExecutionException(
+                            snapshot.taskId(), snapshot.error()));
+                }
+                case CANCELLED -> {
+                    notifyListeners(listener -> listener.onTaskTerminal(
+                            toolCallContext, snapshot));
+                    fail(new McpTaskCancelledException(
+                            snapshot.taskId(), snapshot.statusMessage()));
+                }
+            }
+        }
+
+        private void handleInputRequired(McpTaskSnapshot snapshot) {
+            McpTaskInputHandler handler = taskInputHandler;
+            if (handler == null) {
+                fail(new IllegalStateException(
+                        "MCP task "
+                                + snapshot.taskId()
+                                + " requires input, but no taskInputHandler is configured"));
+                return;
+            }
+
+            Map<String, Object> unseen = new LinkedHashMap<>();
+            snapshot.inputRequests().forEach((key, value) -> {
+                if (!answeredInputRequestKeys.contains(key)) {
+                    unseen.put(key, value);
+                }
+            });
+
+            // tasks/update is eventually consistent: the next poll may still expose
+            // requests already answered by this client.
+            if (unseen.isEmpty()) {
+                schedulePoll(snapshot);
+                return;
+            }
+
+            McpTaskSnapshot handlerSnapshot = snapshotWithInputRequests(snapshot, unseen);
+            notifyListeners(listener -> listener.onTaskInputRequired(
+                    toolCallContext, handlerSnapshot));
+            CompletionStage<Map<String, Object>> stage;
+            try {
+                stage = ensureNotNull(
+                        handler.handle(handlerSnapshot, invocationContext),
+                        "taskInputHandler result");
+            } catch (Throwable error) {
+                fail(error);
+                return;
+            }
+
+            CompletableFuture<Map<String, Object>> inputFuture = stage.toCompletableFuture();
+            track(inputFuture);
+            inputFuture.whenComplete((responses, error) -> runCallback(() -> {
+                clearInFlight(inputFuture);
+                if (finished.get()) {
+                    return;
+                }
+                if (error != null) {
+                    fail(unwrapCompletionException(error));
+                    return;
+                }
+                sendInputResponses(snapshot, unseen.keySet(), responses);
+            }));
+        }
+
+        private void sendInputResponses(
+                McpTaskSnapshot snapshot,
+                Set<String> offeredKeys,
+                Map<String, Object> responses) {
+            if (responses == null || responses.isEmpty()) {
+                fail(new IllegalArgumentException(
+                        "taskInputHandler returned no input responses"));
+                return;
+            }
+            if (!offeredKeys.containsAll(responses.keySet())) {
+                Set<String> unknown = new HashSet<>(responses.keySet());
+                unknown.removeAll(offeredKeys);
+                fail(new IllegalArgumentException(
+                        "taskInputHandler returned responses for unknown keys: "
+                                + unknown));
+                return;
+            }
+
+            answeredInputRequestKeys.addAll(responses.keySet());
+            CompletableFuture<Void> update =
+                    updateTask(
+                            snapshot.taskId(),
+                            responses,
+                            invocationContext);
+            track(update);
+            update.whenComplete((ignored, error) -> runCallback(() -> {
+                clearInFlight(update);
+                if (finished.get()) {
+                    return;
+                }
+                if (error != null) {
+                    fail(unwrapCompletionException(error));
+                    return;
+                }
+                schedulePoll(snapshot);
+            }));
+        }
+
+        private void schedulePoll(McpTaskSnapshot snapshot) {
+            if (finished.get()) {
+                return;
+            }
+            long delayMillis = pollDelayMillis(snapshot.pollIntervalMs());
+            ScheduledFuture<?> next = ensureNotNull(taskScheduler, "taskScheduler")
+                    .schedule(this::poll, delayMillis, TimeUnit.MILLISECONDS);
+            ScheduledFuture<?> previous = scheduledPoll.getAndSet(next);
+            if (previous != null && previous != next) {
+                previous.cancel(false);
+            }
+        }
+
+        private long pollDelayMillis(@Nullable Long serverIntervalMillis) {
+            if (serverIntervalMillis == null) {
+                return taskPollInterval.toMillis();
+            }
+            if (serverIntervalMillis < 0) {
+                throw new McpException(-32603, "pollIntervalMs must not be negative");
+            }
+            return serverIntervalMillis;
+        }
+
+        private void finishWithCallToolResponse(String response) {
+            if (!finished.compareAndSet(false, true)) {
+                return;
+            }
+            cancelTimers();
+            activeTaskRuns.remove(this);
+            try {
+                ToolExecutionResult toolResult = extractResultAndNotifyListeners(toolCallContext, response);
+                result.complete(toolResult);
+            } catch (Throwable error) {
+                // extractResultAndNotifyListeners already preserves the existing
+                // tools/call listener semantics for protocol/application errors.
+                result.completeExceptionally(error);
+            }
+        }
+
+        private void fail(Throwable error) {
+            if (!finished.compareAndSet(false, true)) {
+                return;
+            }
+            cancelTimers();
+            cancelInFlight(false);
+            activeTaskRuns.remove(this);
+            notifyListeners(listener -> listener.onExecuteToolError(
+                    toolCallContext, error));
+            result.completeExceptionally(error);
+        }
+
+        private void timeout() {
+            if (!finished.compareAndSet(false, true)) {
+                return;
+            }
+            cancelScheduledPoll();
+            cancelInFlight(false);
+            activeTaskRuns.remove(this);
+            bestEffortCancelRemoteTask();
+            McpTaskTimeoutException error = new McpTaskTimeoutException(taskId.get(), taskTimeout);
+            notifyListeners(listeners -> listeners.onExecuteToolError(
+                    toolCallContext, error));
+            result.completeExceptionally(error);
+        }
+
+        private void bestEffortCancelRemoteTask() {
+            String currentTaskId = taskId.get();
+            if (currentTaskId == null || closed) {
+                return;
+            }
+            try {
+                CompletableFuture<Void> cancellation =
+                        cancelTask(currentTaskId, invocationContext)
+                                .exceptionally(error -> {
+                                    log.debug(
+                                            "Unable to cancel MCP task {}",
+                                            currentTaskId,
+                                            unwrapCompletionException(error));
+                                    return null;
+                                });
+                remoteCancellation.set(cancellation);
+            } catch (Throwable error) {
+                log.debug(
+                        "Unable to start cancellation of MCP task {}",
+                        currentTaskId,
+                        error);
+            }
+        }
+
+        private void cancelFromCaller(boolean mayInterruptIfRunning) {
+            if (!finished.compareAndSet(false, true)) {
+                return;
+            }
+            cancelTimers();
+            cancelInFlight(mayInterruptIfRunning);
+            activeTaskRuns.remove(this);
+            bestEffortCancelRemoteTask();
+        }
+
+        /**
+         * {@code whenComplete} discards the future it returns, so an exception from the
+         * callback would otherwise leave this task running until the total timeout.
+         */
+        private void runCallback(Runnable action) {
+            try {
+                action.run();
+            } catch (Throwable error) {
+                fail(unwrapCompletionException(error));
+            }
+        }
+
+        private void track(CompletableFuture<?> future) {
+            if (finished.get()) {
+                future.cancel(false);
+                return;
+            }
+            CompletableFuture<?> previous = inFlight.getAndSet(future);
+            if (previous != null && previous != future) {
+                previous.cancel(false);
+            }
+        }
+
+        private void clearInFlight(CompletableFuture<?> future) {
+            inFlight.compareAndSet(future, null);
+        }
+
+        private void cancelInFlight(boolean mayInterruptIfRunning) {
+            CompletableFuture<?> current = inFlight.getAndSet(null);
+            if (current != null) {
+                current.cancel(mayInterruptIfRunning);
+            }
+        }
+
+        private void cancelScheduledPoll() {
+            ScheduledFuture<?> current = scheduledPoll.getAndSet(null);
+            if (current != null) {
+                current.cancel(false);
+            }
+        }
+
+        private void cancelTimers() {
+            cancelScheduledPoll();
+            ScheduledFuture<?> timeoutFuture = scheduledTimeout.getAndSet(null);
+            if (timeoutFuture != null) {
+                timeoutFuture.cancel(false);
+            }
+        }
+    }
+
+    private static McpTaskSnapshot snapshotWithInputRequests(
+            McpTaskSnapshot source, Map<String, Object> inputRequests) {
+        return new McpTaskSnapshot(
+                source.taskId(),
+                source.status(),
+                source.statusMessage(),
+                source.createdAt(),
+                source.lastUpdatedAt(),
+                source.ttlMs(),
+                source.pollIntervalMs(),
+                inputRequests,
+                source.result(),
+                source.error(),
+                source.meta());
     }
 }
