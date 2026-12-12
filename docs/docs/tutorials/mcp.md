@@ -1051,6 +1051,56 @@ Here are the summaries of the last three commits in the LangChain4j GitHub repos
 All commits were made by the same author, Dmytro Liubarskyi, on the same day, focusing on updating various GitHub Actions to newer versions.
 ```
 
+## Example: Deploying and managing an app with the Floo MCP server
+
+[Floo](https://getfloo.com) runs agents' web apps in production: hosting, Postgres, sign-in for people and agents, scheduled jobs, file storage, secrets and logs.
+Floo exposes a remote MCP server at `https://api.getfloo.com/mcp` (Streamable HTTP), so a LangChain4j agent can deploy and manage apps on Floo through its tools (for example `list_orgs`, `list_apps`, `create_app`, `plan_deploy`, `list_deploys`, `get_logs` and `set_env_var`).
+See the [Floo MCP guide](https://getfloo.com/docs/guides/mcp) for the full tool list.
+
+Unlike the GitHub example above, there is nothing to install or run locally: Floo is a hosted remote server.
+Authenticate with a Floo API key, sent as a bearer token in the `Authorization` header via `customHeaders(...)`.
+Get a key from your Floo account and set it in the `FLOO_KEY` environment variable (Floo also supports OAuth; see its MCP guide).
+
+```java
+ChatModel model = OpenAiChatModel.builder()
+        .apiKey(System.getenv("OPENAI_API_KEY"))
+        .modelName("gpt-4o-mini")
+        .build();
+
+McpTransport transport = StreamableHttpMcpTransport.builder()
+        .url("https://api.getfloo.com/mcp")
+        .customHeaders(Map.of("Authorization", "Bearer " + System.getenv("FLOO_KEY")))
+        .logRequests(true) // if you want to see the traffic in the log
+        .logResponses(true)
+        .build();
+
+McpClient mcpClient = DefaultMcpClient.builder()
+        .key("floo")
+        .transport(transport)
+        .build();
+
+McpToolProvider toolProvider = McpToolProvider.builder()
+        .mcpClients(mcpClient)
+        .build();
+
+Bot bot = AiServices.builder(Bot.class)
+        .chatModel(model)
+        .toolProvider(toolProvider)
+        .build();
+
+try {
+    String response = bot.chat("List my Floo apps, then show the logs of the most recent deploy");
+    System.out.println("RESPONSE: " + response);
+} finally {
+    mcpClient.close();
+}
+```
+
+:::note
+Floo's tools include write operations such as creating apps, deploying and changing environment variables.
+Consider restricting the agent to the tools it needs with `filterToolNames(...)` on the `McpToolProvider` builder (see [MCP Tool Provider](#mcp-tool-provider)), for example to `list_orgs`, `list_apps`, `list_deploys` and `get_logs` for a read-only agent.
+:::
+
 ## Using MCP without AI Services
 
 The previous examples showed how to use MCP with the high-level AI Services API. However, it is also possible to use MCP through the low-level API.
