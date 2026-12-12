@@ -39,6 +39,22 @@ you need to create an instance of an MCP tool provider.
 
 ## Creating an MCP tool provider
 
+Add the `langchain4j-mcp` module to your pom.xml:
+
+```xml
+<dependency>
+    <groupId>dev.langchain4j</groupId>
+    <artifactId>langchain4j-mcp</artifactId>
+</dependency>
+```
+
+This module has its own version (for example `1.23.0-beta33` next to `1.23.0`),
+so import `langchain4j-bom` to keep it in step with the other LangChain4j modules
+(see [Get Started](/get-started)).
+If classes from two different versions of `langchain4j-mcp` end up on the classpath,
+for example because an older jar was copied into a `lib` folder or packaged into another artifact,
+the MCP client can fail when it starts with an `AbstractMethodError`.
+
 ### MCP Transport
 
 First, you need an instance of an MCP Transport.
@@ -310,6 +326,12 @@ McpToolProvider toolProvider = McpToolProvider.builder()
     .filterToolNames("get_issue", "get_issue_comments", "list_issues")
     .build();
 ```
+
+The names are compared with the tool names that the MCP server returns from `tools/list`,
+before any name mapping. They are not the key of the MCP client or the name of the MCP server.
+A name that matches no tool is ignored, so if none of the names match,
+the AI service receives no tools from that server.
+To select tools by MCP client, use `filter(...)` with `mcpClient.key()` as shown below.
 
 In this way the AI service configured with this `ToolProvider` could only use
 those mentioned 3 tools, allowing it to read existing issues, but preventing it
