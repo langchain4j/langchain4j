@@ -2,28 +2,24 @@ package dev.langchain4j.service;
 
 import static dev.langchain4j.service.DefaultAiServices.isResumeMethod;
 import static dev.langchain4j.service.DefaultAiServices.suspensionContentType;
+import static dev.langchain4j.service.IllegalConfigurationException.illegalConfiguration;
 import static dev.langchain4j.service.TypeUtils.resolveFirstGenericParameterType;
 import static dev.langchain4j.service.TypeUtils.typeHasRawClass;
-import static dev.langchain4j.service.IllegalConfigurationException.illegalConfiguration;
 import static dev.langchain4j.service.output.ServiceOutputParser.isReturnedAsIs;
 import static java.lang.reflect.Modifier.isStatic;
 import static java.util.stream.Collectors.joining;
 
 import dev.langchain4j.agent.tool.ToolSpecification;
-import dev.langchain4j.service.tool.ToolService;
-import dev.langchain4j.service.tool.policy.ToolCallPolicy;
-import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
-import java.util.TreeSet;
-import java.util.concurrent.Flow;
-import java.util.function.Predicate;
-import java.util.stream.Collectors;
-import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
+import dev.langchain4j.service.tool.ToolService;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.lang.reflect.ParameterizedType;
@@ -31,8 +27,12 @@ import java.lang.reflect.Type;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Flow;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 class AiServiceValidation {
@@ -286,8 +286,7 @@ class AiServiceValidation {
                                 "The AI Service method '%s' resumes a suspended invocation, but no invocation of the AI"
                                         + " Service '%s' can suspend: it has neither a tool call policy nor a tool that"
                                         + " requires approval",
-                                method.getName(),
-                                serviceClass.getName());
+                                method.getName(), serviceClass.getName());
                     });
             return;
         }
@@ -306,16 +305,14 @@ class AiServiceValidation {
             throw illegalConfiguration(
                     "The AI Service '%s' has %s, so an invocation can suspend: configure a chat memory, which keeps the"
                             + " suspended invocation until it is resumed",
-                    serviceClass.getName(),
-                    cause);
+                    serviceClass.getName(), cause);
         }
         if (!context.storeRetrievedContentInChatMemory) {
             throw illegalConfiguration(
                     "The AI Service '%s' has %s, so an invocation can suspend, and a resumed invocation continues from"
                             + " the chat memory, which would then miss the retrieved content: remove"
                             + " storeRetrievedContentInChatMemory(false)",
-                    serviceClass.getName(),
-                    cause);
+                    serviceClass.getName(), cause);
         }
         List<Method> methods = Stream.of(serviceClass.getMethods())
                 .filter(AiServiceValidation::isImplementedByModel)
@@ -335,27 +332,29 @@ class AiServiceValidation {
                             serviceClass.getName(),
                             cause);
                 });
-        List<Method> suspending = methods.stream().filter(method -> !isResumeMethod(method)).toList();
+        List<Method> suspending =
+                methods.stream().filter(method -> !isResumeMethod(method)).toList();
         if (methods.stream().noneMatch(DefaultAiServices::isResumeMethod)) {
             throw illegalConfiguration(
                     "The AI Service '%s' has %s, so an invocation can suspend, but it has no method to resume a suspended"
                             + " invocation: add a method that takes a ToolApprovalResponse, for example"
                             + " Result<String> resume(ToolApprovalResponse response)",
-                    serviceClass.getName(),
-                    cause);
+                    serviceClass.getName(), cause);
         }
-        boolean everySuspendingMethodHasMemoryId = !suspending.isEmpty()
-                && suspending.stream().allMatch(AiServiceValidation::hasMemoryIdParameter);
-        for (Method resumeMethod : methods.stream().filter(DefaultAiServices::isResumeMethod).toList()) {
+        boolean everySuspendingMethodHasMemoryId =
+                !suspending.isEmpty() && suspending.stream().allMatch(AiServiceValidation::hasMemoryIdParameter);
+        for (Method resumeMethod :
+                methods.stream().filter(DefaultAiServices::isResumeMethod).toList()) {
             ensureResumeParameters(resumeMethod);
             Type content = suspensionContentType(resumeMethod.getGenericReturnType());
-            if (suspending.stream().noneMatch(method -> suspensionContentType(method.getGenericReturnType()).equals(content))) {
+            if (suspending.stream()
+                    .noneMatch(method ->
+                            suspensionContentType(method.getGenericReturnType()).equals(content))) {
                 throw illegalConfiguration(
                         "The AI Service method '%s' resumes a suspended invocation, but no method of the AI Service that"
                                 + " can suspend returns %s: a resume method returns the same type as the method it"
                                 + " resumes, in any mode",
-                        resumeMethod.getName(),
-                        content.getTypeName());
+                        resumeMethod.getName(), content.getTypeName());
             }
             if (everySuspendingMethodHasMemoryId && !hasMemoryIdParameter(resumeMethod)) {
                 throw illegalConfiguration(
@@ -366,12 +365,14 @@ class AiServiceValidation {
             }
             ensureModelForResume(context, resumeMethod, hasPublisherAdapter);
         }
-        List<Method> resumeMethods = methods.stream().filter(DefaultAiServices::isResumeMethod).toList();
+        List<Method> resumeMethods =
+                methods.stream().filter(DefaultAiServices::isResumeMethod).toList();
         for (Method suspendingMethod : suspending) {
             Type content = suspensionContentType(suspendingMethod.getGenericReturnType());
             boolean memoryId = hasMemoryIdParameter(suspendingMethod);
             boolean resumable = resumeMethods.stream()
-                    .anyMatch(resumeMethod -> suspensionContentType(resumeMethod.getGenericReturnType()).equals(content)
+                    .anyMatch(resumeMethod -> suspensionContentType(resumeMethod.getGenericReturnType())
+                                    .equals(content)
                             && (!memoryId || hasMemoryIdParameter(resumeMethod)));
             if (!resumable) {
                 throw illegalConfiguration(
@@ -419,7 +420,8 @@ class AiServiceValidation {
      */
     static void validateToolNamesOfToolCallPolicy(AiServiceContext context) {
         ToolService toolService = context.toolService;
-        if (toolService.toolCallPolicy().isEmpty() || !toolService.toolProviders().isEmpty()) {
+        if (toolService.toolCallPolicy().isEmpty()
+                || !toolService.toolProviders().isEmpty()) {
             return;
         }
         ToolCallPolicy policy = toolService.toolCallPolicy().get();
@@ -432,10 +434,7 @@ class AiServiceValidation {
                         "The tool call policy %s of the AI Service '%s' names the tool '%s', but the AI Service has no"
                                 + " tool with this name, so the policy would never apply to it. The tools of the AI"
                                 + " Service: %s",
-                        policy,
-                        context.aiServiceClass.getName(),
-                        toolName,
-                        knownTools);
+                        policy, context.aiServiceClass.getName(), toolName, knownTools);
             }
         }
     }
@@ -450,10 +449,11 @@ class AiServiceValidation {
      */
     private static String approvalCause(AiServiceContext context) {
         List<String> tools = context.toolService.toolsRequiringApproval();
-        String toolsText = tools.isEmpty()
-                ? null
-                : "tools that require approval (" + String.join(", ", tools) + ")";
-        if (context.toolService.toolCallPolicy().filter(ToolCallPolicy::canRequireApproval).isPresent()) {
+        String toolsText = tools.isEmpty() ? null : "tools that require approval (" + String.join(", ", tools) + ")";
+        if (context.toolService
+                .toolCallPolicy()
+                .filter(ToolCallPolicy::canRequireApproval)
+                .isPresent()) {
             return toolsText == null ? "a tool call policy" : "a tool call policy and " + toolsText;
         }
         if (context.toolService.toolCallApprover().isPresent()) {
@@ -470,7 +470,8 @@ class AiServiceValidation {
      */
     private static boolean approverIsNeverAsked(AiServiceContext context) {
         ToolService toolService = context.toolService;
-        if (toolService.toolCallApprover().isEmpty() || !toolService.toolProviders().isEmpty()) {
+        if (toolService.toolCallApprover().isEmpty()
+                || !toolService.toolProviders().isEmpty()) {
             return false;
         }
         List<String> toolsRequiringApproval = toolService.toolsRequiringApproval();
