@@ -134,15 +134,17 @@ class GoogleGenAiRetryTest {
     void should_preserve_retries_of_a_custom_client(boolean async) throws Exception {
         enqueueError(503);
         enqueue(200, CHAT_RESPONSE);
-        Client client = customClient(HttpRetryOptions.builder().attempts(2).build());
-        GoogleGenAiChatModel model = GoogleGenAiChatModel.builder()
-                .client(client)
-                .modelName("gemini-test")
-                .maxRetries(0)
-                .build();
+        HttpRetryOptions retryOptions = HttpRetryOptions.builder().attempts(2).build();
+        try (Client client = customClient(retryOptions)) {
+            GoogleGenAiChatModel model = GoogleGenAiChatModel.builder()
+                    .client(client)
+                    .modelName("gemini-test")
+                    .maxRetries(0)
+                    .build();
 
-        assertThat(chat(model, async)).isEqualTo("Hello");
-        assertThat(requestCount.get()).isEqualTo(2);
+            assertThat(chat(model, async)).isEqualTo("Hello");
+            assertThat(requestCount.get()).isEqualTo(2);
+        }
     }
 
     @ParameterizedTest
@@ -150,18 +152,20 @@ class GoogleGenAiRetryTest {
     void should_retry_with_a_custom_non_retrying_client(boolean async) throws Exception {
         enqueueError(503);
         enqueue(200, CHAT_RESPONSE);
-        Client client = customClient(HttpRetryOptions.builder()
+        HttpRetryOptions retryOptions = HttpRetryOptions.builder()
                 .attempts(1)
                 .httpStatusCodes(List.of())
-                .build());
-        GoogleGenAiChatModel model = GoogleGenAiChatModel.builder()
-                .client(client)
-                .modelName("gemini-test")
-                .maxRetries(1)
                 .build();
+        try (Client client = customClient(retryOptions)) {
+            GoogleGenAiChatModel model = GoogleGenAiChatModel.builder()
+                    .client(client)
+                    .modelName("gemini-test")
+                    .maxRetries(1)
+                    .build();
 
-        assertThat(chat(model, async)).isEqualTo("Hello");
-        assertThat(requestCount.get()).isEqualTo(2);
+            assertThat(chat(model, async)).isEqualTo("Hello");
+            assertThat(requestCount.get()).isEqualTo(2);
+        }
     }
 
     @ParameterizedTest

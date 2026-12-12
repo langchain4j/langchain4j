@@ -98,7 +98,7 @@ class GoogleGenAiBatchRetryTest {
         Object result = operation.invoke(calls);
 
         assertThat(requests).hasSize(2);
-        assertSuccessfulResult(result);
+        assertSuccessfulResult(operation, result);
     }
 
     @ParameterizedTest(name = "{0} {1}")
@@ -123,7 +123,7 @@ class GoogleGenAiBatchRetryTest {
         Object result = operation.invoke(calls);
 
         assertThat(requests).hasSize(2);
-        assertSuccessfulResult(result);
+        assertSuccessfulResult(operation, result);
     }
 
     @ParameterizedTest
@@ -165,7 +165,7 @@ class GoogleGenAiBatchRetryTest {
             Object result = operation.invoke(calls);
 
             assertThat(requests).hasSize(2);
-            assertSuccessfulResult(result);
+            assertSuccessfulResult(operation, result);
         }
     }
 
@@ -251,7 +251,7 @@ class GoogleGenAiBatchRetryTest {
         };
     }
 
-    private static void assertSuccessfulResult(Object result) {
+    private static void assertSuccessfulResult(Operation operation, Object result) {
         if (result instanceof BatchResponse<?> response) {
             assertThat(response.batchId()).isEqualTo(BATCH_ID);
             assertThat(response.state()).isEqualTo(BatchState.PENDING);
@@ -260,6 +260,7 @@ class GoogleGenAiBatchRetryTest {
             assertThat(page.batches().get(0).batchId()).isEqualTo(BATCH_ID);
             assertThat(page.batches().get(0).state()).isEqualTo(BatchState.PENDING);
         } else {
+            assertThat(operation).isIn(Operation.CANCEL, Operation.DELETE);
             assertThat(result).isNull();
         }
     }
