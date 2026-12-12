@@ -40,6 +40,10 @@ public class GoogleCloudStorageDocumentLoader {
         this.storage = storageBuilder.build().getService();
     }
 
+    GoogleCloudStorageDocumentLoader(Storage storage) {
+        this.storage = ensureNotNull(storage, "storage");
+    }
+
     /**
      * Loads a single document from the specified Google Cloud Storage bucket based on the specified object key.
      *
@@ -68,17 +72,19 @@ public class GoogleCloudStorageDocumentLoader {
      * @return A list of documents from the bucket that match the glob pattern.
      */
     public List<Document> loadDocuments(String bucket, String globPattern, DocumentParser parser) {
+        // No currentDirectory() option: it would list only the top level of the bucket, and return each
+        // sub-folder as a directory placeholder instead of the objects inside it.
         Page<Blob> blobs = globPattern != null
-                ? storage.list(
-                        bucket,
-                        Storage.BlobListOption.currentDirectory(),
-                        Storage.BlobListOption.matchGlob(globPattern))
-                : storage.list(bucket, Storage.BlobListOption.currentDirectory());
+                ? storage.list(bucket, Storage.BlobListOption.matchGlob(globPattern))
+                : storage.list(bucket);
 
         List<Document> documents = new ArrayList<>();
         int failed = 0;
 
         for (Blob blob : blobs.iterateAll()) {
+            if (isFolder(blob)) {
+                continue;
+            }
             try {
                 GcsSource gcsSource = new GcsSource(blob);
                 documents.add(DocumentLoader.load(gcsSource, ensureNotNull(parser, "parser")));
@@ -101,7 +107,8 @@ public class GoogleCloudStorageDocumentLoader {
     }
 
     /**
-     * Loads all documents from an GCS bucket.
+     * Loads all documents from a GCS bucket, including those in sub-folders.
+     * Skips any documents that fail to load.
      *
      * @param bucket the bucket to load from.
      * @param parser The parser to be used for parsing text from the object.
@@ -109,6 +116,14 @@ public class GoogleCloudStorageDocumentLoader {
      */
     public List<Document> loadDocuments(String bucket, DocumentParser parser) {
         return loadDocuments(bucket, null, parser);
+    }
+
+    /**
+     * A folder is either a directory returned by the listing, or the empty object
+     * that the Cloud Console creates for a folder, whose name ends with "/".
+     */
+    private static boolean isFolder(Blob blob) {
+        return blob.isDirectory() || blob.getName().endsWith("/");
     }
 
     public static Builder builder() {
