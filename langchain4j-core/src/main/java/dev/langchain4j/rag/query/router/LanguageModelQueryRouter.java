@@ -34,6 +34,7 @@ import java.util.concurrent.CompletionException;
  * <br>
  * Each {@link ContentRetriever} provided in the constructor should be accompanied by a description which
  * should help the LLM to decide where to route a {@link Query}.
+ * Repeated source IDs are routed only once, in order of first occurrence.
  * <br>
  * Refer to {@link #DEFAULT_PROMPT_TEMPLATE} and implementation for more details.
  * <br>
@@ -124,7 +125,9 @@ public class LanguageModelQueryRouter implements QueryRouter {
             CompletableFuture<ChatResponse> chatFuture = failOnThrow(
                     chatModel,
                     "chatAsync(ChatRequest)",
-                    () -> chatModel.chatAsync(ChatRequest.builder().messages(prompt.toUserMessage()).build()));
+                    () -> chatModel.chatAsync(ChatRequest.builder()
+                            .messages(prompt.toUserMessage())
+                            .build()));
             CompletableFuture<Collection<ContentRetriever>> result = chatFuture
                     .thenApply(response -> parse(response.aiMessage().text()))
                     // Mirror route()'s `catch (Exception)`: a failed LLM call or an unparseable response applies the
@@ -169,6 +172,7 @@ public class LanguageModelQueryRouter implements QueryRouter {
         return stream(choices.split(","))
                 .map(String::trim)
                 .map(Integer::parseInt)
+                .distinct()
                 .map(this::retrieverById)
                 .collect(toList());
     }
