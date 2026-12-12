@@ -227,7 +227,7 @@ public class McpToolProvider implements ToolProvider {
                 everyClientHasAKey &= !clientServerKeys.isEmpty();
                 ToolSource clientToolSource = ToolSource.mcp(clientServerKeys);
                 boolean trustsToolHints = trustsToolHints(mcpClient);
-                for (ToolSpecification originalSpec : mcpClient.listTools()) {
+                for (ToolSpecification originalSpec : mcpClient.listTools(request.invocationContext())) {
                     if (mcpToolsFilter.test(mcpClient, originalSpec)) {
                         BiFunction<McpClient, ToolSpecification, String> nameMapper = toolNameMapper.get();
                         BiFunction<McpClient, ToolSpecification, ToolSpecification> specificationMapper =
