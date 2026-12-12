@@ -121,7 +121,8 @@ class GoogleCustomSearchApiClient {
                         .setGooglehost(requestQuery.getGoogleHost())
                         .setStart(calculateIndexStartPage(
                                 getDefaultNaturalNumber(requestQuery.getStartPage()),
-                                getDefaultNaturalNumber(requestQuery.getStartIndex())
+                                getDefaultNaturalNumber(requestQuery.getStartIndex()),
+                                maxResultsAllowed(getDefaultNaturalNumber(requestQuery.getCount()))
                         ).longValue())
                         .setFilter(requestQuery.getFilter())
                         .execute();
@@ -157,7 +158,8 @@ class GoogleCustomSearchApiClient {
                         .setGooglehost(requestQuery.getGoogleHost())
                         .setStart(calculateIndexStartPage(
                                 getDefaultNaturalNumber(requestQuery.getStartPage()),
-                                getDefaultNaturalNumber(requestQuery.getStartIndex())
+                                getDefaultNaturalNumber(requestQuery.getStartIndex()),
+                                maxResultsAllowed(getDefaultNaturalNumber(requestQuery.getCount()))
                         ).longValue())
                         .setFilter(requestQuery.getFilter())
                         .execute();
@@ -204,8 +206,8 @@ class GoogleCustomSearchApiClient {
         return defaultNumber > 0 ? defaultNumber : 1;
     }
 
-    private static Integer calculateIndexStartPage(Integer pageNumber, Integer index) {
-        int indexStartPage = ((pageNumber - 1) * MAXIMUM_VALUE_NUM) + 1;
+    private static Integer calculateIndexStartPage(Integer pageNumber, Integer index, Integer pageSize) {
+        int indexStartPage = ((pageNumber - 1) * pageSize) + 1;
         return indexStartPage >= index ? indexStartPage : index;
     }
 
