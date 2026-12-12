@@ -12,6 +12,7 @@ import dev.langchain4j.model.chat.request.json.JsonIntegerSchema;
 import dev.langchain4j.model.chat.request.json.JsonNullSchema;
 import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
+import dev.langchain4j.model.chat.request.json.JsonRawSchema;
 import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
@@ -244,18 +245,30 @@ class ToolSpecificationHelper {
                     return builder.build();
                 }
             } else if (nodeType.equals("number")) {
+                if (node.containsKey("enum")) {
+                    // JsonNumberSchema has no enum field; keep the node as declared so the enum reaches the model
+                    return rawSchema(node);
+                }
                 JsonNumberSchema.Builder builder = JsonNumberSchema.builder();
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
                 return builder.build();
             } else if (nodeType.equals("integer")) {
+                if (node.containsKey("enum")) {
+                    // JsonIntegerSchema has no enum field; keep the node as declared so the enum reaches the model
+                    return rawSchema(node);
+                }
                 JsonIntegerSchema.Builder builder = JsonIntegerSchema.builder();
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
                 return builder.build();
             } else if (nodeType.equals("boolean")) {
+                if (node.containsKey("enum")) {
+                    // JsonBooleanSchema has no enum field; keep the node as declared so the enum reaches the model
+                    return rawSchema(node);
+                }
                 JsonBooleanSchema.Builder builder = JsonBooleanSchema.builder();
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
@@ -458,8 +471,8 @@ class ToolSpecificationHelper {
                 return false;
             }
             if (inliningRefs.size() >= MAX_NESTED_REFS) {
-                throw new SchemaTooLargeException("its input schema nests more than " + MAX_NESTED_REFS
-                        + " '$ref' definitions inside 'allOf'");
+                throw new SchemaTooLargeException(
+                        "its input schema nests more than " + MAX_NESTED_REFS + " '$ref' definitions inside 'allOf'");
             }
             inliningRefs.add(refKey);
             return true;
@@ -830,6 +843,14 @@ class ToolSpecificationHelper {
         }
         // TextNode.asBoolean() accepts only the exact, trimmed token
         return value instanceof String && "true".equals(((String) value).trim());
+    }
+
+    /**
+     * Keeps a schema node verbatim as a {@link JsonRawSchema}, for nodes that declare keywords
+     * (such as {@code enum} on an integer, number or boolean) the typed schema elements cannot carry.
+     */
+    private static JsonRawSchema rawSchema(Map<String, Object> node) {
+        return JsonRawSchema.from(McpJson.serialize(node));
     }
 
     /**
