@@ -28,6 +28,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import javax.net.ssl.SSLContext;
@@ -80,7 +81,9 @@ public class WebSocketMcpTransport implements McpTransport {
         }
         Builder builder = configured.copy();
         for (McpTransportCustomizer customizer : customizers) {
-            LOG.debug("Calling {} for a new WebSocket MCP transport", customizer.getClass().getName());
+            LOG.debug(
+                    "Calling {} for a new WebSocket MCP transport",
+                    customizer.getClass().getName());
             customizer.customize(builder);
         }
         return builder;
@@ -139,21 +142,27 @@ public class WebSocketMcpTransport implements McpTransport {
         WebSocket.Builder builder = this.httpClient.newWebSocketBuilder();
         headersSupplier.apply(null).forEach((key, value) -> builder.header(key, value));
         builder.connectTimeout(connectTimeout);
+        AtomicReference<CompletableFuture<WebSocket>> thisConnection = new AtomicReference<>();
+        AtomicBoolean terminated = new AtomicBoolean(false);
         CompletableFuture<WebSocket> newWebSocketFuture = builder.buildAsync(
                 URI.create(url),
-                new WebSocketMcpListener(
+                WebSocketMcpListener.withTerminationGate(
                         operationHandler,
                         trafficLog,
                         logResponses,
                         () -> {
-                            // On close callback: clear the webSocketRef so that a new connection can be created when
-                            // needed.
-                            // Don't eagerly re-create it because the WebSocket transport does not have proper recovery
-                            // capabilities,
-                            // so all running operations were lost anyway.
-                            webSocketRef.set(null);
+                            // Clear webSocketRef only if it still refers to this connection,
+                            // so a late callback from an older connection cannot drop a newer one.
+                            terminated.set(true);
+                            CompletableFuture<WebSocket> ref = thisConnection.get();
+                            return ref == null || webSocketRef.compareAndSet(ref, null);
                         },
-                        actionOnFailure,
+                        () -> {
+                            Runnable callback = this.actionOnFailure;
+                            if (!closed && callback != null) {
+                                callback.run();
+                            }
+                        },
                         maxMessageSize));
         // if the initialize method was already called and we know the necessary data for initialization, schedule
         // a new initialization right away
@@ -169,6 +178,10 @@ public class WebSocketMcpTransport implements McpTransport {
                             .thenCompose(nullNode -> CompletableFuture.completedFuture(webSocket))));
         }
         this.webSocketRef.set(newWebSocketFuture);
+        thisConnection.set(newWebSocketFuture);
+        if (terminated.get()) {
+            webSocketRef.compareAndSet(newWebSocketFuture, null);
+        }
         return newWebSocketFuture;
     }
 
@@ -462,5 +475,4 @@ public class WebSocketMcpTransport implements McpTransport {
             return copy;
         }
     }
-
 }
