@@ -148,6 +148,11 @@ ChatResponse chatResponse = gemini.chat(ChatRequest.builder()
 String response = chatResponse.aiMessage().text();
 ```
 
+If Gemini blocks a prompt and returns no candidates, `chat(...)` and `chatAsync(...)` report
+`FinishReason.CONTENT_FILTER` with empty message text. Use the overloads that return a `ChatResponse`
+to check `finishReason()`. You can inspect the reason in
+`((GoogleGenAiChatResponseMetadata) chatResponse.metadata()).rawResponse().promptFeedback()`.
+
 ### Configuring
 
 ```java
@@ -324,6 +329,10 @@ gemini.chat("Tell me a joke about Java", new StreamingChatResponseHandler() {
 
 futureResponse.join();
 ```
+
+For a blocked prompt, `onCompleteResponse` receives a response with `FinishReason.CONTENT_FILTER`.
+The handler receives no partial text. The raw response keeps the chunk with the prompt feedback,
+and `tokenUsage()` includes usage reported in a later chunk.
 
 ### Executor
 
