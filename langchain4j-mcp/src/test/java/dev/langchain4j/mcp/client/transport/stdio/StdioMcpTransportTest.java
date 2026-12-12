@@ -9,12 +9,18 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 
 import dev.langchain4j.mcp.client.transport.McpOperationHandler;
+import dev.langchain4j.mcp.protocol.McpPingRequest;
 import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -93,16 +99,17 @@ class StdioMcpTransportTest {
 
     private static StdioMcpTransport.Builder workingDirectoryProcessBuilder(ExecutorService executorService)
             throws URISyntaxException {
+        return javaProcessBuilder(executorService, WorkingDirectoryProcess.class);
+    }
+
+    private static StdioMcpTransport.Builder javaProcessBuilder(ExecutorService executorService, Class<?> mainClass)
+            throws URISyntaxException {
         String javaExecutable = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
         Path java = Path.of(System.getProperty("java.home"), "bin", javaExecutable);
-        Path testClasses = Path.of(WorkingDirectoryProcess.class
-                .getProtectionDomain()
-                .getCodeSource()
-                .getLocation()
-                .toURI());
+        Path testClasses = Path.of(
+                mainClass.getProtectionDomain().getCodeSource().getLocation().toURI());
         return new StdioMcpTransport.Builder()
-                .command(List.of(
-                        java.toString(), "-cp", testClasses.toString(), WorkingDirectoryProcess.class.getName()))
+                .command(List.of(java.toString(), "-cp", testClasses.toString(), mainClass.getName()))
                 .executorService(executorService);
     }
 
@@ -111,6 +118,54 @@ class StdioMcpTransportTest {
             System.out.println(Path.of("").toRealPath().toUri());
             // Keep the process alive until the transport closes its input or destroys it.
             System.in.read();
+        }
+    }
+
+    public static class ExitingProcess {
+        public static void main(String[] args) {}
+    }
+
+    @Test
+    void send_request_should_fail_fast_when_subprocess_has_already_exited() throws Exception {
+        ExecutorService executorService = Executors.newCachedThreadPool();
+        Map<Long, CompletableFuture<String>> pending = new ConcurrentHashMap<>();
+        try (StdioMcpTransport transport =
+                javaProcessBuilder(executorService, ExitingProcess.class).build()) {
+            CountDownLatch exitHandled = new CountDownLatch(1);
+            McpOperationHandler messageHandler =
+                    new McpOperationHandler(
+                            pending,
+                            Collections::emptyList,
+                            transport,
+                            msg -> {},
+                            () -> {},
+                            () -> {},
+                            () -> {},
+                            uri -> {},
+                            null,
+                            () -> {},
+                            () -> {},
+                            (id, reason) -> {},
+                            (id, message) -> {}) {
+                        @Override
+                        public synchronized void cancelAllPendingOperations(String reason) {
+                            super.cancelAllPendingOperations(reason);
+                            exitHandled.countDown();
+                        }
+                    };
+
+            transport.start(messageHandler);
+            Process process = transport.getProcess();
+            assertThat(process.waitFor(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(exitHandled.await(5, TimeUnit.SECONDS)).isTrue();
+
+            CompletableFuture<String> future = transport.sendRequest(new McpPingRequest(1L));
+
+            assertThatThrownBy(() -> future.get(5, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(IOException.class);
+        } finally {
+            executorService.shutdownNow();
         }
     }
 
