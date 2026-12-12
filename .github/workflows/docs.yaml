@@ -78,6 +78,11 @@ jobs:
     needs: build
     # A manual run on another branch builds the site but never publishes it
     if: github.ref == 'refs/heads/main'
+    # GitHub Pages rejects a deployment while another one is in progress: deployments wait for each other,
+    # and a newer waiting deployment replaces an older one that has not started yet
+    concurrency:
+      group: docs-deploy
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       pages: write

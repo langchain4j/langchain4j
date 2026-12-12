@@ -1,22 +1,29 @@
 ---
 sidebar_position: 8
-description: "Retrieval-Augmented Generation in LangChain4j: load, split, embed and store documents, then retrieve relevant content to ground LLM answers."
+title: "RAG (Retrieval-Augmented Generation) in Java"
+sidebar_label: "RAG (Retrieval-Augmented Generation)"
+description: "RAG in Java with LangChain4j: load, split, embed and store your documents, then retrieve the relevant parts so the LLM answers from your own data."
 ---
 
 # RAG (Retrieval-Augmented Generation)
 
-LLM's knowledge is limited to the data it has been trained on.
-If you want to make an LLM aware of domain-specific knowledge or proprietary data, you can:
-- Use RAG, which we will cover in this section
+An LLM knows only the data it was trained on. It does not know your documents, your product data,
+or anything that happened after its training. To let it answer questions about such data, you can:
+- Use RAG, which this page covers
 - Fine-tune the LLM with your data
-- [Combine both RAG and fine-tuning](https://gorilla.cs.berkeley.edu/blogs/9_raft.html)
+- [Combine RAG and fine-tuning](https://gorilla.cs.berkeley.edu/blogs/9_raft.html)
+
+RAG is usually the easiest place to start: you do not train a model,
+and when your data changes, you only update what RAG searches.
 
 
 ## What is RAG?
-Simply put, RAG is the way to find and inject relevant pieces of information from your data
-into the prompt before sending it to the LLM.
-This way LLM will get (hopefully) relevant information and will be able to reply using this information,
-which should reduce the probability of hallucinations.
+With RAG, your application does not send the user's question to the LLM directly.
+It first searches your own data for the pieces of information that are relevant to the question,
+adds them to the prompt, and then sends the prompt to the LLM.
+The LLM answers with this information in front of it.
+This way it can answer questions about data it has never seen,
+and it is less likely to make up an answer (hallucinate), although RAG cannot rule this out completely.
 
 Relevant pieces of information can be found using various
 [information retrieval](https://en.wikipedia.org/wiki/Information_retrieval) methods.
@@ -32,11 +39,27 @@ or other similarity/distance measures between the query vector and document vect
 thus capturing deeper semantic meanings.
 - Hybrid. Combining multiple search methods (e.g., full-text + vector) usually improves the effectiveness of the search.
 
-Currently, this page focuses mostly on vector search.
-Full-text search is currently supported by the Azure AI Search, Elasticsearch and Infinispan integrations,
-and hybrid search by Azure AI Search and Elasticsearch,
-see `AzureAiSearchContentRetriever`, `ElasticsearchContentRetriever` and `InfinispanContentRetriever` for more details.
-We plan to expand the RAG toolbox to include full-text and hybrid search in the near future.
+This page focuses mostly on vector search, which works with every [embedding store](/integrations/embedding-stores).
+Full-text and hybrid search are done by the search engine or database itself,
+so they are available in the integrations whose backend supports them:
+
+| Integration | Full-text search | Hybrid search |
+|---|---|---|
+| [Azure AI Search](/integrations/embedding-stores/azure-ai-search) | ✅ `AzureAiSearchContentRetriever` | ✅ `AzureAiSearchContentRetriever`, optionally with re-ranking |
+| [Azure Cosmos DB for NoSQL](/integrations/embedding-stores/azure-cosmos-nosql) | ✅ `AzureCosmosDBNoSqlContentRetriever` | ✅ `AzureCosmosDBNoSqlContentRetriever` |
+| [Elasticsearch](/integrations/embedding-stores/elasticsearch) | ✅ `ElasticsearchContentRetriever` | ✅ `ElasticsearchContentRetriever` |
+| [Infinispan](/integrations/embedding-stores/infinispan) | ✅ `InfinispanContentRetriever` | |
+| [Milvus](/integrations/embedding-stores/milvus) (`langchain4j-milvus-v2`) | | ✅ dense and sparse vectors, including Milvus' built-in BM25 |
+| [Neo4j](/integrations/embedding-stores/neo4j) | | ✅ vector and full-text index |
+| [PGVector](/integrations/embedding-stores/pgvector) | | ✅ vector and PostgreSQL full-text search (`SearchMode.HYBRID`) |
+
+You can also combine search methods yourself: a `DefaultQueryRouter` sends each query to several content retrievers
+(for example, one for vector search and one for full-text search),
+and the `DefaultRetrievalAugmentor` merges their results with Reciprocal Rank Fusion
+(see [Query Router](#query-router) and [Content Aggregator](#content-aggregator)).
+And retrieval does not have to run for every message:
+you can [give a content retriever to the LLM as a tool](/tutorials/ai-services#rag-as-a-tool),
+so that the LLM decides when to search.
 
 
 ## RAG Stages
@@ -371,7 +394,7 @@ The default implementation is `LLMGraphTransformer`, which uses a language model
 <dependency>
   <groupId>dev.langchain4j</groupId>
   <artifactId>langchain4j-community-llm-graph-transformer</artifactId>
-  <version>${latest version here}</version>
+  <version>1.25.0-beta35</version>
 </dependency>
 ```
 

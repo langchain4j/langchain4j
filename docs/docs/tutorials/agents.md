@@ -1,12 +1,14 @@
 ---
 sidebar_position: 7
-description: "Build agentic AI applications in Java with the langchain4j-agentic module: workflows, supervisor agents, custom patterns, A2A and MCP."
+title: "Agents and Agentic AI in Java"
+sidebar_label: "Agents and Agentic AI"
+description: "Build AI agents in Java with the langchain4j-agentic module: sequential, parallel and loop workflows, supervisor agents, human-in-the-loop, A2A and MCP."
 ---
 
 # Agents and Agentic AI
 
 :::note
-This section describes how to build agentic AI applications using the `langchain4j-agentic` module. Please note that the whole module has to be considered experimental and is subject to change in future releases.
+This section describes how to build agentic AI applications using the `langchain4j-agentic` module. Like most LangChain4j integration modules, the agentic modules have a `-beta` version: their API can still change in a future release.
 :::
 
 ## Agentic systems

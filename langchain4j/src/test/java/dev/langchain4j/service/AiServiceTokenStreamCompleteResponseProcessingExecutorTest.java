@@ -12,7 +12,6 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.model.chat.response.ChatResponse;
-import dev.langchain4j.service.tool.ToolErrorHandlerResult;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
@@ -348,10 +347,6 @@ class AiServiceTokenStreamCompleteResponseProcessingExecutorTest {
         return new AiServiceTokenStream(AiServiceTokenStreamParameters.builder()
                 .messages(messages)
                 .toolServiceContext(toolServiceContext)
-                .toolArgumentsErrorHandler((e, c) -> {
-                    throw new RuntimeException(e);
-                })
-                .toolExecutionErrorHandler((e, c) -> ToolErrorHandlerResult.text(e.getMessage()))
                 .toolExecutor(toolExecutor)
                 .completeResponseProcessingExecutor(executor)
                 .context(context)

@@ -392,8 +392,6 @@ class AiServicesContextPropagationTest {
                 .messages(List.of(userMessage))
                 .toolServiceContext(
                         context.toolService.createContext(invocationContext, userMessage, List.of(userMessage)))
-                .toolArgumentsErrorHandler(context.toolService.argumentsErrorHandler())
-                .toolExecutionErrorHandler(context.toolService.executionErrorHandler())
                 .completeResponseProcessingExecutor(executor)
                 .context(context)
                 .invocationContext(invocationContext)

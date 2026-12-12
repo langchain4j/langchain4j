@@ -1,5 +1,6 @@
 ---
 sidebar_position: 2
+description: "Use Anthropic Claude models in Java with LangChain4j: chat and streaming, tools and server tools, thinking, prompt caching, PDF input, batches, Quarkus and Spring Boot."
 ---
 
 # Anthropic

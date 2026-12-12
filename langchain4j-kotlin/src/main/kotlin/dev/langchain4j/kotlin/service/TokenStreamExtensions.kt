@@ -1,8 +1,11 @@
 package dev.langchain4j.kotlin.service
 
+import dev.langchain4j.exception.UnsupportedFeatureException
 import dev.langchain4j.kotlin.model.chat.StreamingChatModelReply
 import dev.langchain4j.service.TokenStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
@@ -21,6 +24,8 @@ public const val DEFAULT_BUFFER_CAPACITY: Int = 32768
  *
  * Converts a [TokenStream] into a [Flow] of strings which emits partial responses
  * as they are streamed, and closes when the stream is complete or encounters an error.
+ * Cancelling the collector of the flow cancels the [TokenStream] (see [TokenStream.cancel]), and a [TokenStream]
+ * that is cancelled elsewhere ends the flow with a [CancellationException].
  *
  * @param bufferCapacity The capacity of the buffer used in the flow to control backpressure.
  *    Defaults to [DEFAULT_BUFFER_CAPACITY] if not specified.
@@ -46,8 +51,9 @@ public fun TokenStream.asFlow(
             close()
         }
         onError { close(it) }
+        endWhenCancelled(this@asFlow)
         start()
-        awaitClose()
+        awaitClose { cancelIfSupported(this@asFlow) }
     }.buffer(
         capacity = bufferCapacity, onBufferOverflow = onBufferOverflow
     )
@@ -59,7 +65,8 @@ public fun TokenStream.asFlow(
  * This function utilizes a coroutine-based flow to provide real-time updates of the
  * streaming response. The flow handles partial responses, the final complete response, and
  * errors that may occur during the streaming process. Responses are buffered with the specified
- * capacity.
+ * capacity. Cancelling the collector of the flow cancels the `TokenStream` (see [TokenStream.cancel]), and a
+ * `TokenStream` that is cancelled elsewhere ends the flow with a [CancellationException].
  *
  * @param bufferCapacity The capacity of the flow buffer, which determines how many items can
  *                       be collected before backpressure occurs. Defaults to [DEFAULT_BUFFER_CAPACITY].
@@ -82,6 +89,23 @@ public fun TokenStream.asReplyFlow(
             close()
         }
         onError { throwable -> close(throwable) }
+        endWhenCancelled(this@asReplyFlow)
         start()
-        awaitClose()
+        awaitClose { cancelIfSupported(this@asReplyFlow) }
     }.buffer(capacity = bufferCapacity, onBufferOverflow = onBufferOverflow)
+
+private fun ProducerScope<*>.endWhenCancelled(tokenStream: TokenStream) {
+    try {
+        tokenStream.onCancelled { close(CancellationException("The TokenStream was cancelled")) }
+    } catch (ignored: UnsupportedFeatureException) {
+        // a TokenStream that does not support cancellation is not cancelled elsewhere either
+    }
+}
+
+private fun cancelIfSupported(tokenStream: TokenStream) {
+    try {
+        tokenStream.cancel() // does nothing when the stream has ended
+    } catch (ignored: UnsupportedFeatureException) {
+        // a TokenStream that does not support cancellation runs to its end
+    }
+}

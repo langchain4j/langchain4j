@@ -12,7 +12,7 @@ The Amazon S3 Vectors Embedding Store integrates with [Amazon S3 Vectors](https:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-s3-vectors</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 

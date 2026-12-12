@@ -1,0 +1,16 @@
+[
+  {
+    "extension": "revapi.differences",
+    "configuration": {
+      "ignore": true,
+      "differences": [
+        {
+          "code": "java.annotation.attributeValueChanged",
+          "new": "class dev.langchain4j.kotlin.service.TokenStreamExtensionsKt",
+          "annotationType": "kotlin.Metadata",
+          "justification": "kotlin.Metadata is written by the Kotlin compiler and lists every function of the file, private ones included; its new private functions change no public signature"
+        }
+      ]
+    }
+  }
+]

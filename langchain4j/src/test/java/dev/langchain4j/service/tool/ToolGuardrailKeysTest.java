@@ -197,8 +197,6 @@ class ToolGuardrailKeysTest {
         new AiServiceTokenStream(AiServiceTokenStreamParameters.builder()
                         .messages(List.of(userMessage))
                         .toolServiceContext(toolServiceContext)
-                        .toolArgumentsErrorHandler(context.toolService.argumentsErrorHandler())
-                        .toolExecutionErrorHandler(context.toolService.executionErrorHandler())
                         .context(context)
                         .invocationContext(invocationContext)
                         .commonGuardrailParams(commonParams)

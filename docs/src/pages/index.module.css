@@ -34,6 +34,23 @@
   font-size: 1.1rem;
 }
 
+.heroProof {
+  font-size: 0.95rem;
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.heroProof a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.heroBadges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .heroCode {
   display: flex;
   flex-direction: column;
