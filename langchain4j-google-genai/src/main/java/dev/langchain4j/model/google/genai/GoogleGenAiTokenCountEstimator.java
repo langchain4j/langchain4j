@@ -4,6 +4,7 @@ import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptions;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.google.genai.GoogleGenAiClientFactory.DEFAULT_TIMEOUT;
+import static dev.langchain4j.model.google.genai.GoogleGenAiClientFactory.NO_SDK_RETRIES;
 import static java.util.Collections.singletonList;
 
 import com.google.auth.oauth2.GoogleCredentials;
@@ -43,7 +44,8 @@ public class GoogleGenAiTokenCountEstimator implements TokenCountEstimator {
                         getOrDefault(builder.timeout, DEFAULT_TIMEOUT),
                         builder.customHeaders,
                         builder.apiEndpoint,
-                        builder.apiVersion);
+                        builder.apiVersion,
+                        NO_SDK_RETRIES);
         this.modelName = ensureNotBlank(builder.modelName, "modelName");
         this.maxRetries = getOrDefault(builder.maxRetries, 3);
     }
@@ -131,6 +133,11 @@ public class GoogleGenAiTokenCountEstimator implements TokenCountEstimator {
         private @Nullable String apiVersion;
         private Map<String, String> customHeaders;
 
+        /**
+         * Uses the supplied client as configured, including its SDK retry policy.
+         * SDK retries can run in addition to {@link #maxRetries(Integer)}. Disable retries in the
+         * client's {@code HttpRetryOptions}, or set {@code maxRetries(0)} here, to use only one retry policy.
+         */
         public Builder client(Client client) {
             this.client = client;
             return this;
@@ -176,6 +183,13 @@ public class GoogleGenAiTokenCountEstimator implements TokenCountEstimator {
             return this;
         }
 
+        /**
+         * Sets the maximum number of retries of an SDK operation on transient errors.
+         * The default is {@code 3}; {@code 0} disables framework retries.
+         * SDK retries are disabled on clients created by this builder, so an operation is attempted
+         * at most {@code maxRetries + 1} times. A client supplied via {@link #client(Client)} retains
+         * its own retry policy, which can add attempts.
+         */
         public Builder maxRetries(Integer maxRetries) {
             this.maxRetries = maxRetries;
             return this;
