@@ -1,10 +1,10 @@
 package dev.langchain4j.rag.content.aggregator;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.rag.query.Query;
-
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,11 +50,37 @@ import java.util.concurrent.CompletableFuture;
  * <pre>
  * [cat, dog, parrot, horse, hamster]
  * </pre>
+ * <br>
+ * Both stages use the same Reciprocal Rank Fusion constant {@code k}, which defaults to 60.
+ * A different value can be provided via {@link #DefaultContentAggregator(int)}.
  *
  * @see ReciprocalRankFuser
  * @see ReRankingContentAggregator
  */
 public class DefaultContentAggregator implements ContentAggregator {
+
+    private static final int DEFAULT_RRF_K = 60;
+
+    private final int rrfK;
+
+    /**
+     * Creates a {@code DefaultContentAggregator} that uses Reciprocal Rank Fusion with {@code k = 60}.
+     */
+    public DefaultContentAggregator() {
+        this(DEFAULT_RRF_K);
+    }
+
+    /**
+     * Creates a {@code DefaultContentAggregator} that uses Reciprocal Rank Fusion with the given {@code k}.
+     *
+     * @param rrfK the Reciprocal Rank Fusion ranking constant, used in both fusion stages.
+     *             A smaller value amplifies the importance of top-ranked {@link Content}s,
+     *             a larger value flattens the differences between ranks.
+     *             Must be greater than zero. See {@link ReciprocalRankFuser#fuse(Collection, int)}.
+     */
+    public DefaultContentAggregator(int rrfK) {
+        this.rrfK = ensureGreaterThanZero(rrfK, "rrfK");
+    }
 
     @Override
     public List<Content> aggregate(Map<Query, Collection<List<Content>>> queryToContents) {
@@ -63,7 +89,7 @@ public class DefaultContentAggregator implements ContentAggregator {
         Map<Query, List<Content>> fused = fuse(queryToContents);
 
         // Then, fuse all contents retrieved using all queries
-        return ReciprocalRankFuser.fuse(fused.values());
+        return ReciprocalRankFuser.fuse(fused.values(), rrfK);
     }
 
     @Override
@@ -77,7 +103,7 @@ public class DefaultContentAggregator implements ContentAggregator {
         Map<Query, List<Content>> fused = new LinkedHashMap<>();
         for (Query query : queryToContents.keySet()) {
             Collection<List<Content>> contents = queryToContents.get(query);
-            fused.put(query, ReciprocalRankFuser.fuse(contents));
+            fused.put(query, ReciprocalRankFuser.fuse(contents, rrfK));
         }
         return fused;
     }
