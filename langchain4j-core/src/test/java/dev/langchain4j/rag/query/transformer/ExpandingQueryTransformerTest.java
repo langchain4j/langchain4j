@@ -9,10 +9,10 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.rag.query.Metadata;
 import dev.langchain4j.rag.query.Query;
+import dev.langchain4j.test.mock.MockChatModel;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
@@ -24,7 +24,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 class ExpandingQueryTransformerTest {
 
     @ParameterizedTest
-    @ValueSource(strings = {"query 1\nquery 2\nquery 3", "query 1\n\nquery 2\n\nquery 3"})
+    @ValueSource(
+            strings = {
+                "query 1\nquery 2\nquery 3",
+                "query 1\n\nquery 2\n\nquery 3",
+                "query 1\r\nquery 2\r\nquery 3\r\n",
+                "query 1\rquery 2\rquery 3"
+            })
     void should_expand_query(String queriesString) {
 
         // given
@@ -48,9 +54,7 @@ class ExpandingQueryTransformerTest {
                         Query.from("query 1", metadata),
                         Query.from("query 2", metadata),
                         Query.from("query 3", metadata));
-        assertThat(userMessageText(model))
-                .isEqualTo(
-                        """
+        assertThat(userMessageText(model)).isEqualTo("""
                 Generate 3 different versions of a provided user query. \
                 Each version should be worded differently, using synonyms or alternative sentence structures, \
                 but they should all retain the original meaning. \
@@ -69,7 +73,7 @@ class ExpandingQueryTransformerTest {
         Metadata metadata = Metadata.from(userMessage, systemMessage, "default", chatMemory);
         Query query = Query.from(userMessage.singleText(), metadata);
 
-        MockChatModel model = MockChatModel.thatResponds("query 1\nquery 2\nquery 3");
+        MockChatModel model = MockChatModel.thatResponds("query 1\r\n\r\nquery 2\nquery 3");
         QueryTransformer transformer = new ExpandingQueryTransformer(model);
 
         assertThat(transformer.transformAsync(query).get(5, SECONDS))
