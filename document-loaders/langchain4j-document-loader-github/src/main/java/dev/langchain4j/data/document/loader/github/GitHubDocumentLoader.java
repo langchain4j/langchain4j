@@ -3,6 +3,7 @@ package dev.langchain4j.data.document.loader.github;
 import static dev.langchain4j.internal.RetryUtils.withRetry;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 
+import dev.langchain4j.data.document.BlankDocumentException;
 import dev.langchain4j.data.document.Document;
 import dev.langchain4j.data.document.DocumentLoader;
 import dev.langchain4j.data.document.DocumentParser;
@@ -20,6 +21,8 @@ import org.slf4j.LoggerFactory;
 public class GitHubDocumentLoader {
 
     private static final Logger logger = LoggerFactory.getLogger(GitHubDocumentLoader.class);
+
+    private static final int DOWNLOAD_RETRIES = 2;
 
     private final GitHub gitHub;
 
@@ -199,29 +202,35 @@ public class GitHubDocumentLoader {
                 logger.error("Failed to read directory from GitHub: {}", ghContent.getHtmlUrl(), ioException);
             }
         } else {
-            Document document = null;
             try {
-                document = withRetry(() -> fromGitHub(parser, ghContent), 2);
+                documents.add(fromGitHub(parser, ghContent, DOWNLOAD_RETRIES));
+            } catch (BlankDocumentException blankDocumentException) {
+                // an empty file (for example .gitkeep or __init__.py) is not a failure
+                logger.debug("Skipping blank document from GitHub: {}", ghContent.getHtmlUrl());
             } catch (RuntimeException runtimeException) {
                 failed.incrementAndGet();
                 logger.error("Failed to read document from GitHub: {}", ghContent.getHtmlUrl(), runtimeException);
-            }
-            if (document != null) {
-                documents.add(document);
             }
         }
     }
 
     private static Document fromGitHub(DocumentParser parser, GHContent content) {
+        return fromGitHub(parser, content, 0);
+    }
+
+    private static Document fromGitHub(DocumentParser parser, GHContent content, int downloadRetries) {
         logger.info("Loading document from GitHub: {}", content.getHtmlUrl());
+        if (!content.isFile()) {
+            throw new IllegalArgumentException("Content must be a file, and not a directory: " + content.getHtmlUrl());
+        }
+        // Only the download is retried: parsing the same content again would fail the same way
+        GitHubSource source = withRetry(() -> download(content), downloadRetries);
+        return DocumentLoader.load(source, parser);
+    }
+
+    private static GitHubSource download(GHContent content) {
         try {
-            if (content.isFile()) {
-                GitHubSource source = new GitHubSource(content);
-                return DocumentLoader.load(source, parser);
-            } else {
-                throw new IllegalArgumentException(
-                        "Content must be a file, and not a directory: " + content.getHtmlUrl());
-            }
+            return new GitHubSource(content);
         } catch (IOException ioException) {
             throw new RuntimeException("Failed to load document from GitHub: " + content.getHtmlUrl(), ioException);
         }
