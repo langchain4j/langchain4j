@@ -56,6 +56,8 @@ public class AiServiceContext {
     public ModerationModel moderationModel;
 
     public RetrievalAugmentor retrievalAugmentor;
+    public EmptyRetrievalPolicy emptyRetrievalPolicy = EmptyRetrievalPolicy.CONTINUE;
+    public String emptyRetrievalResponse = "No relevant information was found in the knowledge base. Generation skipped.";
 
     public boolean storeRetrievedContentInChatMemory = true;
 
