@@ -1,9 +1,11 @@
 package dev.langchain4j.model.mistralai;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.request.DefaultChatRequestParameters;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class MistralAiChatRequestParametersTest {
@@ -125,5 +127,40 @@ class MistralAiChatRequestParametersTest {
 
         assertThat(mistral).isNotEqualTo(plain);
         assertThat(plain).isNotEqualTo(mistral);
+    }
+
+    @Test
+    void should_build_with_reasoning_effort_and_custom_parameters() {
+        MistralAiChatRequestParameters parameters = MistralAiChatRequestParameters.builder()
+                .reasoningEffort("high")
+                .customParameters(Map.of("prompt_mode", "reasoning"))
+                .build();
+
+        assertThat(parameters.reasoningEffort()).isEqualTo("high");
+        assertThat(parameters.customParameters()).containsExactly(entry("prompt_mode", "reasoning"));
+        assertThat(MistralAiChatRequestParameters.EMPTY.reasoningEffort()).isNull();
+        assertThat(MistralAiChatRequestParameters.EMPTY.customParameters()).isNull();
+    }
+
+    @Test
+    void overrideWith_should_override_reasoning_effort_and_custom_parameters() {
+        MistralAiChatRequestParameters base = MistralAiChatRequestParameters.builder()
+                .reasoningEffort("none")
+                .customParameters(Map.of("a", 1))
+                .build();
+
+        MistralAiChatRequestParameters overridden = base.overrideWith(MistralAiChatRequestParameters.builder()
+                .reasoningEffort("high")
+                .customParameters(Map.of("b", 2))
+                .build());
+        assertThat(overridden.reasoningEffort()).isEqualTo("high");
+        assertThat(overridden.customParameters()).containsExactly(entry("b", 2));
+
+        MistralAiChatRequestParameters kept = base.overrideWith(MistralAiChatRequestParameters.builder()
+                .temperature(0.5)
+                .build());
+        assertThat(kept.reasoningEffort()).isEqualTo("none");
+        assertThat(kept.customParameters()).containsExactly(entry("a", 1));
+        assertThat(kept).isEqualTo(base.toBuilder().temperature(0.5).build());
     }
 }

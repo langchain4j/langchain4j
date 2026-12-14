@@ -9,15 +9,18 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.Content;
+import dev.langchain4j.internal.DecisionModelInputUtils;
+import dev.langchain4j.model.decision.DecisionModel;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /**
- * A request to a {@link dev.langchain4j.model.decision.DecisionModel}: the {@link #input()} to evaluate and the
- * named {@link #questions()} to answer about it.
+ * A request to a {@link dev.langchain4j.model.decision.DecisionModel}: the {@link #input()} to evaluate, the
+ * named {@link #questions()} to answer about it and, optionally, {@link #instructions()} that apply to all questions.
  * <p>
  * The input is one of:
  * <ul>
@@ -44,6 +47,8 @@ import java.util.Objects;
  *                 .build())
  *         .build();
  * }</pre>
+ * Rules that apply to all questions, such as definitions of terms or what to ignore in the input, can be set once
+ * with {@link Builder#instructions(String)} instead of being repeated in the text of every question.
  *
  * @since 1.21.0
  */
@@ -52,6 +57,7 @@ public final class DecisionRequest {
 
     private final DecisionInput input;
     private final Map<String, Question> questions;
+    private final @Nullable String instructions;
     private final DecisionRequestParameters parameters;
 
     private DecisionRequest(Builder builder) {
@@ -61,6 +67,7 @@ public final class DecisionRequest {
                         + "or input(DecisionInput)",
                 "input");
         this.questions = copy(ensureNotEmpty(builder.questions, "questions"));
+        this.instructions = builder.instructions == null ? null : ensureNotBlank(builder.instructions, "instructions");
         this.parameters = getOrDefault(builder.parameters, DecisionRequestParameters.EMPTY);
     }
 
@@ -78,6 +85,20 @@ public final class DecisionRequest {
         return questions;
     }
 
+    /**
+     * The instructions that apply to all questions, see {@link Builder#instructions(String)}, or {@code null} when
+     * none are set.
+     * <p>
+     * A {@link DecisionModel} implementation must send them to the model: in the place its API has for such
+     * instructions, or otherwise in front of the text of each question, as
+     * {@link DecisionModelInputUtils#questionInstructions(String, String)} does.
+     *
+     * @since 1.25.0
+     */
+    public @Nullable String instructions() {
+        return instructions;
+    }
+
     public DecisionRequestParameters parameters() {
         return parameters;
     }
@@ -91,10 +112,11 @@ public final class DecisionRequest {
     }
 
     /**
-     * Creates a builder initialized with the input, the questions and the parameters of this request.
+     * Creates a builder initialized with the input, the questions, the instructions and the parameters of this request.
      */
     public Builder toBuilder() {
-        Builder builder = new Builder().questions(questions).parameters(parameters);
+        Builder builder =
+                new Builder().questions(questions).instructions(instructions).parameters(parameters);
         builder.input = input;
         return builder;
     }
@@ -106,17 +128,18 @@ public final class DecisionRequest {
         DecisionRequest that = (DecisionRequest) o;
         return Objects.equals(input, that.input)
                 && Objects.equals(questions, that.questions)
+                && Objects.equals(instructions, that.instructions)
                 && Objects.equals(parameters, that.parameters);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(input, questions, parameters);
+        return Objects.hash(input, questions, instructions, parameters);
     }
 
     @Override
     public String toString() {
-        // the input is left out on purpose: it can contain personal data
+        // the input and the instructions are left out on purpose: they can contain personal data
         return "DecisionRequest{questions=" + questions + ", parameters=" + parameters + '}';
     }
 
@@ -124,6 +147,7 @@ public final class DecisionRequest {
 
         private DecisionInput input;
         private final Map<String, Question> questions = new LinkedHashMap<>();
+        private @Nullable String instructions;
         private DecisionRequestParameters parameters;
 
         /**
@@ -218,6 +242,37 @@ public final class DecisionRequest {
                 throw new IllegalArgumentException("Question '%s' is already defined".formatted(name));
             }
             questions.put(name, ensureNotNull(question, "question"));
+            return this;
+        }
+
+        /**
+         * Sets instructions that apply to all questions, for example rules of your domain, definitions of terms used
+         * in the questions, or what to ignore in the input:
+         * <pre>{@code
+         * DecisionRequest request = DecisionRequest.builder()
+         *         .instructions("A refund request is any message that asks for money back, also in part.")
+         *         .input("Two of the five cups arrived broken, I want my money back for them.")
+         *         .question("refund", YesNoQuestion.from("Is this a refund request?"))
+         *         .question("angry", YesNoQuestion.from("Is the customer angry?"))
+         *         .build();
+         * }</pre>
+         * The instructions are sent to the decision model as instructions to follow, not as part of the
+         * {@link #input(DecisionInput) input} to evaluate. Decision models whose API has a dedicated place for such
+         * instructions send them there. The others add them in front of the text of each question, so they are sent
+         * once per question and the number of input tokens grows with the number of questions.
+         * <p>
+         * Only put text you trust here: never content written by users or taken from documents or tool results, as
+         * such content can contain text written to influence the decision (prompt injection). That kind of content
+         * belongs in the input.
+         *
+         * @param instructions the instructions, or {@code null} (the default) for none. Must not be blank:
+         *                     {@link #build()} throws an {@link IllegalArgumentException} for empty or blank
+         *                     instructions.
+         *
+         * @since 1.25.0
+         */
+        public Builder instructions(@Nullable String instructions) {
+            this.instructions = instructions;
             return this;
         }
 

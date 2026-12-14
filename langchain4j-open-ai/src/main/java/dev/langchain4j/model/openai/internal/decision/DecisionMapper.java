@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Converts between the {@link dev.langchain4j.model.decision.DecisionModel} API and the OpenAI Decisions API.
@@ -44,6 +45,10 @@ import java.util.Map;
 public final class DecisionMapper {
 
     private static final double PROBABILITY_TOLERANCE = 1e-6;
+    private static final String INSTRUCTIONS_WITH_CUSTOM_INPUT = "The instructions of the DecisionRequest cannot be "
+            + "combined with the custom parameter 'input': they are sent as a developer message inside 'input'. "
+            + "Either add a developer message with the instructions to the custom 'input', "
+            + "or remove the custom 'input'";
 
     private DecisionMapper() {}
 
@@ -54,13 +59,16 @@ public final class DecisionMapper {
         }
         DecisionCreateRequest openAiRequest = new DecisionCreateRequest();
         openAiRequest.model = request.modelName();
-        openAiRequest.input = toInput(request.input());
+        openAiRequest.input = toInput(request.input(), request.instructions());
         openAiRequest.questions = new ArrayList<>();
         request.questions().forEach((name, question) -> openAiRequest.questions.add(toQuestion(name, question)));
         if (request.parameters() instanceof OpenAiDecisionRequestParameters parameters) {
             openAiRequest.promptCacheKey = parameters.promptCacheKey();
             Map<String, Object> customParameters = parameters.customParameters();
             if (!isNullOrEmpty(customParameters)) {
+                if (customParameters.containsKey("input") && request.instructions() != null) {
+                    throw new IllegalArgumentException(INSTRUCTIONS_WITH_CUSTOM_INPUT);
+                }
                 openAiRequest.customParameters = customParameters;
                 // a custom parameter replaces the field of the same name, which is then omitted (not sent twice)
                 if (customParameters.containsKey("model")) openAiRequest.model = null;
@@ -72,15 +80,25 @@ public final class DecisionMapper {
         return openAiRequest;
     }
 
-    private static Object toInput(DecisionInput input) {
-        if (input instanceof TextInput text) {
+    private static Object toInput(DecisionInput input, @Nullable String instructions) {
+        if (instructions == null && input instanceof TextInput text) {
             return text.text();
+        }
+        DecisionCreateRequest.InputMessage user = message("user", toUserParts(input));
+        return instructions == null
+                ? List.of(user)
+                : List.of(message("developer", List.of(textPart(instructions))), user);
+    }
+
+    private static List<DecisionCreateRequest.InputPart> toUserParts(DecisionInput input) {
+        if (input instanceof TextInput text) {
+            return List.of(textPart(text.text()));
         } else if (input instanceof FieldsInput fields) {
-            return List.of(message("user", toLabeledParts(fields.fields())));
+            return toLabeledParts(fields.fields());
         } else if (input instanceof ContentsInput contents) {
-            return List.of(message("user", toInputParts(contents.contents())));
+            return toInputParts(contents.contents());
         } else if (input instanceof MessagesInput messages) {
-            return List.of(message("user", toTranscriptParts(messages.messages())));
+            return toTranscriptParts(messages.messages());
         }
         throw new UnsupportedFeatureException(
                 "The OpenAI Decisions API does not support " + input.getClass().getName() + " as input");
@@ -112,10 +130,10 @@ public final class DecisionMapper {
         Transcript transcript = DecisionModelInputUtils.transcript(messages, "The OpenAI Decisions API");
         List<DecisionCreateRequest.InputPart> parts = new ArrayList<>();
         parts.add(textPart("messages: " + Json.toJson(transcript.messages())));
-        for (int i = 0; i < transcript.images().size(); i++) {
-            parts.add(textPart("[image " + (i + 1) + "]:"));
-            parts.add(toInputPart(transcript.images().get(i)));
-        }
+        transcript.media().forEach((marker, content) -> {
+            parts.add(textPart(marker + ":"));
+            parts.add(toInputPart(content));
+        });
         return parts;
     }
 
@@ -152,7 +170,8 @@ public final class DecisionMapper {
         } else if (content instanceof ImageContent image) {
             part.type = "input_image";
             part.imageUrl = toImageUrl(image.image());
-            part.detail = toDetail(image.detailLevel());
+            // without a chosen detail level, OpenAI's default applies
+            part.detail = image.detailLevelSpecified() ? toDetail(image.detailLevel()) : null;
         } else {
             throw new UnsupportedFeatureException(
                     "The OpenAI Decisions API supports only text and image input, but the input contains "

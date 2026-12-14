@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 990" width="1200" height="990" role="img" aria-labelledby="title">
+<title id="title">Peer-to-peer example: no coordinator; LiteratureAgent, HypothesisAgent, CriticAgent, ValidationAgent and ScorerAgent read and write variables in the AgenticScope; the run stops when score is at least 0.85, after 10 agent invocations, or when no agent can run</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#202124"/></marker></defs>
+<rect x="4" y="4" width="1192" height="982" rx="30" fill="#FFFFFF" stroke="#4285F4" stroke-width="4"/>
+<text x="600.0" y="44.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="central">Peer-to-peer agents share the AgenticScope</text>
+<rect x="560.0" y="84.0" width="280.0" height="60.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="700.0" y="114.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">research("black holes")</text>
+<rect x="420.0" y="180.0" width="360.0" height="550.0" rx="22" fill="#E8F0FE" stroke="#4285F4" stroke-width="2"/>
+<text x="440.0" y="206.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="600" fill="#1A56C4" text-anchor="start" dominant-baseline="central">AgenticScope</text>
+<rect x="470.0" y="234.0" width="260.0" height="52.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="600.0" y="260.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">topic</text>
+<rect x="470.0" y="334.0" width="260.0" height="52.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="600.0" y="360.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">researchFindings</text>
+<rect x="470.0" y="434.0" width="260.0" height="52.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="600.0" y="460.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">hypothesis</text>
+<rect x="470.0" y="534.0" width="260.0" height="52.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="600.0" y="560.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">critique</text>
+<rect x="470.0" y="634.0" width="260.0" height="52.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="600.0" y="660.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">score</text>
+<path d="M700.0,144.0 L700.0,234.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="40.0" y="315.0" width="340.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="210.0" y="360.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central"></text>
+<text x="210.0" y="346.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="600" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">LiteratureAgent</text>
+<text x="210.0" y="377.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">needs topic</text>
+<rect x="40.0" y="415.0" width="340.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="210.0" y="460.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central"></text>
+<text x="210.0" y="446.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="600" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">HypothesisAgent</text>
+<text x="210.0" y="477.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">needs researchFindings</text>
+<rect x="40.0" y="515.0" width="340.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="210.0" y="560.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central"></text>
+<text x="210.0" y="546.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="600" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">CriticAgent</text>
+<text x="210.0" y="577.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">needs hypothesis</text>
+<rect x="820.0" y="415.0" width="340.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="990.0" y="460.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central"></text>
+<text x="990.0" y="446.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="600" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">ValidationAgent</text>
+<text x="990.0" y="477.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">needs hypothesis, critique</text>
+<rect x="820.0" y="615.0" width="340.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="990.0" y="660.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central"></text>
+<text x="990.0" y="646.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="600" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">ScorerAgent</text>
+<text x="990.0" y="677.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">needs hypothesis, critique</text>
+<path d="M380.0,360.0 L470.0,360.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M380.0,460.0 L470.0,460.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M380.0,560.0 L470.0,560.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M820.0,460.0 L730.0,460.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M820.0,660.0 L730.0,660.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="600.0" y="770.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#3C4043" text-anchor="middle" dominant-baseline="central">The AgenticScope is the shared state. Arrows show the variable each agent writes.</text>
+<text x="600.0" y="802.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#3C4043" text-anchor="middle" dominant-baseline="central">Each agent also needs topic. An agent runs when all the variables it needs are present,</text>
+<text x="600.0" y="834.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#3C4043" text-anchor="middle" dominant-baseline="central">and runs again when one of them changes.</text>
+<rect x="80.0" y="880.0" width="1040.0" height="66.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="600.0" y="913.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">Stops when score ≥ 0.85, after 10 agent invocations, or when no agent can run anymore</text>
+</svg>

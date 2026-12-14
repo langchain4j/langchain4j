@@ -157,6 +157,63 @@ class TypeSafeDecisionModelTest {
         assertThat(body).containsOnlyOnce("\"questions\"");
     }
 
+    @ParameterizedTest
+    @CsvSource({"state", "assets"})
+    void should_reject_images_together_with_custom_state_or_assets_without_calling_the_api(String parameter) {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(DAMAGED_RESPONSE));
+        TypeSafeDecisionModel model = model(httpClient);
+        DecisionRequest request = DecisionRequest.builder()
+                .inputFields(Map.of("photo", ImageContent.from("iVBORw0KGgo=", "image/png")))
+                .question("damaged", YesNoQuestion.from("Is the item in `photo` damaged?"))
+                .parameters(TypeSafeDecisionRequestParameters.builder()
+                        .customParameters(Map.of(parameter, Map.of()))
+                        .build())
+                .build();
+
+        // when-then
+        assertThatThrownBy(() -> model.decide(request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Images in the input of the DecisionRequest cannot be combined with the custom parameter "
+                        + "'state' or 'assets': the images are sent as assets that the state refers to. Either send "
+                        + "the images only in the input, or send both 'state' and 'assets' as custom parameters");
+        assertThat(model.decideAsync(request))
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseInstanceOf(IllegalArgumentException.class);
+        assertThat(httpClient.requests()).isEmpty();
+    }
+
+    @Test
+    void should_send_images_header_with_custom_assets() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(DAMAGED_RESPONSE));
+        Map<String, Object> assets =
+                Map.of("{{photo}}", Map.of("type", "image", "format", "png", "data_base64", "iVBORw0KGgo="));
+        TypeSafeDecisionModel model = TypeSafeDecisionModel.builder()
+                .httpClientBuilder(new MockHttpClientBuilder(httpClient))
+                .apiKey("test-key")
+                .modelName("jev-latest")
+                .customParameters(Map.of("state", Map.of("photo", "{{photo}}"), "assets", assets))
+                .build();
+
+        // when
+        model.decide(DecisionRequest.builder()
+                .input("replaced by the custom state")
+                .question("damaged", YesNoQuestion.from("Is the item in `photo` damaged?"))
+                .build());
+
+        // then
+        HttpRequest request = httpClient.request();
+        assertThat(request.headers().get("TypeSafe-Danger-Zone-Images")).containsExactly("true");
+        assertThat(Json.fromJson(request.body(), Map.class))
+                .containsEntry("state", Map.of("photo", "{{photo}}"))
+                .containsEntry("assets", assets);
+        assertThat(request.body()).containsOnlyOnce("\"assets\"");
+    }
+
     @Test
     void should_replace_builder_custom_parameters_per_request() throws Exception {
 
@@ -383,12 +440,118 @@ class TypeSafeDecisionModelTest {
         // when-then
         assertThatThrownBy(() -> model(httpClient).decide(request))
                 .isInstanceOf(UnsupportedFeatureException.class)
-                .hasMessage("TypeSafe supports only text input, but the input contains IMAGE");
+                .hasMessage("TypeSafe supports only text in a conversation, but it contains IMAGE");
         assertThat(httpClient.requests()).isEmpty();
     }
 
+    private static final String DAMAGED_RESPONSE = """
+            {"model": "jev-1.14.0", "answers": {"damaged": {"type": "noul", "noul": 0.9}}}
+            """;
+
     @Test
-    void should_reject_images_without_calling_the_api() {
+    void should_send_images_as_assets() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(DAMAGED_RESPONSE));
+        TypeSafeDecisionModel model = model(httpClient);
+
+        // when
+        model.decide(DecisionRequest.builder()
+                .inputContents(List.of(
+                        TextContent.from("Is it damaged?"),
+                        ImageContent.from("iVBORw0KGgo=", "image/png"),
+                        ImageContent.from("/9j/4AAQ", "image/jpeg")))
+                .question("damaged", YesNoQuestion.from("Is the item damaged?"))
+                .build());
+
+        // then
+        HttpRequest request = httpClient.request();
+        assertThat(request.headers().get("TypeSafe-Danger-Zone-Images")).containsExactly("true");
+        Map<?, ?> body = Json.fromJson(request.body(), Map.class);
+        List<String> references = imageReferences(body);
+        assertThat(references).hasSize(2).allMatch(reference -> reference.matches(IMAGE_REFERENCE));
+        assertThat(body.get("state"))
+                .isEqualTo("Is it damaged?\n\n" + references.get(0) + "\n\n" + references.get(1));
+        assertThat(body.get("assets"))
+                .isEqualTo(Map.of(
+                        references.get(0), Map.of("type", "image", "format", "png", "data_base64", "iVBORw0KGgo="),
+                        references.get(1), Map.of("type", "image", "format", "jpeg", "data_base64", "/9j/4AAQ")));
+    }
+
+    @Test
+    void should_send_images_in_map_input_as_assets() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(DAMAGED_RESPONSE));
+        TypeSafeDecisionModel model = model(httpClient);
+        Map<String, Object> input = new LinkedHashMap<>();
+        input.put("comment", "Arrived like this");
+        input.put("photo", ImageContent.from("iVBORw0KGgo=", "image/png"));
+        input.put("photos", List.of(ImageContent.from("/9j/4AAQ", "image/jpg")));
+
+        // when
+        model.decide(DecisionRequest.builder()
+                .inputFields(input)
+                .question("damaged", YesNoQuestion.from("Is the item in `photo` damaged?"))
+                .build());
+
+        // then
+        Map<?, ?> body = Json.fromJson(httpClient.request().body(), Map.class);
+        List<String> references = imageReferences(body);
+        assertThat(body.get("state"))
+                .isEqualTo(Map.of(
+                        "comment", "Arrived like this",
+                        "photo", references.get(0),
+                        "photos", references.get(1)));
+        assertThat(body.get("assets"))
+                .isEqualTo(Map.of(
+                        references.get(0), Map.of("type", "image", "format", "png", "data_base64", "iVBORw0KGgo="),
+                        references.get(1), Map.of("type", "image", "format", "jpg", "data_base64", "/9j/4AAQ")));
+    }
+
+    @Test
+    void should_use_new_image_references_for_each_request_so_that_text_cannot_match_them() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(DAMAGED_RESPONSE));
+        TypeSafeDecisionModel model = model(httpClient);
+        DecisionRequest request = DecisionRequest.builder()
+                .inputContents(List.of(
+                        TextContent.from("Quoted from an earlier request: {{langchain4j-image-1}}"),
+                        ImageContent.from("iVBORw0KGgo=", "image/png")))
+                .question("damaged", YesNoQuestion.from("Is the item damaged?"))
+                .build();
+
+        // when
+        model.decide(request);
+        model.decide(request);
+
+        // then
+        Map<?, ?> first = Json.fromJson(httpClient.requests().get(0).body(), Map.class);
+        Map<?, ?> second = Json.fromJson(httpClient.requests().get(1).body(), Map.class);
+        String reference = imageReferences(first).get(0);
+        assertThat(reference).isNotEqualTo(imageReferences(second).get(0));
+        assertThat(first.get("state"))
+                .isEqualTo("Quoted from an earlier request: {{langchain4j-image-1}}\n\n" + reference);
+    }
+
+    @Test
+    void should_not_send_assets_or_images_header_without_images() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+        TypeSafeDecisionModel model = model(httpClient);
+
+        // when
+        model.decide(REQUEST);
+
+        // then
+        assertThat(httpClient.request().headers()).doesNotContainKey("TypeSafe-Danger-Zone-Images");
+        assertThat(httpClient.request().body()).doesNotContain("assets");
+    }
+
+    @Test
+    void should_reject_unsupported_images_without_calling_the_api() {
 
         // given
         MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
@@ -396,15 +559,119 @@ class TypeSafeDecisionModelTest {
 
         // when-then
         assertThatThrownBy(() -> model.decide(DecisionRequest.builder()
-                        .inputContents(List.of(
-                                TextContent.from("Is it damaged?"), ImageContent.from("iVBORw0KGgo=", "image/png")))
+                        .inputContents(List.of(ImageContent.from("R0lGODlh", "image/gif")))
                         .question("damaged", YesNoQuestion.from("Is the item damaged?"))
                         .build()))
                 .isInstanceOf(UnsupportedFeatureException.class)
-                .hasMessage("TypeSafe supports only text input, but the input contains IMAGE");
+                .hasMessage("TypeSafe supports only PNG and JPEG images, but the input contains image/gif");
+        assertThatThrownBy(() -> model.decide(DecisionRequest.builder()
+                        .inputFields(Map.of("photo", ImageContent.from("https://example.com/photo.png")))
+                        .question("damaged", YesNoQuestion.from("Is the item damaged?"))
+                        .build()))
+                .isInstanceOf(UnsupportedFeatureException.class)
+                .hasMessage("TypeSafe supports only images given as base64 data, not as URLs");
         assertThat(httpClient.requests()).isEmpty();
     }
 
+    @Test
+    void should_send_images_async() throws Exception {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(DAMAGED_RESPONSE));
+        TypeSafeDecisionModel model = model(httpClient);
+
+        // when
+        DecisionResponse response = model.decideAsync(DecisionRequest.builder()
+                        .inputFields(Map.of("photo", ImageContent.from("iVBORw0KGgo=", "image/png")))
+                        .question("damaged", YesNoQuestion.from("Is the item in `photo` damaged?"))
+                        .build())
+                .get();
+
+        // then
+        assertThat(response.yesNo("damaged").probability()).isEqualTo(0.9);
+        HttpRequest request = httpClient.request();
+        assertThat(request.headers().get("TypeSafe-Danger-Zone-Images")).containsExactly("true");
+        assertThat(imageReferences(Json.fromJson(request.body(), Map.class))).hasSize(1);
+    }
+
+    private static final String IMAGE_REFERENCE = "\\{\\{langchain4j-image-[0-9a-f-]{36}-\\d+}}";
+
+    @SuppressWarnings("unchecked")
+    private static List<String> imageReferences(Map<?, ?> body) {
+        return new ArrayList<>(((Map<String, ?>) body.get("assets")).keySet());
+    }
+
+    @Test
+    void should_add_request_instructions_in_front_of_each_question_and_keep_the_input() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(answers(
+                "\"refund\": {\"type\": \"noul\", \"noul\": 0.9}",
+                "\"team\": {\"type\": \"choice\", \"choice\": \"billing\"}",
+                "\"severity\": {\"type\": \"score\", \"score\": 0.2}")));
+        DecisionRequest request = DecisionRequest.builder()
+                .instructions("Any message that asks for money back is a refund request, also a partial refund.")
+                .input("I want 20 euros back.")
+                .question(
+                        "refund",
+                        YesNoQuestion.builder()
+                                .text("Is this a refund request?")
+                                .yesWhen("They ask for money back")
+                                .build())
+                .question(
+                        "team",
+                        ChoiceQuestion.builder()
+                                .text("Which team should handle this?")
+                                .option("billing", "Payments and refunds")
+                                .option("support", "Problems using the product")
+                                .build())
+                .question(
+                        "severity",
+                        ScaleQuestion.builder()
+                                .text("How severe is it?")
+                                .level("Minor")
+                                .level("Major")
+                                .build())
+                .build();
+
+        // when
+        model(httpClient).decide(request);
+
+        // then
+        Map<?, ?> body = Json.fromJson(httpClient.request().body(), Map.class);
+        assertThat(body.get("state")).isEqualTo("I want 20 euros back.");
+        Map<?, ?> questions = (Map<?, ?>) body.get("questions");
+        assertThat(((Map<?, ?>) questions.get("refund")).get("instructions"))
+                .isEqualTo("Any message that asks for money back is a refund request, also a partial refund.\n\nIs this a refund request?");
+        assertThat(((Map<?, ?>) questions.get("team")).get("instructions"))
+                .isEqualTo("Any message that asks for money back is a refund request, also a partial refund.\n\nWhich team should handle this?");
+        assertThat(((Map<?, ?>) questions.get("severity")).get("instructions"))
+                .isEqualTo("Any message that asks for money back is a refund request, also a partial refund.\n\nHow severe is it?");
+    }
+
+
+    @Test
+    void should_reject_instructions_together_with_custom_questions_without_calling_the_api() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+        DecisionRequest request = REQUEST.toBuilder()
+                .instructions("Any message that asks for money back is a refund request.")
+                .parameters(TypeSafeDecisionRequestParameters.builder()
+                        .customParameters(Map.of("questions", Map.of()))
+                        .build())
+                .build();
+
+        // when-then
+        assertThatThrownBy(() -> model(httpClient).decide(request))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("custom parameter 'questions'");
+        assertThat(model(httpClient).decideAsync(request))
+                .failsWithin(Duration.ZERO)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(IllegalArgumentException.class);
+        assertThat(httpClient.requests()).isEmpty();
+    }
     @Test
     void should_send_levels_with_descriptions_as_objects() {
 
@@ -431,32 +698,6 @@ class TypeSafeDecisionModelTest {
         assertThat(((Map<?, ?>) ((Map<?, ?>) body.get("questions")).get("severity")).get("criteria"))
                 .isEqualTo(List.of(
                         "Minor", Map.of("label", "Critical", "description", "No customer can use the product")));
-    }
-
-    @Test
-    void should_reject_images_in_map_input_without_calling_the_api() {
-
-        // given
-        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
-        TypeSafeDecisionModel model = model(httpClient);
-
-        // when-then
-        assertThatThrownBy(() -> model.decide(DecisionRequest.builder()
-                        .inputFields(Map.of(
-                                "comment",
-                                "Arrived like this",
-                                "photo",
-                                ImageContent.from("iVBORw0KGgo=", "image/png")))
-                        .question("damaged", YesNoQuestion.from("Is the item damaged?"))
-                        .build()))
-                .isInstanceOf(UnsupportedFeatureException.class)
-                .hasMessage("TypeSafe supports only text input, but the input contains IMAGE");
-        assertThatThrownBy(() -> model.decide(DecisionRequest.builder()
-                        .inputFields(Map.of("photos", List.of(ImageContent.from("iVBORw0KGgo=", "image/png"))))
-                        .question("damaged", YesNoQuestion.from("Is the item damaged?"))
-                        .build()))
-                .isInstanceOf(UnsupportedFeatureException.class);
-        assertThat(httpClient.requests()).isEmpty();
     }
 
     @Test
@@ -1174,6 +1415,39 @@ class TypeSafeDecisionModelTest {
 
     private static String answers(String... answers) {
         return "{\"model\": \"jev-1.13.0\", \"answers\": {" + String.join(", ", answers) + "}}";
+    }
+
+    @Test
+    void do_decide_async_should_return_failed_future_instead_of_throwing() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+        TypeSafeDecisionModel model = model(httpClient);
+        // doDecideAsync is called directly, so the model name of the builder is not applied
+        DecisionRequest withoutModelName = DecisionRequest.builder()
+                .input("Hi")
+                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                .build();
+        DecisionRequest withCustomInput = DecisionRequest.builder()
+                .input(() -> DecisionInputType.TEXT)
+                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                .parameters(DecisionRequestParameters.builder().modelName("jev-latest").build())
+                .build();
+
+        // when
+        CompletableFuture<DecisionResponse> missingModelName = model.doDecideAsync(withoutModelName);
+        CompletableFuture<DecisionResponse> customInput = model.doDecideAsync(withCustomInput);
+
+        // then
+        assertThat(missingModelName)
+                .failsWithin(Duration.ZERO)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(IllegalArgumentException.class);
+        assertThat(customInput)
+                .failsWithin(Duration.ZERO)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseInstanceOf(UnsupportedFeatureException.class);
+        assertThat(httpClient.requests()).isEmpty();
     }
 
     private static TypeSafeDecisionModel model(MockHttpClient httpClient) {
