@@ -1,6 +1,8 @@
 package dev.langchain4j.agentic.patterns.cascade;
 
 import static dev.langchain4j.internal.Exceptions.illegalArgument;
+import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
@@ -37,8 +39,8 @@ import org.slf4j.LoggerFactory;
  * answer that a {@link DecisionModel} accepts. The subagents are the tiers of the cascade, in declaration order: for
  * example an agent on a small model, the same agent on a large model, and finally a human.
  * <p>
- * After each tier answers, the planner asks the decision model the yes/no question "Does the answer fully and
- * correctly address the request?", with an input made of the arguments of the cascade agent itself, read from the
+ * After each tier answers, the planner asks the decision model a yes/no question, by default "Does the answer fully
+ * and correctly address the request?", with an input made of the arguments of the cascade agent itself, read from the
  * {@link AgenticScope}, plus the answer of the tier under the {@code candidateAnswer} field. If the probability of
  * "yes" is at least the acceptance threshold the answer is returned as the result of the cascade, otherwise the next
  * tier is tried. The last tier is never graded: its answer is returned anyway. More generally, the answer of a tier
@@ -72,15 +74,27 @@ import org.slf4j.LoggerFactory;
  * <p>
  * A planner instance holds the state of a single invocation and is not thread-safe, so the agentic system must be
  * given a supplier creating a new instance at each invocation, for example
- * {@code () -> new ConfidenceCascadePlanner(decisionModel, 0.5)}, while the decision model can be shared.
+ * {@code () -> new ConfidenceCascadePlanner(decisionModel, 0.5)}, while the decision model can be shared. An instance
+ * that is initialized a second time fails with an {@link IllegalStateException}.
+ * <p>
+ * A planner is created with one of the constructors, or through its {@link #builder() builder}, which also allows
+ * replacing the text of the question.
  */
 @Experimental
 public class ConfidenceCascadePlanner implements Planner {
 
     private static final Logger LOG = LoggerFactory.getLogger(ConfidenceCascadePlanner.class);
 
-    static final String QUESTION_NAME = "accepted";
-    static final String QUESTION_TEXT = "Does the answer fully and correctly address the request?";
+    /** The default yes/no question asked to grade the answer of a tier. */
+    public static final String DEFAULT_QUESTION = "Does the answer fully and correctly address the request?";
+
+    /**
+     * The name of the yes/no question asked to grade the answer of a tier, in the request sent to the decision model
+     * and in its response: {@code decisionResponse.yesNo(QUESTION_NAME).probability()} is the probability that the
+     * answer is acceptable.
+     */
+    public static final String QUESTION_NAME = "accepted";
+
     static final String ANSWER_KEY = "candidateAnswer";
 
     private static final String CONFIDENCE_CASCADE_KEY_PREFIX = "confidence-cascade-";
@@ -146,73 +160,45 @@ public class ConfidenceCascadePlanner implements Planner {
      */
     public ConfidenceCascadePlanner(
             DecisionModel decisionModel, double acceptanceThreshold, String acceptanceCriterion) {
-        this(decisionModel, acceptanceThreshold, acceptanceCriterion, DecisionModelFailure.THROW);
+        this(builder()
+                .decisionModel(decisionModel)
+                .acceptanceThreshold(acceptanceThreshold)
+                .acceptanceCriterion(acceptanceCriterion));
     }
 
-    private ConfidenceCascadePlanner(
-            DecisionModel decisionModel,
-            double acceptanceThreshold,
-            String acceptanceCriterion,
-            DecisionModelFailure onDecisionModelFailure) {
-        this.onDecisionModelFailure = ensureNotNull(onDecisionModelFailure, "onDecisionModelFailure");
-        this.decisionModel = ensureNotNull(decisionModel, "decisionModel");
-        if (!(acceptanceThreshold > 0.0 && acceptanceThreshold < 1.0)) {
-            throw illegalArgument(
-                    "Acceptance threshold must be greater than 0.0 and less than 1.0, but is: %s", acceptanceThreshold);
+    private ConfidenceCascadePlanner(Builder builder) {
+        this.decisionModel = ensureNotNull(builder.decisionModel, "decisionModel");
+        if (builder.acceptanceThreshold == null) {
+            throw illegalArgument("Acceptance threshold must be set");
         }
-        this.acceptanceThreshold = acceptanceThreshold;
-        if (acceptanceCriterion != null && acceptanceCriterion.isBlank()) {
+        if (!(builder.acceptanceThreshold > 0.0 && builder.acceptanceThreshold < 1.0)) {
+            throw illegalArgument(
+                    "Acceptance threshold must be greater than 0.0 and less than 1.0, but is: %s",
+                    builder.acceptanceThreshold);
+        }
+        this.acceptanceThreshold = builder.acceptanceThreshold;
+        if (builder.acceptanceCriterion != null && builder.acceptanceCriterion.isBlank()) {
             throw illegalArgument("Acceptance criterion must not be blank, pass null for no criterion");
         }
         this.question = YesNoQuestion.builder()
-                .text(QUESTION_TEXT)
-                .yesWhen(acceptanceCriterion)
+                .text(ensureNotBlank(getOrDefault(builder.question, DEFAULT_QUESTION), "question"))
+                .yesWhen(builder.acceptanceCriterion)
                 .build();
+        this.onDecisionModelFailure = builder.onDecisionModelFailure;
     }
 
-    /** Creates a builder for a cascade with an optional decision-model failure policy. */
     public static Builder builder() {
         return new Builder();
     }
 
-    public static class Builder {
-        private DecisionModel decisionModel;
-        private double acceptanceThreshold;
-        private String acceptanceCriterion;
-        private DecisionModelFailure onDecisionModelFailure = DecisionModelFailure.THROW;
-
-        public Builder decisionModel(DecisionModel decisionModel) {
-            this.decisionModel = decisionModel;
-            return this;
-        }
-
-        public Builder acceptanceThreshold(double acceptanceThreshold) {
-            this.acceptanceThreshold = acceptanceThreshold;
-            return this;
-        }
-
-        public Builder acceptanceCriterion(String acceptanceCriterion) {
-            this.acceptanceCriterion = acceptanceCriterion;
-            return this;
-        }
-
-        /**
-         * Sets the behavior when the decision model throws. Defaults to THROW.
-         * Cancellation, interruption and decision-model refusals are always propagated.
-         */
-        public Builder onDecisionModelFailure(DecisionModelFailure policy) {
-            this.onDecisionModelFailure = ensureNotNull(policy, "onDecisionModelFailure");
-            return this;
-        }
-
-        public ConfidenceCascadePlanner build() {
-            return new ConfidenceCascadePlanner(
-                    decisionModel, acceptanceThreshold, acceptanceCriterion, onDecisionModelFailure);
-        }
-    }
-
     @Override
     public void init(InitPlanningContext initPlanningContext) {
+        if (inputKeys != null) {
+            throw new IllegalStateException("A ConfidenceCascadePlanner instance holds the state of a single "
+                    + "invocation and cannot be reused: give the agentic system a supplier creating a new instance "
+                    + "at each invocation, for example "
+                    + "planner(() -> new ConfidenceCascadePlanner(decisionModel, 0.5))");
+        }
         // framework-provided arguments, like @MemoryId, are not part of the request
         this.inputKeys = initPlanningContext.plannerAgent().arguments().stream()
                 .map(AgentArgument::name)
@@ -306,7 +292,7 @@ public class ConfidenceCascadePlanner implements Planner {
             return done(answer);
         }
 
-        OptionalDouble grade = acceptance(planningContext.agenticScope(), answer);
+        OptionalDouble grade = acceptance(planningContext, answer);
         if (grade.isEmpty() && onDecisionModelFailure == DecisionModelFailure.ACCEPT) {
             LOG.info("Returning the ungraded answer of tier '{}' after decision-model failure", current.name());
             return done(answer);
@@ -328,7 +314,8 @@ public class ConfidenceCascadePlanner implements Planner {
         return call(next);
     }
 
-    private OptionalDouble acceptance(AgenticScope agenticScope, Object answer) {
+    private OptionalDouble acceptance(PlanningContext planningContext, Object answer) {
+        AgenticScope agenticScope = planningContext.agenticScope();
         Map<String, Object> input = new LinkedHashMap<>();
         inputKeys.forEach(key -> input.put(key, agenticScope.readState(key)));
         input.put(ANSWER_KEY, answerValue(answer));
@@ -348,6 +335,7 @@ public class ConfidenceCascadePlanner implements Planner {
             LOG.warn("Decision model failed; applying {} policy", onDecisionModelFailure, failure);
             return OptionalDouble.empty();
         }
+        planningContext.reportDecisionModelResponse(response);
         // Refusals and malformed responses are not availability failures.
         return OptionalDouble.of(response.yesNo(QUESTION_NAME).probability());
     }
@@ -437,5 +425,79 @@ public class ConfidenceCascadePlanner implements Planner {
     @Override
     public AgenticSystemTopology topology() {
         return AgenticSystemTopology.SEQUENCE;
+    }
+
+    public static final class Builder {
+
+        private DecisionModel decisionModel;
+        private Double acceptanceThreshold;
+        private String acceptanceCriterion;
+        private String question;
+        private DecisionModelFailure onDecisionModelFailure = DecisionModelFailure.THROW;
+
+        private Builder() {}
+
+        /**
+         * Sets the decision model grading the answer of each tier. Mandatory.
+         */
+        public Builder decisionModel(DecisionModel decisionModel) {
+            this.decisionModel = decisionModel;
+            return this;
+        }
+
+        /**
+         * Sets the minimum probability of "yes" for an answer to be accepted. Mandatory, strictly between 0 and 1.
+         */
+        public Builder acceptanceThreshold(Double acceptanceThreshold) {
+            this.acceptanceThreshold = acceptanceThreshold;
+            return this;
+        }
+
+        /**
+         * Sets a description of when the answer should be accepted, sent to the decision model as the
+         * {@code yesWhen} description of the grading question. Not blank.
+         * <p>
+         * By default there is no acceptance criterion.
+         */
+        public Builder acceptanceCriterion(String acceptanceCriterion) {
+            this.acceptanceCriterion = acceptanceCriterion;
+            return this;
+        }
+
+        /**
+         * Sets the yes/no question asked to grade the answer of a tier, which the decision model receives as the
+         * {@code candidateAnswer} field of its input, next to the arguments of the cascade agent.
+         * <p>
+         * It is a plain question rather than a template: the request and the answer are the input of the decision,
+         * so there is nothing to insert into the question.
+         * <p>
+         * Default value is {@value ConfidenceCascadePlanner#DEFAULT_QUESTION}.
+         */
+        public Builder question(String question) {
+            this.question = question;
+            return this;
+        }
+
+        /**
+         * Sets the behavior when the decision model throws. Defaults to THROW.
+         * Cancellation, interruption and decision-model refusals are always propagated.
+         */
+        public Builder onDecisionModelFailure(DecisionModelFailure policy) {
+            this.onDecisionModelFailure = ensureNotNull(policy, "onDecisionModelFailure");
+            return this;
+        }
+
+        /**
+         * When the cascade is invoked, before calling the first tier, it fails with an
+         * {@link IllegalArgumentException} if the cascade agent is not a typed agent interface with at least one
+         * argument to send to the decision model, if one of its arguments is named {@code candidateAnswer}, or if it
+         * has fewer than two subagents.
+         *
+         * @throws IllegalArgumentException if the decision model is {@code null}, if the acceptance threshold is not
+         *         set or is not strictly between 0 and 1, or if the acceptance criterion or the question is blank
+         */
+        public ConfidenceCascadePlanner build() {
+            return new ConfidenceCascadePlanner(this);
+        }
     }
 }

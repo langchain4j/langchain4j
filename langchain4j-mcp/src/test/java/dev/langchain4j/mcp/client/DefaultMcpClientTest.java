@@ -6,10 +6,13 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -23,10 +26,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.TextContent;
+import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.exception.ToolExecutionException;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.mcp.client.transport.McpOperationHandler;
 import dev.langchain4j.mcp.client.transport.McpTransport;
+import dev.langchain4j.mcp.client.transport.stdio.StdioMcpTransport;
 import dev.langchain4j.mcp.protocol.McpCallToolRequest;
 import dev.langchain4j.mcp.protocol.McpCancellationNotification;
 import dev.langchain4j.mcp.protocol.McpCancellationParams;
@@ -35,6 +40,10 @@ import dev.langchain4j.mcp.protocol.McpClientRequest;
 import dev.langchain4j.mcp.protocol.McpListToolsParams;
 import dev.langchain4j.mcp.protocol.McpListToolsRequest;
 import dev.langchain4j.service.tool.ToolExecutionResult;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -45,12 +54,20 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 public class DefaultMcpClientTest {
     @Test
@@ -103,6 +120,54 @@ public class DefaultMcpClientTest {
     }
 
     @Test
+    public void executeToolAsync_should_return_a_failed_future_when_the_client_is_closed() throws Exception {
+        // given
+        final McpTransport transport = getMinimalMcpTransportMock();
+        DefaultMcpClient client =
+                new DefaultMcpClient.Builder().transport(transport).build();
+        client.close();
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .id("1")
+                .name("echo")
+                .arguments("{}")
+                .build();
+
+        // when
+        CompletableFuture<ToolExecutionResult> future = client.executeToolAsync(request, null);
+
+        // then
+        assertThat(future)
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableThat()
+                .havingCause()
+                .isInstanceOf(IllegalStateException.class)
+                .withMessage("The client is closed");
+    }
+
+    @Test
+    public void executeToolAsync_should_return_a_failed_future_for_invalid_arguments() throws Exception {
+        // given
+        final McpTransport transport = getMinimalMcpTransportMock();
+        DefaultMcpClient client =
+                new DefaultMcpClient.Builder().transport(transport).build();
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .id("1")
+                .name("echo")
+                .arguments("{not json")
+                .build();
+
+        // when
+        CompletableFuture<ToolExecutionResult> future = client.executeToolAsync(request, null);
+
+        // then
+        assertThat(future)
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableThat()
+                .havingCause()
+                .isInstanceOf(ToolArgumentsException.class);
+    }
+
+    @Test
     public void should_reinitialize_when_transport_onFailure() throws Exception {
         // given: a client that will have its onFailure callback run
         final McpTransport transport = getMinimalMcpTransportMock();
@@ -119,6 +184,116 @@ public class DefaultMcpClientTest {
 
         // then: a second transport start occurred
         verify(transport, times(2)).start(any(McpOperationHandler.class));
+    }
+
+    @Test
+    public void failed_reconnection_keeps_the_transport_in_the_protocol_mode_of_the_client() {
+        // given: a client connected to a modern server over HTTP
+        McpTransport transport = getModernHttpTransportMock();
+        ArgumentCaptor<Runnable> onFailureCaptor = ArgumentCaptor.forClass(Runnable.class);
+        doNothing().when(transport).onFailure(onFailureCaptor.capture());
+        DefaultMcpClient client = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .autoHealthCheck(false)
+                .reconnectInterval(Duration.ZERO)
+                .build();
+        assertThat(client.isModernProtocol()).isTrue();
+
+        // when: the server goes away, so that both protocol detection and the legacy fallback fail
+        when(transport.sendRequest(any(McpCallContext.class)))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        when(transport.sendInitializeRequest(any()))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        onFailureCaptor.getValue().run();
+
+        // then: the transport is back in modern mode, so later requests still carry the modern headers
+        verify(transport, times(2)).start(any(McpOperationHandler.class));
+        verify(transport).sendInitializeRequest(any());
+        ArgumentCaptor<Boolean> modes = ArgumentCaptor.forClass(Boolean.class);
+        verify(transport, atLeastOnce()).setModernProtocol(modes.capture());
+        assertThat(modes.getAllValues()).contains(false).last().isEqualTo(true);
+        assertThat(client.isModernProtocol()).isTrue();
+    }
+
+    @Test
+    public void failed_reconnection_keeps_the_protocol_version_the_client_negotiated() {
+        // given: a client that negotiated a newer modern version than the one it probes with
+        McpTransport transport = getModernHttpTransportMock();
+        String unsupportedVersion = "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32022,"
+                + "\"message\":\"Unsupported protocol version\",\"data\":{\"supported\":[\"2027-01-01\"]}}}";
+        when(transport.sendRequest(any(McpCallContext.class)))
+                .thenReturn(CompletableFuture.completedFuture(unsupportedVersion))
+                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()));
+        ArgumentCaptor<Runnable> onFailureCaptor = ArgumentCaptor.forClass(Runnable.class);
+        doNothing().when(transport).onFailure(onFailureCaptor.capture());
+        DefaultMcpClient client = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .autoHealthCheck(false)
+                .reconnectInterval(Duration.ZERO)
+                .build();
+        assertThat(client.isModernProtocol()).isTrue();
+
+        // when: the server goes away
+        when(transport.sendRequest(any(McpCallContext.class)))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        when(transport.sendInitializeRequest(any()))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        onFailureCaptor.getValue().run();
+
+        // then: the transport advertises the negotiated version again, not the one the failed probe used
+        ArgumentCaptor<String> versions = ArgumentCaptor.forClass(String.class);
+        verify(transport, atLeastOnce()).setProtocolVersion(versions.capture());
+        assertThat(versions.getAllValues())
+                .contains(DefaultMcpClient.PROTOCOL_VERSION_MODERN)
+                .last()
+                .isEqualTo("2027-01-01");
+    }
+
+    @Test
+    public void failed_reconnection_keeps_a_legacy_client_in_legacy_mode() {
+        // given: a client connected to a legacy server over HTTP
+        McpTransport transport = getLegacyHttpTransportMock();
+        ArgumentCaptor<Runnable> onFailureCaptor = ArgumentCaptor.forClass(Runnable.class);
+        doNothing().when(transport).onFailure(onFailureCaptor.capture());
+        DefaultMcpClient client = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .autoHealthCheck(false)
+                .reconnectInterval(Duration.ZERO)
+                .build();
+        assertThat(client.isModernProtocol()).isFalse();
+
+        // when: the reconnection fails during protocol detection, after the transport was switched to modern
+        String invalidRequest = "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32021,"
+                + "\"message\":\"Invalid request\"}}";
+        when(transport.sendRequest(any(McpCallContext.class)))
+                .thenReturn(CompletableFuture.completedFuture(invalidRequest));
+        onFailureCaptor.getValue().run();
+
+        // then: the transport is back in legacy mode
+        ArgumentCaptor<Boolean> modes = ArgumentCaptor.forClass(Boolean.class);
+        verify(transport, atLeastOnce()).setModernProtocol(modes.capture());
+        assertThat(modes.getAllValues()).contains(true).last().isEqualTo(false);
+        assertThat(client.isModernProtocol()).isFalse();
+    }
+
+    @Test
+    public void failed_initialization_is_not_hidden_by_a_transport_that_fails_to_switch_back() {
+        // given: a server that is down and a custom transport that cannot switch its protocol mode back
+        McpTransport transport = getModernHttpTransportMock();
+        when(transport.sendRequest(any(McpCallContext.class)))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        when(transport.sendInitializeRequest(any()))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("Connection refused")));
+        IllegalStateException restoreFailure = new IllegalStateException("cannot switch the protocol mode");
+        doNothing().doNothing().doThrow(restoreFailure).when(transport).setModernProtocol(anyBoolean());
+
+        // when-then: the initialization failure is thrown, with the restore failure attached to it
+        assertThatThrownBy(() -> new DefaultMcpClient.Builder()
+                        .transport(transport)
+                        .autoHealthCheck(false)
+                        .build())
+                .hasStackTraceContaining("Connection refused")
+                .satisfies(e -> assertThat(e.getSuppressed()).containsExactly(restoreFailure));
     }
 
     @Test
@@ -181,6 +356,43 @@ public class DefaultMcpClientTest {
     }
 
     @Test
+    public void has_an_explicit_key_only_when_one_was_set() throws Exception {
+        try (DefaultMcpClient withKey = new DefaultMcpClient.Builder()
+                        .transport(getMinimalMcpTransportMock())
+                        .key("github")
+                        .build();
+                DefaultMcpClient withoutKey = new DefaultMcpClient.Builder()
+                        .transport(getMinimalMcpTransportMock())
+                        .build()) {
+
+            assertThat(withKey.hasExplicitKey()).isTrue();
+            assertThat(withKey.key()).isEqualTo("github");
+            assertThat(withoutKey.hasExplicitKey()).isFalse();
+            assertThat(withoutKey.key()).isNotBlank();
+        }
+    }
+
+    @Test
+    public void trusts_the_tool_hints_of_its_server_only_when_set() throws Exception {
+        try (DefaultMcpClient byDefault = new DefaultMcpClient.Builder()
+                        .transport(getMinimalMcpTransportMock())
+                        .build();
+                DefaultMcpClient trusting = new DefaultMcpClient.Builder()
+                        .transport(getMinimalMcpTransportMock())
+                        .trustToolHints(true)
+                        .build();
+                DefaultMcpClient notTrusting = new DefaultMcpClient.Builder()
+                        .transport(getMinimalMcpTransportMock())
+                        .trustToolHints(false)
+                        .build()) {
+
+            assertThat(byDefault.trustsToolHints()).isFalse();
+            assertThat(trusting.trustsToolHints()).isTrue();
+            assertThat(notTrusting.trustsToolHints()).isFalse();
+        }
+    }
+
+    @Test
     public void should_throw_from_build_when_there_is_no_transport() {
         // given
         final DefaultMcpClient.Builder clientBuilder = new DefaultMcpClient.Builder();
@@ -210,7 +422,8 @@ public class DefaultMcpClientTest {
 
         // and: transport should be started
         verify(transport).start(any(McpOperationHandler.class));
-        // and: transport should *not* be closed
+        // and: the transport is stopped, not closed: the caller gets no client, but keeps owning the transport
+        verify(transport).stop();
         verify(transport, never()).close();
     }
 
@@ -239,8 +452,128 @@ public class DefaultMcpClientTest {
         // then: no further actions should be taken
         verify(transport, times(1)).start(any(McpOperationHandler.class));
         verify(transport, times(1)).sendInitializeRequest(any());
-        // and: transport should *not* be closed
+        // and: the transport was stopped once, by the failed build, and not again by the callback
+        verify(transport, times(1)).stop();
         verify(transport, never()).close();
+    }
+
+    @Test
+    public void should_stop_the_transport_when_the_initialization_times_out() throws Exception {
+        // given: a server that never answers the initialize request, like a stdio subprocess that fails to boot
+        final McpTransport transport = getMinimalMcpTransportMock();
+        when(transport.sendInitializeRequest(any())).thenReturn(new CompletableFuture<>());
+        final DefaultMcpClient.Builder clientBuilder = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .protocolVersion(DefaultMcpClient.PROTOCOL_VERSION_LEGACY)
+                .initializationTimeout(Duration.ofMillis(100));
+
+        // when
+        assertThatThrownBy(() -> clientBuilder.build()).hasCauseInstanceOf(TimeoutException.class);
+
+        // then: the transport started for the failed build is stopped after it was started, so that a subprocess
+        // or a connection started for it does not outlive the attempt, which a Supplier<McpClient> may repeat
+        InOrder inOrder = inOrder(transport);
+        inOrder.verify(transport).start(any(McpOperationHandler.class));
+        inOrder.verify(transport).stop();
+        verify(transport, never()).close();
+    }
+
+    @Test
+    public void should_stop_the_transport_when_starting_it_fails() throws Exception {
+        // given: a transport that cannot start, like a stdio command that does not exist
+        final McpTransport transport = getMinimalMcpTransportMock();
+        doThrow(new RuntimeException("apples")).when(transport).start(any(McpOperationHandler.class));
+        final DefaultMcpClient.Builder clientBuilder = new DefaultMcpClient.Builder().transport(transport);
+
+        // when
+        assertThatThrownBy(() -> clientBuilder.build()).hasMessageContaining("apples");
+
+        // then
+        verify(transport).stop();
+        verify(transport, never()).close();
+    }
+
+    @Test
+    public void should_stop_the_transport_when_the_failure_comes_after_the_initialization() throws Exception {
+        // given: an initialization that succeeds, followed by a health check that cannot be scheduled
+        final McpTransport transport = getMinimalMcpTransportMock();
+        final DefaultMcpClient.Builder clientBuilder = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .protocolVersion(DefaultMcpClient.PROTOCOL_VERSION_LEGACY)
+                .autoHealthCheckInterval(Duration.ZERO);
+
+        // when
+        assertThatThrownBy(() -> clientBuilder.build()).isInstanceOf(IllegalArgumentException.class);
+
+        // then
+        verify(transport).stop();
+        verify(transport, never()).close();
+    }
+
+    @Test
+    public void should_report_the_initialization_failure_when_stopping_the_transport_also_fails() throws Exception {
+        // given
+        final McpTransport transport = getMinimalMcpTransportMock();
+        doThrow(new RuntimeException("apples")).when(transport).sendInitializeRequest(any());
+        doThrow(new RuntimeException("oranges")).when(transport).stop();
+        final DefaultMcpClient.Builder clientBuilder = new DefaultMcpClient.Builder().transport(transport);
+
+        // when
+        assertThatThrownBy(() -> clientBuilder.build())
+                // then: the failure of the stop does not replace the failure that matters to the caller
+                .hasMessageContaining("apples");
+        verify(transport).stop();
+    }
+
+    @Test
+    public void should_allow_another_build_with_the_same_transport_after_a_failed_one() throws Exception {
+        // given: a server that refuses the first initialization and accepts the next one, like one still booting
+        final McpTransport transport = getMinimalMcpTransportMock();
+        when(transport.sendInitializeRequest(any()))
+                .thenReturn(CompletableFuture.failedFuture(new RuntimeException("not yet")))
+                .thenReturn(CompletableFuture.completedFuture(
+                        JsonNodeFactory.instance.objectNode().toString()));
+        final DefaultMcpClient.Builder clientBuilder = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .protocolVersion(DefaultMcpClient.PROTOCOL_VERSION_LEGACY);
+
+        // when: the first build fails and the second one, with the same transport, succeeds
+        assertThatThrownBy(() -> clientBuilder.build()).hasMessageContaining("not yet");
+        try (DefaultMcpClient client = clientBuilder.build()) {
+            // then: the failed build stopped the transport, which the caller kept, and the next build started it again
+            InOrder inOrder = inOrder(transport);
+            inOrder.verify(transport).start(any(McpOperationHandler.class));
+            inOrder.verify(transport).stop();
+            inOrder.verify(transport).start(any(McpOperationHandler.class));
+            verify(transport, never()).close();
+        }
+        // and: the client that was built owns the transport and closes it with itself
+        verify(transport).close();
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    public void should_terminate_the_stdio_subprocess_when_the_initialization_times_out(@TempDir Path tempDir)
+            throws Exception {
+        // given: a real subprocess that records its PID and never answers, like a server that hangs while booting
+        final Path pidFile = tempDir.resolve("pid");
+        final McpTransport transport = StdioMcpTransport.builder()
+                .command(List.of("sh", "-c", "echo $$ > \"$0.tmp\"; mv \"$0.tmp\" \"$0\"; exec sleep 60", pidFile.toString()))
+                .build();
+        final DefaultMcpClient.Builder clientBuilder = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .protocolVersion(DefaultMcpClient.PROTOCOL_VERSION_LEGACY)
+                .initializationTimeout(Duration.ofSeconds(2));
+
+        // when
+        assertThatThrownBy(() -> clientBuilder.build()).hasCauseInstanceOf(TimeoutException.class);
+
+        // then: the subprocess started for the failed attempt is gone
+        final long pid = Long.parseLong(Files.readString(pidFile).trim());
+        final var subprocess = ProcessHandle.of(pid);
+        if (subprocess.isPresent()) {
+            assertThat(subprocess.get().onExit()).succeedsWithin(Duration.ofSeconds(10));
+        }
     }
 
     @Test
@@ -1618,6 +1951,40 @@ public class DefaultMcpClientTest {
     }
 
     @Test
+    public void an_interrupt_during_protocol_detection_fails_instead_of_falling_back_to_legacy() throws Exception {
+        McpTransport transport = getMinimalMcpTransportMock();
+        CountDownLatch detectionSent = new CountDownLatch(1);
+        when(transport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> {
+            detectionSent.countDown();
+            return new CompletableFuture<>();
+        });
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        AtomicReference<Boolean> interruptFlagKept = new AtomicReference<>();
+
+        Thread connecting = new Thread(() -> {
+            try {
+                new DefaultMcpClient.Builder()
+                        .transport(transport)
+                        .initializationTimeout(Duration.ofMinutes(2))
+                        .build();
+            } catch (Throwable e) {
+                failure.set(e);
+                interruptFlagKept.set(Thread.currentThread().isInterrupted());
+            }
+        });
+        connecting.start();
+        assertThat(detectionSent.await(10, TimeUnit.SECONDS)).isTrue();
+        connecting.interrupt();
+        connecting.join(10_000);
+
+        assertThat(connecting.isAlive()).isFalse();
+        assertThat(failure.get()).hasCauseInstanceOf(InterruptedException.class);
+        assertThat(interruptFlagKept.get()).isTrue();
+        verify(transport, never()).sendInitializeRequest(any());
+        verify(transport).stop();
+    }
+
+    @Test
     public void explicit_protocol_version_skips_the_detection_request() {
         McpTransport transport = getMinimalMcpTransportMock();
 
@@ -1738,6 +2105,115 @@ public class DefaultMcpClientTest {
         assertThatThrownBy(client::listTools)
                 .isInstanceOf(IllegalResponseException.class)
                 .hasMessage("Result does not contain 'tools' element");
+    }
+
+    @Test
+    public void concurrent_list_tools_caller_fails_when_the_running_fetch_fails_with_an_error() throws Exception {
+        McpTransport transport = getModernStdioTransportMock();
+        CountDownLatch fetchStarted = new CountDownLatch(1);
+        CountDownLatch releaseFetch = new CountDownLatch(1);
+        AtomicInteger toolListRequests = new AtomicInteger();
+        when(transport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> {
+            McpCallContext context = invocation.getArgument(0);
+            if (context.message() instanceof McpListToolsRequest) {
+                toolListRequests.incrementAndGet();
+                fetchStarted.countDown();
+                releaseFetch.await();
+                throw new StackOverflowError("simulated");
+            }
+            return CompletableFuture.completedFuture(getDiscoverResult().toString());
+        });
+        DefaultMcpClient client = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .protocolVersion("2026-07-28")
+                .subscribeToToolListChanges(false)
+                .subscribeToPromptListChanges(false)
+                .subscribeToResourceListChanges(false)
+                .build();
+        AtomicReference<Throwable> firstFailure = new AtomicReference<>();
+        AtomicReference<Throwable> secondFailure = new AtomicReference<>();
+        Thread first = listToolsInDaemonThread(client, firstFailure);
+        first.start();
+        assertThat(fetchStarted.await(5, TimeUnit.SECONDS)).isTrue();
+        Thread second = listToolsInDaemonThread(client, secondFailure);
+        second.start();
+        // wait until the second caller is parked on the fetch that the first caller is running
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (second.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertThat(second.getState()).isEqualTo(Thread.State.WAITING);
+
+        releaseFetch.countDown();
+        first.join(5_000);
+        // before the fix, the second caller waited forever for a result that never came
+        second.join(5_000);
+
+        assertThat(second.isAlive()).isFalse();
+        assertThat(firstFailure.get()).isInstanceOf(StackOverflowError.class);
+        assertThat(secondFailure.get()).isInstanceOf(StackOverflowError.class);
+        assertThat(toolListRequests).hasValue(1);
+    }
+
+    private static Thread listToolsInDaemonThread(DefaultMcpClient client, AtomicReference<Throwable> failure) {
+        Thread thread = new Thread(() -> {
+            try {
+                client.listTools();
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        });
+        thread.setDaemon(true);
+        return thread;
+    }
+
+    @Test
+    public void list_tools_excludes_a_tool_over_the_configured_max_tool_schema_size() {
+        String toolsList = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resultType\":\"complete\",\"tools\":["
+                + "{\"name\":\"with_ref\",\"inputSchema\":{\"type\":\"object\","
+                + "\"$defs\":{\"A\":{\"properties\":{\"x\":{\"type\":\"string\"}}}},"
+                + "\"allOf\":[{\"$ref\":\"#/$defs/A\"}]}},"
+                + "{\"name\":\"plain\",\"inputSchema\":{\"type\":\"object\"}}]}}";
+
+        assertThat(clientListingTools(toolsList, null).listTools())
+                .extracting(ToolSpecification::name)
+                .containsExactly("with_ref", "plain");
+        assertThat(clientListingTools(toolsList, 1).listTools())
+                .extracting(ToolSpecification::name)
+                .containsExactly("plain");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, -1})
+    public void max_tool_schema_size_must_be_greater_than_zero(int maxToolSchemaSize) {
+        McpTransport transport = getModernStdioTransportMock();
+        DefaultMcpClient.Builder builder =
+                new DefaultMcpClient.Builder().transport(transport).maxToolSchemaSize(maxToolSchemaSize);
+
+        assertThatThrownBy(builder::build)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("maxToolSchemaSize must be greater than zero, but is: " + maxToolSchemaSize);
+        verify(transport, never()).start(any());
+        verify(transport, never()).stop();
+    }
+
+    private static DefaultMcpClient clientListingTools(String toolsList, Integer maxToolSchemaSize) {
+        McpTransport transport = getModernStdioTransportMock();
+        when(transport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> {
+            McpCallContext context = invocation.getArgument(0);
+            if (context.message() instanceof McpListToolsRequest) {
+                return CompletableFuture.completedFuture(toolsList);
+            }
+            return CompletableFuture.completedFuture(getDiscoverResult().toString());
+        });
+        return new DefaultMcpClient.Builder()
+                .transport(transport)
+                .protocolVersion("2026-07-28")
+                .subscribeToToolListChanges(false)
+                .subscribeToPromptListChanges(false)
+                .subscribeToResourceListChanges(false)
+                .maxToolSchemaSize(maxToolSchemaSize)
+                .build();
     }
 
     private static McpTransport getMinimalMcpTransportMock() {

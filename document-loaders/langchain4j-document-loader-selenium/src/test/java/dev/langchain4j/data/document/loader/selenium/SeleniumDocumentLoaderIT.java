@@ -17,6 +17,7 @@ import org.openqa.selenium.chrome.ChromeOptions;
 import org.openqa.selenium.remote.RemoteWebDriver;
 import org.openqa.selenium.support.ui.ExpectedCondition;
 import org.testcontainers.containers.BrowserWebDriverContainer;
+import org.testcontainers.utility.DockerImageName;
 
 class SeleniumDocumentLoaderIT {
 
@@ -29,7 +30,15 @@ class SeleniumDocumentLoaderIT {
 
     @BeforeAll
     static void beforeAll() {
-        chromeContainer = new BrowserWebDriverContainer<>().withCapabilities(new ChromeOptions());
+        // Testcontainers picks the image from the Selenium version in the Selenium jar manifests,
+        // which Selenium 4.54.0 no longer writes, so the image matching the client is set explicitly
+        String seleniumVersion = System.getProperty("selenium.webdriver.version");
+        assertThat(seleniumVersion)
+                .withFailMessage("System property 'selenium.webdriver.version' is not set. Maven sets it from pom.xml;"
+                        + " in an IDE, add -Dselenium.webdriver.version=<the version in pom.xml>")
+                .isNotBlank();
+        DockerImageName chromeImage = DockerImageName.parse("selenium/standalone-chrome:" + seleniumVersion);
+        chromeContainer = new BrowserWebDriverContainer<>(chromeImage).withCapabilities(new ChromeOptions());
         chromeContainer.start();
         webDriver = new RemoteWebDriver(chromeContainer.getSeleniumAddress(), new ChromeOptions());
         loader = SeleniumDocumentLoader.builder()

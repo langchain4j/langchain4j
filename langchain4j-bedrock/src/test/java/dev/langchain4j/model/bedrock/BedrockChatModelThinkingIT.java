@@ -13,12 +13,15 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-@Disabled("Run manually before release. Expensive to run very often.")
+@EnabledIfEnvironmentVariable(
+        named = "LC4J_RUN_WEEKLY_ITS",
+        matches = "true",
+        disabledReason = "Expensive: CI runs it once a week in the nightly build and in the release check. To run it locally, set LC4J_RUN_WEEKLY_ITS=true")
 class BedrockChatModelThinkingIT {
 
     static final int THINKING_BUDGET_TOKENS = 1024;
@@ -76,7 +79,7 @@ class BedrockChatModelThinkingIT {
     @ParameterizedTest
     @ValueSource(strings = {
             "us.anthropic.claude-sonnet-4-6",
-            "us.deepseek.r1-v1:0"
+            "openai.gpt-oss-120b-1:0"
     })
     void should_return_and_NOT_send_thinking(String modelId) {
 
@@ -85,7 +88,7 @@ class BedrockChatModelThinkingIT {
         boolean sendThinking = false;
 
         BedrockChatRequestParameters parameters = null;
-        if (!modelId.contains("deepseek")) {
+        if (modelId.contains("anthropic")) {
             parameters = BedrockChatRequestParameters.builder()
                     .enableReasoning(THINKING_BUDGET_TOKENS)
                     .build();
@@ -111,7 +114,7 @@ class BedrockChatModelThinkingIT {
         AiMessage aiMessage1 = chatResponse1.aiMessage();
         assertThat(aiMessage1.text()).containsIgnoringCase("Berlin");
         assertThat(aiMessage1.thinking()).isNotBlank();
-        if (!modelId.contains("deepseek")) {
+        if (modelId.contains("anthropic")) {
             assertThat(aiMessage1.attribute("thinking_signature", String.class)).isNotBlank();
         }
 
@@ -126,7 +129,7 @@ class BedrockChatModelThinkingIT {
         AiMessage aiMessage2 = chatResponse2.aiMessage();
         assertThat(aiMessage2.text()).containsIgnoringCase("Paris");
         assertThat(aiMessage2.thinking()).isNotBlank();
-        if (!modelId.contains("deepseek")) {
+        if (modelId.contains("anthropic")) {
             assertThat(aiMessage2.attribute("thinking_signature", String.class)).isNotBlank();
         }
     }
@@ -327,7 +330,7 @@ class BedrockChatModelThinkingIT {
     @ParameterizedTest
     @ValueSource(strings = {
             "us.anthropic.claude-sonnet-4-6",
-            "us.deepseek.r1-v1:0"
+            "openai.gpt-oss-120b-1:0"
     })
     void should_NOT_return_thinking(String modelId) {
 
@@ -335,7 +338,7 @@ class BedrockChatModelThinkingIT {
         boolean returnThinking = false;
 
         BedrockChatRequestParameters parameters = null;
-        if (!modelId.contains("deepseek")) {
+        if (modelId.contains("anthropic")) {
             parameters = BedrockChatRequestParameters.builder()
                     .enableReasoning(THINKING_BUDGET_TOKENS)
                     .build();
@@ -366,7 +369,7 @@ class BedrockChatModelThinkingIT {
     @ParameterizedTest
     @ValueSource(strings = {
             "us.anthropic.claude-sonnet-4-6",
-            "us.deepseek.r1-v1:0"
+            "openai.gpt-oss-120b-1:0"
     })
     void should_NOT_return_thinking_when_returnThinking_is_not_set(String modelId) {
 
@@ -374,7 +377,7 @@ class BedrockChatModelThinkingIT {
         Boolean returnThinking = null;
 
         BedrockChatRequestParameters parameters = null;
-        if (!modelId.contains("deepseek")) {
+        if (modelId.contains("anthropic")) {
             parameters = BedrockChatRequestParameters.builder()
                     .enableReasoning(THINKING_BUDGET_TOKENS)
                     .build();

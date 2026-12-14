@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 1045" width="1100" height="1045" role="img" aria-labelledby="title">
+<title id="title">Goal-oriented example: dependency graph from the prompt to the goal writeup, through PersonExtractor, SignExtractor, HoroscopeGenerator, StoryFinder and Writer</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#202124"/></marker></defs>
+<rect x="4" y="4" width="1092" height="1037" rx="30" fill="#FFFFFF" stroke="#4285F4" stroke-width="4"/>
+<text x="550.0" y="46.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="central">Dependency graph of the goal-oriented example</text>
+<rect x="40.0" y="78.0" width="120.0" height="44.0" rx="14" fill="#4285F4"/>
+<text x="100.0" y="100.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">agent</text>
+<rect x="175.0" y="78.0" width="330.0" height="44.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="340.0" y="100.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">variable in the AgenticScope</text>
+<rect x="440.0" y="145.0" width="220.0" height="50.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="550.0" y="170.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">prompt</text>
+<rect x="150.0" y="230.0" width="300.0" height="80.0" rx="14" fill="#4285F4"/>
+<text x="300.0" y="270.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">PersonExtractor</text>
+<rect x="650.0" y="230.0" width="300.0" height="80.0" rx="14" fill="#4285F4"/>
+<text x="800.0" y="270.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">SignExtractor</text>
+<path d="M550.0,195.0 L550.0,210.0 L300.0,210.0 L300.0,230.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M550.0,210.0 L800.0,210.0 L800.0,230.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="190.0" y="345.0" width="220.0" height="50.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="300.0" y="370.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">person</text>
+<rect x="690.0" y="345.0" width="220.0" height="50.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="800.0" y="370.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">sign</text>
+<path d="M300.0,310.0 L300.0,345.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M800.0,310.0 L800.0,345.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="380.0" y="430.0" width="340.0" height="80.0" rx="14" fill="#4285F4"/>
+<text x="550.0" y="470.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">HoroscopeGenerator</text>
+<path d="M300.0,395.0 L300.0,470.0 L380.0,470.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M800.0,395.0 L800.0,470.0 L720.0,470.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="440.0" y="545.0" width="220.0" height="50.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="550.0" y="570.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">horoscope</text>
+<path d="M550.0,510.0 L550.0,545.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="390.0" y="630.0" width="320.0" height="80.0" rx="14" fill="#4285F4"/>
+<text x="550.0" y="670.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">StoryFinder</text>
+<path d="M550.0,595.0 L550.0,630.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M300.0,470.0 L300.0,670.0 L390.0,670.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="440.0" y="745.0" width="220.0" height="50.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="550.0" y="770.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">story</text>
+<path d="M550.0,710.0 L550.0,745.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="390.0" y="830.0" width="320.0" height="80.0" rx="14" fill="#4285F4"/>
+<text x="550.0" y="870.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Writer</text>
+<path d="M550.0,795.0 L550.0,830.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M300.0,670.0 L300.0,870.0 L390.0,870.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M660.0,570.0 L900.0,570.0 L900.0,870.0 L710.0,870.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="420.0" y="960.0" width="260.0" height="50.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="550.0" y="985.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">writeup (goal)</text>
+<rect x="420" y="960" width="260" height="50" rx="14" fill="none" stroke="#4285F4" stroke-width="6"/>
+<path d="M550.0,910.0 L550.0,960.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+</svg>

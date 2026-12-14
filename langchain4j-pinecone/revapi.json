@@ -1,0 +1,16 @@
+[
+  {
+    "extension": "revapi.differences",
+    "configuration": {
+      "ignore": true,
+      "differences": [
+        {
+          "code": "java.method.parameterTypeChanged",
+          "old": "parameter dev.langchain4j.store.embedding.pinecone.PineconeServerlessIndexConfig.Builder dev.langchain4j.store.embedding.pinecone.PineconeServerlessIndexConfig.Builder::deletionProtection(===org.openapitools.db_control.client.model.DeletionProtection===)",
+          "new": "parameter dev.langchain4j.store.embedding.pinecone.PineconeServerlessIndexConfig.Builder dev.langchain4j.store.embedding.pinecone.PineconeServerlessIndexConfig.Builder::deletionProtection(===java.lang.String===)",
+          "justification": "pinecone-client 6.x removed the DeletionProtection enum and takes deletion protection as a String (\"enabled\" or \"disabled\")"
+        }
+      ]
+    }
+  }
+]

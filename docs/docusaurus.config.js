@@ -6,21 +6,33 @@
 
 import { themes as prismThemes } from 'prism-react-renderer';
 
+const LLMS_GUIDANCE = [
+    '- Start with Get Started, AI Services, Tools and Chat Memory. Each integration page covers one provider or store.',
+    '- Java 17 or newer. Group ID `dev.langchain4j`; `langchain4j-bom` keeps module versions in line. The latest release is on the Get Started page.',
+    '- The documentation is built from the main branch and can describe features that are not released yet.',
+    '- Since 1.0: `ChatModel` / `StreamingChatModel` (formerly `ChatLanguageModel` / `StreamingChatLanguageModel`), called with `chat(...)` (formerly `generate(...)`); AI Services take them with `.chatModel(...)` / `.streamingChatModel(...)`. Code written for 0.x does not compile with 1.x.',
+    '- Javadoc: https://docs.langchain4j.dev/apidocs/index.html',
+];
+
 /** @type {import('@docusaurus/types').Config} */
 const config = {
     title: 'LangChain4j',
-    tagline: 'Supercharge your Java application with the power of LLMs',
+    tagline: 'Build LLM-powered Java applications and agents',
     favicon: 'img/favicon.ico',
 
-    onBrokenLinks: 'warn', // ideally this should have a stricter value set - 'throw'
+    onBrokenLinks: 'throw',
+    onBrokenAnchors: 'throw',
     onBrokenMarkdownLinks: 'warn', // ideally this should have a stricter value set - 'throw'
     onDuplicateRoutes: 'warn', // ideally this should have a stricter value set - 'throw'
 
     // Set the production url of your site here
-    url: 'https://langchain4j.github.io/',
+    url: 'https://docs.langchain4j.dev',
     // Set the /<baseUrl>/ pathname under which your site is served
     // For GitHub pages deployment, it is often '/<projectName>/'
     baseUrl: '/',
+    // GitHub Pages serves every page from a folder and redirects /intro to /intro/.
+    // With a trailing slash, links, canonical URLs and the sitemap point to the served URL, not to a redirect.
+    trailingSlash: true,
 
     // GitHub pages deployment config.
     // If you aren't using GitHub pages, you don't need these.
@@ -50,11 +62,20 @@ const config = {
                         'https://github.com/langchain4j/langchain4j/blob/main/docs',
                 },
                 blog: {
+                    blogTitle: 'LangChain4j Blog',
+                    blogDescription: 'Release highlights and articles about building LLM-powered Java applications and agents with LangChain4j',
                     showReadingTime: true,
-                    // Please change this to your repo.
-                    // Remove this to remove the "edit this page" links.
                     editUrl:
                         'https://github.com/langchain4j/langchain4j/blob/main/docs',
+                    feedOptions: {
+                        type: ['rss', 'atom'],
+                        title: 'LangChain4j Blog',
+                        description: 'Release highlights and articles about LangChain4j',
+                        copyright: `Copyright © ${new Date().getFullYear()} LangChain4j`,
+                    },
+                    onInlineAuthors: 'throw',
+                    onInlineTags: 'throw',
+                    onUntruncatedBlogPosts: 'throw',
                 },
                 theme: {
                     customCss: './src/css/custom.css',
@@ -70,8 +91,7 @@ const config = {
     themeConfig:
         /** @type {import('@docusaurus/preset-classic').ThemeConfig} */
         ({
-            // Replace with your project's social card
-            image: 'img/docusaurus-social-card.jpg',
+            image: 'img/langchain4j-social-card.png',
             docs: {
                 sidebar: {
                     hideable: true
@@ -81,7 +101,7 @@ const config = {
                 title: 'LangChain4j',
                 logo: {
                     alt: 'LangChain4j Logo',
-                    src: 'img/logo.svg',
+                    src: 'img/langchain4j-logo-256.png',
                 },
                 items: [
                     {
@@ -93,21 +113,26 @@ const config = {
                     { to: '/get-started', label: 'Get Started', position: 'left' },
                     { to: '/category/tutorials', label: 'Tutorials', position: 'left' },
                     { to: '/category/integrations', label: 'Integrations', position: 'left' },
-                    { to: '/useful-materials', label: 'Useful Materials', position: 'left' },
                     {
-                        href: 'https://github.com/langchain4j/langchain4j-examples',
-                        label: 'Examples',
+                        label: 'Resources',
                         position: 'left',
+                        items: [
+                            { to: '/useful-materials', label: 'Useful Materials' },
+                            {
+                                href: 'https://github.com/langchain4j/langchain4j-examples',
+                                label: 'Examples',
+                            },
+                            {
+                                href: 'https://docs.langchain4j.dev/apidocs/index.html',
+                                label: 'Javadoc',
+                            },
+                        ],
                     },
+                    { to: '/blog', label: 'Blog', position: 'left' },
                     {
                         href: 'https://chat.langchain4j.dev/',
-                        label: 'Docu chatbot',
+                        label: 'Ask AI',
                         position: 'left',
-                    },
-                    {
-                        href: 'https://docs.langchain4j.dev/apidocs/index.html',
-                        label: 'Javadoc',
-                        position: 'left'
                     },
                     {
                         href: 'https://github.com/langchain4j/langchain4j',
@@ -115,14 +140,22 @@ const config = {
                         position: 'right',
                     },
                     {
-                        href: 'https://twitter.com/langchain4j',
-                        label: 'Twitter',
+                        label: 'Community',
                         position: 'right',
-                    },
-                    {
-                        href: 'https://discord.com/invite/JzTFvyjG6R',
-                        label: 'Discord',
-                        position: 'right',
+                        items: [
+                            {
+                                href: 'https://x.com/langchain4j',
+                                label: 'X',
+                            },
+                            {
+                                href: 'https://bsky.app/profile/langchain4j.dev',
+                                label: 'Bluesky',
+                            },
+                            {
+                                href: 'https://discord.com/invite/JzTFvyjG6R',
+                                label: 'Discord',
+                            },
+                        ],
                     },
                 ],
             },
@@ -157,12 +190,16 @@ const config = {
                                 href: 'https://github.com/langchain4j/langchain4j-examples',
                             },
                             {
-                                label: 'Documentation chatbot (experimental)',
+                                label: 'Ask AI (experimental)',
                                 href: 'https://chat.langchain4j.dev/',
                             },
                             {
                                 label: 'Javadoc',
                                 href: 'https://docs.langchain4j.dev/apidocs/index.html',
+                            },
+                            {
+                                label: 'llms.txt (for coding agents)',
+                                href: 'https://docs.langchain4j.dev/llms.txt',
                             },
                         ],
                     },
@@ -174,8 +211,12 @@ const config = {
                                 href: 'https://github.com/langchain4j/langchain4j',
                             },
                             {
-                                label: 'Twitter',
-                                href: 'https://twitter.com/langchain4j',
+                                label: 'X',
+                                href: 'https://x.com/langchain4j',
+                            },
+                            {
+                                label: 'Bluesky',
+                                href: 'https://bsky.app/profile/langchain4j.dev',
                             },
                             {
                                 label: 'Discord',
@@ -200,7 +241,44 @@ const config = {
         mermaid: true,
     },
     themes: ['@docusaurus/theme-mermaid'],
-    plugins: [require.resolve("docusaurus-lunr-search")]
+    plugins: [
+        require.resolve("docusaurus-lunr-search"),
+        [
+            'docusaurus-plugin-llms',
+            {
+                title: 'LangChain4j',
+                description: 'LangChain4j is an open-source Java library for building LLM-powered applications and agents on the JVM. '
+                    + 'It offers a unified API over LLM providers and embedding (vector) stores, AI Services, tools (function calling), '
+                    + 'MCP, RAG, agents, guardrails and structured outputs, and works with plain Java, Quarkus, Spring Boot, Helidon and Micronaut.',
+                rootContent: [
+                    'Each link points to a Markdown copy of one page. Fetch only the pages you need; llms-full.txt has all pages in one large file.',
+                    '',
+                    ...LLMS_GUIDANCE,
+                ].join('\n'),
+                fullRootContent: [
+                    'This file contains all documentation pages in one document. llms.txt lists the pages, each with a link to its Markdown copy.',
+                    '',
+                    ...LLMS_GUIDANCE,
+                ].join('\n'),
+                generateMarkdownFiles: true,
+                excludeImports: true,
+                removeDuplicateHeadings: true,
+                includeOrder: [
+                    'intro.md',
+                    'get-started.md',
+                    'tutorials/chat-and-language-models.md',
+                    'tutorials/chat-memory.md',
+                    'tutorials/ai-services.md',
+                    'tutorials/tools.md',
+                    'tutorials/structured-outputs.md',
+                    'tutorials/rag.md',
+                    'tutorials/mcp.md',
+                    'tutorials/**',
+                    'integrations/**',
+                ],
+            },
+        ],
+    ]
 };
 
 export default config;

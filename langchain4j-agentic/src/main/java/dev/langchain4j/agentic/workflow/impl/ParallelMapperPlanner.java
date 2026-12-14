@@ -1,7 +1,5 @@
 package dev.langchain4j.agentic.workflow.impl;
 
-import static java.util.Arrays.copyOf;
-
 import dev.langchain4j.agentic.internal.AgentExecutor;
 import dev.langchain4j.agentic.internal.MapperAgentInvoker;
 import dev.langchain4j.agentic.planner.Action;
@@ -10,16 +8,18 @@ import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
+import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class ParallelMapperPlanner implements Planner {
 
     private final String itemsProvider;
     private final boolean isArrayResult;
-    private final Class<? extends Object[]> arrayclass;
+    private final Class<?> arrayClass;
 
     private AgentExecutor subagent;
     private String mapperAgentId;
@@ -28,10 +28,21 @@ public class ParallelMapperPlanner implements Planner {
     private int itemCount;
     private final AtomicInteger completedCount = new AtomicInteger();
 
+    private static final String COMPLETED_INSTANCES_KEY = "completedInstances";
+
     public ParallelMapperPlanner(String itemsProvider, boolean isArrayResult, Class<? extends Object[]> arrayclass) {
+        this(itemsProvider, isArrayResult ? arrayclass : null);
+    }
+
+    /**
+     * @param itemsProvider the name of the state holding the items to map
+     * @param arrayClass the type of the array to return the results in, which can be an array of a primitive type,
+     *        like {@code int[]}, or {@code null} to return them in a list
+     */
+    public ParallelMapperPlanner(String itemsProvider, Class<?> arrayClass) {
         this.itemsProvider = itemsProvider;
-        this.isArrayResult = isArrayResult;
-        this.arrayclass = arrayclass;
+        this.isArrayResult = arrayClass != null;
+        this.arrayClass = arrayClass;
     }
 
     @Override
@@ -76,7 +87,13 @@ public class ParallelMapperPlanner implements Planner {
         } else if (collectionObj instanceof Collection<?> collection) {
             items = new ArrayList<>(collection);
         } else if (collectionObj.getClass().isArray()) {
-            items = java.util.Arrays.asList((Object[]) collectionObj);
+            // read through reflection, since an array of a primitive type, like int[], is not an Object[]
+            int length = Array.getLength(collectionObj);
+            List<Object> elements = new ArrayList<>(length);
+            for (int i = 0; i < length; i++) {
+                elements.add(Array.get(collectionObj, i));
+            }
+            items = elements;
         } else {
             throw new IllegalArgumentException(
                     "The value for itemsProvider '" + itemsProvider + "' must be a Collection or array, but was: "
@@ -99,12 +116,42 @@ public class ParallelMapperPlanner implements Planner {
         return done();
     }
 
+    /**
+     * The number of instances that completed, without which a resumed planner, which is only notified of the
+     * instances that had not completed yet, would never count up to the number of items and build its result.
+     */
+    @Override
+    public Map<String, Object> executionState() {
+        int completed = completedCount.get();
+        return completed == 0 ? Map.of() : Map.of(COMPLETED_INSTANCES_KEY, completed);
+    }
+
+    @Override
+    public void restoreExecutionState(Map<String, Object> state) {
+        if (state.get(COMPLETED_INSTANCES_KEY) instanceof Number completed) {
+            completedCount.set(completed.intValue());
+        }
+    }
+
     private Action doneWithResults(PlanningContext planningContext, List<Object> results) {
-        Object result = isArrayResult ? copyOf(results.toArray(), results.size(), arrayclass) : results;
+        Object result = isArrayResult ? toArray(results) : results;
         if (outputKey != null && !outputKey.isBlank()) {
             planningContext.agenticScope().writeState(outputKey, result);
         }
         return done(result);
+    }
+
+    private Object toArray(List<Object> results) {
+        // filled through reflection, which unboxes each result when the array is of a primitive type, like int[]
+        Object array = Array.newInstance(arrayClass.getComponentType(), results.size());
+        for (int i = 0; i < results.size(); i++) {
+            Object result = results.get(i);
+            // a null result keeps the default value of the component type: 0 or false for a primitive, null otherwise
+            if (result != null) {
+                Array.set(array, i, result);
+            }
+        }
+        return array;
     }
 
     @Override
