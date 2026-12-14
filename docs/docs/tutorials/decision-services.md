@@ -347,7 +347,7 @@ boolean isSpam(String comment);
 ```
 
 - **Rules that apply to all questions of the service**, such as definitions of terms or what to ignore in the input,
-  are set once with `instructions(...)` on the builder, and are sent with every request
+  are set once with `instructions(...)` on the builder (since 1.26.0), and are sent with every request
   (see [Instructions for all questions](/tutorials/decision-models#instructions-for-all-questions)):
 
 ```java

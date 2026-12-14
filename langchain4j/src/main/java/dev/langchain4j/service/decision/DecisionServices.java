@@ -165,7 +165,9 @@ public final class DecisionServices {
         }
 
         /**
-         * The instructions set with {@link #instructions(String)}, or {@code null} when none are set.
+         * The instructions set with {@link #instructions(String)}, or {@code null} when none are set. A builder that
+         * overrides {@link #build()} passes them to {@link DecisionServiceConfig.Builder#instructions(String)}, so that
+         * they are sent.
          *
          * @since 1.26.0
          */

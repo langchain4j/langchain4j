@@ -41,6 +41,8 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 
 class DecisionServicesTest {
 
@@ -423,9 +425,31 @@ class DecisionServicesTest {
                 .instructions("The messages come from a forum about gardening.")
                 .build();
 
-        assertThat(spamFilter.isSpam("Buy cheap seeds!", null).join()).isTrue();
+        assertThat(spamFilter.isSpam("Buy cheap seeds!", DecisionRequestParameters.builder()
+                                .modelName("per-call-model")
+                                .build())
+                        .join())
+                .isTrue();
 
         assertThat(model.request().instructions()).isEqualTo("The messages come from a forum about gardening.");
+        assertThat(model.request().parameters().modelName()).isEqualTo("per-call-model");
+    }
+
+    @Test
+    void should_send_instructions_together_with_per_call_parameters() {
+
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9);
+        SpamFilterWithParameters spamFilter = DecisionServices.builder(SpamFilterWithParameters.class)
+                .decisionModel(model)
+                .instructions("The messages come from a forum about gardening.")
+                .build();
+
+        spamFilter.isSpam(
+                "Buy cheap seeds!",
+                DecisionRequestParameters.builder().modelName("per-call-model").build());
+
+        assertThat(model.request().instructions()).isEqualTo("The messages come from a forum about gardening.");
+        assertThat(model.request().parameters().modelName()).isEqualTo("per-call-model");
     }
 
     @Test
@@ -437,6 +461,37 @@ class DecisionServicesTest {
         spamFilter.isSpam("Buy cheap seeds!");
 
         assertThat(model.request().instructions()).isNull();
+    }
+
+    @Test
+    void should_send_no_instructions_when_they_are_reset_to_null() {
+
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9);
+        SpamFilter spamFilter = DecisionServices.builder(SpamFilter.class)
+                .decisionModel(model)
+                .instructions("The messages come from a forum about gardening.")
+                .instructions(null)
+                .build();
+
+        spamFilter.isSpam("Buy cheap seeds!");
+
+        assertThat(model.request().instructions()).isNull();
+    }
+
+    @Test
+    void should_add_the_service_instructions_to_a_request_built_by_a_framework() throws Exception {
+
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9);
+        DecisionMethod method = DecisionMethod.from(SpamFilter.class.getMethod("isSpam", String.class));
+        DecisionServiceConfig config = DecisionServiceConfig.builder()
+                .serviceInterface(SpamFilter.class)
+                .decisionModel(model)
+                .instructions("service instructions")
+                .build();
+
+        method.invokeWithResponse(config, method.toRequest(new Object[] {"Buy cheap seeds!"}));
+
+        assertThat(model.request().instructions()).isEqualTo("service instructions");
     }
 
     @Test
@@ -458,15 +513,17 @@ class DecisionServicesTest {
         assertThat(model.request().instructions()).isEqualTo("request instructions");
     }
 
-    @Test
-    void should_reject_blank_instructions() {
+    @ParameterizedTest
+    @ValueSource(strings = {"", " "})
+    void should_reject_blank_instructions_when_building(String instructions) {
 
-        assertThatThrownBy(() -> DecisionServices.builder(SpamFilter.class)
-                        .decisionModel(MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9))
-                        .instructions(" ")
-                        .build())
+        DecisionServices.Builder<SpamFilter> builder = DecisionServices.builder(SpamFilter.class)
+                .decisionModel(MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9))
+                .instructions(instructions);
+
+        assertThatThrownBy(builder::build)
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("instructions");
+                .hasMessage("instructions must not be blank; set them to null for no instructions");
     }
 
     @Test

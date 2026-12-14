@@ -1,6 +1,5 @@
 package dev.langchain4j.service.decision.internal;
 
-import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Internal;
@@ -26,7 +25,10 @@ public final class DecisionServiceConfig {
         this.serviceInterface = ensureNotNull(builder.serviceInterface, "serviceInterface");
         this.decisionModel = ensureNotNull(builder.decisionModel, "decisionModel");
         this.thresholdProvider = builder.thresholdProvider;
-        this.instructions = builder.instructions == null ? null : ensureNotBlank(builder.instructions, "instructions");
+        if (builder.instructions != null && builder.instructions.isBlank()) {
+            throw new IllegalArgumentException("instructions must not be blank; set them to null for no instructions");
+        }
+        this.instructions = builder.instructions;
     }
 
     public Class<?> serviceInterface() {
@@ -45,7 +47,8 @@ public final class DecisionServiceConfig {
     }
 
     /**
-     * The instructions sent with every request of the service, or {@code null} when none are set.
+     * The instructions of the service, or {@code null} when none are set. They are sent with every request of the
+     * service that has no instructions of its own: instructions set on a request by a framework replace them.
      *
      * @since 1.26.0
      */
@@ -80,6 +83,10 @@ public final class DecisionServiceConfig {
         }
 
         /**
+         * Sets the instructions of the service, see {@link DecisionServiceConfig#instructions()}.
+         *
+         * @param instructions the instructions, or {@code null} for none. Must not be blank: {@link #build()} throws an
+         *                     {@link IllegalArgumentException} for empty or blank instructions.
          * @since 1.26.0
          */
         public Builder instructions(@Nullable String instructions) {
