@@ -381,7 +381,9 @@ class GeminiFilesTest {
             // Given
             when(mockHttpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                     .thenAnswer(invocation -> createListFilesPageResponse("files/file1", "token/with+special=chars"))
-                    .thenAnswer(invocation -> createListFilesPageResponse("files/file2", ""));
+                    .thenAnswer(invocation -> createListFilesPageWithoutFilesResponse("token-3"))
+                    .thenAnswer(invocation -> createListFilesPageResponse("files/file3", ""))
+                    .thenThrow(new AssertionError("Unexpected request after the last page"));
 
             var subject = GeminiFiles.builder()
                     .apiKey(TEST_API_KEY)
@@ -393,14 +395,35 @@ class GeminiFilesTest {
             var files = subject.listFiles();
 
             // Then
-            assertThat(files).extracting(GeminiFile::name).containsExactly("files/file1", "files/file2");
+            assertThat(files).extracting(GeminiFile::name).containsExactly("files/file1", "files/file3");
 
-            verify(mockHttpClient, times(2)).send(requestCaptor.capture(), any(HttpResponse.BodyHandler.class));
+            verify(mockHttpClient, times(3)).send(requestCaptor.capture(), any(HttpResponse.BodyHandler.class));
             assertThat(requestCaptor.getAllValues())
                     .extracting(request -> request.uri().toString())
                     .containsExactly(
                             TEST_BASE_URL + "/v1beta/files?pageSize=100",
-                            TEST_BASE_URL + "/v1beta/files?pageSize=100&pageToken=token%2Fwith%2Bspecial%3Dchars");
+                            TEST_BASE_URL + "/v1beta/files?pageSize=100&pageToken=token%2Fwith%2Bspecial%3Dchars",
+                            TEST_BASE_URL + "/v1beta/files?pageSize=100&pageToken=token-3");
+        }
+
+        @Test
+        void should_throwExceptionWhenNextPageReturnsErrorStatusCode() throws IOException, InterruptedException {
+            // Given
+            when(mockHttpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                    .thenAnswer(invocation -> createListFilesPageResponse("files/file1", "token-2"))
+                    .thenAnswer(invocation -> createFailedListFilesResponse());
+
+            var subject = GeminiFiles.builder()
+                    .apiKey(TEST_API_KEY)
+                    .httpClient(mockHttpClient)
+                    .baseUrl(TEST_BASE_URL)
+                    .build();
+
+            // When/Then
+            assertThatThrownBy(subject::listFiles)
+                    .isInstanceOf(GeminiUploadFailureException.class)
+                    .hasMessageContaining("Failed to list files")
+                    .hasMessageContaining("403");
         }
 
         @Test
@@ -765,6 +788,18 @@ class GeminiFilesTest {
         HttpResponse<String> response = mock(HttpResponse.class);
         when(response.statusCode()).thenReturn(200);
         when(response.body()).thenReturn(json);
+        return response;
+    }
+
+    private HttpResponse<String> createListFilesPageWithoutFilesResponse(String nextPageToken) {
+        HttpResponse<String> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(200);
+        when(response.body()).thenReturn("""
+                {
+                  "nextPageToken": "%s"
+                }
+                """
+                .formatted(nextPageToken));
         return response;
     }
 
