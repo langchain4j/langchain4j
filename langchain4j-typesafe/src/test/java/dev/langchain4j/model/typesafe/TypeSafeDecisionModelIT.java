@@ -98,6 +98,26 @@ class TypeSafeDecisionModelIT extends AbstractDecisionModelIT {
     }
 
     @Test
+    void should_expose_request_id() {
+
+        // given
+        DecisionRequest request = DecisionRequest.builder()
+                .input("Congratulations! You won a free cruise, click here to claim your prize.")
+                .question(
+                        "spam",
+                        YesNoQuestion.builder().text("Is this message spam?").build())
+                .build();
+
+        // when
+        DecisionResponse response = model.decide(request);
+
+        // then
+        TypeSafeDecisionResponseMetadata metadata = (TypeSafeDecisionResponseMetadata) response.metadata();
+        assertThat(metadata.requestId()).startsWith("req_");
+        assertThat(metadata.rawHttpResponse().statusCode()).isEqualTo(200);
+    }
+
+    @Test
     void should_fail_with_wrong_api_key() {
 
         // given

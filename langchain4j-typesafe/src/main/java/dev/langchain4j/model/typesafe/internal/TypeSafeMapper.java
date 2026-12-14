@@ -15,6 +15,7 @@ import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.internal.DecisionModelInputUtils;
 import dev.langchain4j.model.decision.request.ChoiceQuestion;
 import dev.langchain4j.model.decision.request.ContentsInput;
@@ -33,6 +34,7 @@ import dev.langchain4j.model.decision.response.ScaleAnswer;
 import dev.langchain4j.model.decision.response.YesNoAnswer;
 import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.model.typesafe.TypeSafeDecisionRequestParameters;
+import dev.langchain4j.model.typesafe.TypeSafeDecisionResponseMetadata;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,6 +51,7 @@ import org.jspecify.annotations.Nullable;
 public final class TypeSafeMapper {
 
     private static final double PROBABILITY_TOLERANCE = 1e-6;
+    private static final String REQUEST_ID_HEADER = "x-typesafe-request-id";
 
     private static final Map<String, String> IMAGE_FORMATS =
             Map.of("image/png", "png", "image/jpeg", "jpeg", "image/jpg", "jpg");
@@ -227,10 +230,14 @@ public final class TypeSafeMapper {
 
     public static DecisionResponse toDecisionResponse(TypeSafeResponse response, DecisionRequest request) {
         Map<String, TypeSafeAnswer> answers = getOrDefault(response.answers, Map.of());
-        DecisionResponse.Builder builder = DecisionResponse.builder().modelName(response.model);
+        TypeSafeDecisionResponseMetadata.Builder metadata = TypeSafeDecisionResponseMetadata.builder()
+                .modelName(response.model)
+                .requestId(requestId(response.rawHttpResponse))
+                .rawHttpResponse(response.rawHttpResponse);
         if (response.usage != null) {
-            builder.tokenUsage(new TokenUsage(response.usage.inputTokens, response.usage.outputTokens));
+            metadata.tokenUsage(new TokenUsage(response.usage.inputTokens, response.usage.outputTokens));
         }
+        DecisionResponse.Builder builder = DecisionResponse.builder().metadata(metadata.build());
         request.questions().forEach((name, question) -> {
             TypeSafeAnswer answer = answers.get(name);
             if (answer == null) {
@@ -240,6 +247,14 @@ public final class TypeSafeMapper {
             builder.answer(name, toAnswer(name, answer, question));
         });
         return builder.build();
+    }
+
+    private static String requestId(SuccessfulHttpResponse httpResponse) {
+        if (httpResponse == null) {
+            return null;
+        }
+        List<String> values = httpResponse.headers().get(REQUEST_ID_HEADER);
+        return isNullOrEmpty(values) ? null : values.get(0);
     }
 
     private static DecisionAnswer toAnswer(String name, TypeSafeAnswer answer, Question question) {

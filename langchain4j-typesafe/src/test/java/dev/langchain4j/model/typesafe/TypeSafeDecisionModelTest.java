@@ -763,6 +763,76 @@ class TypeSafeDecisionModelTest {
     }
 
     @Test
+    void should_expose_request_id_and_raw_http_response_in_metadata() {
+
+        // given
+        SuccessfulHttpResponse httpResponse = SuccessfulHttpResponse.builder()
+                .statusCode(200)
+                .headers(Map.of("X-TypeSafe-Request-Id", List.of("req_123")))
+                .body(RESPONSE)
+                .build();
+        TypeSafeDecisionModel model = model(MockHttpClient.thatAlwaysResponds(httpResponse));
+
+        // when
+        DecisionResponse response = model.decide(REQUEST);
+
+        // then
+        assertThat(response.metadata()).isInstanceOf(TypeSafeDecisionResponseMetadata.class);
+        TypeSafeDecisionResponseMetadata metadata = (TypeSafeDecisionResponseMetadata) response.metadata();
+        assertThat(metadata.requestId()).isEqualTo("req_123");
+        assertThat(metadata.rawHttpResponse()).isSameAs(httpResponse);
+        assertThat(metadata.modelName()).isEqualTo("jev-1.13.0");
+        assertThat(metadata.tokenUsage()).isEqualTo(new TokenUsage(318, 34));
+    }
+
+    @Test
+    void should_expose_request_id_in_metadata_async() throws Exception {
+
+        // given
+        SuccessfulHttpResponse httpResponse = SuccessfulHttpResponse.builder()
+                .statusCode(200)
+                .headers(Map.of("x-typesafe-request-id", List.of("req_456")))
+                .body(RESPONSE)
+                .build();
+        TypeSafeDecisionModel model = model(MockHttpClient.thatAlwaysResponds(httpResponse));
+
+        // when
+        DecisionResponse response = model.decideAsync(REQUEST).get();
+
+        // then
+        TypeSafeDecisionResponseMetadata metadata = (TypeSafeDecisionResponseMetadata) response.metadata();
+        assertThat(metadata.requestId()).isEqualTo("req_456");
+        assertThat(metadata.rawHttpResponse()).isSameAs(httpResponse);
+    }
+
+    @Test
+    void should_return_null_request_id_when_server_does_not_send_it() {
+
+        // given
+        TypeSafeDecisionModel model = model(MockHttpClient.thatAlwaysResponds(ok(RESPONSE)));
+
+        // when
+        DecisionResponse response = model.decide(REQUEST);
+
+        // then
+        TypeSafeDecisionResponseMetadata metadata = (TypeSafeDecisionResponseMetadata) response.metadata();
+        assertThat(metadata.requestId()).isNull();
+        assertThat(metadata.rawHttpResponse()).isNotNull();
+    }
+
+    @Test
+    void should_not_retry_when_body_is_json_null() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok("null"));
+        TypeSafeDecisionModel model = model(httpClient);
+
+        // when-then
+        assertThatThrownBy(() -> model.decide(REQUEST));
+        assertThat(httpClient.requests()).hasSize(1);
+    }
+
+    @Test
     void should_accept_answers_without_probabilities_and_confidence() {
 
         // given

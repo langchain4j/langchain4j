@@ -60,16 +60,22 @@ public class TypeSafeClient {
     }
 
     public TypeSafeResponse decide(TypeSafeRequest request) {
-        SuccessfulHttpResponse response = httpClient.execute(toHttpRequest(request));
-        return CODEC.fromJson(response.body(), TypeSafeResponse.class);
+        return parse(httpClient.execute(toHttpRequest(request)));
     }
 
     public CompletableFuture<TypeSafeResponse> decideAsync(TypeSafeRequest request) {
         CompletableFuture<SuccessfulHttpResponse> httpFuture = httpClient.executeAsync(toHttpRequest(request));
-        CompletableFuture<TypeSafeResponse> result =
-                httpFuture.thenApply(response -> CODEC.fromJson(response.body(), TypeSafeResponse.class));
+        CompletableFuture<TypeSafeResponse> result = httpFuture.thenApply(TypeSafeClient::parse);
         propagateCancellation(result, httpFuture);
         return result;
+    }
+
+    private static TypeSafeResponse parse(SuccessfulHttpResponse httpResponse) {
+        TypeSafeResponse response = CODEC.fromJson(httpResponse.body(), TypeSafeResponse.class);
+        if (response != null) {
+            response.rawHttpResponse = httpResponse;
+        }
+        return response;
     }
 
     private HttpRequest toHttpRequest(TypeSafeRequest request) {
