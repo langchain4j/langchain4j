@@ -537,15 +537,7 @@ public class DefaultToolExecutor implements ToolExecutor {
 
         if (Collection.class.isAssignableFrom(parameterClass) || Map.class.isAssignableFrom(parameterClass)) {
             // Conversion to JSON and back is required when parameterType is a POJO
-            try {
-                return Json.fromJson(Json.toJson(argument), parameterType);
-            } catch (RuntimeException e) {
-                throw new IllegalArgumentException(
-                        String.format(
-                                "Argument \"%s\" is not convertable to %s, got %s: <%s>",
-                                parameterName, parameterType.getTypeName(), argument.getClass().getName(), argument),
-                        e);
-            }
+            return convertViaJson(argument, parameterName, parameterType);
         }
 
         if (parameterClass == UUID.class) {
@@ -553,11 +545,32 @@ public class DefaultToolExecutor implements ToolExecutor {
         }
 
         if (argument instanceof String) {
-            return Json.fromJson(argument.toString(), parameterClass);
+            try {
+                return Json.fromJson(argument.toString(), parameterClass);
+            } catch (RuntimeException e) {
+                throw notConvertable(argument, parameterName, parameterClass, e);
+            }
         } else {
             // Conversion to JSON and back is required when parameterClass is a POJO
-            return Json.fromJson(Json.toJson(argument), parameterClass);
+            return convertViaJson(argument, parameterName, parameterClass);
         }
+    }
+
+    private static Object convertViaJson(Object argument, String parameterName, Type targetType) {
+        try {
+            return Json.fromJson(Json.toJson(argument), targetType);
+        } catch (RuntimeException e) {
+            throw notConvertable(argument, parameterName, targetType, e);
+        }
+    }
+
+    private static IllegalArgumentException notConvertable(
+            Object argument, String parameterName, Type targetType, RuntimeException cause) {
+        return new IllegalArgumentException(
+                String.format(
+                        "Argument \"%s\" is not convertable to %s, got %s: <%s>",
+                        parameterName, targetType.getTypeName(), argument.getClass().getName(), argument),
+                cause);
     }
 
     private static double getDoubleValue(Object argument, String parameterName, Class<?> parameterType) {

@@ -1098,6 +1098,28 @@ class DefaultToolExecutorTest implements WithAssertions {
     }
 
     @Test
+    void should_report_pojo_with_wrong_shape_as_illegal_argument() {
+        Map<String, Object> wrongFieldType = new HashMap<>();
+        wrongFieldType.put("name", "Klaus");
+        wrongFieldType.put("age", singletonMap("years", 42));
+
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> coerceArgument(wrongFieldType, "person", Person.class, Person.class))
+                .withMessageContaining(
+                        "Argument \"person\" is not convertable to dev.langchain4j.service.tool.DefaultToolExecutorTest$Person")
+                .withCauseInstanceOf(RuntimeException.class);
+
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> coerceArgument(asList("Klaus", 42), "person", Person.class, Person.class))
+                .withMessageContaining("Argument \"person\" is not convertable to");
+
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> coerceArgument("not json", "person", Person.class, Person.class))
+                .withMessageContaining("Argument \"person\" is not convertable to")
+                .withMessageContaining("not json");
+    }
+
+    @Test
     void should_report_list_of_strings_receiving_objects_as_illegal_argument() throws Exception {
         Method method = ListTool.class.getDeclaredMethod("options", List.class);
         assertThatExceptionOfType(IllegalArgumentException.class)
