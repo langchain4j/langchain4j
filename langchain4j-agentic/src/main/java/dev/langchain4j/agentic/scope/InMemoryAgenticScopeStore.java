@@ -20,15 +20,18 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * It keeps at most a given number of checkpoints for each scope, {@value #DEFAULT_MAX_CHECKPOINTS_PER_SCOPE} by
  * default. When a scope has more, it discards the oldest one saved for an agent, then the oldest one saved for a
- * call of the root agent, and a {@link Event#NAMED named} one only when no other is left.
+ * call of the root agent or for the scope itself (when it was created, suspended, rolled back or forked), and a
+ * {@link Event#NAMED named} one only when no other is left.
  */
 public class InMemoryAgenticScopeStore implements AgenticScopeCheckpointStore {
 
+    /** How many checkpoints are kept for each scope by a store created with the constructor without arguments. */
     public static final int DEFAULT_MAX_CHECKPOINTS_PER_SCOPE = 100;
 
     private final int maxCheckpointsPerScope;
     private final Map<AgenticScopeKey, SavedScope> scopes = new ConcurrentHashMap<>();
 
+    /** Creates a store keeping {@value #DEFAULT_MAX_CHECKPOINTS_PER_SCOPE} checkpoints for each scope. */
     public InMemoryAgenticScopeStore() {
         this(DEFAULT_MAX_CHECKPOINTS_PER_SCOPE);
     }

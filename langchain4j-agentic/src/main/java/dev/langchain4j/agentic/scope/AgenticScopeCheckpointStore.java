@@ -15,8 +15,9 @@ import java.util.Optional;
  * <p>
  * The store decides how many checkpoints it keeps. One that it discarded is no longer returned by
  * {@link #checkpoints}, and cannot be loaded. A store that has to discard should keep the checkpoints that are most
- * useful to go back to for the longest: the ones saved for an agent go first, then the ones saved when a call of the
- * root agent ended, and the {@link AgenticScopeCheckpoint.Event#NAMED named} ones last.
+ * useful to go back to for the longest: the ones saved for an agent go first, then the ones saved for a call of the
+ * root agent or for the scope itself (when it was created, suspended, rolled back or forked), and the
+ * {@link AgenticScopeCheckpoint.Event#NAMED named} ones last.
  * <p>
  * Like any store it must be thread-safe, see {@link AgenticScopeStore}.
  */

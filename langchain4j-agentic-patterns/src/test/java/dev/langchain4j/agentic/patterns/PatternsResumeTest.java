@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -595,7 +596,7 @@ class PatternsResumeTest {
                                         0.5))
                                 .build(),
                         AgenticServices.<Object>nonAiAgentBuilder(scope -> {
-                                    String value = "summary of " + new java.util.TreeMap<>(
+                                    String value = "summary of " + new TreeMap<>(
                                             (Map<String, Object>) scope.readState("answers"));
                                     runs.completed("summary");
                                     return value;

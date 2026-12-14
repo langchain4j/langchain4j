@@ -18,7 +18,7 @@ import dev.langchain4j.agentic.Agents.MedicalExpert;
 import dev.langchain4j.agentic.Agents.MedicalExpertWithMemory;
 import dev.langchain4j.agentic.Agents.RequestCategory;
 import dev.langchain4j.agentic.UntypedAgent;
-import dev.langchain4j.agentic.checkpoints.CheckpointITSupport.RecordingChatModel;
+import dev.langchain4j.agentic.checkpoints.CheckpointITSupport.RecordedRequests;
 import dev.langchain4j.agentic.observability.AgentAiServiceEvent;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
@@ -29,6 +29,7 @@ import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
 import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.observability.api.event.AiServiceRequestIssuedEvent;
 import dev.langchain4j.service.MemoryId;
@@ -158,7 +159,8 @@ class RegenerateAnswerIT {
 
     @Test
     void regenerate_the_last_answer_of_a_supervisor() {
-        RecordingChatModel plannerModel = new RecordingChatModel(plannerModel());
+        RecordedRequests recordedPlannerRequests = new RecordedRequests();
+        ChatModel plannerModel = plannerModel(recordedPlannerRequests);
 
         MedicalExpert medicalExpert = AgenticServices.agentBuilder(MedicalExpert.class)
                 .chatModel(baseModel())
@@ -180,19 +182,19 @@ class RegenerateAnswerIT {
 
         supervisor.ask("Mario", FIRST_QUESTION);
         supervisor.ask("Mario", DISCARDED_QUESTION);
-        assertThat(conversationOf(plannerRequests(plannerModel).get(plannerRequests(plannerModel).size() - 1)))
+        assertThat(conversationOf(plannerRequests(recordedPlannerRequests).get(plannerRequests(recordedPlannerRequests).size() - 1)))
                 .contains("broke my leg")
                 .contains("sue my neighbor");
         AgenticScope scope = supervisor.getAgenticScope("Mario");
 
         scope.rollback(first(scope, Event.CALL_ENDED).id());
-        int plannerRequestsBeforeTheNewTurn = plannerRequests(plannerModel).size();
+        int plannerRequestsBeforeTheNewTurn = plannerRequests(recordedPlannerRequests).size();
         String newAnswer = supervisor.ask("Mario", NEW_QUESTION);
         System.out.println("New answer of the supervisor: " + newAnswer);
 
         // every request of the planner agent in the new turn has the first turn, and nothing of the discarded one
-        List<ChatRequest> requestsOfTheNewTurn = plannerRequests(plannerModel)
-                .subList(plannerRequestsBeforeTheNewTurn, plannerRequests(plannerModel).size());
+        List<ChatRequest> requestsOfTheNewTurn = plannerRequests(recordedPlannerRequests)
+                .subList(plannerRequestsBeforeTheNewTurn, plannerRequests(recordedPlannerRequests).size());
         assertThat(requestsOfTheNewTurn).isNotEmpty().allSatisfy(request -> assertThat(conversationOf(request))
                 .contains("broke my leg")
                 .contains("heal")
@@ -201,8 +203,8 @@ class RegenerateAnswerIT {
     }
 
     /** The requests of the planner agent of the supervisor, which are the ones with its system message. */
-    private static List<ChatRequest> plannerRequests(RecordingChatModel model) {
-        return model.requests().stream()
+    private static List<ChatRequest> plannerRequests(RecordedRequests recorded) {
+        return recorded.requests().stream()
                 .filter(request -> request.messages().stream()
                         .anyMatch(message -> message instanceof SystemMessage systemMessage
                                 && systemMessage.text().contains("planner expert")))

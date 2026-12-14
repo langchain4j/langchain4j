@@ -246,6 +246,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * @return the checkpoint that was saved
      * @throws IllegalArgumentException if the name is {@code null} or blank
      * @throws IllegalStateException if this scope has no history, see {@link #checkpoints()}, or was evicted
+     * @throws UnsupportedOperationException if this implementation of {@code AgenticScope} has no checkpoints at all,
+     *         which is what this default method throws
      */
     default AgenticScopeCheckpoint checkpoint(String name) {
         throw new UnsupportedOperationException(getClass().getName() + " does not support checkpoints");
@@ -291,6 +293,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * @throws IllegalArgumentException if the store of this scope holds no checkpoint with that id
      * @throws IllegalStateException if this scope has no history, see {@link #checkpoints()}, was evicted, or has a
      *         call of its root agent running
+     * @throws UnsupportedOperationException if this implementation of {@code AgenticScope} has no checkpoints at all,
+     *         which is what this default method throws
      */
     default void rollback(long checkpointId) {
         throw new UnsupportedOperationException(getClass().getName() + " does not support checkpoints");
@@ -322,6 +326,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * @throws IllegalArgumentException if the store of this scope holds no checkpoint with that id, the new memory
      *         id is {@code null}, or the agentic system already has a scope with it
      * @throws IllegalStateException if this scope has no history, see {@link #checkpoints()}, or was evicted
+     * @throws UnsupportedOperationException if this implementation of {@code AgenticScope} has no checkpoints at all,
+     *         which is what this default method throws
      */
     default AgenticScope fork(long checkpointId, Object newMemoryId) {
         throw new UnsupportedOperationException(getClass().getName() + " does not support checkpoints");

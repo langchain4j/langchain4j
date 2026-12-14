@@ -2,6 +2,7 @@ package dev.langchain4j.agentic;
 
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.googleai.GoogleAiGeminiChatModel;
@@ -12,6 +13,7 @@ import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.model.openai.OpenAiChatModelName;
 import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
 import java.time.Duration;
+import java.util.List;
 
 public class Models {
 
@@ -28,15 +30,7 @@ public class Models {
 
     private static final String OLLAMA_BASE_URL = OLLAMA_ENV_URL != null ? OLLAMA_ENV_URL : OLLAMA_DEFAULT_URL;
 
-    private static final ChatModel OPENAI_BASE_MODEL = OpenAiChatModel.builder()
-            .baseUrl(System.getenv("OPENAI_BASE_URL"))
-            .apiKey(System.getenv("OPENAI_API_KEY"))
-            .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-            .modelName(OpenAiChatModelName.GPT_4_O_MINI)
-                        .temperature(0.0)
-                        .logRequests(true)
-                        .logResponses(true)
-                        .build();
+    private static final ChatModel OPENAI_BASE_MODEL = openAiBaseModelBuilder().build();
 
     private static final ChatModel OPENAI_PLANNER_MODEL = OPENAI_BASE_MODEL;
 
@@ -132,6 +126,24 @@ public class Models {
             case OLLAMA -> OLLAMA_PLANNER_MODEL;
             case GEMINI -> GEMINI_PLANNER_MODEL;
         };
+    }
+
+    /**
+     * The planner model of the OpenAI provider, with a listener seeing the requests it is sent.
+     */
+    public static ChatModel plannerModel(ChatModelListener listener) {
+        return openAiBaseModelBuilder().listeners(List.of(listener)).build();
+    }
+
+    private static OpenAiChatModel.OpenAiChatModelBuilder openAiBaseModelBuilder() {
+        return OpenAiChatModel.builder()
+                .baseUrl(System.getenv("OPENAI_BASE_URL"))
+                .apiKey(System.getenv("OPENAI_API_KEY"))
+                .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
+                .modelName(OpenAiChatModelName.GPT_4_O_MINI)
+                .temperature(0.0)
+                .logRequests(true)
+                .logResponses(true);
     }
 
     public static StreamingChatModel streamingBaseModel() {

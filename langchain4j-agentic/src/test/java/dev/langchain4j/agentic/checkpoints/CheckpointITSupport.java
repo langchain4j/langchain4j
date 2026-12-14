@@ -13,14 +13,9 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.model.ModelProvider;
-import dev.langchain4j.model.chat.Capability;
-import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.chat.ChatRequestOptions;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
+import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
 import dev.langchain4j.model.chat.request.ChatRequest;
-import dev.langchain4j.model.chat.request.ChatRequestParameters;
-import dev.langchain4j.model.chat.response.ChatResponse;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -29,7 +24,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * What the integration tests of the checkpoints share: reading the executions of a monitor and the history of a
- * scope, a model that records the requests it is sent, and a store that stops as a crashed JVM does.
+ * scope, a listener recording the requests of a model, and a store that stops as a crashed JVM does.
  */
 final class CheckpointITSupport {
 
@@ -97,50 +92,18 @@ final class CheckpointITSupport {
         return conversation.toString();
     }
 
-    /** A model that records the requests it is sent. */
-    static final class RecordingChatModel implements ChatModel {
+    /** A listener of a model that records the requests the model is sent. */
+    static final class RecordedRequests implements ChatModelListener {
 
-        private final ChatModel delegate;
         private final List<ChatRequest> requests = new CopyOnWriteArrayList<>();
 
-        RecordingChatModel(ChatModel delegate) {
-            this.delegate = delegate;
+        @Override
+        public void onRequest(ChatModelRequestContext requestContext) {
+            requests.add(requestContext.chatRequest());
         }
 
         List<ChatRequest> requests() {
             return requests;
-        }
-
-        @Override
-        public ChatResponse chat(ChatRequest chatRequest) {
-            requests.add(chatRequest);
-            return delegate.chat(chatRequest);
-        }
-
-        @Override
-        public ChatResponse chat(ChatRequest chatRequest, ChatRequestOptions options) {
-            requests.add(chatRequest);
-            return delegate.chat(chatRequest, options);
-        }
-
-        @Override
-        public ChatRequestParameters defaultRequestParameters() {
-            return delegate.defaultRequestParameters();
-        }
-
-        @Override
-        public List<ChatModelListener> listeners() {
-            return delegate.listeners();
-        }
-
-        @Override
-        public ModelProvider provider() {
-            return delegate.provider();
-        }
-
-        @Override
-        public Set<Capability> supportedCapabilities() {
-            return delegate.supportedCapabilities();
         }
     }
 

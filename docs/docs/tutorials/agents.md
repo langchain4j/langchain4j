@@ -4114,7 +4114,7 @@ The copy of the `AgenticScope` that is saved after each agent, as described in t
 - `rollback(checkpointId)` gives the scope the content it had at a checkpoint, so that the next call goes on from there;
 - `fork(checkpointId, newMemoryId)` creates another `AgenticScope` of the same agentic system from a checkpoint, under another memory id, and leaves the first one as it is.
 
-The `InMemoryAgenticScopeStore` is a store of this kind, so setting it on the root agent of an agentic system is all it takes. The examples of this section use the styled writer, a writer followed by a loop that scores and edits the story until its style is good enough:
+The `InMemoryAgenticScopeStore` is a store of this kind, so setting it on the root agent of an agentic system is all it takes. The examples of this section use the styled writer, a writer followed by a loop that scores and edits the story until its style is good enough. It is built from the `CreativeWriter`, `StyleScorer` and `StyleEditor` agents of the [first sections](#sequential-workflow), with a name for each, and its interface has a `@MemoryId` parameter, since only a scope with a memory id is saved:
 
 ```java
 public interface StyledWriter extends AgenticScopeAccess {
@@ -4122,6 +4122,22 @@ public interface StyledWriter extends AgenticScopeAccess {
     @Agent
     String writeStoryWithStyle(@MemoryId String memoryId, @V("topic") String topic, @V("style") String style);
 }
+
+CreativeWriter writer = AgenticServices.agentBuilder(CreativeWriter.class)
+        .chatModel(BASE_MODEL)
+        .name("writer")
+        .outputKey("story")
+        .build();
+StyleScorer scorer = AgenticServices.agentBuilder(StyleScorer.class)
+        .chatModel(BASE_MODEL)
+        .name("scorer")
+        .outputKey("score")
+        .build();
+StyleEditor editor = AgenticServices.agentBuilder(StyleEditor.class)
+        .chatModel(BASE_MODEL)
+        .name("editor")
+        .outputKey("story")
+        .build();
 
 UntypedAgent review = AgenticServices.loopBuilder()
         .subAgents(scorer, editor)
@@ -4136,7 +4152,7 @@ StyledWriter styledWriter = AgenticServices.sequenceBuilder(StyledWriter.class)
         .build();
 ```
 
-As for recoverability, only an `AgenticScope` with a memory id is saved, so only such a scope has a history. For a scope without one, or whose store keeps no checkpoints, `checkpoints()` returns an empty list and the other three operations throw an `IllegalStateException`.
+Only such a scope has a history. For a scope without one, or whose store keeps no checkpoints, `checkpoints()` returns an empty list and the other three operations throw an `IllegalStateException`.
 
 #### The history of an AgenticScope
 
@@ -4175,7 +4191,7 @@ Each `AgenticScopeCheckpoint` has an `id`, which is a number growing with each s
 | `ROLLED_BACK` | after it was rolled back. The `source` is the checkpoint it was rolled back to. |
 | `FORKED` | when it was created as a fork. It is the first checkpoint of a fork, and its `source` is the scope and the checkpoint it comes from. |
 
-A history has a cost: every checkpoint is a copy of the whole scope, with all its agent invocations and its context, and one is saved at each step. For this reason the `InMemoryAgenticScopeStore` keeps at most 100 checkpoints for each scope, or the number passed to its constructor. When that number is exceeded it discards the oldest checkpoint saved for an agent, then, when there are none left, the oldest one saved for a call, and a named one only when nothing else is left. A checkpoint that was discarded is no longer listed. `evictAgenticScope` deletes the checkpoints together with the scope.
+A history has a cost: every checkpoint is a copy of the whole scope, with all its agent invocations and its context, and one is saved at each step. For this reason the `InMemoryAgenticScopeStore` keeps at most 100 checkpoints for each scope, or the number passed to its constructor. When that number is exceeded it discards the oldest checkpoint saved for an agent (`AGENT_COMPLETED`, `AGENT_SKIPPED` and `ASYNC_COMPLETED`), then, when there are none left, the oldest of the ones saved for a call or for the scope itself (`CREATED`, `SUSPENDED`, `CALL_ENDED`, `CALL_FAILED`, `ROLLED_BACK` and `FORKED`), and a named one only when nothing else is left. A checkpoint that was discarded is no longer listed. `evictAgenticScope` deletes the checkpoints together with the scope.
 
 To keep the checkpoints in a durable storage, implement `AgenticScopeCheckpointStore`, which adds three methods to the ones of `AgenticScopeStore`:
 
@@ -4223,7 +4239,7 @@ The second call does not invoke the writer: it resumes inside the sequence, with
 
 What the call after a rollback does depends on the checkpoint:
 
-- a checkpoint taken in the middle of a call, like the ones of an agent, makes the next call resume that call. What each pattern does then is in the table of the previous section, and it holds at any depth: a rollback to a checkpoint taken inside the review loop resumes inside it, in the same iteration;
+- a checkpoint taken in the middle of a call, like the ones of an agent, makes the next call resume that call. What each pattern does then is in the table of the section on [recoverability](#agenticscope-and-agentic-systems-recoverability), and it holds at any depth: a rollback to a checkpoint taken inside the review loop resumes inside it, in the same iteration;
 - a checkpoint taken when a call ended, or when the scope was created, leaves nothing to resume, so the next call is a new one. This is how the last answer of a conversation is regenerated, as shown below;
 - a `SUSPENDED` checkpoint leaves the scope waiting for its pending response again. Once it is completed, the next call goes on with the step after it.
 
@@ -4239,7 +4255,7 @@ The rolled back scope is saved, as the `ROLLED_BACK` checkpoint, before any chat
 
 #### Chat memories
 
-A rollback that left the chat memories of the agents as they are would resume from a past state with agents that remember the discarded steps. So an `AgenticScope` with a history also records the chat memory of each AI agent, when an invocation of that agent completes, and the one of the planner agent of a [supervisor](#pure-agentic-ai), each time it decided what to do next. These messages are saved with each checkpoint, and a rollback writes them back: the chat memory of each agent gets the messages it had at the checkpoint, through its own `ChatMemory`, so also in its `ChatMemoryStore` when it has one, and the chat memory of an agent that had none at the checkpoint is cleared and evicted.
+A rollback that left the chat memories of the agents as they are would resume from a past state with agents that remember the discarded steps. So an `AgenticScope` with a history also records the chat memory of each AI agent, when an invocation of that agent completes, and the one of the planner agent of a [supervisor](#pure-agentic-ai), each time it decided what to do next. These messages are saved with each checkpoint, so a store keeps a copy of every conversation for as long as it keeps the checkpoints, also after the `ChatMemoryStore` of an agent deleted it. A rollback writes them back: the chat memory of each agent gets the messages it had at the checkpoint, through its own `ChatMemory`, so also in its `ChatMemoryStore` when it has one, and the chat memory of an agent that had none at the checkpoint is cleared and evicted.
 
 This makes it possible to regenerate the last answer of a conversation. With the `ExpertRouterAgentWithMemory` of the section on [memory](#memory-and-context-engineering), whose experts have a chat memory each, built on an `InMemoryAgenticScopeStore`:
 
@@ -4268,7 +4284,7 @@ Not every chat memory follows a rollback:
 
 #### Going back to a decision
 
-Since a suspension is a checkpoint, a decision taken by a human can be taken again. In the following workflow an order is assessed by an agent, waits for the decision of a manager, and is then confirmed or rejected by one of two other agents:
+Since a suspension is a checkpoint, a decision taken by a human can be taken again. The following workflow implements the `OrderWorkflow` interface of the section on [recoverability](#agenticscope-and-agentic-systems-recoverability). An order is assessed by an agent, `assessor`, waits for the decision of a manager, and is then confirmed by the `fulfilment` agent or rejected by the `rejection` agent:
 
 ```java
 HumanInTheLoop manager = AgenticServices.humanInTheLoopBuilder()
@@ -4289,10 +4305,24 @@ OrderWorkflow orders = AgenticServices.sequenceBuilder(OrderWorkflow.class)
         .build();
 ```
 
-The manager approves the order and the customer gets a confirmation. When the approval is overruled, the scope is rolled back to the checkpoint of its suspension, where it is waiting for the decision again:
+The first call suspends the workflow. The manager approves the order and the next call returns the confirmation for the customer:
 
 ```java
+String order = "200 office chairs, delivered by Friday";
+try {
+    orders.processOrder("order-42", order);
+} catch (AgenticSystemSuspendedException e) {
+    // waiting for the manager
+}
+
 AgenticScope scope = orders.getAgenticScope("order-42");
+scope.completePendingResponse("approved");
+String confirmationLetter = orders.processOrder("order-42", order);
+```
+
+When the approval is overruled, the scope is rolled back to the checkpoint of its suspension, where it is waiting for the decision again:
+
+```java
 AgenticScopeCheckpoint suspension = scope.checkpoints().stream()
         .filter(checkpoint -> checkpoint.event() == AgenticScopeCheckpoint.Event.SUSPENDED)
         .findFirst().orElseThrow();
@@ -4300,7 +4330,7 @@ scope.rollback(suspension.id());
 
 scope.pendingResponseIds();                  // → ["decision-of-the-manager"]
 scope.completePendingResponse("rejected");
-String rejectionLetter = orders.process("order-42", order);
+String rejectionLetter = orders.processOrder("order-42", order);
 ```
 
 The assessment, made before the suspension, is not made again, and the history shows both decisions, the first one before the `ROLLED_BACK` checkpoint.

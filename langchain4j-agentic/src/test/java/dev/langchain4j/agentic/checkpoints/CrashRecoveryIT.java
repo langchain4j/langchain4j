@@ -17,7 +17,7 @@ import dev.langchain4j.agentic.Agents.StyleEditor;
 import dev.langchain4j.agentic.Agents.StyleScorer;
 import dev.langchain4j.agentic.UntypedAgent;
 import dev.langchain4j.agentic.checkpoints.CheckpointITSupport.CrashingStore;
-import dev.langchain4j.agentic.checkpoints.CheckpointITSupport.RecordingChatModel;
+import dev.langchain4j.agentic.checkpoints.CheckpointITSupport.RecordedRequests;
 import dev.langchain4j.agentic.observability.AgentMonitor;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
@@ -134,7 +134,8 @@ class CrashRecoveryIT {
         System.out.println("Done before the crash: " + doneBeforeTheCrash);
 
         // another instance of the supervisor, on what the store had when the JVM stopped
-        RecordingChatModel plannerModel = new RecordingChatModel(plannerModel());
+        RecordedRequests plannerRequests = new RecordedRequests();
+        ChatModel plannerModel = plannerModel(plannerRequests);
         AgentMonitor monitor = new AgentMonitor();
         BankSupervisor restarted = bankSupervisor(bank, plannerModel, store.survivor(), monitor);
 
@@ -152,10 +153,10 @@ class CrashRecoveryIT {
                 .doesNotContain(doneBeforeTheCrash);
 
         // the planner agent of the new instance started from the conversation saved before the crash
-        assertThat(plannerModel.requests()).isNotEmpty();
-        assertThat(plannerModel.requests().get(0).messages()).anyMatch(message -> message instanceof AiMessage);
+        assertThat(plannerRequests.requests()).isNotEmpty();
+        assertThat(plannerRequests.requests().get(0).messages()).anyMatch(message -> message instanceof AiMessage);
         System.out.println("First request of the planner agent after the crash:\n"
-                + conversationOf(plannerModel.requests().get(0)));
+                + conversationOf(plannerRequests.requests().get(0)));
         System.out.println("History: "
                 + described(restarted.getAgenticScope("transfer-1").checkpoints()));
     }

@@ -418,6 +418,6 @@ class DefaultAgenticScopeRootCallEndedTest {
     }
 
     private static PendingAsyncInvocation pending(String agentName, String outputKey) {
-        return new PendingAsyncInvocation(agentName, agentName, agentName, outputKey, java.util.Map.of(), false);
+        return new PendingAsyncInvocation(agentName, agentName, agentName, outputKey, Map.of(), false);
     }
 }
