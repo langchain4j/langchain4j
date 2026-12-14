@@ -30,7 +30,11 @@ public interface ToolLoopObserver {
     default void onToolExecuted(ToolExecution execution) {}
 
     /**
-     * Called when a response requests tools and the conversation continues.
+     * Called after the runner stores a response that requests tools and before it decides or executes
+     * the calls. The notification occurs even when the tools return immediately. In that case,
+     * {@link ToolLoopResult.ReturnedImmediately#finalResponse()} carries the response and
+     * {@link ToolLoopResult#intermediateResponses()} excludes it.
+     * Resuming a suspended round does not report its response a second time.
      *
      * @since 1.26.0
      */

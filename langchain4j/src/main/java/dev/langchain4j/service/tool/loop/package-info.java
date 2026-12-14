@@ -5,6 +5,9 @@
  * For each invocation, build a fresh {@link dev.langchain4j.service.tool.loop.ToolLoopRequest}
  * and pass it to {@link dev.langchain4j.service.tool.loop.ToolLoopRunner#run}.
  * The caller stores the system and user messages in chat memory before starting the run.
+ * If the model should see a different user message, supply it in the first request and set
+ * {@link dev.langchain4j.service.tool.loop.ToolLoopRequest.Builder#userMessageForModel}
+ * for follow-up requests built from memory.
  * The runner records AI messages and tool results, checks the round limit, runs tool guardrails and
  * policies, and asks the framework's model invoker for each response.
  * <p>

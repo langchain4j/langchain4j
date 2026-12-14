@@ -118,10 +118,7 @@ public sealed interface ToolCallResponse permits DefaultToolCallResponse {
     }
 }
 
-record DefaultToolCallResponse(
-        ChatResponse response,
-        int round,
-        InvocationContext invocationContext)
+record DefaultToolCallResponse(ChatResponse response, int round, InvocationContext invocationContext)
         implements ToolCallResponse {
 
     DefaultToolCallResponse(ToolCallResponse.Builder builder) {

@@ -1,0 +1,162 @@
+package dev.langchain4j.service.tool.loop;
+
+import static dev.langchain4j.service.tool.loop.ScriptedModel.ANSWER;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.USER;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.call;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.calls;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
+
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Function;
+import org.junit.jupiter.api.Test;
+
+class ToolRoundGatekeeperTest {
+
+    private final ToolLoopRunner runner = ToolLoopRunner.instance();
+
+    private static ToolRoundGatekeeper check(Function<ToolCallResponse, ToolCallResponseVerdict> decision) {
+        return new ToolRoundGatekeeper() {
+            @Override
+            public ToolCallResponseVerdict decideOnResponse(ToolCallResponse response) {
+                return decision.apply(response);
+            }
+        };
+    }
+
+    @Test
+    void text_needs_no_budget_and_skips_every_gatekeeper() {
+        var config = ToolLoopConfig.builder()
+                .maxToolCallingRoundTrips(0)
+                .gatekeepers(List.of(check(input -> {
+                    throw new AssertionError("Unexpected check");
+                })))
+                .build();
+        var model = new ScriptedModel(ANSWER);
+
+        var result = runner.run(model.request(config).build()).join();
+
+        assertThat(result)
+                .isInstanceOf(ToolLoopResult.Completed.class)
+                .returns(List.of(), ToolLoopResult::toolExecutions)
+                .returns(List.of(), ToolLoopResult::intermediateResponses);
+    }
+
+    @Test
+    void two_calls_consume_one_round_and_the_final_answer_is_free() {
+        var first = calls(call("1", "weather"), call("2", "weather"));
+        var second = calls(call("3", "weather"));
+        var model = new ScriptedModel(first, second, ANSWER);
+        var checked = new ArrayList<ToolCallResponse>();
+        var config = ToolLoopConfig.builder()
+                .maxToolCallingRoundTrips(2)
+                .gatekeepers(List.of(check(input -> {
+                    checked.add(input);
+                    return ToolCallResponseVerdict.proceed();
+                })))
+                .build();
+
+        var result = runner.run(model.request(config).build()).join();
+
+        assertThat(result.toolExecutions()).hasSize(3);
+        assertThat(checked)
+                .allSatisfy(input -> assertThat(input.invocationContext()).isSameAs(model.invocation))
+                .extracting(ToolCallResponse::round, ToolCallResponse::response)
+                .containsExactly(tuple(1, first), tuple(2, second));
+    }
+
+    @Test
+    void the_limit_precedes_custom_checks_and_keeps_the_rejected_round_out_of_memory() {
+        var allowed = calls(call("1", "weather"));
+        var rejected = calls(call("2", "weather"));
+        var model = new ScriptedModel(allowed, rejected);
+        var memory = MessageWindowChatMemory.withMaxMessages(10);
+        memory.add(USER);
+        var checked = new ArrayList<Integer>();
+        var executed = new ArrayList<String>();
+        var config = ToolLoopConfig.builder()
+                .maxToolCallingRoundTrips(1)
+                .gatekeepers(List.of(check(input -> {
+                    checked.add(input.round());
+                    return ToolCallResponseVerdict.proceed();
+                })))
+                .build();
+        var request = model.request(config)
+                .chatMemory(memory)
+                .staticToolResolver(() -> List.of(ScriptedModel.tool("weather", (call, id) -> {
+                    executed.add(call.id());
+                    return "rain";
+                })))
+                .build();
+
+        assertThatThrownBy(() -> runner.run(request).join())
+                .cause()
+                .hasMessage("Something is wrong, exceeded 1 tool calling round trips (maxToolCallingRoundTrips)");
+        assertThat(checked).containsExactly(1);
+        assertThat(executed).containsExactly("1");
+        assertThat(memory.messages())
+                .hasSize(3)
+                .startsWith(USER, allowed.aiMessage())
+                .last()
+                .isInstanceOf(ToolExecutionResultMessage.class);
+    }
+
+    @Test
+    void a_zero_limit_cannot_be_removed_with_an_empty_gatekeeper_list() {
+        var model = new ScriptedModel(calls(call("1", "weather")));
+        var request = model.request(ToolLoopConfig.builder()
+                        .maxToolCallingRoundTrips(0)
+                        .gatekeepers(List.of())
+                        .build())
+                .build();
+
+        assertThatThrownBy(() -> runner.run(request).join())
+                .cause()
+                .hasMessageContaining("exceeded 0 tool calling round trips");
+    }
+
+    @Test
+    void the_first_failure_stops_checks_before_memory_or_execution_and_retains_its_cause() {
+        var failure = new IllegalArgumentException("too many calls");
+        var order = new ArrayList<String>();
+        var config = ToolLoopConfig.builder()
+                .gatekeepers(List.of(
+                        check(input -> {
+                            order.add("first");
+                            return ToolCallResponseVerdict.proceed();
+                        }),
+                        check(input -> {
+                            order.add("second");
+                            return ToolCallResponseVerdict.fail(failure);
+                        }),
+                        check(input -> {
+                            throw new AssertionError("Unexpected check");
+                        })))
+                .build();
+        var memory = MessageWindowChatMemory.withMaxMessages(10);
+        var model = new ScriptedModel(calls(call("1", "weather")));
+        var request = model.request(config).chatMemory(memory).build();
+
+        assertThatThrownBy(() -> runner.run(request).join()).hasCauseReference(failure);
+        assertThat(order).containsExactly("first", "second");
+        assertThat(memory.messages()).isEmpty();
+    }
+
+    @Test
+    void a_null_verdict_identifies_the_gatekeeper_and_decision_point() {
+        var gatekeeper = check(input -> null);
+        var model = new ScriptedModel(calls(call("1", "weather")));
+        var config = ToolLoopConfig.builder().gatekeepers(List.of(gatekeeper)).build();
+
+        assertThatThrownBy(() -> runner.run(model.request(config).build()).join())
+                .cause()
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage(
+                        "The gatekeeper %s returned null for decideOnResponse",
+                        gatekeeper.getClass().getName());
+    }
+}

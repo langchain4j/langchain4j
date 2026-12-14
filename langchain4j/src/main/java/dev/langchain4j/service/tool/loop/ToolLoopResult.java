@@ -69,13 +69,9 @@ public interface ToolLoopResult {
     ReturnBehavior returnBehavior(String toolName);
 
     private static ChatResponse aggregate(ChatResponse response, Optional<TokenUsage> usage) {
-        var metadata = response.metadata()
-                .toBuilder()
-                .tokenUsage(usage.orElse(null))
-                .build();
-        return response.toBuilder()
-                .metadata(metadata)
-                .build();
+        var metadata =
+                response.metadata().toBuilder().tokenUsage(usage.orElse(null)).build();
+        return response.toBuilder().metadata(metadata).build();
     }
 
     /**
@@ -148,10 +144,8 @@ public interface ToolLoopResult {
             private Builder(Completed source) {
                 this.intermediateResponses = source.intermediateResponses();
                 this.toolExecutions = source.toolExecutions();
-                this.aggregateTokenUsage = source.aggregateTokenUsage()
-                        .orElse(null);
-                this.lastChatRequest = source.lastChatRequest()
-                        .orElse(null);
+                this.aggregateTokenUsage = source.aggregateTokenUsage().orElse(null);
+                this.lastChatRequest = source.lastChatRequest().orElse(null);
                 this.returnBehaviors = ((RunnerResult) source).returnBehaviors();
                 this.finalResponse = source.finalResponse();
                 this.messages = source.messages();
@@ -308,10 +302,8 @@ public interface ToolLoopResult {
             private Builder(ReturnedImmediately source) {
                 this.intermediateResponses = source.intermediateResponses();
                 this.toolExecutions = source.toolExecutions();
-                this.aggregateTokenUsage = source.aggregateTokenUsage()
-                        .orElse(null);
-                this.lastChatRequest = source.lastChatRequest()
-                        .orElse(null);
+                this.aggregateTokenUsage = source.aggregateTokenUsage().orElse(null);
+                this.lastChatRequest = source.lastChatRequest().orElse(null);
                 this.returnBehaviors = ((RunnerResult) source).returnBehaviors();
                 this.finalResponse = source.finalResponse();
                 this.lastRoundToolExecutions = source.lastRoundToolExecutions();
@@ -467,10 +459,8 @@ public interface ToolLoopResult {
             private Builder(Suspended source) {
                 this.intermediateResponses = source.intermediateResponses();
                 this.toolExecutions = source.toolExecutions();
-                this.aggregateTokenUsage = source.aggregateTokenUsage()
-                        .orElse(null);
-                this.lastChatRequest = source.lastChatRequest()
-                        .orElse(null);
+                this.aggregateTokenUsage = source.aggregateTokenUsage().orElse(null);
+                this.lastChatRequest = source.lastChatRequest().orElse(null);
                 this.returnBehaviors = ((RunnerResult) source).returnBehaviors();
                 this.suspendedResponse = source.suspendedResponse();
                 this.toolApprovalRequest = source.toolApprovalRequest();

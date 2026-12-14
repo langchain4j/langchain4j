@@ -72,8 +72,7 @@ public sealed interface CompensatedToolExecution permits DefaultCompensatedToolE
         private Builder(CompensatedToolExecution source) {
             this.toolExecution = source.toolExecution();
             this.reason = source.reason();
-            this.compensationError = source.compensationError()
-                    .orElse(null);
+            this.compensationError = source.compensationError().orElse(null);
         }
 
         /**
@@ -118,9 +117,7 @@ public sealed interface CompensatedToolExecution permits DefaultCompensatedToolE
 }
 
 record DefaultCompensatedToolExecution(
-        ToolExecution toolExecution,
-        CompensationReason reason,
-        Optional<Throwable> compensationError)
+        ToolExecution toolExecution, CompensationReason reason, Optional<Throwable> compensationError)
         implements CompensatedToolExecution {
 
     DefaultCompensatedToolExecution(CompensatedToolExecution.Builder builder) {

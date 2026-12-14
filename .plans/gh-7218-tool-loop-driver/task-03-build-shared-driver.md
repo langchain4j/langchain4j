@@ -13,7 +13,7 @@ Every design decision is recorded in [PLAN.md](PLAN.md#agreed-decisions) (decide
 Implement in order; each step leaves the module compiling and its tests passing, and each is implemented in its own session and reviewed uncommitted.
 
 - [x] [03a · API surface](task-03a-api-surface.md)
-- [ ] [03b · The loop on the sync() profile](task-03b-sync-loop.md)
+- [x] [03b · The loop on the sync() profile](task-03b-sync-loop.md)
 - [ ] [03c · Policy, suspension, compensation, and reuse](task-03c-policy-suspension-compensation.md)
 - [ ] [03d · The async() and asyncDecisionsOnly() profiles](task-03d-async-profiles.md)
 - [ ] [03e · Eager starts and cancellation](task-03e-eager-starts-and-cancellation.md)

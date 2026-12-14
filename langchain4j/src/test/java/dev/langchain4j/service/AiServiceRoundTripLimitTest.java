@@ -46,10 +46,8 @@ class AiServiceRoundTripLimitTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
     private static final String LIMIT_EXCEEDED =
             "Something is wrong, exceeded 1 tool calling round trips (maxToolCallingRoundTrips)";
-    private static final ToolSpecification PING = ToolSpecification.builder()
-            .name("ping")
-            .description("Pings")
-            .build();
+    private static final ToolSpecification PING =
+            ToolSpecification.builder().name("ping").description("Pings").build();
 
     enum Mode {
         BLOCKING,
@@ -340,8 +338,10 @@ class AiServiceRoundTripLimitTest {
             if (event instanceof AiServiceStreamingEvent.FinalResponseEvent finalResponse) {
                 answer.complete(finalResponse.chatResponse().aiMessage().text());
             } else if (event instanceof CompleteToolCallEvent completeToolCall) {
-                announcedCalls.accept(
-                        completeToolCall.completeToolCall().toolExecutionRequest().id());
+                announcedCalls.accept(completeToolCall
+                        .completeToolCall()
+                        .toolExecutionRequest()
+                        .id());
             }
         }
 

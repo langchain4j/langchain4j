@@ -5,14 +5,6 @@ import static dev.langchain4j.data.message.ChatMessageType.TOOL_EXECUTION_RESULT
 import static dev.langchain4j.data.message.ChatMessageType.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
@@ -36,6 +28,14 @@ import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.ToolServiceResult;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -48,10 +48,8 @@ class FrameworkWholeLoopDelegationTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
     private static final String MEMORY_ID = "conversation-1";
     private static final String FRAMEWORK_THREAD = "framework-worker";
-    private static final ToolSpecification LOOKUP = ToolSpecification.builder()
-            .name("lookup")
-            .description("Looks up")
-            .build();
+    private static final ToolSpecification LOOKUP =
+            ToolSpecification.builder().name("lookup").description("Looks up").build();
 
     private static final ToolExecutionRequest LOOKUP_CALL = ToolExecutionRequest.builder()
             .id("1")
