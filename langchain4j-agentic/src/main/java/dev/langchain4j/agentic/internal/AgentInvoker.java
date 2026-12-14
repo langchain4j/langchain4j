@@ -13,6 +13,7 @@ import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.service.ParameterNameResolver;
 import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.lang.reflect.Parameter;
 import java.util.List;
 import java.util.Map;
@@ -48,8 +49,12 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
     private Object internalInvoke(DefaultAgenticScope agenticScope, AgentListener listener, Object agent, AgentInvocationArguments args,
                                   AgentModelResponse modelResponse) {
         Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> callerParameters = LangChain4jManaged.current();
-        LangChain4jManaged.setCurrent(
-                Map.of(AgenticScope.class, agenticScope, AgentModelResponse.class, modelResponse));
+        Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> managedParameters =
+                callerParameters == null ? new HashMap<>() : new HashMap<>(callerParameters);
+        managedParameters.put(AgenticScope.class, agenticScope);
+        managedParameters.put(AgentModelResponse.class, modelResponse);
+        managedParameters.put(CurrentAgentInvocation.class, new CurrentAgentInvocation(this));
+        LangChain4jManaged.setCurrent(managedParameters);
         try {
             return method().invoke(agent, args.positionalArgs());
         } catch (Exception e) {

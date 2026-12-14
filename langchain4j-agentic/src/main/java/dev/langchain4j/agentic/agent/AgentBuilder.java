@@ -19,6 +19,7 @@ import dev.langchain4j.agentic.declarative.TypedKey;
 import dev.langchain4j.agentic.internal.AgentUtil;
 import dev.langchain4j.agentic.internal.AgenticScopeOwner;
 import dev.langchain4j.agentic.internal.Context;
+import dev.langchain4j.agentic.internal.CurrentAgentInvocation;
 import dev.langchain4j.agentic.internal.InternalAgent;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
@@ -281,10 +282,14 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
         }
 
         if (agentListener != null) {
-            aiServices.beforeToolExecution(
-                    beforeToolExecution -> beforeAgentToolExecution(agentListener, agent, beforeToolExecution));
-            aiServices.afterToolExecution(
-                    afterToolExecution -> afterAgentToolExecution(agentListener, agent, afterToolExecution));
+            aiServices.beforeToolExecution(beforeToolExecution -> beforeAgentToolExecution(
+                    agentListener,
+                    CurrentAgentInvocation.resolve(agent, beforeToolExecution.invocationContext()),
+                    beforeToolExecution));
+            aiServices.afterToolExecution(afterToolExecution -> afterAgentToolExecution(
+                    agentListener,
+                    CurrentAgentInvocation.resolve(agent, afterToolExecution.invocationContext()),
+                    afterToolExecution));
         }
 
         if (compensateOnError) {
