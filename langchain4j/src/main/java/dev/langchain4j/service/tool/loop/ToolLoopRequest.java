@@ -225,6 +225,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
     final class Builder {
 
         private static final StaticToolResolver NO_TOOLS = List::of;
+        static final ToolLoopObserver NO_OP_OBSERVER = new ToolLoopObserver() {};
 
         final ToolLoopConfig config;
         InvocationContext invocationContext;
@@ -245,7 +246,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         ChatRequestParameters requestParametersAfterTools;
         GuardrailRequestParams guardrailRequestParams;
         String methodKey;
-        ToolLoopObserver observer = new ToolLoopObserver() {};
+        ToolLoopObserver observer = NO_OP_OBSERVER;
         CompletableFuture<?> cancellation;
 
         private Builder(ToolLoopConfig config) {

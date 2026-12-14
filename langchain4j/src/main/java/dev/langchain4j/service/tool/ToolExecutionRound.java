@@ -384,10 +384,10 @@ public final class ToolExecutionRound {
     }
 
     /**
-     * Fails a blocking round whose calls have all ended, when a call failed with an exception that ends the invocation,
-     * right before the caller rethrows {@code errorToRethrow}, the way the non-blocking modes fail a round: it fires a
-     * {@link ToolExecutedEvent} for each call that ended, with the request it
-     * was executed with, tells cross-agent compensation about the calls that ran successfully and that a call failed,
+     * Fails a blocking round after all started calls have ended, including when an observer stopped the round
+     * before any call started. Before the caller rethrows {@code errorToRethrow}, this method fires a
+     * {@link ToolExecutedEvent} for each call that ended, with the request it was executed with,
+     * tells cross-agent compensation about the successful calls and the round failure,
      * and rolls back the compensable tools that ran successfully in this round and in the earlier rounds, when
      * compensation on tool errors is enabled. A failure of a listener, of cross-agent compensation or of the rollback
      * is added as suppressed to {@code errorToRethrow}, and so is the failure of a compensating action, which does not
@@ -395,7 +395,7 @@ public final class ToolExecutionRound {
      *
      * <p>
      * When the LLM response of the round is in the history, the chat memory also gets a result for each of its calls,
-     * so that none of them is left without one, also the calls that did not run because a call before them failed.
+     * including those that did not run because a callback or an earlier call failed.
      * </p>
      *
      * @param callsInHistory        the calls of the LLM response of the round, in its order, when the response is in the

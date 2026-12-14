@@ -24,6 +24,14 @@ import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
+import dev.langchain4j.service.tool.policy.ToolCallApproverRequest;
+import dev.langchain4j.service.tool.policy.ToolCallApproverResult;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
 import dev.langchain4j.spi.CapturedContext;
 import dev.langchain4j.spi.ExecutorProvider;
 import java.util.ArrayList;
@@ -83,6 +91,51 @@ class ToolLoopExecutionProfileTest {
                         result -> assertThat(result)
                                 .returns("rain", ToolExecutionResultMessage::text)
                                 .returns("1", ToolExecutionResultMessage::id));
+    }
+
+    @Test
+    void sync_uses_only_decide_for_the_policy_and_approver_on_the_calling_thread() {
+        var caller = Thread.currentThread();
+        var model = new ScriptedModel(calls(call("1", "weather")), ANSWER);
+        var decisions = new ArrayList<String>();
+        var policy = new ToolCallPolicy() {
+            @Override
+            public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
+                assertThat(Thread.currentThread()).isSameAs(caller);
+                assertThat(CurrentInvocation.invocationId()).isEqualTo(model.invocation.invocationId());
+                decisions.add("policy");
+                return ToolCallPolicyResult.from(ToolCallPolicyDecision.requireApproval());
+            }
+
+            @Override
+            public CompletableFuture<ToolCallPolicyResult> decideAsync(ToolCallPolicyRequest request) {
+                throw new AssertionError("Unexpected policy decideAsync");
+            }
+        };
+        var approver = new ToolCallApprover() {
+            @Override
+            public ToolCallApproverResult decide(ToolCallApproverRequest request) {
+                assertThat(Thread.currentThread()).isSameAs(caller);
+                assertThat(CurrentInvocation.invocationId()).isEqualTo(model.invocation.invocationId());
+                decisions.add("approver");
+                return ToolCallApproverResult.from(ToolCallApproverDecision.approve());
+            }
+
+            @Override
+            public CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
+                throw new AssertionError("Unexpected approver decideAsync");
+            }
+        };
+        var config = ToolLoopConfig.builder()
+                .toolCallPolicy(policy)
+                .toolCallApprover(approver)
+                .build();
+        var request = model.request(config).methodKey("forecast").build();
+
+        var result = ToolLoopRunner.instance().run(request).join();
+
+        assertThat(result.toolExecutions()).singleElement().returns("rain", ToolExecution::result);
+        assertThat(decisions).containsExactly("policy", "approver");
     }
 
     @Test

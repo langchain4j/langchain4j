@@ -8,6 +8,7 @@ Run the same loop on the two other profiles, each calling only its own contracts
 
 - Implement the package-private operations behind each profile, so the runner calls the profile polymorphically (Execution profile row): `async()` uses `decideAsync`, `addAsync`, `executeAsync`; `asyncDecisionsOnly()` uses `decideAsync`, `add`, `execute`.
 - Keep `sync()` free of asynchronous hops, so everything runs on the calling thread and its future is complete when `run` returns.
+- Revisit `compensationObserverFailures` for [decision 4b](PLAN.md#observer-failures). Test rollback reporting on another thread and ensure all writes finish and are visible before `start().whenComplete` attaches failures in report order. Protect the collection if callbacks can overlap.
 
 ## Tests
 

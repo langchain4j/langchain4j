@@ -34,6 +34,7 @@ import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolProviderRequest;
 import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.service.tool.ToolServiceContext;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.search.ToolSearchRequest;
 import dev.langchain4j.service.tool.search.ToolSearchResult;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
@@ -133,7 +134,8 @@ class ToolLoopRunnerTest {
                 .returns(ANSWER, ToolLoopResult.Completed::finalResponse)
                 .returns(List.of(USER, ANSWER.aiMessage()), ToolLoopResult.Completed::messages)
                 .returns(List.of(), ToolLoopResult::toolExecutions);
-        assertThat(((RunnerResult) result).initialTools()).containsSame(ToolServiceContext.Empty.INSTANCE);
+        assertThat(((RunnerResult) result).initialTools().map(InitialTools::context))
+                .containsSame(ToolServiceContext.Empty.INSTANCE);
     }
 
     @Test
@@ -272,7 +274,13 @@ class ToolLoopRunnerTest {
         assertThat(result.lastRoundToolExecutions())
                 .extracting(ToolExecution::result)
                 .containsExactly("rain", "done");
-        assertThat(((RunnerResult) result).initialTools().orElseThrow().tools()).containsOnlyKeys("weather");
+        assertThat(((RunnerResult) result.toBuilder().build()).initialTools()).isEmpty();
+        assertThat(((RunnerResult) result)
+                        .initialTools()
+                        .orElseThrow()
+                        .context()
+                        .tools())
+                .containsOnlyKeys("weather");
         assertThat(memory.messages())
                 .hasSize(6)
                 .startsWith(USER, first.aiMessage())
@@ -354,6 +362,64 @@ class ToolLoopRunnerTest {
     }
 
     @Test
+    void a_reprompt_uses_the_initial_tools_with_a_fresh_round_budget_and_its_own_history() {
+        var resolutions = new AtomicInteger();
+        var config = defaults.toBuilder().maxToolCallingRoundTrips(1).build();
+        var model = new ScriptedModel(first, ANSWER, ANSWER);
+        var original = model.request(config)
+                .staticToolResolver(() -> {
+                    resolutions.incrementAndGet();
+                    return List.of(WEATHER);
+                })
+                .build();
+        var previous = runner.run(original).join();
+        var retry = UserMessage.from("Try again");
+        var reprompt = original.toBuilder()
+                .firstRequest(null)
+                .firstResponse(second)
+                .messages(List.of(retry))
+                .staticToolResolver(null)
+                .reusingToolsOf(previous)
+                .build();
+
+        var result = (ToolLoopResult.Completed) runner.run(reprompt).join();
+
+        assertThat(resolutions).hasValue(1);
+        assertThat(model.requests).hasSize(3);
+        assertThat(result.messages())
+                .hasSize(4)
+                .startsWith(retry, second.aiMessage())
+                .endsWith(ANSWER.aiMessage());
+        assertThat(result.toolExecutions()).singleElement().returns("rain", ToolExecution::result);
+        assertThat(result.intermediateResponses()).containsExactly(second);
+    }
+
+    @Test
+    void a_reprompt_reuses_initial_dynamic_tools_and_refreshes_them_only_after_execution() {
+        var model = new ScriptedModel(first, ANSWER, ANSWER);
+        var refreshes = new AtomicInteger();
+        var request = model.request(defaults)
+                .staticToolResolver(List::of)
+                .dynamicToolProviders(List.of(input -> {
+                    var value = "forecast %s".formatted(refreshes.incrementAndGet());
+                    return new ToolProviderResult(List.of(tool("weather", (call, id) -> value)));
+                }))
+                .build();
+        var previous = runner.run(request).join();
+        var reprompt = request.toBuilder()
+                .firstRequest(null)
+                .firstResponse(second)
+                .staticToolResolver(null)
+                .reusingToolsOf(previous)
+                .build();
+
+        var result = runner.run(reprompt).join();
+
+        assertThat(refreshes).hasValue(3);
+        assertThat(result.toolExecutions()).singleElement().returns("forecast 1", ToolExecution::result);
+    }
+
+    @Test
     void search_exposes_found_tools_only_on_subsequent_requests() {
         var search = ToolSpecification.builder().name("search").build();
         var strategy = new ToolSearchStrategy() {
@@ -368,16 +434,30 @@ class ToolLoopRunnerTest {
                 return new ToolSearchResult(List.of("weather"), "found");
             }
         };
-        var config = defaults.toBuilder().toolSearchStrategy(strategy).build();
-        var model = new ScriptedModel(calls(call("1", "search")), second, ANSWER);
+        var config = defaults.toBuilder()
+                .toolSearchStrategy(strategy)
+                .toolCallPolicy(ToolCallPolicy.requireApprovalFor("search"))
+                .build();
+        var model = new ScriptedModel(calls(call("1", "search")), second, ANSWER, calls(call("3", "search")), ANSWER);
+        var request = model.request(config).methodKey("forecast").build();
+        var result = runner.run(request).join();
+        var reprompt = request.toBuilder()
+                .staticToolResolver(null)
+                .reusingToolsOf(result)
+                .build();
 
-        var result = runner.run(model.request(config).build()).join();
+        var reused = runner.run(reprompt).join();
 
         var discovered = List.of(search, WEATHER.toolSpecification());
         assertThat(model.requests)
                 .extracting(ChatRequest::toolSpecifications)
-                .containsExactly(List.of(search), discovered, discovered);
-        assertThat(((RunnerResult) result).initialTools().orElseThrow().effectiveTools())
+                .containsExactly(List.of(search), discovered, discovered, List.of(search), discovered);
+        assertThat(reused.toolExecutions()).singleElement().returns("found", ToolExecution::result);
+        assertThat(((RunnerResult) result)
+                        .initialTools()
+                        .orElseThrow()
+                        .context()
+                        .effectiveTools())
                 .containsExactly(search);
         assertThat(result.toolExecutions()).extracting(ToolExecution::result).containsExactly("found", "rain");
     }

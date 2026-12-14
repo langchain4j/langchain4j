@@ -78,7 +78,9 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
     UnknownToolHandler unknownToolHandler();
 
     /**
-     * Returns whether to attempt compensation on failure or cancellation.
+     * Returns whether to attempt compensation on tool errors or cancellation.
+     * Tool errors include failed policy or approver decisions and tool guardrail failures.
+     * A gatekeeper rejection or a failed model call does not roll back earlier rounds.
      *
      * @since 1.26.0
      */
@@ -170,7 +172,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
     @Experimental
     final class Builder {
 
-        private static final ToolExecutionObserver NO_OP_OBSERVER = new ToolExecutionObserver() {};
+        static final ToolExecutionObserver NO_OP_OBSERVER = new ToolExecutionObserver() {};
 
         int maxToolCallingRoundTrips = 100;
         ChatRequestTransformer chatRequestTransformer = (request, memoryId) -> request;
@@ -282,7 +284,8 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
         }
 
         /**
-         * Enables or disables compensation on failure or cancellation. Disabled by default.
+         * Enables or disables {@link ToolLoopConfig#compensateOnToolErrors() compensation on tool errors
+         * or cancellation}. Disabled by default.
          *
          * @since 1.26.0
          */

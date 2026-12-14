@@ -8,6 +8,9 @@ import dev.langchain4j.Experimental;
  * A single wait defers a call. The first failure ends the run. Text answers and a previously
  * checked round being resumed skip these checks.
  * <p>
+ * A gatekeeper failure, including the round limit, leaves successful tools from earlier rounds
+ * in place. It triggers neither compensation nor {@link ToolExecutionObserver#onToolExecutionError}.
+ * <p>
  * Returning {@code null} from either method fails the run with an {@link IllegalStateException}
  * that names the gatekeeper class and the decision point.
  *
