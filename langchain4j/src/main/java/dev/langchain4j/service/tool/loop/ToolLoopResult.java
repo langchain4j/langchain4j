@@ -12,6 +12,7 @@ import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.search.ToolSearchService;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -229,6 +230,10 @@ public interface ToolLoopResult {
             public Completed build() {
                 return new DefaultCompleted(this, Optional.empty());
             }
+
+            Completed build(InitialTools initialTools) {
+                return new DefaultCompleted(this, Optional.of(initialTools));
+            }
         }
     }
 
@@ -386,6 +391,10 @@ public interface ToolLoopResult {
              */
             public ReturnedImmediately build() {
                 return new DefaultReturnedImmediately(this, Optional.empty());
+            }
+
+            ReturnedImmediately build(InitialTools initialTools) {
+                return new DefaultReturnedImmediately(this, Optional.of(initialTools));
             }
         }
     }
@@ -555,14 +564,20 @@ public interface ToolLoopResult {
             public Suspended build() {
                 return new DefaultSuspended(this, Optional.empty());
             }
+
+            Suspended build(InitialTools initialTools) {
+                return new DefaultSuspended(this, Optional.of(initialTools));
+            }
         }
     }
 }
 
+record InitialTools(ToolServiceContext context, Optional<ToolSearchService> search) {}
+
 sealed interface RunnerResult extends ToolLoopResult
         permits DefaultCompleted, DefaultReturnedImmediately, DefaultSuspended {
 
-    Optional<ToolServiceContext> initialTools();
+    Optional<InitialTools> initialTools();
 
     static Optional<TokenUsage> usage(List<ChatResponse> intermediate, ChatResponse last) {
         return Stream.concat(intermediate.stream(), Stream.of(last))
@@ -588,10 +603,10 @@ record DefaultCompleted(
         Map<String, ReturnBehavior> returnBehaviors,
         ChatResponse finalResponse,
         List<ChatMessage> messages,
-        Optional<ToolServiceContext> initialTools)
+        Optional<InitialTools> initialTools)
         implements ToolLoopResult.Completed, RunnerResult {
 
-    DefaultCompleted(ToolLoopResult.Completed.Builder builder, Optional<ToolServiceContext> initialTools) {
+    DefaultCompleted(ToolLoopResult.Completed.Builder builder, Optional<InitialTools> initialTools) {
         this(
                 List.copyOf(ensureNotNull(builder.intermediateResponses, "intermediateResponses")),
                 List.copyOf(ensureNotNull(builder.toolExecutions, "toolExecutions")),
@@ -613,11 +628,11 @@ record DefaultReturnedImmediately(
         Map<String, ReturnBehavior> returnBehaviors,
         ChatResponse finalResponse,
         List<ToolExecution> lastRoundToolExecutions,
-        Optional<ToolServiceContext> initialTools)
+        Optional<InitialTools> initialTools)
         implements ToolLoopResult.ReturnedImmediately, RunnerResult {
 
     DefaultReturnedImmediately(
-            ToolLoopResult.ReturnedImmediately.Builder builder, Optional<ToolServiceContext> initialTools) {
+            ToolLoopResult.ReturnedImmediately.Builder builder, Optional<InitialTools> initialTools) {
         this(
                 List.copyOf(ensureNotNull(builder.intermediateResponses, "intermediateResponses")),
                 List.copyOf(ensureNotNull(builder.toolExecutions, "toolExecutions")),
@@ -640,10 +655,10 @@ record DefaultSuspended(
         ChatResponse suspendedResponse,
         ToolApprovalRequest toolApprovalRequest,
         List<ChatMessage> messages,
-        Optional<ToolServiceContext> initialTools)
+        Optional<InitialTools> initialTools)
         implements ToolLoopResult.Suspended, RunnerResult {
 
-    DefaultSuspended(ToolLoopResult.Suspended.Builder builder, Optional<ToolServiceContext> initialTools) {
+    DefaultSuspended(ToolLoopResult.Suspended.Builder builder, Optional<InitialTools> initialTools) {
         this(
                 List.copyOf(ensureNotNull(builder.intermediateResponses, "intermediateResponses")),
                 List.copyOf(ensureNotNull(builder.toolExecutions, "toolExecutions")),

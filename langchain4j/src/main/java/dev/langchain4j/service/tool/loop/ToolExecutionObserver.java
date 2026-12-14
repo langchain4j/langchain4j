@@ -32,8 +32,12 @@ public interface ToolExecutionObserver {
     default void onToolExecuted(ToolExecution execution) {}
 
     /**
-     * Called when a round reports a tool execution error or fails.
+     * Called after registration of the round's compensable executions when a tool reports
+     * an error or the round fails during a policy decision, approval, guardrail check,
+     * {@link ToolLoopObserver#onIntermediateResponse} or tool execution.
      * A workflow can use this notification to roll back earlier executions.
+     * Gatekeeper failures (including the round limit) and model call failures trigger
+     * neither this callback nor compensation of earlier rounds.
      *
      * @since 1.26.0
      */
@@ -41,6 +45,7 @@ public interface ToolExecutionObserver {
 
     /**
      * Reports a successful execution with an action that a workflow can retain for a later rollback.
+     * A tool that succeeded is reported even if an output guardrail rewrote or rejected its result.
      * The execution carries the result as the tool returned it, before output guardrails.
      * Pass that execution to {@link ToolCompensatingAction#compensate} when rolling back
      * and wait for the returned future to complete before undoing the next execution.

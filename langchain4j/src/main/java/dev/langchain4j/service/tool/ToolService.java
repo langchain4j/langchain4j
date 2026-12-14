@@ -174,7 +174,8 @@ public class ToolService {
 
     private Consumer<BeforeToolExecution> beforeToolExecution = null;
     private Consumer<ToolExecution> afterToolExecution = null;
-    private BiConsumer<ToolExecution, Consumer<ToolExecution>> onCompensableToolExecution = null;
+    private BiConsumer<ToolExecution, ToolCompensatingAction> onCompensableToolExecution;
+    private Consumer<CompensatedToolExecution> onToolCompensated;
     private Consumer<InvocationContext> onToolExecutionError = null;
     private ToolCallPolicy toolCallPolicy;
     private ToolCallApprover toolCallApprover;
@@ -1147,10 +1148,35 @@ public class ToolService {
     }
 
     public void onCompensableToolExecution(BiConsumer<ToolExecution, Consumer<ToolExecution>> onCompensableToolExecution) {
+        onCompensableToolExecutionWithAction((onCompensableToolExecution == null)
+                ? null
+                : (execution, action) -> onCompensableToolExecution.accept(
+                        execution, tool -> action.compensate(tool).join()));
+    }
+
+    /**
+     * Registers a callback that receives each successful compensable execution and its undo action.
+     * The callback can retain the action and await its future when the workflow rolls back.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public void onCompensableToolExecutionWithAction(
+            @Nullable BiConsumer<ToolExecution, ToolCompensatingAction> callback) {
         if (compensatingToolMisconfiguration != null) {
             throw compensatingToolMisconfiguration;
         }
-        this.onCompensableToolExecution = onCompensableToolExecution;
+        this.onCompensableToolExecution = callback;
+    }
+
+    /**
+     * Registers a callback for each completed rollback attempt, including a failed attempt.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public void onToolCompensated(Consumer<CompensatedToolExecution> callback) {
+        this.onToolCompensated = callback;
     }
 
     public void onToolExecutionError(Consumer<InvocationContext> onToolExecutionError) {
@@ -1237,6 +1263,17 @@ public class ToolService {
      */
     public void toolSearchStrategy(ToolSearchStrategy toolSearchStrategy) {
         this.toolSearchService = new ToolSearchService(toolSearchStrategy);
+    }
+
+    /**
+     * Uses the search service that owns the search executors so policy checks recognize
+     * their calls even when a reprompt reuses tools from a previous run.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public void toolSearchService(ToolSearchService toolSearchService) {
+        this.toolSearchService = toolSearchService;
     }
 
     public ToolServiceContext createContext(
@@ -2500,12 +2537,11 @@ public class ToolService {
     }
 
     /**
-     * Exposes a call that ran successfully and whose tool has a compensating action to the agentic layer, when it
-     * registered an observer with {@link #onCompensableToolExecution(BiConsumer)}, so that cross-agent compensation can
-     * undo it later. The call counts as successful whatever its output guardrails made of the result, and the
-     * compensating action gets the result the tool ran with. The compensating action returns a
-     * {@link CompletableFuture}; the {@code Consumer<ToolExecution>} given to the observer waits for it, because
-     * cross-agent compensation runs off the reactive path, where blocking is fine.
+     * Registers the original execution and its action for a later cross-agent rollback.
+     * A tool that succeeded remains compensable even if an output guardrail rewrote or rejected
+     * its result. The undo action receives the result the tool actually returned.
+     * The legacy consumer registered through {@link #onCompensableToolExecution(BiConsumer)}
+     * waits for the action. The service observer receives the action with its future intact.
      */
     private void reportCompensableToolExecution(ToolExecutionRoundCall call, InvocationContext invocationContext) {
         BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction =
@@ -2513,7 +2549,7 @@ public class ToolService {
         if (onCompensableToolExecution != null && compensatingAction != null) {
             onCompensableToolExecution.accept(
                     call.compensationExecution(invocationContext),
-                    te -> failOnThrow(() -> compensatingAction.apply(te, te.invocationContext())).join());
+                    te -> failOnThrow(() -> compensatingAction.apply(te, te.invocationContext())));
         }
     }
 
@@ -3120,6 +3156,13 @@ public class ToolService {
                         .compensationError(tool.compensationError())
                         .build());
             }
+            if (onToolCompensated != null) {
+                onToolCompensated.accept(CompensatedToolExecution.builder()
+                        .toolExecution(toolExecution)
+                        .reason(reason)
+                        .compensationError(tool.compensationError())
+                        .build());
+            }
             if (streamEventEmitter != null) {
                 streamEventEmitter.accept(new AiServiceStreamingEvent.ToolCompensatedEvent(
                         toolExecution, reason, tool.compensationError(), invocationContext));
@@ -3383,8 +3426,8 @@ public class ToolService {
     /**
      * A result for every call of a failed round, in the order of {@code calls}: for each call that ended, its result
      * from {@code endedResultMessages} (in the same order), or a result that says that its tool failed (or does not
-     * exist) when it failed with an exception; for each call that did not run because a call of the round failed, a
-     * result that says so.
+     * exist) when it failed with an exception. A skipped call gets the reason it did not run, including when
+     * an observer stopped the round before any tool ran.
      */
     private static List<ChatMessage> resultsOfFailedRound(
             List<ToolExecutionRoundCall> calls,
@@ -3392,23 +3435,23 @@ public class ToolService {
             Map<String, ToolExecutor> toolExecutors) {
         List<ChatMessage> results = new ArrayList<>(calls.size());
         Iterator<ToolExecutionResultMessage> endedResults = endedResultMessages.iterator();
+        // An intermediate response callback can fail before any tool runs.
+        var cause = calls.stream()
+                .filter(ToolExecutionRoundCall::failed)
+                .map(ToolExecutionRoundCall::request)
+                .findFirst()
+                .map(failed -> "tool '%s' %s".formatted(
+                        failed.name(), toolExecutors.containsKey(failed.name()) ? "failed" : "does not exist"))
+                .orElse("the request was stopped");
         for (ToolExecutionRoundCall call : calls) {
             if (call.result() == null) {
-                results.add(notExecutedToolResultMessage(call.request(), firstFailedRequest(calls), toolExecutors));
+                results.add(notExecutedToolResultMessage(call.request(), cause));
             } else {
                 ToolExecutionResultMessage endedResult = endedResults.next();
                 results.add(call.failed() ? failedToolResultMessage(call.request(), toolExecutors) : endedResult);
             }
         }
         return results;
-    }
-
-    private static ToolExecutionRequest firstFailedRequest(List<ToolExecutionRoundCall> calls) {
-        return calls.stream()
-                .filter(ToolExecutionRoundCall::failed)
-                .map(ToolExecutionRoundCall::request)
-                .findFirst()
-                .orElseThrow();
     }
 
     private static ToolExecutionResultMessage failedToolResultMessage(
@@ -3430,14 +3473,11 @@ public class ToolService {
                 + ", so the request was stopped";
     }
 
-    private static ToolExecutionResultMessage notExecutedToolResultMessage(
-            ToolExecutionRequest request, ToolExecutionRequest failedRequest, Map<String, ToolExecutor> toolExecutors) {
-        String failure = toolExecutors.containsKey(failedRequest.name()) ? "failed" : "does not exist";
+    private static ToolExecutionResultMessage notExecutedToolResultMessage(ToolExecutionRequest request, String cause) {
         return ToolExecutionResultMessage.builder()
                 .id(request.id())
                 .toolName(request.name())
-                .text("Tool '" + request.name() + "' was not executed because tool '" + failedRequest.name() + "' "
-                        + failure)
+                .text("Tool '%s' was not executed because %s".formatted(request.name(), cause))
                 .isError(true)
                 .build();
     }

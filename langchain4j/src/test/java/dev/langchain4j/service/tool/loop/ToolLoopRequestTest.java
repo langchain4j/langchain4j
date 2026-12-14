@@ -14,13 +14,11 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
-import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -133,10 +131,9 @@ class ToolLoopRequestTest {
 
     @Test
     void rejects_a_hand_built_result_and_a_copy_of_a_runner_result() {
-        var previous = new DefaultCompleted(
-                ToolLoopResult.Completed.builder().finalResponse(answer),
-                Optional.of(ToolServiceContext.Empty.INSTANCE));
         var original = request().firstResponse(answer).build();
+        var previous = (ToolLoopResult.Completed)
+                ToolLoopRunner.instance().run(original).join();
         var reprompt = original.toBuilder().reusingToolsOf(previous).build();
 
         assertThat(reprompt.staticToolResolver()).isEmpty();
@@ -155,13 +152,27 @@ class ToolLoopRequestTest {
     }
 
     @Test
+    void a_resume_cannot_reuse_tools_even_from_a_runner_result() {
+        var previous = ToolLoopRunner.instance()
+                .run(request().firstResponse(answer).build())
+                .join();
+        var builder = request()
+                .resume(approval)
+                .parameters(first.parameters())
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
+                .reusingToolsOf(previous);
+
+        assertThatIllegalArgumentException().isThrownBy(builder::build).withMessageContaining("resolve tools again");
+    }
+
+    @Test
     void rejects_two_tool_sources() {
         var builder = request()
                 .firstResponse(answer)
                 .staticToolResolver(List::of)
-                .reusingToolsOf(new DefaultCompleted(
-                        ToolLoopResult.Completed.builder().finalResponse(answer),
-                        Optional.of(ToolServiceContext.Empty.INSTANCE)));
+                .reusingToolsOf(ToolLoopRunner.instance()
+                        .run(request().firstResponse(answer).build())
+                        .join());
 
         assertThatIllegalArgumentException()
                 .isThrownBy(builder::build)

@@ -1,0 +1,311 @@
+package dev.langchain4j.service.tool.loop;
+
+import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.ANSWER;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.USER;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.call;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.calls;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.tool;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.ALLOWED;
+import static dev.langchain4j.service.tool.policy.ToolCallWithStatus.Status.APPROVAL_REQUIRED;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.output.TokenUsage;
+import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
+import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
+import dev.langchain4j.observability.api.listener.ToolCallEscalatedListener;
+import dev.langchain4j.service.tool.ToolExecution;
+import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
+import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
+import dev.langchain4j.service.tool.policy.ToolCallApproverResult;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyRequests;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
+import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class ToolLoopPolicyTest {
+
+    private final ToolLoopRunner runner = ToolLoopRunner.instance();
+    private final MessageWindowChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+    private final List<String> events = new ArrayList<>();
+    private final AiServiceListenerRegistrar registrar = AiServiceListenerRegistrar.newInstance();
+    private final ToolLoopConfig.Builder config = ToolLoopConfig.builder().eventListenerRegistrar(registrar);
+    private final ChatResponse first = calls(call("1", "weather"));
+
+    ToolLoopPolicyTest() {
+        memory.add(USER);
+        registrar.register((ToolCallDecidedListener) event -> events.add("decided"));
+        registrar.register((ToolCallEscalatedListener) event -> events.add("escalated"));
+    }
+
+    @Test
+    void gatekeepers_and_decisions_precede_storage_and_notification_runs_before_the_approved_call() {
+        var response = calls(call("1", "weather"), call("2", "weather"));
+        var model = new ScriptedModel(response, ANSWER);
+        var weather = tool("weather", (call, id) -> {
+            events.add("execute %s".formatted(call.id()));
+            return "rain";
+        });
+        config.gatekeepers(List.of(new ToolRoundGatekeeper() {
+                    @Override
+                    public ToolCallResponseVerdict decideOnResponse(ToolCallResponse input) {
+                        events.add("gatekeeper");
+                        return ToolCallResponseVerdict.proceed();
+                    }
+                }))
+                .toolCallPolicy(input -> {
+                    assertThat(input.messages()).containsExactly(USER);
+                    assertThat(input.aiMessage()).isSameAs(response.aiMessage());
+                    events.add("policy");
+                    return ToolCallPolicyResult.from(
+                            ToolCallPolicyDecision.requireApproval(), ToolCallPolicyDecision.deny("denied"));
+                })
+                .toolCallApprover(input -> {
+                    assertThat(memory.messages()).containsExactly(USER);
+                    assertThat(input.pendingToolCalls()).hasSize(1);
+                    events.add("approver");
+                    return ToolCallApproverResult.from(ToolCallApproverDecision.approve());
+                });
+        var request = model.request(config.build())
+                .methodKey("forecast")
+                .staticToolResolver(() -> List.of(weather))
+                .chatMemory(memory)
+                .observer(new ToolLoopObserver() {
+                    @Override
+                    public void onIntermediateResponse(ChatResponse received) {
+                        assertThat(received).isSameAs(response);
+                        assertThat(memory.messages()).containsExactly(USER, response.aiMessage());
+                        events.add("intermediate");
+                    }
+                })
+                .build();
+
+        var result = runner.run(request).join();
+
+        assertThat(events)
+                .containsExactly(
+                        "gatekeeper",
+                        "policy",
+                        "approver",
+                        "escalated",
+                        "decided",
+                        "decided",
+                        "intermediate",
+                        "execute 1");
+        assertThat(result.toolExecutions()).singleElement().returns("rain", ToolExecution::result);
+        assertThat(memory.messages())
+                .endsWith(ANSWER.aiMessage())
+                .filteredOn(ToolExecutionResultMessage.class::isInstance)
+                .map(ToolExecutionResultMessage.class::cast)
+                .extracting(ToolExecutionResultMessage::text)
+                .containsExactly("rain", "denied");
+    }
+
+    @Test
+    void a_suspension_notifies_after_storing_the_mark_and_runs_no_call_of_the_pending_round() {
+        var pending = calls(call("2", "weather"), call("3", "publish"));
+        var model = new ScriptedModel(first, pending);
+        var weather = tool("weather", (call, id) -> {
+            events.add("execute %s".formatted(call.id()));
+            return "rain";
+        });
+        var publish = tool("publish", (call, id) -> {
+                    throw new AssertionError("Pending calls must not run");
+                })
+                .toBuilder()
+                .requiresApproval(true)
+                .returnBehavior(IMMEDIATE)
+                .build();
+        config.toolApprovalEnabled(true);
+        var request = model.request(config.build())
+                .methodKey("forecast")
+                .chatMemory(memory)
+                .staticToolResolver(() -> List.of(weather, publish))
+                .observer(new ToolLoopObserver() {
+                    @Override
+                    public void onIntermediateResponse(ChatResponse response) {
+                        if (response == first) {
+                            events.add("first");
+                        } else {
+                            assertThat(response).isSameAs(pending);
+                            assertThat(ToolApprovalMarker.suspendedRound(memory.messages()))
+                                    .isPresent();
+                            events.add("suspended");
+                        }
+                    }
+                })
+                .build();
+
+        var result = (ToolLoopResult.Suspended) runner.run(request).join();
+
+        assertThat(events).containsExactly("decided", "first", "execute 1", "decided", "escalated", "suspended");
+        assertThat(result)
+                .returns(pending, ToolLoopResult.Suspended::suspendedResponse)
+                .returns(List.of(first), ToolLoopResult::intermediateResponses)
+                .returns(Optional.of(new TokenUsage(4, 6)), ToolLoopResult::aggregateTokenUsage)
+                .returns(Optional.of(model.requests.get(1)), ToolLoopResult::lastChatRequest)
+                .returns(IMMEDIATE, ending -> ending.returnBehavior("publish"))
+                .returns(List.of(), ToolLoopResult.Suspended::messages);
+        assertThat(result.toolExecutions()).singleElement().returns("rain", ToolExecution::result);
+        assertThat(((RunnerResult) result).initialTools()).isPresent();
+        assertThat(((RunnerResult) result.toBuilder().build()).initialTools()).isEmpty();
+        var approval = result.toolApprovalRequest();
+        assertThat(approval.suspendedMethodKey()).isEqualTo("forecast");
+        assertThat(approval.toolCalls())
+                .extracting(ToolCallWithStatus::status)
+                .containsExactly(ALLOWED, APPROVAL_REQUIRED);
+        assertThat(memory.messages())
+                .hasSize(4)
+                .startsWith(USER, first.aiMessage())
+                .endsWith(ToolApprovalMarker.mark(pending.aiMessage(), approval));
+        assertThat(ToolApprovalMarker.suspendedRound(memory.messages())).contains(approval);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void an_unknown_call_can_suspend_with_or_without_an_empty_provider(boolean hasProvider) {
+        var model = new ScriptedModel(first);
+        config.toolCallPolicy(ToolCallPolicy.requireApprovalForAll());
+        var builder = model.request(config.build())
+                .staticToolResolver(List::of)
+                .chatMemory(memory)
+                .methodKey("forecast");
+        if (hasProvider) {
+            builder.dynamicToolProviders(List.of(input -> new ToolProviderResult(List.of())));
+        }
+
+        var result = (ToolLoopResult.Suspended) runner.run(builder.build()).join();
+
+        assertThat(result.toolApprovalRequest().suspendedMethodKey()).isEqualTo("forecast");
+        assertThat(ToolApprovalMarker.suspendedRound(memory.messages())).contains(result.toolApprovalRequest());
+        assertThat(result.toolExecutions()).isEmpty();
+    }
+
+    @Test
+    void approval_without_tools_retains_the_user_message_and_retrieved_texts_for_policy_review() {
+        var model = new ScriptedModel(first);
+        var original = UserMessage.from("Should I take an umbrella?");
+        var documents = List.of("Rain is likely");
+        var template = ToolCallPolicyUtils.DEFAULT_RETRIEVED_CONTENT_TEMPLATE;
+        var reviewed = new ArrayList<UserMessage>();
+        config.toolCallPolicy(input -> {
+            var conversation = ToolCallPolicyUtils.conversationForReview(input, message -> true, 30, 2000, template);
+            reviewed.add(UserMessage.findLast(conversation).orElseThrow());
+            return ToolCallPolicyResult.from(ToolCallPolicyDecision.requireApproval());
+        });
+        var request = model.request(config.build())
+                .staticToolResolver(List::of)
+                .methodKey("forecast")
+                .userMessageForReview(original)
+                .retrievedTextsForReview(documents)
+                .build();
+
+        var result = runner.run(request).join();
+
+        assertThat(result).isInstanceOf(ToolLoopResult.Suspended.class);
+        assertThat(reviewed)
+                .containsExactly(ToolCallPolicyRequests.userMessageForReview(original, documents, template));
+    }
+
+    @Test
+    void approval_without_tools_keeps_counting_unknown_calls_after_memory_evicts_them() {
+        var second = calls(call("2", "weather"));
+        var model = new ScriptedModel(first, second, calls(call("3", "weather")), ANSWER);
+        var window = MessageWindowChatMemory.withMaxMessages(2);
+        window.add(USER);
+        config.toolApprovalEnabled(true)
+                .toolCallPolicy(ToolCallPolicy.limitCalls("weather", 2, "limit reached"))
+                .unknownToolHandler(call -> ToolExecutionResultMessage.from(call, "unknown"));
+        var request = model.request(config.build())
+                .staticToolResolver(List::of)
+                .methodKey("forecast")
+                .chatMemory(window)
+                .build();
+
+        var result = runner.run(request).join();
+
+        assertThat(result.toolExecutions()).extracting(ToolExecution::result).containsExactly("unknown", "unknown");
+        assertThat(model.requests.get(2).messages())
+                .startsWith(second.aiMessage())
+                .doesNotContain(first.aiMessage());
+        assertThat(model.requests.get(3).messages())
+                .last()
+                .isInstanceOfSatisfying(
+                        ToolExecutionResultMessage.class,
+                        message -> assertThat(message.text()).isEqualTo("limit reached"));
+    }
+
+    @Test
+    void an_escalation_without_memory_returns_the_marked_history_and_the_original_response() {
+        var model = new ScriptedModel();
+        config.toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
+                .toolCallApprover(input -> ToolCallApproverResult.from(ToolCallApproverDecision.escalate()));
+        var request = model.request(config.build())
+                .firstRequest(null)
+                .firstResponse(first)
+                .messages(List.of(USER))
+                .methodKey("forecast")
+                .build();
+
+        var result = (ToolLoopResult.Suspended) runner.run(request).join();
+
+        assertThat(result)
+                .returns(first, ToolLoopResult.Suspended::suspendedResponse)
+                .returns(Optional.empty(), ToolLoopResult::lastChatRequest)
+                .returns(List.of(), ToolLoopResult::intermediateResponses)
+                .returns(List.of(), ToolLoopResult::toolExecutions);
+        assertThat(result.messages())
+                .containsExactly(USER, ToolApprovalMarker.mark(first.aiMessage(), result.toolApprovalRequest()));
+        assertThat(model.requests).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void a_failed_decision_neither_stores_the_response_nor_notifies_or_executes(boolean failPolicy) {
+        var model = new ScriptedModel(first);
+        var failure = new IllegalArgumentException("unavailable");
+        config.toolCallPolicy(input -> {
+                    if (failPolicy) {
+                        throw failure;
+                    }
+                    return ToolCallPolicyResult.from(ToolCallPolicyDecision.requireApproval());
+                })
+                .toolCallApprover(input -> {
+                    throw failure;
+                });
+        var request = model.request(config.build())
+                .methodKey("forecast")
+                .chatMemory(memory)
+                .observer(new ToolLoopObserver() {
+                    @Override
+                    public void onIntermediateResponse(ChatResponse response) {
+                        events.add("intermediate");
+                    }
+
+                    @Override
+                    public void onToolExecuted(ToolExecution execution) {
+                        events.add("executed");
+                    }
+                })
+                .build();
+
+        assertThatThrownBy(() -> runner.run(request).join()).hasCauseReference(failure);
+        assertThat(events).isEmpty();
+        assertThat(memory.messages()).containsExactly(USER);
+        assertThat(model.requests).hasSize(1);
+    }
+}

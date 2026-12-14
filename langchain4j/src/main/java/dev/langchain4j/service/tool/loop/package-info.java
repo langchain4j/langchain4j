@@ -9,7 +9,8 @@
  * {@link dev.langchain4j.service.tool.loop.ToolLoopRequest.Builder#userMessageForModel}
  * for follow-up requests built from memory.
  * The runner records AI messages and tool results, checks the round limit, runs tool guardrails and
- * policies, and asks the framework's model invoker for each response.
+ * policies, and asks the framework's model invoker for each response. When tool approval
+ * is enabled, a policy can suspend a call to an unknown tool even when no tools were registered.
  * <p>
  * Supply a first request without adding the loop's tools. The runner resolves static tools once
  * and refreshes dynamic providers between rounds. A tool-aware output guardrail reprompt can start

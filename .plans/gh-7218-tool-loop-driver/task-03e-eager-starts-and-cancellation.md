@@ -11,6 +11,7 @@ Let an adapter request eager starts without managing round state, and settle a r
 - Add the built-in policy gatekeeper (check sub-bullets in PLAN.md): after the round limit, it holds every announced call of a round that a policy decides.
 - Fail the run with today's `IllegalStateException` and message when a call announced while streaming is missing from the complete response; reject an `announce(..)` after the invoker's future completed with `IllegalStateException` (exceptions sub-bullet in PLAN.md).
 - Implement cancellation through the request's `cancellation` future: nothing starts after it; a tool that already started is compensated once, with no follow-up model call, also when the complete response never arrives.
+- Decide, document and test how to report `onToolCompensated` failures during cancellation, including when cleanup outlives the run future. [Decision 4b](PLAN.md#observer-failures) covers a failing invocation and a handled tool error. It leaves cancellation open.
 - Extend the `ToolLoopObserver.onIntermediateResponse` Javadoc: a tool announced while the response streams may start, and report its execution events, before the response is reported ([Intermediate response notification](PLAN.md#task-03b--intermediate-response-notification-decided-2026-12-14)).
 
 ## Tests

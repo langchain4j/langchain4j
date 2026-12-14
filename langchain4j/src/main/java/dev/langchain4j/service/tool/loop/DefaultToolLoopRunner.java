@@ -2,8 +2,11 @@ package dev.langchain4j.service.tool.loop;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Exceptions.runtime;
+import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static java.util.concurrent.CompletableFuture.completedFuture;
+import static java.util.concurrent.CompletableFuture.failedFuture;
 
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.internal.CurrentInvocation;
@@ -15,10 +18,14 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.event.AiServiceRequestIssuedEvent;
 import dev.langchain4j.observability.api.event.AiServiceResponseReceivedEvent;
+import dev.langchain4j.service.tool.CompensatedToolExecution;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionRound;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
+import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.search.ToolSearchService;
 import java.util.ArrayList;
 import java.util.List;
@@ -56,10 +63,12 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
         private final AiServiceListenerRegistrar registrar;
         private final List<ToolRoundGatekeeper> gatekeepers;
         private final ToolService service;
-        private final ToolServiceContext initialTools;
+        private final InitialTools initialTools;
+        private final List<ToolService.CompensableToolExecution> compensableExecutions;
         private final List<ChatMessage> history;
         private final List<ChatResponse> intermediate = new ArrayList<>();
         private final List<ToolExecution> executions = new ArrayList<>();
+        private final List<Throwable> compensationObserverFailures = new ArrayList<>();
 
         private ToolServiceContext tools;
         private ChatRequest lastRequest;
@@ -75,50 +84,84 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
                     .toList();
             this.history = new ArrayList<>(request.messages());
             if ((request.executionProfile() != ToolLoopExecutionProfile.sync())
-                    || request.resume().isPresent()
-                    || request.reusingToolsOf().isPresent()
-                    || config.compensateOnToolErrors()) {
+                    || request.resume().isPresent()) {
                 throw new UnsupportedOperationException("This tool loop mode is not implemented yet");
             }
-            this.service = createToolService(request);
-            this.initialTools = CurrentInvocation.callWith(invocation, () -> resolveTools(service, request));
-            this.tools = initialTools;
+            var reused = request.reusingToolsOf().map(RunnerResult.class::cast).flatMap(RunnerResult::initialTools);
+            var search = reused.map(InitialTools::search)
+                    .orElseGet(() -> config.toolSearchStrategy().map(ToolSearchService::new));
+            this.service = createToolService(search);
+            this.compensableExecutions = service.newCompensableExecutionsAccumulator();
+            this.initialTools =
+                    reused.orElseGet(() -> CurrentInvocation.callWith(invocation, () -> resolveTools(search)));
+            var context = initialTools.context();
+            this.tools = ((context instanceof ToolServiceContext.Empty) && !config.isToolApprovalEnabled())
+                    ? context
+                    : withInvocationInputs(context, request);
         }
 
-        private static ToolService createToolService(ToolLoopRequest request) {
-            var config = request.config();
+        private ToolService createToolService(Optional<ToolSearchService> search) {
             var service = new ToolService();
             service.argumentsErrorHandler(request.argumentsErrorHandler());
             service.executionErrorHandler(request.executionErrorHandler());
             service.hallucinatedToolNameStrategy(config.unknownToolHandler()::handle);
             service.toolApprovalEnabled(config.isToolApprovalEnabled());
+            service.compensateOnToolErrors(config.compensateOnToolErrors());
             config.toolCallPolicy().ifPresent(service::toolCallPolicy);
+            config.toolCallApprover().ifPresent(service::toolCallApprover);
             config.toolExecutor().ifPresent(service::executeToolsConcurrently);
             config.toolGuardrailService().ifPresent(service::toolGuardrailService);
-            config.toolSearchStrategy().ifPresent(service::toolSearchStrategy);
-            var observer = config.toolExecutionObserver();
-            var invocationObserver = request.observer();
-            service.beforeToolExecution(execution -> {
-                observer.onBeforeToolExecution(execution);
-                invocationObserver.onBeforeToolExecution(execution);
-            });
-            service.afterToolExecution(execution -> {
-                observer.onToolExecuted(execution);
-                invocationObserver.onToolExecuted(execution);
-            });
-            service.onToolExecutionError(observer::onToolExecutionError);
+            search.ifPresent(service::toolSearchService);
+            registerObservers(service);
             return service;
         }
 
-        private static ToolServiceContext resolveTools(ToolService service, ToolLoopRequest request) {
+        private void registerObservers(ToolService service) {
+            var observer = config.toolExecutionObserver();
+            var invocationObserver = request.observer();
+            var hasServiceObserver = observer != ToolLoopConfig.Builder.NO_OP_OBSERVER;
+            var hasInvocationObserver = invocationObserver != ToolLoopRequest.Builder.NO_OP_OBSERVER;
+            if (hasServiceObserver || hasInvocationObserver) {
+                service.beforeToolExecution(execution -> {
+                    observer.onBeforeToolExecution(execution);
+                    invocationObserver.onBeforeToolExecution(execution);
+                });
+                service.afterToolExecution(execution -> {
+                    observer.onToolExecuted(execution);
+                    invocationObserver.onToolExecuted(execution);
+                });
+            }
+            if (hasServiceObserver) {
+                service.onCompensableToolExecutionWithAction(observer::onCompensableToolExecution);
+                service.onToolExecutionError(observer::onToolExecutionError);
+            }
+            if (hasInvocationObserver) {
+                service.onToolCompensated(this::reportCompensation);
+            }
+        }
+
+        private void reportCompensation(CompensatedToolExecution execution) {
+            try {
+                request.observer().onToolCompensated(execution);
+            } catch (VirtualMachineError error) {
+                throw error;
+            } catch (RuntimeException | Error error) {
+                // Finish reporting the rollback and storing the round before failing the run.
+                compensationObserverFailures.add(error);
+            }
+        }
+
+        private InitialTools resolveTools(Optional<ToolSearchService> search) {
             var resolved = request.staticToolResolver().orElseThrow().resolve();
             var context = service.createContextForLoop(
-                    resolved, request.dynamicToolProviders(), request.messages(), request.invocationContext());
-            return (context instanceof ToolServiceContext.Empty) ? context : withInvocationInputs(context, request);
+                    resolved, request.dynamicToolProviders(), request.messages(), invocation);
+            return new InitialTools(context, search);
         }
 
         private static ToolServiceContext withInvocationInputs(ToolServiceContext context, ToolLoopRequest request) {
-            var builder = context.toBuilder().retrievedTextsForReview(request.retrievedTextsForReview());
+            var builder =
+                    (context instanceof ToolServiceContext.Empty) ? ToolServiceContext.builder() : context.toBuilder();
+            builder.retrievedTextsForReview(request.retrievedTextsForReview());
             request.guardrailRequestParams()
                     .map(params -> params.toBuilder()
                             .aiServiceListenerRegistrar(request.config().eventListenerRegistrar())
@@ -138,32 +181,44 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
                         return invokeModel(
                                 input.toBuilder().parameters(parameters).build());
                     });
-            return first.thenCompose(this::advance);
+            return first.thenCompose(this::advance).whenComplete((result, error) -> {
+                if ((error != null) && !compensationObserverFailures.isEmpty()) {
+                    suppressObserverFailures(unwrapCompletionException(error));
+                }
+            });
+        }
+
+        private void suppressObserverFailures(Throwable primary) {
+            for (var failure : compensationObserverFailures) {
+                if (failure != primary) {
+                    primary.addSuppressed(failure);
+                }
+            }
         }
 
         // Iterate over completed calls on the caller's thread. An outstanding model call resumes on delivery.
         private CompletableFuture<ToolLoopResult> advance(ChatResponse response) {
             CompletableFuture<ToolLoopResult> ending = null;
-            while (ending == null) {
-                var message = response.aiMessage();
-                if (message.hasToolExecutionRequests()) {
-                    roundNumber++;
-                    checkRound(response);
-                    addToHistory(message);
-                    request.observer().onIntermediateResponse(response);
+            while ((ending == null) && response.aiMessage().hasToolExecutionRequests()) {
+                roundNumber++;
+                checkRound(response);
+                var round = service.startRound(tools, invocation, registrar);
+                var suspension = decideAndStore(round, response);
+                if (suspension.isPresent()) {
+                    ending = completedFuture(suspended(response, suspension.orElseThrow()));
+                } else {
                     var before = executions.size();
-                    var round = service.startRound(tools, invocation, registrar);
                     var outcome = service.executeTools(
                             round,
-                            message.toolExecutionRequests(),
-                            null,
+                            response.aiMessage().toolExecutionRequests(),
+                            compensableExecutions,
                             request.chatMemory().orElse(null),
                             history);
-                    var results = service.processToolResults(outcome, executions, invocation, tools, registrar);
-                    for (var result : results.resultMessages()) {
-                        addToHistory(result);
-                    }
-                    if (ToolService.shouldReturnImmediately(results.anyToolErrored(), results.returnBehaviors())) {
+                    var results = processResults(outcome);
+                    if (!compensationObserverFailures.isEmpty()) {
+                        ending = failedFuture(compensationObserverFailures.get(0));
+                    } else if (ToolService.shouldReturnImmediately(
+                            results.anyToolErrored(), results.returnBehaviors())) {
                         ending = completedFuture(returnedImmediately(response, before));
                     } else {
                         intermediate.add(response);
@@ -174,11 +229,13 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
                             ending = next.thenCompose(this::advance);
                         }
                     }
-                } else {
-                    addToHistory(message);
-                    ending = completedFuture(completed(response));
                 }
             }
+            if (ending == null) {
+                addToHistory(response.aiMessage());
+                ending = completedFuture(completed(response));
+            }
+
             return ending;
         }
 
@@ -188,6 +245,7 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
                     .round(roundNumber)
                     .invocationContext(invocation)
                     .build();
+
             for (var gatekeeper : gatekeepers) {
                 var verdict = gatekeeper.decideOnResponse(input);
                 if (verdict == null) {
@@ -198,9 +256,68 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
                     throw failure.error();
                 }
             }
-            if (service.toolCallPolicy(tools).isPresent()) {
-                throw new UnsupportedOperationException("Tool call policy decisions are not implemented yet");
+        }
+
+        private Optional<ToolApprovalRequest> decideAndStore(ToolExecutionRound round, ChatResponse response) {
+            var message = response.aiMessage();
+            var suspension = service.toolCallPolicy(tools).flatMap(policy -> decide(round, policy, message));
+            var stored = suspension
+                    .map(approval -> ToolApprovalMarker.mark(message, approval))
+                    .orElse(message);
+            addToHistory(stored);
+            try {
+                request.observer().onIntermediateResponse(response);
+            } catch (VirtualMachineError error) {
+                throw error;
+            } catch (RuntimeException | Error error) {
+                round.failBeforeRethrow(
+                        stored.toolExecutionRequests(),
+                        error,
+                        compensableExecutions,
+                        request.chatMemory().orElse(null),
+                        history);
+                throw error;
             }
+            return suspension;
+        }
+
+        private Optional<ToolApprovalRequest> decide(
+                ToolExecutionRound round, ToolCallPolicy policy, AiMessage message) {
+            try {
+                var messages = request.chatMemory()
+                        .map(memory -> CurrentInvocation.callWith(invocation, memory::messages))
+                        .orElseGet(() -> List.copyOf(history));
+                var calls = service.decideRound(round, policy, message, messages, tools, invocation, registrar);
+                return ToolService.toolApprovalRequest(calls, tools);
+            } catch (VirtualMachineError error) {
+                throw error;
+            } catch (RuntimeException | Error error) {
+                // The undecided response has not been stored, so it must not get result messages.
+                round.failBeforeRethrow(
+                        List.of(),
+                        error,
+                        compensableExecutions,
+                        request.chatMemory().orElse(null),
+                        history);
+                throw error;
+            }
+        }
+
+        private ToolService.ToolResultsOutcome processResults(ToolExecutionRound.Outcome outcome) {
+            var results = service.processToolResults(outcome, executions, invocation, tools, registrar);
+            service.compensateIfNeeded(
+                    outcome,
+                    results.resultMessages(),
+                    compensableExecutions,
+                    results.anyToolErrored(),
+                    request.chatMemory().orElse(null),
+                    history,
+                    invocation,
+                    registrar);
+
+            results.resultMessages().forEach(this::addToHistory);
+
+            return results;
         }
 
         private void addToHistory(ChatMessage message) {
@@ -221,7 +338,7 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
             var messages = request.chatMemory().map(this::messagesForModel).orElseGet(() -> List.copyOf(history));
             tools = CurrentInvocation.callWith(
                     invocation, () -> ToolService.refreshDynamicProviders(tools, messages, invocation));
-            if (config.toolSearchStrategy().isPresent()) {
+            if (initialTools.search().isPresent()) {
                 tools = ToolSearchService.addFoundTools(tools, ToolService.resultsOf(outcome));
             }
             var parameters = request.requestParametersAfterTools()
@@ -265,26 +382,38 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
                     });
         }
 
+        private ToolLoopResult.Suspended suspended(ChatResponse response, ToolApprovalRequest approval) {
+            return ToolLoopResult.Suspended.builder()
+                    .suspendedResponse(response)
+                    .toolApprovalRequest(approval)
+                    .intermediateResponses(intermediate)
+                    .toolExecutions(executions)
+                    .lastChatRequest(lastRequest)
+                    .returnBehaviors(tools.returnBehaviors())
+                    .messages(request.chatMemory().isPresent() ? List.of() : history)
+                    .build(initialTools);
+        }
+
         private ToolLoopResult.Completed completed(ChatResponse response) {
-            var builder = ToolLoopResult.Completed.builder()
+            return ToolLoopResult.Completed.builder()
                     .finalResponse(response)
                     .intermediateResponses(intermediate)
                     .toolExecutions(executions)
                     .lastChatRequest(lastRequest)
                     .returnBehaviors(tools.returnBehaviors())
-                    .messages(request.chatMemory().isPresent() ? List.of() : history);
-            return new DefaultCompleted(builder, Optional.of(initialTools));
+                    .messages(request.chatMemory().isPresent() ? List.of() : history)
+                    .build(initialTools);
         }
 
         private ToolLoopResult.ReturnedImmediately returnedImmediately(ChatResponse response, int before) {
-            var builder = ToolLoopResult.ReturnedImmediately.builder()
+            return ToolLoopResult.ReturnedImmediately.builder()
                     .finalResponse(response)
                     .intermediateResponses(intermediate)
                     .toolExecutions(executions)
                     .lastRoundToolExecutions(executions.subList(before, executions.size()))
                     .lastChatRequest(lastRequest)
-                    .returnBehaviors(tools.returnBehaviors());
-            return new DefaultReturnedImmediately(builder, Optional.of(initialTools));
+                    .returnBehaviors(tools.returnBehaviors())
+                    .build(initialTools);
         }
     }
 }
