@@ -30,9 +30,8 @@ public final class CurrentAgentInvocation implements LangChain4jManaged {
     }
 
     /**
-     * Returns the agent instance a tool execution of {@code agent} must be reported for: the instance running in
-     * {@code invocationContext} when it is a parallel mapper copy of {@code agent}, whose agent id is the plain
-     * one followed by one {@code _<index>} suffix per mapper level, and {@code agent} itself otherwise, for
+     * Returns the agent instance a tool execution of {@code agent} must be reported for: the running
+     * parallel mapper copy when it is a copy of {@code agent}, and {@code agent} itself otherwise, for
      * instance when the agent was invoked directly, without an invoker, or from inside another agent.
      */
     public static AgentInstance resolve(AgentInstance agent, InvocationContext invocationContext) {
@@ -45,18 +44,6 @@ public final class CurrentAgentInvocation implements LangChain4jManaged {
                 || !(managedParameters.get(CurrentAgentInvocation.class) instanceof CurrentAgentInvocation current)) {
             return agent;
         }
-        AgentInstance running = current.agent();
-        if (running == agent || isMapperCopyOf(running.agentId(), agent.agentId())) {
-            return running;
-        }
-        return agent;
-    }
-
-    private static boolean isMapperCopyOf(String runningAgentId, String agentId) {
-        if (runningAgentId == null || agentId == null || !runningAgentId.startsWith(agentId + "_")) {
-            return false;
-        }
-        String suffix = runningAgentId.substring(agentId.length());
-        return suffix.matches("(_[0-9]+)+");
+        return current.agent instanceof MapperAgentInvoker mapper && mapper.isCopyOf(agent) ? mapper : agent;
     }
 }

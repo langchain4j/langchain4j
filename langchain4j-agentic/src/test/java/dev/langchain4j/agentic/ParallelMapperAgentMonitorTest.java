@@ -2,6 +2,7 @@ package dev.langchain4j.agentic;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agentic.observability.AgentInvocation;
@@ -34,7 +35,7 @@ class ParallelMapperAgentMonitorTest {
     public static class SearchTools {
 
         @Tool("Searches for a topic")
-        public String lookup(String topic) {
+        public String lookup(@P(name = "topic") String topic) {
             return "results for " + topic;
         }
     }
@@ -50,10 +51,8 @@ class ParallelMapperAgentMonitorTest {
                             .aiMessage(AiMessage.from("done"))
                             .build();
                 }
-                dev.langchain4j.data.message.UserMessage userMessage =
-                        (dev.langchain4j.data.message.UserMessage) chatRequest
-                                .messages()
-                                .get(chatRequest.messages().size() - 1);
+                dev.langchain4j.data.message.UserMessage userMessage = (dev.langchain4j.data.message.UserMessage)
+                        chatRequest.messages().get(chatRequest.messages().size() - 1);
                 String topic = userMessage.singleText().substring("Search ".length());
                 return ChatResponse.builder()
                         .aiMessage(AiMessage.from(ToolExecutionRequest.builder()
@@ -89,10 +88,11 @@ class ParallelMapperAgentMonitorTest {
         assertThat(mappedInvocations).hasSize(2);
         assertThat(mappedInvocations)
                 .extracting(invocation -> invocation.agent().agentId())
-                .containsExactlyInAnyOrder("searcher_0", "searcher_1");
+                .containsExactlyInAnyOrder("searcher$0_0", "searcher$0_1");
         for (AgentInvocation mappedInvocation : mappedInvocations) {
             assertThat(mappedInvocation.toolExecutions()).hasSize(1);
-            assertThat(mappedInvocation.toolExecutions().get(0).request().name()).isEqualTo("lookup");
+            assertThat(mappedInvocation.toolExecutions().get(0).request().name())
+                    .isEqualTo("lookup");
             String topic = (String) mappedInvocation.inputs().get("topic");
             assertThat(mappedInvocation.toolExecutions().get(0).result()).isEqualTo("results for " + topic);
         }
