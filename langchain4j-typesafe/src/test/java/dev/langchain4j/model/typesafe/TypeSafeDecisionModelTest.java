@@ -821,6 +821,18 @@ class TypeSafeDecisionModelTest {
     }
 
     @Test
+    void should_not_retry_when_body_is_json_null() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok("null"));
+        TypeSafeDecisionModel model = model(httpClient);
+
+        // when-then
+        assertThatThrownBy(() -> model.decide(REQUEST));
+        assertThat(httpClient.requests()).hasSize(1);
+    }
+
+    @Test
     void should_accept_answers_without_probabilities_and_confidence() {
 
         // given

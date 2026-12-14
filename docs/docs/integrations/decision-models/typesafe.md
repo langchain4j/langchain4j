@@ -137,7 +137,8 @@ metadata.rawHttpResponse(); // the status code, headers and body
 ```
 
 `requestId()` is `null` if the server does not send the header, for example another server that implements the
-System One API.
+System One API. The request ID is available only for successful requests: when a request fails,
+`TypeSafeDecisionModel` throws an exception that does not contain the ID.
 
 ## Custom parameters
 

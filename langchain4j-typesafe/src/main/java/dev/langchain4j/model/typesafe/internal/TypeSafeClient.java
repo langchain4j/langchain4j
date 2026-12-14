@@ -72,7 +72,9 @@ public class TypeSafeClient {
 
     private static TypeSafeResponse parse(SuccessfulHttpResponse httpResponse) {
         TypeSafeResponse response = CODEC.fromJson(httpResponse.body(), TypeSafeResponse.class);
-        response.rawHttpResponse = httpResponse;
+        if (response != null) {
+            response.rawHttpResponse = httpResponse;
+        }
         return response;
     }
 

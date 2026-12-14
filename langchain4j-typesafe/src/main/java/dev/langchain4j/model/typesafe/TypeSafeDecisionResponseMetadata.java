@@ -2,21 +2,28 @@ package dev.langchain4j.model.typesafe;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
+import dev.langchain4j.model.decision.response.DecisionResponse;
 import dev.langchain4j.model.decision.response.DecisionResponseMetadata;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /**
- * The metadata of a {@link dev.langchain4j.model.decision.response.DecisionResponse} returned by
- * {@link TypeSafeDecisionModel}: in addition to the model name and the token usage, the {@link #requestId()} that
- * the server assigned to the request, and the {@link #rawHttpResponse()}.
+ * The metadata of a {@link DecisionResponse} returned by {@link TypeSafeDecisionModel}: in addition to the model name
+ * and the token usage, the {@link #requestId()} that the server assigned to the request, and the
+ * {@link #rawHttpResponse()}.
+ * <pre>{@code
+ * DecisionResponse response = decisionModel.decide(request);
+ * TypeSafeDecisionResponseMetadata metadata = (TypeSafeDecisionResponseMetadata) response.metadata();
+ * String requestId = metadata.requestId(); // for example "req_01a15becf30a7f96b09e3a688369632e"
+ * }</pre>
  *
- * @since 1.23.0
+ * @since 1.26.0
  */
 @Experimental
 public class TypeSafeDecisionResponseMetadata extends DecisionResponseMetadata {
 
-    private final String requestId;
-    private final SuccessfulHttpResponse rawHttpResponse;
+    private final @Nullable String requestId;
+    private final @Nullable SuccessfulHttpResponse rawHttpResponse;
 
     private TypeSafeDecisionResponseMetadata(Builder builder) {
         super(builder);
@@ -29,14 +36,15 @@ public class TypeSafeDecisionResponseMetadata extends DecisionResponseMetadata {
      * identifies the request when contacting TypeSafe support. {@code null} if the server did not send it, for
      * example another server that implements the System One API.
      */
-    public String requestId() {
+    public @Nullable String requestId() {
         return requestId;
     }
 
     /**
-     * The raw HTTP response, including its headers.
+     * The raw HTTP response, including its headers, for example to read a header or a field that this class does not
+     * expose. {@code null} only if this metadata was built without it.
      */
-    public SuccessfulHttpResponse rawHttpResponse() {
+    public @Nullable SuccessfulHttpResponse rawHttpResponse() {
         return rawHttpResponse;
     }
 
@@ -66,15 +74,15 @@ public class TypeSafeDecisionResponseMetadata extends DecisionResponseMetadata {
 
     public static class Builder extends DecisionResponseMetadata.Builder<Builder> {
 
-        private String requestId;
-        private SuccessfulHttpResponse rawHttpResponse;
+        private @Nullable String requestId;
+        private @Nullable SuccessfulHttpResponse rawHttpResponse;
 
-        public Builder requestId(String requestId) {
+        public Builder requestId(@Nullable String requestId) {
             this.requestId = requestId;
             return this;
         }
 
-        public Builder rawHttpResponse(SuccessfulHttpResponse rawHttpResponse) {
+        public Builder rawHttpResponse(@Nullable SuccessfulHttpResponse rawHttpResponse) {
             this.rawHttpResponse = rawHttpResponse;
             return this;
         }
