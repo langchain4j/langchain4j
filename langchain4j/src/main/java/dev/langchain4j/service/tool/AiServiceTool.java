@@ -311,6 +311,15 @@ public class AiServiceTool {
                 .toList();
     }
 
+    /**
+     * Returns a builder with the values of this tool, to build a changed copy of it.
+     * <p>
+     * The copy keeps the hints set with {@link Builder#hints(ToolHint...)} only while its tool executor stays the
+     * same. With another executor, it has the hints of the {@code @Tool} method of that executor, if any (see
+     * {@link Builder#hints(ToolHint...)}).
+     *
+     * @return a builder with the values of this tool
+     */
     public Builder toBuilder() {
         Builder builder = builder()
                 .toolSpecification(toolSpecification)
@@ -473,8 +482,9 @@ public class AiServiceTool {
          * <p>
          * {@link AiServiceTool#toBuilder()} keeps the hints set here only as long as the tool executor stays the same.
          * The hints describe what the executor does, so a tool built with another executor does not keep them: it has
-         * the hints of its own {@code @Tool} method, if any, or no hints. To keep the hints when you wrap the executor,
-         * set them again:
+         * the hints of its own {@code @Tool} method, if any, or no hints. A copy with the same executor keeps them, also
+         * when it has another name: if your executor runs different operations depending on the tool name, set the
+         * hints of each tool yourself. To keep the hints when you wrap the executor, set them again:
          * <pre>{@code
          * AiServiceTool logged = tool.toBuilder()
          *         .toolExecutor(new LoggingToolExecutor(tool.toolExecutor())) // your own wrapper
@@ -497,7 +507,8 @@ public class AiServiceTool {
          * <p>
          * The hints set here replace the {@link Tool#hints() hints} of the {@code @Tool} method that the tool runs,
          * also when the collection is empty. When this method is not called, the tool has the hints of its
-         * {@code @Tool} method, if any.
+         * {@code @Tool} method, if any. {@link AiServiceTool#toBuilder()} keeps the hints set here only as long as the
+         * tool executor stays the same (see {@link #hints(ToolHint...)}).
          *
          * @param hints the hints of the tool; not {@code null} and none {@code null}.
          * @return this builder

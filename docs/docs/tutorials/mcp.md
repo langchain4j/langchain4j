@@ -606,6 +606,8 @@ The AI Service needs a chat memory, as in the example below, and a method that r
 `Result<String> resume(ToolApprovalResponse response)` (see [Tool Approval](/tutorials/tool-approval)).
 
 ```java
+McpToolProvider mcpToolProvider = McpToolProvider.builder().mcpClients(trustedClient).build();
+
 Assistant assistant = AiServices.builder(Assistant.class)
         .chatModel(chatModel)
         .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
@@ -636,13 +638,18 @@ clients trust.
 
 :::note
 `McpToolCallPolicy` is deprecated. Replace `McpToolCallPolicy.requireApprovalForSideEffects()` with
-`ToolCallPolicy.requireApprovalForSideEffects()`. For the tools of an `McpToolProvider`, the calls that run and the
-calls that wait for approval stay the same. Three things change:
+`ToolCallPolicy.requireApprovalForSideEffects()`. For the tools of an `McpToolProvider`, used as the provider gives
+them, the calls that run and the calls that wait for approval stay the same. These things change:
 
 - The other tools of the AI Service: `McpToolCallPolicy` allowed all their calls, while
   `ToolCallPolicy.requireApprovalForSideEffects()` requires approval for the calls of tools without hints. This
-  includes MCP tools that do not come from an `McpToolProvider`, and tools whose `ToolSpecification` your own code
-  changed after the provider gave them (the hints are copied from the provider's tool, not read from the metadata).
+  includes MCP tools that do not come from an `McpToolProvider`.
+- Tools that your own code changes after the provider gave them, with `AiServiceTool.toBuilder()`: the new policy reads
+  the `hints()` of the tool, not the annotations in the metadata of its `ToolSpecification`.
+  - If you change the annotations in the metadata, the tool keeps its hints. To change what the policy decides, set
+    the hints too, for example `.hints()` to remove them all.
+  - If you give the tool another executor, for example one that logs the calls, the tool loses its hints. If the new
+    executor does no more than the old one, keep them with `.hints(tool.hints())`.
 - The approval reason that the person sees is new: it says what the tool may do because of the hints it lacks, for
   example "The tool may change data (no READ_ONLY hint), may delete or overwrite data (no NON_DESTRUCTIVE hint) and
   may reach the outside world (no CLOSED_WORLD hint)."
@@ -651,8 +658,8 @@ calls that wait for approval stay the same. Three things change:
   [Using MCP without AI Services](#using-mcp-without-ai-services)). It reads the hints of the tool, so it also respects
   whether the client trusts the hints of its server.
 
-Give your other tools hints. To keep the old behaviour exactly, judge only MCP tools by their hints and allow the
-calls of all other tools:
+Give your other tools hints. To keep the old behaviour for the tools of an `McpToolProvider`, judge only MCP tools by
+their hints and allow the calls of all other tools:
 
 ```java
 ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) -> {
@@ -1151,7 +1158,9 @@ When your own code runs the tool calls of the LLM, as above, no [tool call polic
 To decide which calls must be approved by the same rule as `ToolCallPolicy.requireApprovalForSideEffects()`, take the
 tools from an `McpToolProvider`: it gives each tool the hints of a trusted server, and no hints for a server whose
 hints the client does not trust. `ToolCallPolicy.hasSideEffectsToApprove(tool)` then applies the rule of the policy to
-one tool. Offer the LLM the tools of the provider, and run each call with the tool of the same name from the same list:
+one tool. It reads only the hints, so also check `tool.requiresApproval()`, as AI Services do: a tool marked as
+requiring approval waits for approval whatever its hints are. Offer the LLM the tools of the provider, and run each
+call with the tool of the same name from the same list:
 
 ```java
 McpToolProvider toolProvider = McpToolProvider.builder().mcpClients(mcpClient).build();
@@ -1167,6 +1176,7 @@ ChatRequest chatRequest = ChatRequest.builder()
         .build();
 AiMessage aiMessage = chatModel.chat(chatRequest).aiMessage();
 
+InvocationContext invocationContext = InvocationContext.builder().chatMemoryId("default").build();
 List<ToolExecutionResultMessage> results = new ArrayList<>();
 for (ToolExecutionRequest request : aiMessage.toolExecutionRequests()) {
     AiServiceTool tool = tools.get(request.name());
@@ -1174,11 +1184,18 @@ for (ToolExecutionRequest request : aiMessage.toolExecutionRequests()) {
         results.add(ToolExecutionResultMessage.from(request, "There is no tool named " + request.name()));
         continue;
     }
-    if (ToolCallPolicy.hasSideEffectsToApprove(tool) && !userApproves(request)) { // userApproves: your own code
+    boolean approvalRequired = tool.requiresApproval() || ToolCallPolicy.hasSideEffectsToApprove(tool);
+    if (approvalRequired && !userApproves(request)) { // userApproves: your own code that asks the user
         results.add(ToolExecutionResultMessage.from(request, "The user did not approve this call"));
         continue;
     }
-    results.add(ToolExecutionResultMessage.from(request, tool.toolExecutor().execute(request, "default")));
+    ToolExecutionResult result = tool.toolExecutor().executeWithContext(request, invocationContext);
+    results.add(ToolExecutionResultMessage.builder()
+            .id(request.id())
+            .toolName(request.name())
+            .contents(result.resultContents()) // text, or images too when the tool returns them
+            .isError(result.isError())
+            .build());
 }
 ```
 

@@ -132,9 +132,13 @@ class ToolApprovalToolHintsTest {
 
         ToolApprovalRequest suspended = service.chat("Show my card number").suspension();
 
+        // the policy allows the call because of the READ_ONLY hint: no reason of a missing hint is given
         assertThat(suspended.toolCalls())
-                .extracting(ToolCallWithStatus::toolName, ToolCallWithStatus::status)
-                .containsExactly(tuple("cardNumber", ToolCallWithStatus.Status.APPROVAL_REQUIRED));
+                .extracting(
+                        ToolCallWithStatus::toolName,
+                        ToolCallWithStatus::status,
+                        ToolCallPolicyTestData::approvalRequiredReasonOf)
+                .containsExactly(tuple("cardNumber", ToolCallWithStatus.Status.APPROVAL_REQUIRED, null));
         assertThat(cardTools.calls).isEmpty();
     }
 

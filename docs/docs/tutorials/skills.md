@@ -176,12 +176,15 @@ Because only your pre-defined tools can be invoked, **there is no risk of arbitr
 | `read_skill_resource` | When at least one skill has resources. The LLM calls this to read individual reference files. |
 | Skill-scoped tools    | After the skill is activated.                                                                 |
 
-`activate_skill` and `read_skill_resource` only read the skills of your application, so they have the
-[tool hints](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) `READ_ONLY` and `CLOSED_WORLD`. A tool
-call policy that decides by hints, such as `ToolCallPolicy.requireApprovalForSideEffects()`, lets them run without
-approval. If you load skills that you do not trust, for example from a folder that others write to, require approval
-for these tools by name with `ToolCallPolicy.requireApprovalFor("activate_skill", "read_skill_resource")`, combined
-with your other policies through `ToolCallPolicy.strictest(...)`. Skill-scoped tools have their own hints.
+`activate_skill` and `read_skill_resource` only read skills, so they have the
+[tool hint](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) `READ_ONLY`.
+`ToolCallPolicy.requireApprovalForSideEffects()` lets them run without approval. They have no `CLOSED_WORLD` hint,
+because a `Skill` or `SkillResource` of your own may read its content from outside your application. So a policy that
+requires `CLOSED_WORLD`, such as `ToolCallPolicy.requireApprovalUnlessAll(ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD)`,
+requires approval for them. If you load skills that you do not trust, for example from a folder that others write to,
+require approval for these tools by name with `ToolCallPolicy.requireApprovalFor("activate_skill", "read_skill_resource")`,
+combined with your other policies through `ToolCallPolicy.strictest(...)`. These are the default names: if you renamed
+the tools, pass the names you chose. Skill-scoped tools have their own hints.
 
 #### How It Works
 

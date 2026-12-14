@@ -26,7 +26,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
-import static dev.langchain4j.agent.tool.ToolHint.CLOSED_WORLD;
 import static dev.langchain4j.agent.tool.ToolHint.NON_DESTRUCTIVE;
 import static dev.langchain4j.agent.tool.ToolHint.READ_ONLY;
 import static dev.langchain4j.service.AiServicesIT.verifyNoMoreInteractionsFor;
@@ -304,7 +303,7 @@ class SkillsTest {
     }
 
     @Test
-    void the_built_in_tools_are_read_only_and_closed_world() {
+    void the_built_in_tools_are_read_only() {
 
         // given
         Skill skill = Skill.builder()
@@ -324,9 +323,9 @@ class SkillsTest {
         // then
         assertThat(tools)
                 .extracting(AiServiceTool::name, AiServiceTool::hints)
-                .containsExactly(
-                        tuple("activate_skill", Set.of(READ_ONLY, NON_DESTRUCTIVE, CLOSED_WORLD)),
-                        tuple("read_skill_resource", Set.of(READ_ONLY, NON_DESTRUCTIVE, CLOSED_WORLD)));
+                .containsExactlyInAnyOrder(
+                        tuple("activate_skill", Set.of(READ_ONLY, NON_DESTRUCTIVE)),
+                        tuple("read_skill_resource", Set.of(READ_ONLY, NON_DESTRUCTIVE)));
         assertThat(tools).noneMatch(ToolCallPolicy::hasSideEffectsToApprove);
     }
 

@@ -280,19 +280,23 @@ public interface ToolCallPolicy {
      * the {@link AiServiceTool#hints() hints} of the tool contain {@link ToolHint#READ_ONLY}, or both
      * {@link ToolHint#NON_DESTRUCTIVE} and {@link ToolHint#CLOSED_WORLD}, and {@code true} otherwise.
      * <p>
-     * For code that runs tool calls itself, outside an AI Service, and wants the same rule as the policy. For example,
+     * For code that runs tool calls itself, outside an AI Service, and wants the same rule as the policy. Like the
+     * policy, it reads only the hints: it does not check whether the tool
+     * {@link AiServiceTool#requiresApproval() requires approval}, so check that too, as AI Services do. For example,
      * with the tools of an {@code McpToolProvider}:
      * <pre>{@code
      * for (ToolExecutionRequest request : aiMessage.toolExecutionRequests()) {
      *     AiServiceTool tool = toolsByName.get(request.name());
-     *     if (tool == null || (ToolCallPolicy.hasSideEffectsToApprove(tool) && !userApproves(request))) {
+     *     if (tool == null) {
+     *         continue; // the LLM asked for a tool that does not exist
+     *     }
+     *     boolean approvalRequired = tool.requiresApproval() || ToolCallPolicy.hasSideEffectsToApprove(tool);
+     *     if (approvalRequired && !userApproves(request)) {
      *         continue; // userApproves: your own code that asks the user
      *     }
-     *     String result = tool.toolExecutor().execute(request, memoryId);
+     *     ToolExecutionResult result = tool.toolExecutor().executeWithContext(request, invocationContext);
      * }
      * }</pre>
-     * Like the policy, it reads only the hints: it does not check whether the tool
-     * {@link AiServiceTool#requiresApproval() requires approval}.
      *
      * @param tool the tool; not {@code null}.
      * @return {@code true} if a call of the tool must be approved under {@link #requireApprovalForSideEffects()}.

@@ -13,8 +13,8 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.service.tool.ToolProviderRequest;
 
-import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -114,7 +114,7 @@ public class Skills {
         return AiServiceTool.builder()
                 .toolSpecification(specification)
                 .toolExecutor(executor)
-                .hints(ToolHint.READ_ONLY, ToolHint.CLOSED_WORLD)
+                .hints(ToolHint.READ_ONLY)
                 .build();
     }
 
@@ -122,7 +122,7 @@ public class Skills {
         Map<String, Skill> skillsByName = new LinkedHashMap<>();
         skills.forEach(skill -> skillsByName.put(skill.name(), skill));
 
-        List<AiServiceTool> skillManagementTools = new ArrayList<>();
+        Map<ToolSpecification, AiServiceTool> skillManagementTools = new HashMap<>();
 
         ActivateSkillToolConfig asc = getOrDefault(builder.activateSkillToolConfig, ActivateSkillToolConfig.builder().build());
 
@@ -136,7 +136,7 @@ public class Skills {
                 .addMetadata(METADATA_SEARCH_BEHAVIOR, ALWAYS_VISIBLE)
                 .build();
 
-        skillManagementTools.add(readOnlyTool(activateSkillTool, new ActivateSkillToolExecutor(asc, skillsByName)));
+        skillManagementTools.put(activateSkillTool, readOnlyTool(activateSkillTool, new ActivateSkillToolExecutor(asc, skillsByName)));
 
         boolean hasResources = skills.stream().anyMatch(skill -> !skill.resources().isEmpty());
         if (hasResources) {
@@ -153,10 +153,10 @@ public class Skills {
                     .addMetadata(METADATA_SEARCH_BEHAVIOR, ALWAYS_VISIBLE)
                     .build();
 
-            skillManagementTools.add(readOnlyTool(readResourceTool, new ReadResourceToolExecutor(rrc, skillsByName)));
+            skillManagementTools.put(readResourceTool, readOnlyTool(readResourceTool, new ReadResourceToolExecutor(rrc, skillsByName)));
         }
 
-        ToolProviderResult skillManagementResult = ToolProviderResult.builder().addAll(skillManagementTools).build();
+        ToolProviderResult skillManagementResult = ToolProviderResult.builder().addAll(skillManagementTools.values()).build();
 
         Map<String, List<ToolProvider>> skillScopedProviders = new LinkedHashMap<>();
         for (Map.Entry<String, Skill> entry : skillsByName.entrySet()) {

@@ -131,7 +131,7 @@ public @interface Tool {
      * <pre>{@code
      * @Tool(description = "Returns the balance of an account", hints = ToolHint.READ_ONLY)
      * double getBalance(String accountId) {
-     *     ...
+     *     return bank.balance(accountId); // bank: your own service
      * }
      * }</pre>
      * The hints are not sent to the LLM. A tool without hints is treated as the worst case: it may change or delete

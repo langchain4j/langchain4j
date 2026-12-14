@@ -20,12 +20,12 @@ import dev.langchain4j.Experimental;
  * <pre>{@code
  * @Tool(description = "Returns the balance of an account", hints = ToolHint.READ_ONLY)
  * double getBalance(String accountId) {
- *     ...
+ *     return bank.balance(accountId); // bank: your own service
  * }
  *
  * @Tool(description = "Adds a note to a customer", hints = {ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD})
  * void addNote(String customerId, String note) {
- *     ...
+ *     bank.addNote(customerId, note);
  * }
  * }</pre>
  * or with {@code AiServiceTool.builder().hints(..)} for a tool that is not a {@code @Tool} method.
