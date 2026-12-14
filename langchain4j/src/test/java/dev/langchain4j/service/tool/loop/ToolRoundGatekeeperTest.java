@@ -14,8 +14,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
+@ParameterizedClass
+@MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#profiles")
 class ToolRoundGatekeeperTest {
+
+    @Parameter
+    ToolLoopExecutionProfile profile;
 
     private final ToolLoopRunner runner = ToolLoopRunner.instance();
 
@@ -38,7 +46,7 @@ class ToolRoundGatekeeperTest {
                 .build();
         var model = new ScriptedModel(ANSWER);
 
-        var result = runner.run(model.request(config).build()).join();
+        var result = runner.run(model.request(config, profile).build()).join();
 
         assertThat(result)
                 .isInstanceOf(ToolLoopResult.Completed.class)
@@ -60,7 +68,7 @@ class ToolRoundGatekeeperTest {
                 })))
                 .build();
 
-        var result = runner.run(model.request(config).build()).join();
+        var result = runner.run(model.request(config, profile).build()).join();
 
         assertThat(result.toolExecutions()).hasSize(3);
         assertThat(checked)
@@ -85,7 +93,7 @@ class ToolRoundGatekeeperTest {
                     return ToolCallResponseVerdict.proceed();
                 })))
                 .build();
-        var request = model.request(config)
+        var request = model.request(config, profile)
                 .chatMemory(memory)
                 .staticToolResolver(() -> List.of(ScriptedModel.tool("weather", (call, id) -> {
                     executed.add(call.id());
@@ -108,10 +116,12 @@ class ToolRoundGatekeeperTest {
     @Test
     void a_zero_limit_cannot_be_removed_with_an_empty_gatekeeper_list() {
         var model = new ScriptedModel(calls(call("1", "weather")));
-        var request = model.request(ToolLoopConfig.builder()
-                        .maxToolCallingRoundTrips(0)
-                        .gatekeepers(List.of())
-                        .build())
+        var request = model.request(
+                        ToolLoopConfig.builder()
+                                .maxToolCallingRoundTrips(0)
+                                .gatekeepers(List.of())
+                                .build(),
+                        profile)
                 .build();
 
         assertThatThrownBy(() -> runner.run(request).join())
@@ -139,9 +149,9 @@ class ToolRoundGatekeeperTest {
                 .build();
         var memory = MessageWindowChatMemory.withMaxMessages(10);
         var model = new ScriptedModel(calls(call("1", "weather")));
-        var request = model.request(config).chatMemory(memory).build();
+        var request = model.request(config, profile).chatMemory(memory).build();
 
-        assertThatThrownBy(() -> runner.run(request).join()).hasCauseReference(failure);
+        assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
         assertThat(order).containsExactly("first", "second");
         assertThat(memory.messages()).isEmpty();
     }
@@ -152,7 +162,8 @@ class ToolRoundGatekeeperTest {
         var model = new ScriptedModel(calls(call("1", "weather")));
         var config = ToolLoopConfig.builder().gatekeepers(List.of(gatekeeper)).build();
 
-        assertThatThrownBy(() -> runner.run(model.request(config).build()).join())
+        assertThatThrownBy(
+                        () -> runner.run(model.request(config, profile).build()).join())
                 .cause()
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage(

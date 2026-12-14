@@ -15,6 +15,17 @@ Finish with one tool-loop driver and evidence for both behavior corrections and 
 - Carry every item of [PR notes for reviewers](PLAN.md#pr-notes-for-reviewers) into the PR body, including the design question it raises.
 - Describe both behavior changes in the PR body. Blocking and future services accept a final answer at the budget boundary. Streaming services decline eager execution in an over-budget round while preserving announcement delivery and limit-error timing. Also state that the round budget is unchanged: it applies per tool loop, each output-guardrail reprompt gets a fresh one, and a budget for the whole AI Service call would need its own issue.
 
+## Reverify before removing the plan
+
+Run these checks against the migrated adapters. Record the tests, downstream revision and any remaining gaps in the Task 06 outcome. Review [follow-ups](PLAN.md#follow-ups) against the finished work and existing issues. Keep an issue link or the reason for dropping each candidate.
+
+- [ ] **Quarkus approvals.** [Quarkus #3368](https://github.com/quarkiverse/quarkus-langchain4j/pull/3368) added approval support after Task 01. Check current callers of `ToolService.startResume`, `ResumeStart`, `resumeInferenceAndToolsLoop`, `ensureResumable`, `recordCallsOfTheTurn`, `ToolApprovalMarker` and the streaming parameters before narrowing any of them. Verify that a resume claims the stored suspension once, runs the approved arguments without repeating input guardrails, and leaves no unanswered calls on failure.
+- [ ] **Quarkus reprompts.** Check whether a blocking output-guardrail reprompt that requests a tool still bypasses the loop through a plain `ChatExecutor`. Confirm the framework can use `firstResponse` and `reusingToolsOf` with a fresh round budget. Track any remaining Quarkus wiring downstream.
+- [ ] **Cancellation and compensation.** Withhold the complete response after an eager start. Verify one rollback and no follow-up model call. Check observer failure ordering across threads, including cleanup that outlives the run future, against the Task 03e decision. Verify late cross-agent registration and that each undo finishes before the next starts in reverse order.
+- [ ] **Async search and guardrails.** Verify ordinary and eager search run off the model delivery thread with both configured and default tool executors where supported. For `TokenStream`, verify input guardrails use `validateAsync` only when a policy or approval requirement triggers a decision. Output guardrails still use `validate`.
+- [ ] **Memory and approval.** With retrieved content excluded from memory, verify follow-up model requests replay the augmented message while memory keeps the original. Check reprompts and confirm resume uses the stored message. Compare no provider with an empty provider for suspension, method key, review inputs and call history. Repeat a stream to check invocation isolation.
+- [ ] **Resume errors.** Verify a stale `TokenStream` resume throws before streaming and a changed tool source reaches `onError` at start. Revisit the SSE `409` question in the [PR notes](PLAN.md#pr-notes-for-reviewers) with reviewers.
+
 ## Affected areas
 
 `langchain4j` module, `langchain4j/revapi.json`, API Javadoc, and `docs/docs/tutorials/`.

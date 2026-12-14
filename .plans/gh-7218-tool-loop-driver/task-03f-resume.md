@@ -6,6 +6,7 @@ Resume a suspended invocation entirely inside the runner.
 
 ## What to do
 
+- Check the [Quarkus approval callers listed in Task 06](task-06-verify-and-document.md#reverify-before-removing-the-plan) before changing resume helpers. Quarkus now claims the suspension in stored history and updates its separate working memory before continuing the loop.
 - Implement the `resume(ToolApprovalResponse)` start mode (Resume row): claim the suspension, read the memory, check that the conversation ends with the round the response answers, resolve tools and check tool sources, remove the mark before any tool runs, record the calls of the turn, apply the approvals, and run the round without input guardrails and without asking the gatekeepers (round 1 of the budget), then continue with `parameters(..)`.
 - Use the profile's memory contract (`messages`/`set` or `messagesAsync`/`setAsync`).
 - Do not call `ToolLoopObserver.onIntermediateResponse` for the resumed response: the suspended invocation reported it ([Intermediate response notification](PLAN.md#task-03b--intermediate-response-notification-decided-2026-12-14)).

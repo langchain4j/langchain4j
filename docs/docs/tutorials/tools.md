@@ -1483,6 +1483,11 @@ See Javadoc of these classes for more details.
 
 You can also implement custom strategies.
 
+For AI Services returning a `CompletableFuture` or `Flow.Publisher`, the built-in search tool runs
+`ToolSearchStrategy.search` on the configured tool executor or the default executor.
+The search occupies that thread until it returns. If you supply an executor, use one that
+dispatches work off the model response thread.
+
 #### Configuring Tool Search in AI Services
 
 Tool search is configured at the AI Service level:

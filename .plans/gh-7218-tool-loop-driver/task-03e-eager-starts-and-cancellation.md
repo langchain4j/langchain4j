@@ -8,9 +8,11 @@ Let an adapter request eager starts without managing round state, and settle a r
 
 - Implement `ToolLoopModelRequest.announce(..)` (Entry point shape and Round ownership rows): register the call before dispatch, start each position at most once, ask the gatekeepers (an announced call defaults to wait), and reject an announcement after the invoker's future completed.
 - Let the profile decide whether an announcement can start eagerly at all (Execution profile row, eager-start capability): `async()` always, on the config's tool executor or the default one; `sync()` and `asyncDecisionsOnly()` only with a configured tool executor, otherwise the announcement waits.
+- Reuse the async dispatch from 03d for eager calls. Test that an announced search starts on the configured or default tool executor, off the delivery thread, before the complete response arrives.
 - Add the built-in policy gatekeeper (check sub-bullets in PLAN.md): after the round limit, it holds every announced call of a round that a policy decides.
 - Fail the run with today's `IllegalStateException` and message when a call announced while streaming is missing from the complete response; reject an `announce(..)` after the invoker's future completed with `IllegalStateException` (exceptions sub-bullet in PLAN.md).
 - Implement cancellation through the request's `cancellation` future: nothing starts after it; a tool that already started is compensated once, with no follow-up model call, also when the complete response never arrives.
+- Verify cancellation at the returned future for both completed and pending stages. A dependent `thenCompose` can wrap `CancellationException` in `CompletionException` even when the runner never joins a canceled stage. Check `isCancelled()` and what callers observe on `join()`.
 - Decide, document and test how to report `onToolCompensated` failures during cancellation, including when cleanup outlives the run future. [Decision 4b](PLAN.md#observer-failures) covers a failing invocation and a handled tool error. It leaves cancellation open.
 - Extend the `ToolLoopObserver.onIntermediateResponse` Javadoc: a tool announced while the response streams may start, and report its execution events, before the response is reported ([Intermediate response notification](PLAN.md#task-03b--intermediate-response-notification-decided-2026-12-14)).
 

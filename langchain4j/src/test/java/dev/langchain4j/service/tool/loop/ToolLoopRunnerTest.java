@@ -45,10 +45,18 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+@ParameterizedClass
+@MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#profiles")
 class ToolLoopRunnerTest {
+
+    @Parameter
+    ToolLoopExecutionProfile profile;
 
     private final ToolLoopRunner runner = ToolLoopRunner.instance();
     private final ToolLoopConfig defaults = ToolLoopConfig.builder().build();
@@ -60,7 +68,7 @@ class ToolLoopRunnerTest {
         var model = new ScriptedModel(first, second, ANSWER);
         var caller = Thread.currentThread();
         var resolutions = new AtomicInteger();
-        var request = model.request(defaults)
+        var request = model.request(defaults, profile)
                 .staticToolResolver(() -> {
                     assertThat(Thread.currentThread()).isSameAs(caller);
                     assertThat(CurrentInvocation.invocationId()).isEqualTo(model.invocation.invocationId());
@@ -104,7 +112,7 @@ class ToolLoopRunnerTest {
         memory.add(USER);
         var response = calls(call("1", "weather"), call("2", "weather"));
         var model = new ScriptedModel(response, ANSWER);
-        var request = model.request(defaults).chatMemory(memory).build();
+        var request = model.request(defaults, profile).chatMemory(memory).build();
 
         var result = (ToolLoopResult.Completed) runner.run(request).join();
 
@@ -125,7 +133,8 @@ class ToolLoopRunnerTest {
     @Test
     void a_run_without_tools_uses_the_empty_context_and_completes_in_one_call() {
         var model = new ScriptedModel(ANSWER);
-        var request = model.request(defaults).staticToolResolver(List::of).build();
+        var request =
+                model.request(defaults, profile).staticToolResolver(List::of).build();
 
         var result = (ToolLoopResult.Completed) runner.run(request).join();
 
@@ -143,7 +152,8 @@ class ToolLoopRunnerTest {
         var search = new SimpleToolSearchStrategy();
         var config = defaults.toBuilder().toolSearchStrategy(search).build();
         var model = new ScriptedModel(ANSWER);
-        var request = model.request(config).staticToolResolver(List::of).build();
+        var request =
+                model.request(config, profile).staticToolResolver(List::of).build();
 
         runner.run(request).join();
 
@@ -155,7 +165,7 @@ class ToolLoopRunnerTest {
     @Test
     void a_dynamic_provider_can_supply_the_only_tool() {
         var model = new ScriptedModel(first, ANSWER);
-        var request = model.request(defaults)
+        var request = model.request(defaults, profile)
                 .staticToolResolver(List::of)
                 .dynamicToolProviders(List.of(input -> new ToolProviderResult(List.of(WEATHER))))
                 .build();
@@ -170,7 +180,7 @@ class ToolLoopRunnerTest {
     void a_resolution_failure_fails_the_future_before_the_model_call() {
         var model = new ScriptedModel();
         var failure = new IllegalArgumentException("resolution failed");
-        var request = model.request(defaults)
+        var request = model.request(defaults, profile)
                 .staticToolResolver(() -> {
                     throw failure;
                 })
@@ -178,7 +188,7 @@ class ToolLoopRunnerTest {
 
         var result = runner.run(request);
 
-        assertThatThrownBy(result::join).hasCauseReference(failure);
+        assertThatThrownBy(result::join).cause().isSameAs(failure);
         assertThat(model.requests).isEmpty();
     }
 
@@ -186,7 +196,7 @@ class ToolLoopRunnerTest {
     void rejects_a_resolved_tool_requiring_approval_before_the_first_request() {
         var model = new ScriptedModel();
         var restricted = WEATHER.toBuilder().requiresApproval(true).build();
-        var request = model.request(defaults)
+        var request = model.request(defaults, profile)
                 .staticToolResolver(() -> List.of(restricted))
                 .build();
 
@@ -204,7 +214,7 @@ class ToolLoopRunnerTest {
         var responses = new ArrayList<ChatResponse>();
         registrar.register((AiServiceResponseReceivedListener) event -> responses.add(event.response()));
         var config = defaults.toBuilder().eventListenerRegistrar(registrar).build();
-        var request = model.request(config)
+        var request = model.request(config, profile)
                 .firstRequest(null)
                 .firstResponse(first)
                 .messages(List.of(USER))
@@ -232,7 +242,7 @@ class ToolLoopRunnerTest {
         memory.add(USER);
         var refreshes = new ArrayList<ToolProviderRequest>();
         var notifications = new ArrayList<ChatResponse>();
-        var request = model.request(defaults)
+        var request = model.request(defaults, profile)
                 .chatMemory(memory)
                 .dynamicToolProviders(List.of(input -> {
                     refreshes.add(input);
@@ -298,7 +308,7 @@ class ToolLoopRunnerTest {
         var memory = MessageWindowChatMemory.withMaxMessages(12);
         memory.add(previous, ANSWER.aiMessage(), USER);
         var model = new ScriptedModel(first, second, ANSWER);
-        var request = model.request(defaults)
+        var request = model.request(defaults, profile)
                 .firstRequest(ChatRequest.builder()
                         .messages(previous, ANSWER.aiMessage(), augmented)
                         .build())
@@ -339,7 +349,7 @@ class ToolLoopRunnerTest {
                             .build();
                 })
                 .build();
-        var request = model.request(config)
+        var request = model.request(config, profile)
                 .firstRequest(original)
                 .requestParametersAfterTools(ChatRequestParameters.builder()
                         .temperature(0.8)
@@ -366,7 +376,7 @@ class ToolLoopRunnerTest {
         var resolutions = new AtomicInteger();
         var config = defaults.toBuilder().maxToolCallingRoundTrips(1).build();
         var model = new ScriptedModel(first, ANSWER, ANSWER);
-        var original = model.request(config)
+        var original = model.request(config, profile)
                 .staticToolResolver(() -> {
                     resolutions.incrementAndGet();
                     return List.of(WEATHER);
@@ -398,7 +408,7 @@ class ToolLoopRunnerTest {
     void a_reprompt_reuses_initial_dynamic_tools_and_refreshes_them_only_after_execution() {
         var model = new ScriptedModel(first, ANSWER, ANSWER);
         var refreshes = new AtomicInteger();
-        var request = model.request(defaults)
+        var request = model.request(defaults, profile)
                 .staticToolResolver(List::of)
                 .dynamicToolProviders(List.of(input -> {
                     var value = "forecast %s".formatted(refreshes.incrementAndGet());
@@ -439,7 +449,7 @@ class ToolLoopRunnerTest {
                 .toolCallPolicy(ToolCallPolicy.requireApprovalFor("search"))
                 .build();
         var model = new ScriptedModel(calls(call("1", "search")), second, ANSWER, calls(call("3", "search")), ANSWER);
-        var request = model.request(config).methodKey("forecast").build();
+        var request = model.request(config, profile).methodKey("forecast").build();
         var result = runner.run(request).join();
         var reprompt = request.toBuilder()
                 .staticToolResolver(null)
@@ -486,7 +496,7 @@ class ToolLoopRunnerTest {
                 })
                 .build();
         var model = new ScriptedModel(first, ANSWER);
-        var request = model.request(config)
+        var request = model.request(config, profile)
                 .chatMemory(memory)
                 .observer(new ToolLoopObserver() {
                     @Override
@@ -528,7 +538,7 @@ class ToolLoopRunnerTest {
     void waits_for_an_incomplete_model_response_without_blocking_the_caller() {
         var pending = new CompletableFuture<ChatResponse>();
         var model = new ScriptedModel(first, ANSWER);
-        var request = model.request(defaults)
+        var request = model.request(defaults, profile)
                 .modelInvoker(input -> model.invoke(input)
                         .thenCompose(response ->
                                 (response == first) ? pending : CompletableFuture.completedFuture(response)))
@@ -538,7 +548,11 @@ class ToolLoopRunnerTest {
         assertThat(result).isNotDone();
         assertThat(model.requests).hasSize(1);
         pending.complete(first);
-        assertThat(result).isCompletedWithValueMatching(ToolLoopResult.Completed.class::isInstance);
+        if (profile == ToolLoopExecutionProfile.async()) {
+            assertThat(result.join()).isInstanceOf(ToolLoopResult.Completed.class);
+        } else {
+            assertThat(result).isCompletedWithValueMatching(ToolLoopResult.Completed.class::isInstance);
+        }
         assertThat(model.requests).hasSize(2);
     }
 }

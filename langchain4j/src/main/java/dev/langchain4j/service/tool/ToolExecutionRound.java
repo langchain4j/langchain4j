@@ -417,8 +417,47 @@ public final class ToolExecutionRound {
             List<ToolService.CompensableToolExecution> compensableExecutions,
             ChatMemory chatMemory,
             List<ChatMessage> messages) {
+        prepareFailedRound(callsInHistory);
+        toolService.failRoundBeforeRethrow(
+                this,
+                settled(calls()),
+                !callsInHistory.isEmpty(),
+                errorToRethrow,
+                compensableExecutions,
+                chatMemory,
+                messages);
+    }
+
+    /**
+     * Asynchronous counterpart of {@link #failBeforeRethrow} for a round whose started calls have settled.
+     * Completes after rollback notifications and asynchronous memory writes. Cleanup failures are suppressed
+     * on the original error, which the caller propagates.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public CompletableFuture<Void> failBeforeRethrowAsync(
+            List<ToolExecutionRequest> callsInHistory,
+            Throwable error,
+            @Nullable List<ToolService.CompensableToolExecution> compensableExecutions,
+            @Nullable ChatMemory chatMemory,
+            List<ChatMessage> messages) {
+        return failOnThrow(() -> {
+            prepareFailedRound(callsInHistory);
+            return toolService.failRoundBeforeRethrowAsync(
+                    this,
+                    settled(calls()),
+                    !callsInHistory.isEmpty(),
+                    error,
+                    compensableExecutions,
+                    chatMemory,
+                    messages);
+        });
+    }
+
+    private void prepareFailedRound(List<ToolExecutionRequest> callsInHistory) {
         if (callsByIndex.size() < callsInHistory.size()) {
-            // the calls run one after the other, from position 0: the calls after the one that failed did not start
+            // An observer or a preceding sequential call may have stopped these calls before they started.
             for (int i = 0; i < callsInHistory.size(); i++) {
                 callsByIndex.putIfAbsent(i, new Call(i, callsInHistory.get(i)));
             }
@@ -431,14 +470,6 @@ public final class ToolExecutionRound {
                     .forEach(this::recordNotRun);
         }
         ToolService.fireEventsOfFailedRound(invocationContext, this, listenerRegistrar);
-        toolService.failRoundBeforeRethrow(
-                this,
-                settled(calls()),
-                !callsInHistory.isEmpty(),
-                errorToRethrow,
-                compensableExecutions,
-                chatMemory,
-                messages);
     }
 
     AiServiceListenerRegistrar listenerRegistrar() {

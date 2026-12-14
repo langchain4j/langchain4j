@@ -21,6 +21,8 @@ import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
 import dev.langchain4j.observability.api.listener.ToolCallEscalatedListener;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedApprover;
+import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedPolicy;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
 import dev.langchain4j.service.tool.policy.ToolCallApproverResult;
@@ -34,10 +36,18 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+@ParameterizedClass
+@MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#profiles")
 class ToolLoopPolicyTest {
+
+    @Parameter
+    ToolLoopExecutionProfile profile;
 
     private final ToolLoopRunner runner = ToolLoopRunner.instance();
     private final MessageWindowChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
@@ -67,20 +77,20 @@ class ToolLoopPolicyTest {
                         return ToolCallResponseVerdict.proceed();
                     }
                 }))
-                .toolCallPolicy(input -> {
+                .toolCallPolicy((ScriptedPolicy) input -> {
                     assertThat(input.messages()).containsExactly(USER);
                     assertThat(input.aiMessage()).isSameAs(response.aiMessage());
                     events.add("policy");
                     return ToolCallPolicyResult.from(
                             ToolCallPolicyDecision.requireApproval(), ToolCallPolicyDecision.deny("denied"));
                 })
-                .toolCallApprover(input -> {
+                .toolCallApprover((ScriptedApprover) input -> {
                     assertThat(memory.messages()).containsExactly(USER);
                     assertThat(input.pendingToolCalls()).hasSize(1);
                     events.add("approver");
                     return ToolCallApproverResult.from(ToolCallApproverDecision.approve());
                 });
-        var request = model.request(config.build())
+        var request = model.request(config.build(), profile)
                 .methodKey("forecast")
                 .staticToolResolver(() -> List.of(weather))
                 .chatMemory(memory)
@@ -131,7 +141,7 @@ class ToolLoopPolicyTest {
                 .returnBehavior(IMMEDIATE)
                 .build();
         config.toolApprovalEnabled(true);
-        var request = model.request(config.build())
+        var request = model.request(config.build(), profile)
                 .methodKey("forecast")
                 .chatMemory(memory)
                 .staticToolResolver(() -> List.of(weather, publish))
@@ -180,7 +190,7 @@ class ToolLoopPolicyTest {
     void an_unknown_call_can_suspend_with_or_without_an_empty_provider(boolean hasProvider) {
         var model = new ScriptedModel(first);
         config.toolCallPolicy(ToolCallPolicy.requireApprovalForAll());
-        var builder = model.request(config.build())
+        var builder = model.request(config.build(), profile)
                 .staticToolResolver(List::of)
                 .chatMemory(memory)
                 .methodKey("forecast");
@@ -202,12 +212,12 @@ class ToolLoopPolicyTest {
         var documents = List.of("Rain is likely");
         var template = ToolCallPolicyUtils.DEFAULT_RETRIEVED_CONTENT_TEMPLATE;
         var reviewed = new ArrayList<UserMessage>();
-        config.toolCallPolicy(input -> {
+        config.toolCallPolicy((ScriptedPolicy) input -> {
             var conversation = ToolCallPolicyUtils.conversationForReview(input, message -> true, 30, 2000, template);
             reviewed.add(UserMessage.findLast(conversation).orElseThrow());
             return ToolCallPolicyResult.from(ToolCallPolicyDecision.requireApproval());
         });
-        var request = model.request(config.build())
+        var request = model.request(config.build(), profile)
                 .staticToolResolver(List::of)
                 .methodKey("forecast")
                 .userMessageForReview(original)
@@ -230,7 +240,7 @@ class ToolLoopPolicyTest {
         config.toolApprovalEnabled(true)
                 .toolCallPolicy(ToolCallPolicy.limitCalls("weather", 2, "limit reached"))
                 .unknownToolHandler(call -> ToolExecutionResultMessage.from(call, "unknown"));
-        var request = model.request(config.build())
+        var request = model.request(config.build(), profile)
                 .staticToolResolver(List::of)
                 .methodKey("forecast")
                 .chatMemory(window)
@@ -252,9 +262,9 @@ class ToolLoopPolicyTest {
     @Test
     void an_escalation_without_memory_returns_the_marked_history_and_the_original_response() {
         var model = new ScriptedModel();
-        config.toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
-                .toolCallApprover(input -> ToolCallApproverResult.from(ToolCallApproverDecision.escalate()));
-        var request = model.request(config.build())
+        config.toolCallPolicy(ToolCallPolicy.requireApprovalForAll()).toolCallApprover((ScriptedApprover)
+                input -> ToolCallApproverResult.from(ToolCallApproverDecision.escalate()));
+        var request = model.request(config.build(), profile)
                 .firstRequest(null)
                 .firstResponse(first)
                 .messages(List.of(USER))
@@ -278,16 +288,16 @@ class ToolLoopPolicyTest {
     void a_failed_decision_neither_stores_the_response_nor_notifies_or_executes(boolean failPolicy) {
         var model = new ScriptedModel(first);
         var failure = new IllegalArgumentException("unavailable");
-        config.toolCallPolicy(input -> {
+        config.toolCallPolicy((ScriptedPolicy) input -> {
                     if (failPolicy) {
                         throw failure;
                     }
                     return ToolCallPolicyResult.from(ToolCallPolicyDecision.requireApproval());
                 })
-                .toolCallApprover(input -> {
+                .toolCallApprover((ScriptedApprover) input -> {
                     throw failure;
                 });
-        var request = model.request(config.build())
+        var request = model.request(config.build(), profile)
                 .methodKey("forecast")
                 .chatMemory(memory)
                 .observer(new ToolLoopObserver() {
@@ -303,7 +313,7 @@ class ToolLoopPolicyTest {
                 })
                 .build();
 
-        assertThatThrownBy(() -> runner.run(request).join()).hasCauseReference(failure);
+        assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
         assertThat(events).isEmpty();
         assertThat(memory.messages()).containsExactly(USER);
         assertThat(model.requests).hasSize(1);
