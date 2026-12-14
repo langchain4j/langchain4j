@@ -8,6 +8,7 @@ Complete the `sync()` loop with policy decisions, suspension, compensation on fa
 
 - Decide rounds with the config's tool call policy and approver after the gatekeepers; a suspension stores the marked response and ends with `Suspended` (Result endings row).
 - Compensate on failure when the config enables it, reporting each undone tool through `onToolCompensated(CompensatedToolExecution)` and the registrar (Events row).
+- Preserve cross-agent registration and error notification through the service's `ToolExecutionObserver`. Report compensable executions with their original results and undo actions before reporting a round error. Keep registration separate from running the actions.
 - Implement `reusingToolsOf(previousResult)`: reuse the start-of-run tool state, never call `resolve()`, and reject a result the runner did not produce (First request and static tools row).
 
 ## Tests

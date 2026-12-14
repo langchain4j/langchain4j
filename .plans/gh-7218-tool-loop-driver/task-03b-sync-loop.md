@@ -8,7 +8,7 @@ Run complete tool loops on the `sync()` profile, with one place deciding when to
 
 - Implement the run in `DefaultToolLoopRunner` for `sync()`: call `StaticToolResolver.resolve()` once before the first model call (First request and static tools row), build the private tool context, add the effective tools to the first request with `defaultedBy` and to later requests with `overrideWith`, and apply the config's chat-request transformer to every request.
 - Run rounds through `ToolExecutionRound`, with error handlers and the unknown-tool strategy; refresh dynamic providers each round; apply tool search (`adjust` before the first request, `addFoundTools` after each round) from the config's `ToolSearchStrategy` (Tool inputs row).
-- Fire listener-registrar events from the config's registrar; call `ToolLoopObserver` methods, with service-level callbacks first (Events row).
+- Fire listener-registrar events from the config's registrar. For events shared by both observers, call the config's `ToolExecutionObserver` before the request's `ToolLoopObserver` (Events row).
 - Implement the built-in round-limit gatekeeper, always first, then the config's gatekeepers in order; ask them only about responses that request tools (check sub-bullets).
 - Produce `Completed` and `ReturnedImmediately` results, with the opaque start-of-run tool state and the return-behavior lookup (Result endings row).
 - Keep the duties the old loops perform (Build strategy row, scope): `ensureToolApprovalIsPossible` when the tool context is built; the tool executor wrapped with `CapturedContextSupport.restoringIn(.., invocationContext)`; the memory split (the caller stores system and user messages, the runner stores every AI message, including the final answer, and every tool result).
@@ -17,6 +17,8 @@ Run complete tool loops on the `sync()` profile, with one place deciding when to
 ## Tests
 
 Group 1 on `sync()` only (without suspension, compensation, and policy), the complete-response parts of group 3 (announced-call cases are in Task 03e), the `sync()` memory and tool contract tests of group 2 (the `decide` contract is in Task 03c), and the resolver call counts from group 6. See the test groups in the Build strategy row of [PLAN.md](PLAN.md#agreed-decisions).
+
+Include a behavior-suite test that an immediate return carries the response whose calls ran as `finalResponse()`, excluded from `intermediateResponses()`, with the run's `aggregateTokenUsage()` in `aggregateResponse()`.
 
 ## Affected areas
 

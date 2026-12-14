@@ -1,0 +1,230 @@
+package dev.langchain4j.service.tool.loop;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+
+import dev.langchain4j.agent.tool.ReturnBehavior;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.output.TokenUsage;
+import dev.langchain4j.observability.api.event.CompensationReason;
+import dev.langchain4j.service.tool.BeforeToolExecution;
+import dev.langchain4j.service.tool.CompensatedToolExecution;
+import dev.langchain4j.service.tool.ToolCompensatingAction;
+import dev.langchain4j.service.tool.ToolExecution;
+import dev.langchain4j.service.tool.ToolExecutionResult;
+import dev.langchain4j.service.tool.policy.PendingToolCall;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+class ToolLoopResultTest {
+
+    private final InvocationContext context = InvocationContext.builder()
+            .build();
+    private final ToolExecutionRequest call = ToolExecutionRequest.builder()
+            .name("weather")
+            .build();
+    private final ChatResponse tools = ChatResponse.builder()
+            .aiMessage(AiMessage.from(call))
+            .id("tools")
+            .tokenUsage(new TokenUsage(2, 3))
+            .build();
+    private final ChatResponse answer = ChatResponse.builder()
+            .aiMessage(AiMessage.from("Rain"))
+            .id("answer")
+            .tokenUsage(new TokenUsage(4, 5))
+            .build();
+    private final ToolExecution execution = ToolExecution.builder()
+            .request(call)
+            .result(ToolExecutionResult.builder()
+                    .resultText("Rain")
+                    .build())
+            .invocationContext(context)
+            .build();
+
+    @Test
+    void requires_the_fields_specific_to_each_ending() {
+        assertThatIllegalArgumentException()
+                .isThrownBy(ToolLoopResult.Completed.builder()::build)
+                .withMessageContaining("finalResponse");
+        assertThatIllegalArgumentException()
+                .isThrownBy(ToolLoopResult.ReturnedImmediately.builder()::build)
+                .withMessageContaining("finalResponse");
+        assertThatIllegalArgumentException()
+                .isThrownBy(ToolLoopResult.ReturnedImmediately.builder()
+                        .finalResponse(tools)::build)
+                .withMessageContaining("lastRoundToolExecutions");
+        assertThatIllegalArgumentException()
+                .isThrownBy(ToolLoopResult.Suspended.builder()::build)
+                .withMessageContaining("suspendedResponse");
+        assertThatIllegalArgumentException()
+                .isThrownBy(ToolLoopResult.Suspended.builder()
+                        .suspendedResponse(tools)::build)
+                .withMessageContaining("toolApprovalRequest");
+    }
+
+    @Test
+    void derives_the_aggregate_answer_without_changing_the_final_response() {
+        var result = ToolLoopResult.Completed.builder()
+                .intermediateResponses(List.of(tools))
+                .toolExecutions(List.of(execution))
+                .finalResponse(answer)
+                .build();
+
+        assertThat(result.finalResponse())
+                .isSameAs(answer);
+        assertThat(result.finalResponse().tokenUsage())
+                .isEqualTo(new TokenUsage(4, 5));
+        assertThat(result.aggregateResponse())
+                .extracting(ChatResponse::aiMessage, ChatResponse::id, ChatResponse::tokenUsage)
+                .containsExactly(answer.aiMessage(), "answer", new TokenUsage(6, 8));
+        assertThat(result.toBuilder()
+                .build())
+                .isEqualTo(result);
+    }
+
+    @Test
+    void derives_the_aggregate_immediate_response_from_the_last_tool_round() {
+        var usage = new TokenUsage(8, 10);
+        var result = ToolLoopResult.ReturnedImmediately.builder()
+                .finalResponse(tools)
+                .aggregateTokenUsage(usage)
+                .toolExecutions(List.of(execution))
+                .lastRoundToolExecutions(List.of(execution))
+                .returnBehaviors(Map.of("weather", ReturnBehavior.IMMEDIATE))
+                .build();
+
+        assertThat(result.finalResponse())
+                .isSameAs(tools);
+        assertThat(result.intermediateResponses())
+                .isEmpty();
+        assertThat(result.lastRoundToolExecutions())
+                .containsExactly(execution);
+        assertThat(result.aggregateResponse())
+                .extracting(ChatResponse::aiMessage, ChatResponse::id, ChatResponse::tokenUsage)
+                .containsExactly(tools.aiMessage(), "tools", usage);
+        assertThat(result.returnBehavior("weather"))
+                .isEqualTo(ReturnBehavior.IMMEDIATE);
+        assertThat(result.returnBehavior("unknown"))
+                .isEqualTo(ReturnBehavior.TO_LLM);
+        assertThat(result.toBuilder()
+                .build())
+                .isEqualTo(result);
+    }
+
+    @Test
+    void keeps_the_suspended_response_and_the_approval_request() {
+        var approval = ToolApprovalRequest.builder()
+                .suspendedMethodKey("weather")
+                .toolCalls(List.of(PendingToolCall.builder()
+                        .toolExecutionRequest(call)
+                        .build()))
+                .build();
+        var result = ToolLoopResult.Suspended.builder()
+                .suspendedResponse(tools)
+                .toolApprovalRequest(approval)
+                .build();
+
+        assertThat(result.toBuilder()
+                .build())
+                .extracting(ToolLoopResult.Suspended::suspendedResponse, ToolLoopResult.Suspended::toolApprovalRequest)
+                .containsExactly(tools, approval);
+    }
+
+    @Test
+    void the_default_service_observer_ignores_notifications_and_never_runs_compensation() {
+        var observer = ToolLoopConfig.builder()
+                .build()
+                .toolExecutionObserver();
+        var before = BeforeToolExecution.builder()
+                .request(call)
+                .invocationContext(context)
+                .build();
+        var compensated = new ArrayList<ToolExecution>();
+
+        observer.onBeforeToolExecution(before);
+        observer.onToolExecuted(execution);
+        observer.onCompensableToolExecution(execution, ToolCompensatingAction.from(compensated::add));
+        observer.onToolExecutionError(context);
+
+        assertThat(compensated)
+                .isEmpty();
+    }
+
+    @Test
+    void requires_a_compensated_execution_and_reason_but_allows_success() {
+        var builder = CompensatedToolExecution.builder();
+        assertThatIllegalArgumentException()
+                .isThrownBy(builder::build)
+                .withMessageContaining("toolExecution");
+        assertThatIllegalArgumentException()
+                .isThrownBy(builder.toolExecution(execution)::build)
+                .withMessageContaining("reason");
+        var success = builder.reason(CompensationReason.TOOL_EXECUTION_FAILED)
+                .build();
+        var error = new IllegalStateException("rollback failed");
+        var failure = success.toBuilder()
+                .compensationError(error)
+                .build();
+
+        assertThat(success.compensationError())
+                .isEmpty();
+        assertThat(failure.compensationError())
+                .containsSame(error);
+    }
+
+    @Test
+    void validates_the_inputs_to_the_gatekeepers() {
+        var announced = AnnouncedToolCall.builder()
+                .request(call)
+                .round(1)
+                .invocationContext(context);
+        assertThatIllegalArgumentException()
+                .isThrownBy(announced::build)
+                .withMessageContaining("position");
+        var input = announced.position(0)
+                .build();
+        assertThatIllegalArgumentException()
+                .isThrownBy(input.toBuilder()
+                        .round(0)::build)
+                .withMessageContaining("round");
+        var response = ToolCallResponse.builder()
+                .response(tools)
+                .round(1)
+                .invocationContext(context)
+                .build();
+        assertThatIllegalArgumentException()
+                .isThrownBy(response.toBuilder()
+                        .response(answer)::build)
+                .withMessageContaining("response");
+        var gatekeeper = new ToolRoundGatekeeper() {};
+        assertThat(gatekeeper.decideOnAnnouncedCall(input))
+                .isSameAs(AnnouncedToolCallVerdict.waitForResponse());
+        assertThat(gatekeeper.decideOnResponse(response))
+                .isSameAs(ToolCallResponseVerdict.proceed());
+    }
+
+    @Test
+    void shares_stateless_verdicts_and_preserves_the_failure_cause() {
+        assertThat(AnnouncedToolCallVerdict.start())
+                .isSameAs(AnnouncedToolCallVerdict.start());
+        assertThat(AnnouncedToolCallVerdict.waitForResponse())
+                .isSameAs(AnnouncedToolCallVerdict.waitForResponse());
+        assertThat(ToolCallResponseVerdict.proceed())
+                .isSameAs(ToolCallResponseVerdict.proceed());
+
+        var error = new IllegalArgumentException("round rejected");
+        assertThat(ToolCallResponseVerdict.fail(error))
+                .isEqualTo(ToolCallResponseVerdict.fail(error))
+                .isInstanceOfSatisfying(Failure.class, failure -> assertThat(failure.error())
+                        .isSameAs(error));
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> ToolCallResponseVerdict.fail(null))
+                .withMessageContaining("error");
+    }
+}
