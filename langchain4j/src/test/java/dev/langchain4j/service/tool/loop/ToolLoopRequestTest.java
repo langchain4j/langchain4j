@@ -29,23 +29,19 @@ import org.junit.jupiter.api.Test;
 
 class ToolLoopRequestTest {
 
-    private final ToolLoopConfig config = ToolLoopConfig.builder()
-            .build();
-    private final InvocationContext context = InvocationContext.builder()
-            .build();
+    private final ToolLoopConfig config = ToolLoopConfig.builder().build();
+    private final InvocationContext context = InvocationContext.builder().build();
     private final ChatRequest first = ChatRequest.builder()
             .messages(UserMessage.from("Weather?"))
             .modelName("forecast")
             .build();
-    private final ChatResponse answer = ChatResponse.builder()
-            .aiMessage(AiMessage.from("Rain"))
-            .build();
+    private final ChatResponse answer =
+            ChatResponse.builder().aiMessage(AiMessage.from("Rain")).build();
     private final ToolApprovalResponse approval = ToolApprovalRequest.builder()
             .suspendedMethodKey("weather")
             .toolCalls(List.of(PendingToolCall.builder()
-                    .toolExecutionRequest(ToolExecutionRequest.builder()
-                            .name("weather")
-                            .build())
+                    .toolExecutionRequest(
+                            ToolExecutionRequest.builder().name("weather").build())
                     .build()))
             .build()
             .approveAll();
@@ -58,68 +54,57 @@ class ToolLoopRequestTest {
     }
 
     @Test
+    void user_message_for_model_is_optional_and_copied_by_to_builder() {
+        var run = request().firstRequest(first).build();
+        var augmented = UserMessage.from("Weather? [forecast]");
+        var withMessage = run.toBuilder().userMessageForModel(augmented).build();
+
+        assertThat(run.userMessageForModel()).isEmpty();
+        assertThat(withMessage.toBuilder().build().userMessageForModel()).containsSame(augmented);
+        assertThat(withMessage.toBuilder().userMessageForModel(null).build()).isEqualTo(run);
+    }
+
+    @Test
     void requires_the_service_config_context_profile_and_invoker() {
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> ToolLoopRequest.builder(null)
-                        .build())
+                .isThrownBy(() -> ToolLoopRequest.builder(null).build())
                 .withMessageContaining("config");
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> request()
-                        .firstRequest(first)
-                        .invocationContext(null)
-                        .build())
+                .isThrownBy(() ->
+                        request().firstRequest(first).invocationContext(null).build())
                 .withMessageContaining("invocationContext");
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> request()
-                        .firstRequest(first)
-                        .executionProfile(null)
-                        .build())
+                .isThrownBy(() ->
+                        request().firstRequest(first).executionProfile(null).build())
                 .withMessageContaining("executionProfile");
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> request()
-                        .firstRequest(first)
-                        .modelInvoker(null)
-                        .build())
+                .isThrownBy(
+                        () -> request().firstRequest(first).modelInvoker(null).build())
                 .withMessageContaining("modelInvoker");
     }
 
     @Test
     void requires_a_method_key_when_the_service_can_suspend() {
-        var service = ToolLoopConfig.builder()
-                .toolApprovalEnabled(true)
-                .build();
+        var service = ToolLoopConfig.builder().toolApprovalEnabled(true).build();
         var builder = ToolLoopRequest.builder(service)
                 .executionProfile(ToolLoopExecutionProfile.sync())
                 .firstRequest(first)
                 .invocationContext(context)
                 .modelInvoker(request -> CompletableFuture.completedFuture(answer));
 
-        assertThatIllegalArgumentException()
-                .isThrownBy(builder::build)
-                .withMessageContaining("methodKey");
-        var run = builder.methodKey("weather")
-                .build();
-        assertThat(run.methodKey())
-                .contains("weather");
+        assertThatIllegalArgumentException().isThrownBy(builder::build).withMessageContaining("methodKey");
+        var run = builder.methodKey("weather").build();
+        assertThat(run.methodKey()).contains("weather");
     }
 
     @Test
     void requires_exactly_one_start_mode() {
         for (var invalid : List.of(
                 request(),
-                request()
-                        .firstRequest(first)
-                        .firstResponse(answer),
-                request()
-                        .firstRequest(first)
-                        .resume(approval),
-                request()
-                        .firstResponse(answer)
-                        .resume(approval),
-                request()
-                        .firstRequest(first)
-                        .firstResponse(answer)
-                        .resume(approval))) {
+                request().firstRequest(first).firstResponse(answer),
+                request().firstRequest(first).resume(approval),
+                request().firstResponse(answer).resume(approval),
+                request().firstRequest(first).firstResponse(answer).resume(approval))) {
             assertThatIllegalArgumentException()
                     .isThrownBy(invalid::build)
                     .withMessageContainingAll("firstRequest", "firstResponse", "resume");
@@ -129,8 +114,7 @@ class ToolLoopRequestTest {
     @Test
     void requires_both_memory_and_parameters_to_resume() {
         var memory = MessageWindowChatMemory.withMaxMessages(10);
-        var builder = request()
-                .resume(approval);
+        var builder = request().resume(approval);
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> request()
                         .resume(approval)
@@ -138,45 +122,29 @@ class ToolLoopRequestTest {
                         .build())
                 .withMessageContaining("chatMemory");
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> builder.chatMemory(memory)
-                        .build())
+                .isThrownBy(() -> builder.chatMemory(memory).build())
                 .withMessageContaining("parameters");
 
-        var resumed = builder.parameters(first.parameters())
-                .build();
-        assertThat(resumed.resume())
-                .containsSame(approval);
-        assertThat(resumed.chatMemory())
-                .containsSame(memory);
-        assertThat(resumed.parameters())
-                .isSameAs(first.parameters());
+        var resumed = builder.parameters(first.parameters()).build();
+        assertThat(resumed.resume()).containsSame(approval);
+        assertThat(resumed.chatMemory()).containsSame(memory);
+        assertThat(resumed.parameters()).isSameAs(first.parameters());
     }
 
     @Test
     void rejects_a_hand_built_result_and_a_copy_of_a_runner_result() {
         var previous = new DefaultCompleted(
-                ToolLoopResult.Completed.builder()
-                        .finalResponse(answer),
+                ToolLoopResult.Completed.builder().finalResponse(answer),
                 Optional.of(ToolServiceContext.Empty.INSTANCE));
-        var original = request()
-                .firstResponse(answer)
-                .build();
-        var reprompt = original.toBuilder()
-                .reusingToolsOf(previous)
-                .build();
+        var original = request().firstResponse(answer).build();
+        var reprompt = original.toBuilder().reusingToolsOf(previous).build();
 
-        assertThat(reprompt.staticToolResolver())
-                .isEmpty();
-        var copy = reprompt.toBuilder()
-                .build();
-        assertThat(copy.reusingToolsOf())
-                .containsSame(previous);
+        assertThat(reprompt.staticToolResolver()).isEmpty();
+        var copy = reprompt.toBuilder().build();
+        assertThat(copy.reusingToolsOf()).containsSame(previous);
         for (var result : List.of(
-                ToolLoopResult.Completed.builder()
-                        .finalResponse(answer)
-                        .build(),
-                previous.toBuilder()
-                        .build())) {
+                ToolLoopResult.Completed.builder().finalResponse(answer).build(),
+                previous.toBuilder().build())) {
             assertThatIllegalArgumentException()
                     .isThrownBy(() -> request()
                             .firstResponse(answer)
@@ -192,8 +160,7 @@ class ToolLoopRequestTest {
                 .firstResponse(answer)
                 .staticToolResolver(List::of)
                 .reusingToolsOf(new DefaultCompleted(
-                        ToolLoopResult.Completed.builder()
-                                .finalResponse(answer),
+                        ToolLoopResult.Completed.builder().finalResponse(answer),
                         Optional.of(ToolServiceContext.Empty.INSTANCE)));
 
         assertThatIllegalArgumentException()
@@ -203,60 +170,39 @@ class ToolLoopRequestTest {
 
     @Test
     void resolves_defaults_per_invocation_without_resolving_tools_at_build_time() {
-        var builder = request()
-                .firstRequest(first);
+        var builder = request().firstRequest(first);
         var run = builder.build();
-        assertThat(run.config())
-                .isSameAs(config);
-        assertThat(run.firstRequest())
-                .containsSame(first);
-        assertThat(run.parameters())
-                .isSameAs(first.parameters());
-        assertThat(run.messages())
-                .containsExactlyElementsOf(first.messages());
-        assertThat(run.dynamicToolProviders())
-                .isEmpty();
-        assertThat(run.staticToolResolver())
-                .isPresent();
-        assertThat(run.observer())
-                .isNotNull();
-        assertThat(run.cancellation())
-                .isNotDone()
-                .isNotSameAs(builder.build().cancellation());
+        assertThat(run.config()).isSameAs(config);
+        assertThat(run.firstRequest()).containsSame(first);
+        assertThat(run.parameters()).isSameAs(first.parameters());
+        assertThat(run.messages()).containsExactlyElementsOf(first.messages());
+        assertThat(run.dynamicToolProviders()).isEmpty();
+        assertThat(run.staticToolResolver()).isPresent();
+        assertThat(run.observer()).isNotNull();
+        assertThat(run.cancellation()).isNotDone().isNotSameAs(builder.build().cancellation());
 
         var copy = run.toBuilder()
                 .staticToolResolver(() -> {
                     throw new AssertionError("Unexpected tool resolution during build");
                 })
                 .build();
-        assertThat(copy.cancellation())
-                .isSameAs(run.cancellation());
-        assertThat(copy.config())
-                .isSameAs(config);
+        assertThat(copy.cancellation()).isSameAs(run.cancellation());
+        assertThat(copy.config()).isSameAs(config);
     }
 
     @Test
     void requires_a_model_request_and_preserves_its_announcement_handler() {
         var builder = ToolLoopModelRequest.builder();
-        assertThatIllegalArgumentException()
-                .isThrownBy(builder::build)
-                .withMessageContaining("chatRequest");
+        assertThatIllegalArgumentException().isThrownBy(builder::build).withMessageContaining("chatRequest");
 
         var calls = new ArrayList<ToolExecutionRequest>();
-        var request = builder.chatRequest(first)
-                .onAnnouncement(calls::add)
-                .build();
-        var copy = request.toBuilder()
-                .build();
-        var call = ToolExecutionRequest.builder()
-                .name("weather")
-                .build();
+        var request = builder.chatRequest(first).onAnnouncement(calls::add).build();
+        var copy = request.toBuilder().build();
+        var call = ToolExecutionRequest.builder().name("weather").build();
         copy.announce(0, call);
 
-        assertThat(copy.chatRequest())
-                .isSameAs(first);
-        assertThat(calls)
-                .containsExactly(call);
+        assertThat(copy.chatRequest()).isSameAs(first);
+        assertThat(calls).containsExactly(call);
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> request.announce(-1, call))
                 .withMessageContaining("position");
@@ -264,14 +210,11 @@ class ToolLoopRequestTest {
 
     @Test
     void forwards_the_position_and_call_to_an_existing_announcement_callback() {
-        var call = ToolExecutionRequest.builder()
-                .name("weather")
-                .build();
+        var call = ToolExecutionRequest.builder().name("weather").build();
         var positions = new ArrayList<Integer>();
         BiConsumer<Integer, ToolExecutionRequest> callback = (position, announced) -> {
             positions.add(position);
-            assertThat(announced)
-                    .isSameAs(call);
+            assertThat(announced).isSameAs(call);
         };
         var request = ToolLoopModelRequest.builder()
                 .chatRequest(first)
@@ -280,18 +223,14 @@ class ToolLoopRequestTest {
 
         request.announce(3, call);
 
-        assertThat(positions)
-                .containsExactly(3);
+        assertThat(positions).containsExactly(3);
     }
 
     @Test
     void keeps_the_service_observer_across_config_copies_and_invocations() {
         var observer = new ToolExecutionObserver() {};
-        var service = config.toBuilder()
-                .toolExecutionObserver(observer)
-                .build();
-        var copy = service.toBuilder()
-                .build();
+        var service = config.toBuilder().toolExecutionObserver(observer).build();
+        var copy = service.toBuilder().build();
         var invocationObserver = new ToolLoopObserver() {};
         var run = ToolLoopRequest.builder(copy)
                 .invocationContext(context)
@@ -301,12 +240,8 @@ class ToolLoopRequestTest {
                 .observer(invocationObserver)
                 .build();
 
-        assertThat(run.config()
-                        .toolExecutionObserver())
-                .isSameAs(observer)
-                .isNotSameAs(config.toolExecutionObserver());
-        assertThat(run.observer())
-                .isSameAs(invocationObserver);
+        assertThat(run.config().toolExecutionObserver()).isSameAs(observer).isNotSameAs(config.toolExecutionObserver());
+        assertThat(run.observer()).isSameAs(invocationObserver);
     }
 
     @Test
@@ -325,10 +260,8 @@ class ToolLoopRequestTest {
                     .modelInvoker(request -> CompletableFuture.completedFuture(answer))
                     .firstRequest(first)
                     .build();
-            assertThat(service.argumentsErrorHandler())
-                    .containsSame(run.argumentsErrorHandler());
-            assertThat(service.executionErrorHandler())
-                    .containsSame(run.executionErrorHandler());
+            assertThat(service.argumentsErrorHandler()).containsSame(run.argumentsErrorHandler());
+            assertThat(service.executionErrorHandler()).containsSame(run.executionErrorHandler());
         }
     }
 
@@ -343,32 +276,22 @@ class ToolLoopRequestTest {
                 .build();
         checks.clear();
 
-        assertThat(service.gatekeepers())
-                .containsExactly(firstCheck, secondCheck);
-        assertThat(service.maxToolCallingRoundTrips())
-                .isZero();
-        assertThat(config.maxToolCallingRoundTrips())
-                .isEqualTo(100);
-        assertThat(config.toolExecutor())
-                .isEmpty();
+        assertThat(service.gatekeepers()).containsExactly(firstCheck, secondCheck);
+        assertThat(service.maxToolCallingRoundTrips()).isZero();
+        assertThat(config.maxToolCallingRoundTrips()).isEqualTo(100);
+        assertThat(config.toolExecutor()).isEmpty();
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> service.toBuilder()
-                        .maxToolCallingRoundTrips(-1)
-                        .build())
+                .isThrownBy(
+                        () -> service.toBuilder().maxToolCallingRoundTrips(-1).build())
                 .withMessageContaining("maxToolCallingRoundTrips");
     }
 
     @Test
     void leaves_requests_unchanged_and_rejects_unknown_tools_by_default() {
-        var call = ToolExecutionRequest.builder()
-                .name("missing")
-                .build();
+        var call = ToolExecutionRequest.builder().name("missing").build();
 
-        assertThat(config.chatRequestTransformer()
-                        .transform(first, "id"))
-                .isSameAs(first);
-        assertThatThrownBy(() -> config.unknownToolHandler()
-                        .handle(call))
+        assertThat(config.chatRequestTransformer().transform(first, "id")).isSameAs(first);
+        assertThatThrownBy(() -> config.unknownToolHandler().handle(call))
                 .isInstanceOf(RuntimeException.class)
                 .hasMessageContaining("missing");
     }
@@ -379,20 +302,15 @@ class ToolLoopRequestTest {
         var transformed = ChatRequest.builder()
                 .messages(UserMessage.from("Weather tomorrow?"))
                 .build();
-        var call = ToolExecutionRequest.builder()
-                .name("missing")
-                .build();
+        var call = ToolExecutionRequest.builder().name("missing").build();
         var result = ToolExecutionResultMessage.from(call, "Choose another tool");
         BiFunction<ChatRequest, Object, ChatRequest> transformer = (request, id) -> {
-            assertThat(request)
-                    .isSameAs(first);
-            assertThat(id)
-                    .isSameAs(memoryId);
+            assertThat(request).isSameAs(first);
+            assertThat(id).isSameAs(memoryId);
             return transformed;
         };
         Function<ToolExecutionRequest, ToolExecutionResultMessage> handler = request -> {
-            assertThat(request)
-                    .isSameAs(call);
+            assertThat(request).isSameAs(call);
             return result;
         };
 
@@ -403,12 +321,8 @@ class ToolLoopRequestTest {
                 .toBuilder()
                 .build();
 
-        assertThat(copy.chatRequestTransformer()
-                        .transform(first, memoryId))
-                .isSameAs(transformed);
-        assertThat(copy.unknownToolHandler()
-                        .handle(call))
-                .isSameAs(result);
+        assertThat(copy.chatRequestTransformer().transform(first, memoryId)).isSameAs(transformed);
+        assertThat(copy.unknownToolHandler().handle(call)).isSameAs(result);
     }
 
     @Test
@@ -427,19 +341,16 @@ class ToolLoopRequestTest {
     @Test
     void rejects_explicit_null_callbacks_when_building_the_config() {
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> ToolLoopConfig.builder()
-                        .chatRequestTransformer(null)
-                        .build())
+                .isThrownBy(() ->
+                        ToolLoopConfig.builder().chatRequestTransformer(null).build())
                 .withMessageContaining("chatRequestTransformer");
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> ToolLoopConfig.builder()
-                        .unknownToolHandler(null)
-                        .build())
+                .isThrownBy(
+                        () -> ToolLoopConfig.builder().unknownToolHandler(null).build())
                 .withMessageContaining("unknownToolHandler");
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> ToolLoopConfig.builder()
-                        .toolExecutionObserver(null)
-                        .build())
+                .isThrownBy(() ->
+                        ToolLoopConfig.builder().toolExecutionObserver(null).build())
                 .withMessageContaining("toolExecutionObserver");
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> ToolLoopModelRequest.builder()

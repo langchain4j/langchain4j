@@ -8,6 +8,7 @@ Preserve each adapter’s event delivery while `ToolLoopRunner` (Task 03) owns e
 
 - Read the Agreed decisions in [PLAN.md](PLAN.md#agreed-decisions) first; the Build strategy row lists this task's scope.
 - `TokenStream` runs with the `asyncDecisionsOnly()` profile, the publisher with `async()`. Each invoker announces every completed tool call through `ToolLoopModelRequest.announce(..)`; the runner decides whether it starts (gatekeepers, the policy gatekeeper, the profile's eager-start capability). Adapter steps stay before `run` (Entry point shape row). Each adapter implements `ToolLoopObserver` once.
+- Pass `userMessageForModel(augmentedUserMessage)` from both adapters when `storeRetrievedContentInChatMemory` is `false` and augmentation changed the message; pass none on resume (Augmented user message row). The streaming case of `AiServicesRagChatMemoryBehaviorTest` must keep passing.
 - Connect approval resume through the `resume(ToolApprovalResponse)` start mode for both. Core's `TokenStream` resume keeps only the tool-free pre-check `ToolApprovalMarker.suspendedReplyAnsweredBy` before returning the stream; a tool-source failure now reaches `onError` (Resume row, and a design question listed in PR notes for reviewers). Add tests for both paths.
 - Connect the `TokenStream` output-guardrail reprompt through `ToolAwareRepromptExecutor.wrap`, and deprecate the `AiServiceTokenStreamParameters` setters core no longer needs (Task 01, decision 1; Task 06 confirms the list).
 - Connect eager-start requests, full responses, and cancellation at the existing callback or publisher delivery points. Deliver partial text, thinking, and model tool-call announcements through the adapter. Translate driver notifications into the existing callbacks and publisher events.
@@ -29,6 +30,7 @@ Preserve each adapter’s event delivery while `ToolLoopRunner` (Task 03) owns e
 ## Session rules
 
 - Before starting, run the routine in [Before each task and step](PLAN.md#before-each-task-and-step).
-- Leave all work uncommitted for the user's review. No spotless. No PR. Raise any conflict with a recorded decision instead of changing it.
+- Leave all work uncommitted for the user's review. No PR. Raise any conflict with a recorded decision instead of changing it.
+- [Run Spotless on new files only](PLAN.md#spotless-on-new-files-only).
 
 [Return to the task plan](PLAN.md)

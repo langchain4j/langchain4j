@@ -1244,13 +1244,60 @@ public class ToolService {
         return CurrentInvocation.callWith(invocationContext, () -> {
             ToolServiceContext context =
                     createContextFromStaticToolsAndProviders(invocationContext, userMessage, messages);
-            if (toolSearchService != null) {
-                context = toolSearchService.adjust(context, messages, invocationContext);
-            }
-            context = refreshDynamicProviders(context, messages, invocationContext);
-            ensureToolApprovalIsPossible(context);
-            return context;
+            return prepareInitialTools(context, messages, invocationContext);
         });
+    }
+
+    /**
+     * Binds the tools resolved for this invocation and prepares the first set of effective tools.
+     * Approval support comes from the service configuration. Resolved tools cannot enable it.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public ToolServiceContext createContextForLoop(
+            List<AiServiceTool> resolvedTools,
+            List<ToolProvider> dynamicProviders,
+            List<ChatMessage> messages,
+            InvocationContext invocationContext) {
+        var hasNoTools = resolvedTools.isEmpty() && dynamicProviders.isEmpty() && (toolSearchService == null);
+        var context = hasNoTools
+                ? ToolServiceContext.Empty.INSTANCE
+                : bindResolvedTools(resolvedTools, dynamicProviders);
+        return prepareInitialTools(context, messages, invocationContext);
+    }
+
+    private ToolServiceContext bindResolvedTools(List<AiServiceTool> resolvedTools, List<ToolProvider> dynamicProviders) {
+        var specifications = new ArrayList<ToolSpecification>();
+        var executors = new HashMap<String, ToolExecutor>();
+        var behaviors = new HashMap<String, ReturnBehavior>();
+        addTools(resolvedTools, executors, specifications, behaviors);
+        var keys = new HashMap<String, ToolKey>();
+        var tools = new HashMap<String, AiServiceTool>();
+        for (var tool : resolvedTools) {
+            bindTool(toolGuardrailService, tool, keys);
+            tools.put(tool.name(), tool);
+        }
+        return ToolServiceContext.builder()
+                .effectiveTools(specifications)
+                .availableTools(specifications)
+                .toolExecutors(executors)
+                .returnBehaviors(behaviors)
+                .toolGuardrailKeys(keys)
+                .toolGuardrailService(toolGuardrailService)
+                .dynamicToolProviders(dynamicProviders)
+                .tools(tools)
+                .build();
+    }
+
+    private ToolServiceContext prepareInitialTools(
+            ToolServiceContext context, List<ChatMessage> messages, InvocationContext invocationContext) {
+        if (toolSearchService != null) {
+            context = toolSearchService.adjust(context, messages, invocationContext);
+        }
+        context = refreshDynamicProviders(context, messages, invocationContext);
+        ensureToolApprovalIsPossible(context);
+        return context;
     }
 
     /**
@@ -2387,6 +2434,32 @@ public class ToolService {
             List<ToolExecution> toolExecutions,
             InvocationContext invocationContext,
             ToolServiceContext toolServiceContext) {
+        return processToolResults(
+                calls, toolExecutions, invocationContext, toolServiceContext, context.eventListenerRegistrar);
+    }
+
+    /**
+     * Collects executions and result messages in model order and reports them to the run's listeners.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public ToolResultsOutcome processToolResults(
+            ToolExecutionRound.Outcome round,
+            List<ToolExecution> toolExecutions,
+            InvocationContext invocationContext,
+            ToolServiceContext toolServiceContext,
+            AiServiceListenerRegistrar registrar) {
+        return processToolResults(
+                ToolExecutionRound.callsOf(round), toolExecutions, invocationContext, toolServiceContext, registrar);
+    }
+
+    private ToolResultsOutcome processToolResults(
+            List<ToolExecutionRoundCall> calls,
+            List<ToolExecution> toolExecutions,
+            InvocationContext invocationContext,
+            ToolServiceContext toolServiceContext,
+            AiServiceListenerRegistrar registrar) {
 
         boolean anyToolErrored = false;
         List<ReturnBehavior> returnBehaviors = new ArrayList<>(calls.size());
@@ -2411,7 +2484,7 @@ public class ToolService {
                     .build();
             toolExecutions.add(toolExecution);
 
-            fireToolExecutedEvent(invocationContext, request, toolExecution, context.eventListenerRegistrar);
+            fireToolExecutedEvent(invocationContext, request, toolExecution, registrar);
 
             reportCompensableToolExecution(call, invocationContext);
 
@@ -2581,8 +2654,8 @@ public class ToolService {
 
     /**
      * Resolves the messages to send in the next request from the current memory view, honoring
-     * {@code storeRetrievedContentInChatMemory} (when {@code false}, the last user message is replaced with the
-     * original, un-augmented one so retrieved content is not persisted across rounds).
+     * {@code storeRetrievedContentInChatMemory}. When it is {@code false}, the request uses the augmented
+     * user message in place of the last user message in memory. Memory keeps the original message.
      *
      * @since 1.20.0
      */
@@ -4092,13 +4165,28 @@ public class ToolService {
             InvocationContext invocationContext,
             AiServiceListenerRegistrar listenerRegistrar,
             ToolExecutionRound decidedRound) {
-        var toolRequests = aiMessage.toolExecutionRequests();
         var round = (decidedRound != null)
                 ? decidedRound
                 : startRound(toolServiceContext, invocationContext, listenerRegistrar);
+        return executeTools(round, aiMessage.toolExecutionRequests(), compensableExecutions, chatMemory, messages);
+    }
+
+    /**
+     * Runs a complete round using synchronous tool contracts. A configured executor runs multiple calls
+     * concurrently. A failed round reports its events and completes the history before the error propagates.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public ToolExecutionRound.Outcome executeTools(
+            ToolExecutionRound round,
+            List<ToolExecutionRequest> toolRequests,
+            @Nullable List<CompensableToolExecution> compensableExecutions,
+            @Nullable ChatMemory chatMemory,
+            List<ChatMessage> messages) {
         // when there is only one tool to execute, it doesn't make sense to do it in a separate thread
         Optional<Throwable> errorToRethrow = ((executor != null) && (toolRequests.size() > 1))
-                ? executeConcurrently(toolRequests, round, invocationContext)
+                ? executeConcurrently(toolRequests, round, round.invocationContext())
                 : executeSequentially(toolRequests, round);
         errorToRethrow.ifPresent(error -> {
             round.failBeforeRethrow(toolRequests, error, compensableExecutions, chatMemory, messages);

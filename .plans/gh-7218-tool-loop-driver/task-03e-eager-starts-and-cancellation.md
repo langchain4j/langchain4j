@@ -11,6 +11,7 @@ Let an adapter request eager starts without managing round state, and settle a r
 - Add the built-in policy gatekeeper (check sub-bullets in PLAN.md): after the round limit, it holds every announced call of a round that a policy decides.
 - Fail the run with today's `IllegalStateException` and message when a call announced while streaming is missing from the complete response; reject an `announce(..)` after the invoker's future completed with `IllegalStateException` (exceptions sub-bullet in PLAN.md).
 - Implement cancellation through the request's `cancellation` future: nothing starts after it; a tool that already started is compensated once, with no follow-up model call, also when the complete response never arrives.
+- Extend the `ToolLoopObserver.onIntermediateResponse` Javadoc: a tool announced while the response streams may start, and report its execution events, before the response is reported ([Intermediate response notification](PLAN.md#task-03b--intermediate-response-notification-decided-2026-12-14)).
 
 ## Tests
 
@@ -24,7 +25,8 @@ Group 4, the announced-call parts of group 3 (an announced call defaults to wait
 
 - Before starting, run the routine in [Before each task and step](PLAN.md#before-each-task-and-step).
 - Read [PLAN.md](PLAN.md) first, especially [Agreed decisions](PLAN.md#agreed-decisions) (the Naming row overrides placeholder names in other rows) and the check sub-bullets under Task 01, decision 2. Do not change a decision while implementing: raise any conflict for discussion.
-- Leave all work uncommitted for the user's review; the user decides how it splits into commits. No spotless. No PR.
+- Leave all work uncommitted for the user's review; the user decides how it splits into commits. No PR.
+- [Run Spotless on new files only](PLAN.md#spotless-on-new-files-only).
 - Keep the existing loops untouched (Build strategy row): Tasks 04 and 05 migrate them.
 - Run the `langchain4j` module tests before reporting the step done.
 

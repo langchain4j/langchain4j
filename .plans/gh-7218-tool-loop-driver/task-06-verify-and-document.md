@@ -22,7 +22,8 @@ Finish with one tool-loop driver and evidence for both behavior corrections and 
 ## Session rules
 
 - Before starting, run the routine in [Before each task and step](PLAN.md#before-each-task-and-step).
-- Leave all work uncommitted for the user's review. No spotless. No PR until the user asks. Raise any conflict with a recorded decision instead of changing it.
+- Leave all work uncommitted for the user's review. No PR until the user asks. Raise any conflict with a recorded decision instead of changing it.
+- [Run Spotless on new files only](PLAN.md#spotless-on-new-files-only).
 
 ## Done when
 

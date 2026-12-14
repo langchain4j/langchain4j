@@ -8,6 +8,7 @@ Resume a suspended invocation entirely inside the runner.
 
 - Implement the `resume(ToolApprovalResponse)` start mode (Resume row): claim the suspension, read the memory, check that the conversation ends with the round the response answers, resolve tools and check tool sources, remove the mark before any tool runs, record the calls of the turn, apply the approvals, and run the round without input guardrails and without asking the gatekeepers (round 1 of the budget), then continue with `parameters(..)`.
 - Use the profile's memory contract (`messages`/`set` or `messagesAsync`/`setAsync`).
+- Do not call `ToolLoopObserver.onIntermediateResponse` for the resumed response: the suspended invocation reported it ([Intermediate response notification](PLAN.md#task-03b--intermediate-response-notification-decided-2026-12-14)).
 
 ## Tests
 
@@ -21,7 +22,8 @@ Group 5. See the test groups in the Build strategy row of [PLAN.md](PLAN.md#agre
 
 - Before starting, run the routine in [Before each task and step](PLAN.md#before-each-task-and-step).
 - Read [PLAN.md](PLAN.md) first, especially [Agreed decisions](PLAN.md#agreed-decisions) (the Naming row overrides placeholder names in other rows) and the check sub-bullets under Task 01, decision 2. Do not change a decision while implementing: raise any conflict for discussion.
-- Leave all work uncommitted for the user's review; the user decides how it splits into commits. No spotless. No PR.
+- Leave all work uncommitted for the user's review; the user decides how it splits into commits. No PR.
+- [Run Spotless on new files only](PLAN.md#spotless-on-new-files-only).
 - Keep the existing loops untouched (Build strategy row): Tasks 04 and 05 migrate them.
 - Run the `langchain4j` module tests before reporting the step done.
 

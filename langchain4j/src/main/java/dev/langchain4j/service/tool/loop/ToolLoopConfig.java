@@ -127,9 +127,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
     default boolean isToolApprovalEnabled() {
         return toolApprovalEnabled()
                 || toolCallApprover().isPresent()
-                || toolCallPolicy()
-                        .map(ToolCallPolicy::canRequireApproval)
-                        .orElse(false);
+                || toolCallPolicy().map(ToolCallPolicy::canRequireApproval).orElse(false);
     }
 
     /**
@@ -195,26 +193,19 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
         private Builder(ToolLoopConfig source) {
             this.maxToolCallingRoundTrips = source.maxToolCallingRoundTrips();
             this.chatRequestTransformer = source.chatRequestTransformer();
-            this.toolSearchStrategy = source.toolSearchStrategy()
-                    .orElse(null);
+            this.toolSearchStrategy = source.toolSearchStrategy().orElse(null);
             this.gatekeepers = source.gatekeepers();
-            this.argumentsErrorHandler = source.argumentsErrorHandler()
-                    .orElse(null);
-            this.executionErrorHandler = source.executionErrorHandler()
-                    .orElse(null);
+            this.argumentsErrorHandler = source.argumentsErrorHandler().orElse(null);
+            this.executionErrorHandler = source.executionErrorHandler().orElse(null);
             this.unknownToolHandler = source.unknownToolHandler();
             this.compensateOnToolErrors = source.compensateOnToolErrors();
-            this.toolExecutor = source.toolExecutor()
-                    .orElse(null);
+            this.toolExecutor = source.toolExecutor().orElse(null);
             this.toolExecutionObserver = source.toolExecutionObserver();
-            this.toolCallPolicy = source.toolCallPolicy()
-                    .orElse(null);
-            this.toolCallApprover = source.toolCallApprover()
-                    .orElse(null);
+            this.toolCallPolicy = source.toolCallPolicy().orElse(null);
+            this.toolCallApprover = source.toolCallApprover().orElse(null);
             this.toolApprovalEnabled = source.toolApprovalEnabled();
             this.eventListenerRegistrar = source.eventListenerRegistrar();
-            this.toolGuardrailService = source.toolGuardrailService()
-                    .orElse(null);
+            this.toolGuardrailService = source.toolGuardrailService().orElse(null);
         }
 
         /**

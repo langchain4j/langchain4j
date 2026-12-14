@@ -114,6 +114,14 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
     Optional<ChatMemory> chatMemory();
 
     /**
+     * Returns the user message to send in follow-up requests when it differs from the one in chat memory.
+     * If absent, the runner uses the messages from memory as they are.
+     *
+     * @since 1.26.0
+     */
+    Optional<UserMessage> userMessageForModel();
+
+    /**
      * Returns the invocation parameters for follow-up requests.
      *
      * @since 1.26.0
@@ -227,6 +235,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         ToolApprovalResponse resume;
         List<ChatMessage> messages;
         ChatMemory chatMemory;
+        UserMessage userMessageForModel;
         ChatRequestParameters parameters;
         StaticToolResolver staticToolResolver;
         ToolLoopResult reusingToolsOf;
@@ -248,31 +257,24 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
             this.invocationContext = source.invocationContext();
             this.modelInvoker = source.modelInvoker();
             this.executionProfile = source.executionProfile();
-            this.firstRequest = source.firstRequest()
-                    .orElse(null);
-            this.firstResponse = source.firstResponse()
-                    .orElse(null);
-            this.resume = source.resume()
-                    .orElse(null);
+            this.firstRequest = source.firstRequest().orElse(null);
+            this.firstResponse = source.firstResponse().orElse(null);
+            this.resume = source.resume().orElse(null);
             this.messages = source.messages();
-            this.chatMemory = source.chatMemory()
-                    .orElse(null);
+            this.chatMemory = source.chatMemory().orElse(null);
+            this.userMessageForModel = source.userMessageForModel().orElse(null);
             this.parameters = source.parameters();
             this.staticToolResolver = source.staticToolResolver()
                     .filter(resolver -> resolver != NO_TOOLS)
                     .orElse(null);
-            this.reusingToolsOf = source.reusingToolsOf()
-                    .orElse(null);
+            this.reusingToolsOf = source.reusingToolsOf().orElse(null);
             this.dynamicToolProviders = source.dynamicToolProviders();
-            this.userMessageForReview = source.userMessageForReview()
-                    .orElse(null);
+            this.userMessageForReview = source.userMessageForReview().orElse(null);
             this.retrievedTextsForReview = source.retrievedTextsForReview();
-            this.requestParametersAfterTools = source.requestParametersAfterTools()
-                    .orElse(null);
-            this.guardrailRequestParams = source.guardrailRequestParams()
-                    .orElse(null);
-            this.methodKey = source.methodKey()
-                    .orElse(null);
+            this.requestParametersAfterTools =
+                    source.requestParametersAfterTools().orElse(null);
+            this.guardrailRequestParams = source.guardrailRequestParams().orElse(null);
+            this.methodKey = source.methodKey().orElse(null);
             this.observer = source.observer();
             this.cancellation = source.cancellation();
         }
@@ -358,6 +360,18 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          */
         public Builder chatMemory(@Nullable ChatMemory chatMemory) {
             this.chatMemory = chatMemory;
+            return this;
+        }
+
+        /**
+         * Replaces the last user message in follow-up requests built from chat memory, leaving memory
+         * unchanged. Use this to send retrieved content while storing only the original user message.
+         * Pass {@code null} to use the message in memory.
+         *
+         * @since 1.26.0
+         */
+        public Builder userMessageForModel(@Nullable UserMessage userMessageForModel) {
+            this.userMessageForModel = userMessageForModel;
             return this;
         }
 
@@ -488,10 +502,13 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
                     .filter(Objects::nonNull)
                     .count();
             ensureTrue(startModes == 1, "Specify exactly one of firstRequest, firstResponse or resume");
-            ensureTrue((staticToolResolver == null) || (reusingToolsOf == null),
+            ensureTrue(
+                    (staticToolResolver == null) || (reusingToolsOf == null),
                     "staticToolResolver and reusingToolsOf are mutually exclusive");
             if (reusingToolsOf != null) {
-                ensureTrue((reusingToolsOf instanceof RunnerResult result) && result.initialTools().isPresent(),
+                ensureTrue(
+                        (reusingToolsOf instanceof RunnerResult result)
+                                && result.initialTools().isPresent(),
                         "reusingToolsOf requires a result produced by the runner");
             }
             if (resume != null) {
@@ -525,9 +542,8 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
 
         ChatRequestParameters invocationParameters() {
             return Optional.ofNullable(parameters)
-                    .orElseGet(() -> (firstRequest == null)
-                            ? DefaultChatRequestParameters.EMPTY
-                            : firstRequest.parameters());
+                    .orElseGet(() ->
+                            (firstRequest == null) ? DefaultChatRequestParameters.EMPTY : firstRequest.parameters());
         }
     }
 }
@@ -544,6 +560,7 @@ record DefaultToolLoopRequest(
         Optional<ToolApprovalResponse> resume,
         List<ChatMessage> messages,
         Optional<ChatMemory> chatMemory,
+        Optional<UserMessage> userMessageForModel,
         ChatRequestParameters parameters,
         Optional<StaticToolResolver> staticToolResolver,
         Optional<ToolLoopResult> reusingToolsOf,
@@ -563,15 +580,14 @@ record DefaultToolLoopRequest(
                 ensureNotNull(builder.invocationContext, "invocationContext"),
                 ensureNotNull(builder.modelInvoker, "modelInvoker"),
                 profile,
-                builder.config.argumentsErrorHandler()
-                        .orElseGet(profile::defaultArgumentsErrorHandler),
-                builder.config.executionErrorHandler()
-                        .orElseGet(profile::defaultExecutionErrorHandler),
+                builder.config.argumentsErrorHandler().orElseGet(profile::defaultArgumentsErrorHandler),
+                builder.config.executionErrorHandler().orElseGet(profile::defaultExecutionErrorHandler),
                 Optional.ofNullable(builder.firstRequest),
                 Optional.ofNullable(builder.firstResponse),
                 Optional.ofNullable(builder.resume),
                 builder.initialMessages(),
                 Optional.ofNullable(builder.chatMemory),
+                Optional.ofNullable(builder.userMessageForModel),
                 builder.invocationParameters(),
                 builder.resolver(),
                 Optional.ofNullable(builder.reusingToolsOf),
@@ -582,7 +598,6 @@ record DefaultToolLoopRequest(
                 Optional.ofNullable(builder.guardrailRequestParams),
                 Optional.ofNullable(builder.methodKey),
                 ensureNotNull(builder.observer, "observer"),
-                Optional.ofNullable(builder.cancellation)
-                        .orElseGet(CompletableFuture::new));
+                Optional.ofNullable(builder.cancellation).orElseGet(CompletableFuture::new));
     }
 }

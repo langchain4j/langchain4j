@@ -10,6 +10,7 @@ Run blocking and future AI Services through `ToolLoopRunner` (Task 03) with thei
 - Add the factory that builds a `ToolLoopConfig` from core's `ToolService` and `AiServiceContext` (built once per AI service), core's `StaticToolResolver` (from `createContextFromStaticToolsAndProviders`, used by every `DefaultAiServices` call site), and the `ToolLoopRunner` field on `AiServiceContext`, defaulting to `ToolLoopRunner.instance()`.
 - In the config factory, adapt the request transformer with `ChatRequestTransformer.from(..)`. Map the existing `AiServices.hallucinatedToolNameStrategy(..)` setting to `ToolLoopConfig.Builder.unknownToolHandler(UnknownToolHandler.from(strategy))` (Configuration callbacks row). Keep the existing `AiServices` signatures.
 - Adapt the four existing service callbacks through `ToolExecutionObserver`. Preserve late registration by `AgentInvocationHandler.enableCrossAgentCompensation()`. Its synchronous undo callback must wait for the future from `ToolCompensatingAction.compensate(..)` when rollback runs, so actions still finish in reverse execution order. Registering the callback must leave the action pending.
+- Pass `userMessageForModel(augmentedUserMessage)` when `storeRetrievedContentInChatMemory` is `false` and augmentation changed the message, in both blocking and future; pass none on resume (Augmented user message row). `AiServicesRagChatMemoryBehaviorTest` must keep passing.
 - Connect ordinary invocations: blocking with the `sync()` profile and an invoker returning a completed future (join and rethrow the original exception), future with `async()`. Pass `firstRequest` without tool specifications (First request and static tools row). Translate each `ToolLoopResult` ending as today.
 - Connect approval resume through the `resume(ToolApprovalResponse)` start mode with `parameters(..)` (Resume row). Core's resume setup, including `AiServiceStartedEvent`, now runs before the runner's claim (a behavior change listed in PR notes for reviewers); add a test that a resume failing its claim fires the started event before the error.
 - Connect both tool-aware reprompt paths (`ToolAwareRepromptExecutor.wrap` and `wrapAsync`) with `firstResponse(..)` and `reusingToolsOf(previousResult)`, each with a fresh round budget.
@@ -31,6 +32,7 @@ Run blocking and future AI Services through `ToolLoopRunner` (Task 03) with thei
 ## Session rules
 
 - Before starting, run the routine in [Before each task and step](PLAN.md#before-each-task-and-step).
-- Leave all work uncommitted for the user's review. No spotless. No PR. Raise any conflict with a recorded decision instead of changing it.
+- Leave all work uncommitted for the user's review. No PR. Raise any conflict with a recorded decision instead of changing it.
+- [Run Spotless on new files only](PLAN.md#spotless-on-new-files-only).
 
 [Return to the task plan](PLAN.md)

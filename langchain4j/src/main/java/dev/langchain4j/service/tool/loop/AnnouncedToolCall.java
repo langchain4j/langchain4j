@@ -136,10 +136,7 @@ public sealed interface AnnouncedToolCall permits DefaultAnnouncedToolCall {
 }
 
 record DefaultAnnouncedToolCall(
-        int position,
-        ToolExecutionRequest request,
-        int round,
-        InvocationContext invocationContext)
+        int position, ToolExecutionRequest request, int round, InvocationContext invocationContext)
         implements AnnouncedToolCall {
 
     DefaultAnnouncedToolCall(AnnouncedToolCall.Builder builder) {

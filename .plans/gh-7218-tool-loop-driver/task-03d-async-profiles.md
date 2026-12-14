@@ -13,6 +13,8 @@ Run the same loop on the two other profiles, each calling only its own contracts
 
 Group 1 parameterized over the three profiles, and all of group 2 (trap fakes that throw on the wrong contract). See the test groups in the Build strategy row of [PLAN.md](PLAN.md#agreed-decisions).
 
+Extend the guardrail contract test from Task 03b. The `async()` profile calls `validateAsync` on input and output guardrails, including when validation completes on another thread. The `asyncDecisionsOnly()` profile keeps using `validate` for both, as in `ToolGuardrailNonBlockingExecutionTest`.
+
 ## Affected areas
 
 `dev.langchain4j.service.tool.loop`.
@@ -21,7 +23,8 @@ Group 1 parameterized over the three profiles, and all of group 2 (trap fakes th
 
 - Before starting, run the routine in [Before each task and step](PLAN.md#before-each-task-and-step).
 - Read [PLAN.md](PLAN.md) first, especially [Agreed decisions](PLAN.md#agreed-decisions) (the Naming row overrides placeholder names in other rows) and the check sub-bullets under Task 01, decision 2. Do not change a decision while implementing: raise any conflict for discussion.
-- Leave all work uncommitted for the user's review; the user decides how it splits into commits. No spotless. No PR.
+- Leave all work uncommitted for the user's review; the user decides how it splits into commits. No PR.
+- [Run Spotless on new files only](PLAN.md#spotless-on-new-files-only).
 - Keep the existing loops untouched (Build strategy row): Tasks 04 and 05 migrate them.
 - Run the `langchain4j` module tests before reporting the step done.
 
