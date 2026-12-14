@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.exception.LlmVisibleToolExecutionException;
 import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.guardrail.ToolInputGuardrail;
@@ -29,15 +30,26 @@ import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
 import dev.langchain4j.service.tool.ToolExecution;
+import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedInput;
+import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedOutput;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+@ParameterizedClass
+@MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#profiles")
 class ToolLoopExecutionTest {
+
+    @Parameter
+    ToolLoopExecutionProfile profile;
 
     private final ToolLoopRunner runner = ToolLoopRunner.instance();
     private final AiServiceListenerRegistrar registrar = AiServiceListenerRegistrar.newInstance();
@@ -63,17 +75,17 @@ class ToolLoopExecutionTest {
                 .invocationContext(model.invocation)
                 .build();
         var guarded = tool("weather", (call, id) -> call.arguments()).toBuilder()
-                .toolInputGuardrails(input -> {
+                .toolInputGuardrails((ScriptedInput) input -> {
                     assertThat(input.requestParams().userMessageTemplate()).isEqualTo("forecast");
                     return ToolInputGuardrailResult.successWith("{\"city\":\"Boston\"}");
                 })
-                .toolOutputGuardrails(output -> {
+                .toolOutputGuardrails((ScriptedOutput) output -> {
                     assertThat(output.text()).isEqualTo("{\"city\":\"Boston\"}");
                     return ToolOutputGuardrailResult.successWith("sanitized");
                 })
                 .build();
         var reported = new ArrayList<ToolExecution>();
-        var request = model.request(config.build())
+        var request = model.request(config.build(), profile)
                 .staticToolResolver(() -> List.of(guarded))
                 .guardrailRequestParams(params)
                 .observer(new ToolLoopObserver() {
@@ -126,12 +138,12 @@ class ToolLoopExecutionTest {
                 .returnBehavior(IMMEDIATE);
         if (input) {
             ToolInputGuardrail guardrail = request -> ToolInputGuardrailResult.success();
-            builder.toolInputGuardrails(request -> guardrail.failure("blocked"));
+            builder.toolInputGuardrails((ScriptedInput) request -> guardrail.failure("blocked"));
         } else {
             ToolOutputGuardrail guardrail = request -> ToolOutputGuardrailResult.success();
-            builder.toolOutputGuardrails(request -> guardrail.failure("blocked"));
+            builder.toolOutputGuardrails((ScriptedOutput) request -> guardrail.failure("blocked"));
         }
-        var request = model.request(config.build())
+        var request = model.request(config.build(), profile)
                 .staticToolResolver(() -> List.of(builder.build()))
                 .build();
 
@@ -156,18 +168,62 @@ class ToolLoopExecutionTest {
         var model = new ScriptedModel(calls(call("1", "weather")));
         ToolOutputGuardrail guardrail = request -> ToolOutputGuardrailResult.success();
         var guarded = WEATHER.toBuilder()
-                .toolOutputGuardrails(output -> guardrail.fatal("stop"))
+                .toolOutputGuardrails((ScriptedOutput) output -> guardrail.fatal("stop"))
                 .build();
         config.executionErrorHandler((error, context) -> {
             throw new AssertionError("Unexpected tool error handler");
         });
-        var request = model.request(config.build())
+        var request = model.request(config.build(), profile)
                 .staticToolResolver(() -> List.of(guarded))
                 .build();
 
         assertThatThrownBy(() -> runner.run(request).join()).cause().isInstanceOf(ToolOutputGuardrailException.class);
         assertThat(model.requests).hasSize(1);
         assertThat(events).singleElement().returns(true, ToolExecutedEvent::isError);
+    }
+
+    @Test
+    void default_execution_handler_fails_only_async_invocations_for_unexpected_errors() {
+        var error = new IllegalStateException("unavailable");
+        assertDefaultHandler(error, profile == ToolLoopExecutionProfile.async(), error);
+    }
+
+    @Test
+    void default_arguments_handler_sends_the_error_to_the_model_only_on_async() {
+        var cause = new IllegalArgumentException("missing city");
+        assertDefaultHandler(new ToolArgumentsException(cause), profile != ToolLoopExecutionProfile.async(), cause);
+    }
+
+    @Test
+    void default_execution_handler_sends_only_the_authored_message_for_visible_errors() {
+        var error = new LlmVisibleToolExecutionException("unknown city", new IllegalArgumentException("internal"));
+        assertDefaultHandler(error, false, error);
+    }
+
+    private void assertDefaultHandler(RuntimeException error, boolean shouldFail, Throwable expected) {
+        var model = new ScriptedModel(calls(call("1", "weather")), ANSWER);
+        var weather = tool("weather", (call, id) -> {
+            throw error;
+        });
+        var request = model.request(config.build(), profile)
+                .staticToolResolver(() -> List.of(weather))
+                .build();
+
+        var result = runner.run(request);
+
+        if (shouldFail) {
+            assertThatThrownBy(result::join).cause().isSameAs(expected);
+            assertThat(model.requests).hasSize(1);
+        } else {
+            assertThat(result.join()).isInstanceOf(ToolLoopResult.Completed.class);
+            assertThat(model.requests.get(1).messages())
+                    .last()
+                    .isInstanceOfSatisfying(
+                            ToolExecutionResultMessage.class,
+                            message -> assertThat(message)
+                                    .returns(true, ToolExecutionResultMessage::isError)
+                                    .returns(expected.getMessage(), ToolExecutionResultMessage::text));
+        }
     }
 
     @Test
@@ -189,7 +245,7 @@ class ToolLoopExecutionTest {
                         errors.add(context);
                     }
                 });
-        var request = model.request(config.build())
+        var request = model.request(config.build(), profile)
                 .staticToolResolver(() -> List.of(badArgs, offline))
                 .build();
 
@@ -219,13 +275,13 @@ class ToolLoopExecutionTest {
         config.executionErrorHandler((error, context) -> {
             throw failure;
         });
-        var request = model.request(config.build())
+        var request = model.request(config.build(), profile)
                 .staticToolResolver(() -> List.of(tool("weather", (call, id) -> {
                     throw new IllegalArgumentException("offline");
                 })))
                 .build();
 
-        assertThatThrownBy(() -> runner.run(request).join()).hasCauseReference(failure);
+        assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
         assertThat(events)
                 .singleElement()
                 .returns(true, ToolExecutedEvent::isError)
@@ -236,18 +292,18 @@ class ToolLoopExecutionTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void a_throwing_callback_stops_sequential_calls_and_leaves_no_unanswered_call_in_memory(boolean before) {
+    void a_throwing_callback_stops_sequential_calls_and_settles_all_dispatched_calls(boolean before) {
         var failure = new IllegalStateException("callback failed");
         var response = calls(call("1", "weather"), call("2", "weather"));
         var model = new ScriptedModel(response);
         var memory = MessageWindowChatMemory.withMaxMessages(10);
         memory.add(USER);
-        var executed = new ArrayList<String>();
+        var executed = new CopyOnWriteArrayList<String>();
         var weather = tool("weather", (call, id) -> {
             executed.add(call.id());
             return "rain";
         });
-        var request = model.request(config.build())
+        var request = model.request(config.build(), profile)
                 .chatMemory(memory)
                 .staticToolResolver(() -> List.of(weather))
                 .observer(new ToolLoopObserver() {
@@ -265,14 +321,16 @@ class ToolLoopExecutionTest {
                 })
                 .build();
 
-        assertThatThrownBy(() -> runner.run(request).join()).hasCauseReference(failure);
-        assertThat(executed).isEqualTo(before ? List.of() : List.of("1"));
+        assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
+        var dispatched = (profile == ToolLoopExecutionProfile.async()) ? List.of("1", "2") : List.of("1");
+        assertThat(executed).containsExactlyInAnyOrderElementsOf(before ? List.of() : dispatched);
         assertThat(events)
-                .singleElement()
-                .returns(true, ToolExecutedEvent::isError)
-                .extracting(ToolExecutedEvent::resultText)
-                .asString()
-                .contains("callback failed");
+                .hasSize(dispatched.size())
+                .allSatisfy(event -> assertThat(event)
+                        .returns(true, ToolExecutedEvent::isError)
+                        .extracting(ToolExecutedEvent::resultText)
+                        .asString()
+                        .contains("callback failed"));
         assertThat(memory.messages())
                 .hasSize(4)
                 .startsWith(USER, response.aiMessage())

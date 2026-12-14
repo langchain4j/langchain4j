@@ -2974,6 +2974,34 @@ public class ToolService {
     }
 
     /**
+     * Collects a completed round and waits for any asynchronous rollback, memory rewrite and notifications.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public CompletableFuture<Void> compensateIfNeededAsync(
+            ToolExecutionRound.Outcome round,
+            ToolResultsOutcome results,
+            @Nullable List<CompensableToolExecution> compensableExecutions,
+            @Nullable ChatMemory chatMemory,
+            List<ChatMessage> messages,
+            InvocationContext invocationContext,
+            AiServiceListenerRegistrar listenerRegistrar) {
+        return failOnThrow(() -> rollBackIfNeededAsync(
+                ToolExecutionRound.callsOf(round),
+                results.resultMessages(),
+                compensableExecutions,
+                results.anyToolErrored(),
+                chatMemory,
+                messages,
+                invocationContext,
+                listenerRegistrar,
+                null,
+                false,
+                null));
+    }
+
+    /**
      * Non-blocking counterpart of {@link #compensateIfNeeded}, used by the {@code CompletableFuture} and reactive
      * modes, for a completed {@link ToolExecutionRound} whose compensable tools were already collected with {@link
      * #collectCompensableRound(ToolExecutionRound.Outcome, List, InvocationContext)}. The compensating actions and the
@@ -3360,12 +3388,7 @@ public class ToolService {
         if ((onCompensableToolExecution != null) || (onToolExecutionError != null) || compensateOnToolErrors) {
             InvocationContext invocationContext = round.invocationContext();
             try {
-                for (ToolExecutionRoundCall call : calls) {
-                    reportCompensableToolExecution(call, invocationContext);
-                }
-                if (onToolExecutionError != null) {
-                    onToolExecutionError.accept(invocationContext);
-                }
+                reportFailedRound(calls, invocationContext);
                 rollBackIfNeeded(
                         calls,
                         resultMessages,
@@ -3390,6 +3413,51 @@ public class ToolService {
                 addSuppressedUnlessSame(errorToRethrow, saveError);
             }
         }
+    }
+
+    private void reportFailedRound(List<ToolExecutionRoundCall> calls, InvocationContext invocationContext) {
+        for (var call : calls) {
+            reportCompensableToolExecution(call, invocationContext);
+        }
+        if (onToolExecutionError != null) {
+            onToolExecutionError.accept(invocationContext);
+        }
+    }
+
+    CompletableFuture<Void> failRoundBeforeRethrowAsync(
+            ToolExecutionRound round,
+            ToolExecutionRound.Outcome outcome,
+            boolean responseInHistory,
+            Throwable error,
+            @Nullable List<CompensableToolExecution> compensableExecutions,
+            @Nullable ChatMemory chatMemory,
+            List<ChatMessage> messages) {
+        var calls = endedCalls(outcome);
+        var results = resultMessagesOfFailedRound(calls, round.toolExecutors(), error);
+        var rollback = failOnThrow(() -> {
+            reportFailedRound(calls, round.invocationContext());
+            return rollBackIfNeededAsync(
+                    calls,
+                    results,
+                    compensableExecutions,
+                    true,
+                    chatMemory,
+                    messages,
+                    round.invocationContext(),
+                    round.listenerRegistrar(),
+                    null,
+                    false,
+                    error);
+        });
+        return rollback.handle((ignored, failure) -> {
+                    if (failure != null) {
+                        addSuppressedUnlessSame(error, unwrapCompletionException(failure));
+                    }
+                    return null;
+                })
+                .thenCompose(ignored -> responseInHistory
+                        ? saveResultsOfFailedRoundAsync(chatMemory, outcome, results, round.toolExecutors(), error)
+                        : CompletableFuture.completedFuture(null));
     }
 
     /**

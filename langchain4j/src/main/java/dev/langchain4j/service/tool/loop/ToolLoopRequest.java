@@ -5,6 +5,11 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.internal.ValidationUtils.ensureTrue;
 
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
@@ -19,11 +24,6 @@ import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
-import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -506,25 +506,30 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
             ensureTrue(
                     (staticToolResolver == null) || (reusingToolsOf == null),
                     "staticToolResolver and reusingToolsOf are mutually exclusive");
+
             if (reusingToolsOf != null) {
                 ensureTrue(
                         (reusingToolsOf instanceof RunnerResult result)
                                 && result.initialTools().isPresent(),
                         "reusingToolsOf requires a result produced by the runner");
             }
+
             if (resume != null) {
                 ensureNotNull(chatMemory, "chatMemory");
                 ensureNotNull(parameters, "parameters");
                 ensureTrue(reusingToolsOf == null, "A resume must resolve tools again");
             }
+
             if (config.isToolApprovalEnabled() || (methodKey != null)) {
                 ensureNotBlank(methodKey, "methodKey");
             }
+
             ensureNoNullElements(messages, "messages");
             ensureNoNullElements(dynamicToolProviders, "dynamicToolProviders");
             ensureNoNullElements(retrievedTextsForReview, "retrievedTextsForReview");
             ensureNotNull(executionProfile, "executionProfile");
-            return new DefaultToolLoopRequest(this, (ToolLoopOperations) executionProfile);
+
+            return new DefaultToolLoopRequest(this, ToolLoopOperations.from(executionProfile));
         }
 
         Optional<StaticToolResolver> resolver() {

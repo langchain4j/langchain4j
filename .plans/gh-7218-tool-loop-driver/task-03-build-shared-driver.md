@@ -15,7 +15,7 @@ Implement in order; each step leaves the module compiling and its tests passing,
 - [x] [03a · API surface](task-03a-api-surface.md)
 - [x] [03b · The loop on the sync() profile](task-03b-sync-loop.md)
 - [x] [03c · Policy, suspension, compensation, and reuse](task-03c-policy-suspension-compensation.md)
-- [ ] [03d · The async() and asyncDecisionsOnly() profiles](task-03d-async-profiles.md)
+- [x] [03d · The async() and asyncDecisionsOnly() profiles](task-03d-async-profiles.md)
 - [ ] [03e · Eager starts and cancellation](task-03e-eager-starts-and-cancellation.md)
 - [ ] [03f · Resume](task-03f-resume.md)
 - [ ] [03g · Framework proof and wrap-up](task-03g-framework-proof-and-wrap-up.md)

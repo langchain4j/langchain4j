@@ -8,17 +8,18 @@ Run the same loop on the two other profiles, each calling only its own contracts
 
 - Implement the package-private operations behind each profile, so the runner calls the profile polymorphically (Execution profile row): `async()` uses `decideAsync`, `addAsync`, `executeAsync`; `asyncDecisionsOnly()` uses `decideAsync`, `add`, `execute`.
 - Keep `sync()` free of asynchronous hops, so everything runs on the calling thread and its future is complete when `run` returns.
+- Dispatch every `async()` tool through `startTool` on the configured or default tool executor. Implement `executeAsync` on the built-in search executor and verify search runs off the model delivery thread with both executor choices. Task 03e applies the same rule to eager starts.
 - Revisit `compensationObserverFailures` for [decision 4b](PLAN.md#observer-failures). Test rollback reporting on another thread and ensure all writes finish and are visible before `start().whenComplete` attaches failures in report order. Protect the collection if callbacks can overlap.
 
 ## Tests
 
-Group 1 parameterized over the three profiles, and all of group 2 (trap fakes that throw on the wrong contract). See the test groups in the Build strategy row of [PLAN.md](PLAN.md#agreed-decisions).
+Group 1 parameterized over the three profiles (cancellation remains in Task 03e), and all of group 2 (trap fakes that throw on the wrong contract). See the test groups in the Build strategy row of [PLAN.md](PLAN.md#agreed-decisions).
 
-Extend the guardrail contract test from Task 03b. The `async()` profile calls `validateAsync` on input and output guardrails, including when validation completes on another thread. The `asyncDecisionsOnly()` profile keeps using `validate` for both, as in `ToolGuardrailNonBlockingExecutionTest`.
+Extend the guardrail contract test from Task 03b. The `async()` profile calls `validateAsync` on input and output guardrails, including when validation completes on another thread. The `asyncDecisionsOnly()` profile matches `TokenStream`: without a policy or a tool that requires approval, it calls `validate` on both, as in `ToolGuardrailNonBlockingExecutionTest`; with one, the input guardrails run in the decision step and call `validateAsync` (as `decideRoundAsync` does today, see `tool-guardrails.md`), and the output guardrails still call `validate`. The trap fakes cover both cases.
 
 ## Affected areas
 
-`dev.langchain4j.service.tool.loop`.
+`dev.langchain4j.service.tool.loop`, shared round and compensation helpers in `ToolExecutionRound` and `ToolService`, the built-in executor in `ToolSearchService`, and the search and approval case in `ToolApprovalToolSourcesTest`.
 
 ## Session rules
 
@@ -31,7 +32,7 @@ Extend the guardrail contract test from Task 03b. The `async()` profile calls `v
 
 ## Done when
 
-- [ ] The behavior suite passes on all three profiles.
-- [ ] Each profile calls only its own contracts.
+- [x] The behavior suite passes on all three profiles.
+- [x] Each profile calls only its own contracts.
 
 [Return to Task 03](task-03-build-shared-driver.md) · [Return to the task plan](PLAN.md)

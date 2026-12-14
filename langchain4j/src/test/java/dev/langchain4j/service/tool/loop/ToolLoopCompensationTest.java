@@ -31,6 +31,10 @@ import dev.langchain4j.service.tool.CompensatedToolExecution;
 import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
+import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedApprover;
+import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedInput;
+import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedOutput;
+import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedPolicy;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
 import dev.langchain4j.service.tool.policy.ToolCallApproverResult;
@@ -42,10 +46,18 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+@ParameterizedClass
+@MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#profiles")
 class ToolLoopCompensationTest {
+
+    @Parameter
+    ToolLoopExecutionProfile profile;
 
     private final ToolLoopRunner runner = ToolLoopRunner.instance();
     private final MessageWindowChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
@@ -55,6 +67,7 @@ class ToolLoopCompensationTest {
     private final List<Registration> registrations = new ArrayList<>();
     private final ToolLoopConfig.Builder config = ToolLoopConfig.builder()
             .compensateOnToolErrors(true)
+            .executionErrorHandler(ToolExecutionErrorHandler.sendExceptionMessageToLlm())
             .toolGuardrailService(
                     ToolGuardrailService.builder(ToolLoopCompensationTest.class).build());
     private final IllegalStateException failure = new IllegalStateException("unavailable");
@@ -64,8 +77,6 @@ class ToolLoopCompensationTest {
             .toBuilder()
             .compensatingAction(ToolCompensatingAction.from(execution -> events.add("unexpected undo")))
             .build();
-
-    private record Registration(ToolExecution execution, ToolCompensatingAction action) {}
 
     ToolLoopCompensationTest() {
         memory.add(USER);
@@ -88,7 +99,7 @@ class ToolLoopCompensationTest {
                 events.add("error");
             }
         });
-        return model.request(config.build())
+        return model.request(config.build(), profile)
                 .staticToolResolver(() -> List.of(tools))
                 .observer(new ToolLoopObserver() {
                     @Override
@@ -100,7 +111,7 @@ class ToolLoopCompensationTest {
 
     private AiServiceTool credit() {
         return tool("credit", (call, id) -> "raw %s".formatted(call.id())).toBuilder()
-                .toolOutputGuardrails(output -> ToolOutputGuardrailResult.successWith("redacted"))
+                .toolOutputGuardrails((ScriptedOutput) output -> ToolOutputGuardrailResult.successWith("redacted"))
                 .compensatingAction(ToolCompensatingAction.from(execution -> {
                     assertThat(CurrentInvocation.invocationId())
                             .isEqualTo(execution.invocationContext().invocationId());
@@ -175,7 +186,7 @@ class ToolLoopCompensationTest {
         var result = runner.run(request);
 
         if (rethrow) {
-            assertThatThrownBy(result::join).hasCauseReference(failure);
+            assertThatThrownBy(result::join).cause().isSameAs(failure);
         } else {
             assertThat(result.join().toolExecutions())
                     .extracting(ToolExecution::result)
@@ -212,7 +223,7 @@ class ToolLoopCompensationTest {
         var request =
                 request(model, credit(), debit, failing).chatMemory(memory).build();
 
-        assertThatThrownBy(() -> runner.run(request).join()).hasCauseReference(failure);
+        assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
         assertThat(failure.getSuppressed()).containsExactly(undoError);
         assertThat(events).containsExactly("register raw 1", "register debited", "error", "undo debit", "undo raw 1");
         assertThat(compensated)
@@ -232,12 +243,12 @@ class ToolLoopCompensationTest {
     void a_rethrown_tool_error_respects_the_compensation_flag_without_observers(boolean enabled) {
         config.compensateOnToolErrors(enabled).executionErrorHandler(ToolExecutionErrorHandler.failInvocation());
         var model = new ScriptedModel(calls(call("1", "credit"), call("2", "fail")));
-        var request = model.request(config.build())
+        var request = model.request(config.build(), profile)
                 .staticToolResolver(() -> List.of(credit(), failing))
                 .chatMemory(memory)
                 .build();
 
-        assertThatThrownBy(() -> runner.run(request).join()).hasCauseReference(failure);
+        assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
 
         assertThat(resultTexts(memory.messages())).hasSize(2);
         if (enabled) {
@@ -264,7 +275,7 @@ class ToolLoopCompensationTest {
         var model = new ScriptedModel(calls(call("1", "credit")), calls(call("2", "credit")));
         var request = request(model, credit()).chatMemory(memory).build();
 
-        assertThatThrownBy(() -> runner.run(request).join()).hasCauseReference(failure);
+        assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
 
         assertOnlyFirstToolRegistered();
     }
@@ -289,7 +300,7 @@ class ToolLoopCompensationTest {
                         model.requests.isEmpty() ? model.invoke(input) : CompletableFuture.failedFuture(failure))
                 .build();
 
-        assertThatThrownBy(() -> runner.run(request).join()).hasCauseReference(failure);
+        assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
 
         assertOnlyFirstToolRegistered();
     }
@@ -309,11 +320,11 @@ class ToolLoopCompensationTest {
         var second = calls(call("2", "credit"), call("3", "credit"));
         var model = new ScriptedModel(first, second);
         var decision = suspend ? ToolCallApproverDecision.escalate() : ToolCallApproverDecision.approve();
-        config.toolCallPolicy(input -> (input.aiMessage() == first.aiMessage())
+        config.toolCallPolicy((ScriptedPolicy) input -> (input.aiMessage() == first.aiMessage())
                         ? ToolCallPolicyResult.from(ToolCallPolicyDecision.allow())
                         : ToolCallPolicyResult.from(
                                 ToolCallPolicyDecision.requireApproval(), ToolCallPolicyDecision.deny("denied")))
-                .toolCallApprover(input -> ToolCallApproverResult.from(decision));
+                .toolCallApprover((ScriptedApprover) input -> ToolCallApproverResult.from(decision));
         var request = request(model, credit())
                 .methodKey("transfer")
                 .chatMemory(memory)
@@ -330,7 +341,7 @@ class ToolLoopCompensationTest {
                 })
                 .build();
 
-        assertThatThrownBy(() -> runner.run(request).join()).hasCauseReference(failure);
+        assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
 
         assertThat(failure.getSuppressed()).isEmpty();
         assertThat(events).containsExactly("register raw 1", "error", "undo raw 1");
@@ -369,7 +380,7 @@ class ToolLoopCompensationTest {
                 })
                 .build();
 
-        assertThatThrownBy(() -> runner.run(request).join()).hasCauseReference(rethrow ? failure : firstError);
+        assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(rethrow ? failure : firstError);
 
         if (rethrow) {
             assertThat(failure.getSuppressed()).containsExactly(firstError, secondError);
@@ -391,10 +402,31 @@ class ToolLoopCompensationTest {
     }
 
     @Test
+    void a_virtual_machine_error_during_a_decision_skips_round_failure_handling() {
+        var fatal = new StackOverflowError("decision failed");
+        var first = calls(call("1", "credit"));
+        var model = new ScriptedModel(first, calls(call("2", "credit")));
+        config.toolCallPolicy((ScriptedPolicy) input -> {
+            if (input.aiMessage() != first.aiMessage()) {
+                throw fatal;
+            }
+            return ToolCallPolicyResult.from(ToolCallPolicyDecision.allow());
+        });
+        var request = request(model, credit())
+                .methodKey("transfer")
+                .chatMemory(memory)
+                .build();
+
+        assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(fatal);
+
+        assertOnlyFirstToolRegistered();
+    }
+
+    @Test
     void a_policy_failure_rolls_back_the_previous_round_without_storing_the_undecided_response() {
         var first = calls(call("1", "credit"));
         var model = new ScriptedModel(first, calls(call("2", "credit")));
-        config.toolCallPolicy(input -> {
+        config.toolCallPolicy((ScriptedPolicy) input -> {
             if (input.aiMessage() != first.aiMessage()) {
                 throw failure;
             }
@@ -405,7 +437,7 @@ class ToolLoopCompensationTest {
                 .chatMemory(memory)
                 .build();
 
-        assertThatThrownBy(() -> runner.run(request).join()).hasCauseReference(failure);
+        assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
         assertThat(events).containsExactly("register raw 1", "error", "undo raw 1");
         assertThat(memory.messages()).hasSize(3).startsWith(USER, first.aiMessage());
         assertThat(resultTexts(memory.messages())).singleElement().asString().contains("was rolled back");
@@ -416,7 +448,7 @@ class ToolLoopCompensationTest {
     void input_rejection_compensates_only_the_earlier_execution() {
         ToolInputGuardrail guardrail = input -> ToolInputGuardrailResult.success();
         var blocked = credit().toBuilder()
-                .toolInputGuardrails(input -> guardrail.failure("denied"))
+                .toolInputGuardrails((ScriptedInput) input -> guardrail.failure("denied"))
                 .build();
         var payment = tool("payment", (call, id) -> "paid").toBuilder()
                 .compensatingAction(ToolCompensatingAction.from(execution -> events.add("undo payment")))
@@ -440,7 +472,8 @@ class ToolLoopCompensationTest {
     void output_rejection_rolls_back_the_original_execution_and_reports_only_the_guarded_result(boolean fatal) {
         ToolOutputGuardrail guardrail = output -> ToolOutputGuardrailResult.success();
         var credit = credit().toBuilder()
-                .toolOutputGuardrails(output -> fatal ? guardrail.fatal("blocked") : guardrail.failure("blocked"))
+                .toolOutputGuardrails(
+                        (ScriptedOutput) output -> fatal ? guardrail.fatal("blocked") : guardrail.failure("blocked"))
                 .build();
         var model = new ScriptedModel(calls(call("1", "credit")), ANSWER);
         var request = request(model, credit).chatMemory(memory).build();
@@ -470,4 +503,6 @@ class ToolLoopCompensationTest {
                 .doesNotContain("raw 1");
         assertThat(resultTexts(memory.messages())).singleElement().asString().doesNotContain("raw 1");
     }
+
+    private record Registration(ToolExecution execution, ToolCompensatingAction action) {}
 }

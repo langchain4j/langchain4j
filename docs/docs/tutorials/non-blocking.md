@@ -201,6 +201,9 @@ own bounded `Executor` (see below) if that matters to you.
 
 This applies to `@Tool`-annotated methods. A hand-written `ToolExecutor` that does not override `executeAsync`
 fails loudly with an `AsyncNotSupportedException` instead, like any other component that has not opted in.
+The built-in [tool search](/tutorials/tools#tool-search) executor implements `executeAsync`.
+It runs the strategy's synchronous `search` method on the tool executor, so a blocking search occupies a worker until it returns.
+
 Compensating actions (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)) are not offloaded:
 they run on the thread that starts the rollback, so a compensating action that blocks should do its work on its own
 executor and return a `CompletableFuture`.

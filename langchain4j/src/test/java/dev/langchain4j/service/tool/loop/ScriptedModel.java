@@ -1,19 +1,38 @@
 package dev.langchain4j.service.tool.loop;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static java.util.concurrent.CompletableFuture.completedFuture;
+import static org.junit.jupiter.api.Named.named;
+
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolInputGuardrailResult;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallApproverRequest;
+import dev.langchain4j.service.tool.policy.ToolCallApproverResult;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Named;
 
 final class ScriptedModel implements ToolLoopModelInvoker {
 
@@ -44,16 +63,23 @@ final class ScriptedModel implements ToolLoopModelInvoker {
         return CompletableFuture.completedFuture(responses.get(requests.size() - 1));
     }
 
-    ToolLoopRequest.Builder request(ToolLoopConfig config) {
+    static Stream<Named<ToolLoopExecutionProfile>> profiles() {
+        return Stream.of(
+                named("sync", ToolLoopExecutionProfile.sync()),
+                named("async", ToolLoopExecutionProfile.async()),
+                named("asyncDecisionsOnly", ToolLoopExecutionProfile.asyncDecisionsOnly()));
+    }
+
+    ToolLoopRequest.Builder request(ToolLoopConfig config, ToolLoopExecutionProfile profile) {
         return ToolLoopRequest.builder(config)
-                .executionProfile(ToolLoopExecutionProfile.sync())
+                .executionProfile(profile)
                 .invocationContext(invocation)
                 .modelInvoker(this)
                 .firstRequest(FIRST)
                 .staticToolResolver(() -> List.of(WEATHER));
     }
 
-    static AiServiceTool tool(String name, ToolExecutor executor) {
+    static AiServiceTool tool(String name, ScriptedTool executor) {
         return AiServiceTool.builder()
                 .toolSpecification(
                         ToolSpecification.builder().name(name).description(name).build())
@@ -70,5 +96,42 @@ final class ScriptedModel implements ToolLoopModelInvoker {
                 .aiMessage(AiMessage.from(List.of(calls)))
                 .tokenUsage(new TokenUsage(2, 3))
                 .build();
+    }
+
+    // The behavior suite shares the same script across contracts. Profile tests supply their own traps.
+    interface ScriptedTool extends ToolExecutor {
+        @Override
+        default CompletableFuture<ToolExecutionResult> executeAsync(
+                ToolExecutionRequest call, InvocationContext context) {
+            return failOnThrow(() -> completedFuture(executeWithContext(call, context)));
+        }
+    }
+
+    interface ScriptedPolicy extends ToolCallPolicy {
+        @Override
+        default CompletableFuture<ToolCallPolicyResult> decideAsync(ToolCallPolicyRequest request) {
+            return failOnThrow(() -> completedFuture(decide(request)));
+        }
+    }
+
+    interface ScriptedApprover extends ToolCallApprover {
+        @Override
+        default CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
+            return failOnThrow(() -> completedFuture(decide(request)));
+        }
+    }
+
+    interface ScriptedInput extends ToolInputGuardrail {
+        @Override
+        default CompletableFuture<ToolInputGuardrailResult> validateAsync(ToolInputGuardrailRequest request) {
+            return failOnThrow(() -> completedFuture(validate(request)));
+        }
+    }
+
+    interface ScriptedOutput extends ToolOutputGuardrail {
+        @Override
+        default CompletableFuture<ToolOutputGuardrailResult> validateAsync(ToolOutputGuardrailRequest request) {
+            return failOnThrow(() -> completedFuture(validate(request)));
+        }
     }
 }
