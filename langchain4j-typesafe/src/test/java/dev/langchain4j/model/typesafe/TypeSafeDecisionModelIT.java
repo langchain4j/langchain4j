@@ -128,9 +128,7 @@ class TypeSafeDecisionModelIT extends AbstractDecisionModelIT {
 
         DecisionRequest request = DecisionRequest.builder()
                 .input("Hello")
-                .question(
-                        "greeting",
-                        YesNoQuestion.builder().text("Is this a greeting?").build())
+                .question("greeting", YesNoQuestion.builder().text("Is this a greeting?").build())
                 .build();
 
         // when-then
