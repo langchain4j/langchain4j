@@ -12,11 +12,15 @@ import dev.langchain4j.agentic.AgenticServices.AgenticScopeFunction;
 import dev.langchain4j.agentic.UntypedAgent;
 import dev.langchain4j.agentic.observability.HtmlReportGenerator;
 import dev.langchain4j.agentic.observability.AgentMonitor;
+import dev.langchain4j.agentic.patterns.cascade.ConfidenceCascadePlanner.FallbackStrategy;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.data.message.ImageContent;
+import dev.langchain4j.exception.AuthenticationException;
 import dev.langchain4j.exception.ContentFilteredException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.test.mock.MockDecisionModel;
 import dev.langchain4j.model.decision.request.DecisionRequest;
 import dev.langchain4j.model.decision.request.FieldsInput;
@@ -35,7 +39,11 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class ConfidenceCascadePlannerTest {
 
@@ -554,88 +562,142 @@ class ConfidenceCascadePlannerTest {
         assertThat(faqAgent.calls).hasValue(0);
     }
 
-    @Test
-    void shouldAcceptCurrentAnswerWhenGradingFailsAndPolicyAccepts() {
-        var model = MockDecisionModel.thatFails(new RuntimeException("service down"));
-        var planner = ConfidenceCascadePlanner.builder()
+    // ── Fallback strategy ──
+
+    private static ConfidenceCascadePlanner plannerFallingBack(MockDecisionModel model, FallbackStrategy strategy) {
+        return ConfidenceCascadePlanner.builder()
                 .decisionModel(model)
                 .acceptanceThreshold(0.5)
-                .onDecisionModelFailure(DecisionModelFailure.ACCEPT)
+                .fallbackStrategy(strategy)
                 .build();
+    }
+
+    @Test
+    void shouldReturnTheAnswerWithoutAGradeWhenTheDecisionModelFailsAndTheStrategyAccepts() {
+        MockDecisionModel model = MockDecisionModel.thatFails(new RuntimeException("service down"));
+        ConfidenceCascadePlanner planner = plannerFallingBack(model, FallbackStrategy.ACCEPT);
+
         assertThat(cascade(SupportCascade.class, planner, faqAgent, expertAgent).ask(REQUEST))
                 .isEqualTo("faq answer");
+        assertThat(model.requests()).hasSize(1);
         assertThat(expertAgent.calls).hasValue(0);
     }
 
     @Test
-    void shouldEscalateWhenGradingFailsAndPolicyRejects() {
-        var model = MockDecisionModel.thatFails(new RuntimeException("service down"))
+    void shouldEscalateWhenTheDecisionModelFailsAndTheStrategyEscalates() {
+        MockDecisionModel model = MockDecisionModel.thatFails(new RuntimeException("service down"))
                 .thenFails(new RuntimeException("service down"));
-        var planner = ConfidenceCascadePlanner.builder()
-                .decisionModel(model)
-                .acceptanceThreshold(0.5)
-                .onDecisionModelFailure(DecisionModelFailure.REJECT)
-                .build();
+        ConfidenceCascadePlanner planner = plannerFallingBack(model, FallbackStrategy.ESCALATE);
+
         assertThat(cascade(SupportCascade.class, planner, faqAgent, expertAgent, seniorExpertAgent)
                         .ask(REQUEST))
                 .isEqualTo("senior answer");
+        assertThat(model.requests()).hasSize(2);
         assertThat(expertAgent.calls).hasValue(1);
         assertThat(seniorExpertAgent.calls).hasValue(1);
     }
 
     @Test
-    void shouldNotAcceptARefusalWithFallbackEnabled() {
-        var model = MockDecisionModel.thatAnswers(Map.of(QUESTION_NAME, RefusalAnswer.of()));
-        var planner = ConfidenceCascadePlanner.builder()
-                .decisionModel(model)
-                .acceptanceThreshold(0.5)
-                .onDecisionModelFailure(DecisionModelFailure.ACCEPT)
-                .build();
-        assertThatThrownBy(() -> cascade(SupportCascade.class, planner, faqAgent, expertAgent)
+    void shouldGradeTheNextTierAfterAFailedGrade() {
+        MockDecisionModel model = MockDecisionModel.thatFails(new RuntimeException("service down"))
+                .thenAnswers(Map.of(QUESTION_NAME, YesNoAnswer.from(0.9)));
+        ConfidenceCascadePlanner planner = plannerFallingBack(model, FallbackStrategy.ESCALATE);
+
+        assertThat(cascade(SupportCascade.class, planner, faqAgent, expertAgent, seniorExpertAgent)
                         .ask(REQUEST))
-                .isInstanceOf(ContentFilteredException.class);
-        assertThat(expertAgent.calls).hasValue(0);
+                .isEqualTo("expert answer");
+        assertThat(model.requests()).hasSize(2);
+        assertThat(model.requests().get(1).input())
+                .isEqualTo(FieldsInput.from(Map.of("request", REQUEST, ANSWER_KEY, "expert answer")));
+        assertThat(seniorExpertAgent.calls).hasValue(0);
     }
 
     @Test
-    void shouldNotSwallowCancellationWithFallbackEnabled() {
-        var model = MockDecisionModel.thatFails(new CancellationException("cancelled"));
-        var planner = ConfidenceCascadePlanner.builder()
-                .decisionModel(model)
-                .acceptanceThreshold(0.5)
-                .onDecisionModelFailure(DecisionModelFailure.ACCEPT)
-                .build();
-        assertThatThrownBy(() -> cascade(SupportCascade.class, planner, faqAgent, expertAgent)
-                        .ask(REQUEST))
-                .isInstanceOf(CancellationException.class);
-        assertThat(expertAgent.calls).hasValue(0);
-    }
+    void shouldFallBackWhenTheDecisionModelTimesOut() {
+        MockDecisionModel model = MockDecisionModel.thatFails(new CompletionException(new TimeoutException()));
+        ConfidenceCascadePlanner planner = plannerFallingBack(model, FallbackStrategy.ESCALATE);
 
-    @Test
-    void shouldEscalateOnDecisionTimeout() {
-        var model = MockDecisionModel.thatFails(new CompletionException(new TimeoutException()));
-        var planner = ConfidenceCascadePlanner.builder()
-                .decisionModel(model)
-                .acceptanceThreshold(0.5)
-                .onDecisionModelFailure(DecisionModelFailure.REJECT)
-                .build();
         assertThat(cascade(SupportCascade.class, planner, faqAgent, expertAgent).ask(REQUEST))
                 .isEqualTo("expert answer");
     }
 
     @Test
-    void builderShouldPropagateFailuresByDefault() {
-        var model = MockDecisionModel.thatFails(new RuntimeException("service down"));
-        var planner = ConfidenceCascadePlanner.builder()
+    void shouldFallBackWhenTheDecisionModelRefusesToGrade() {
+        MockDecisionModel model = MockDecisionModel.thatAnswers(Map.of(QUESTION_NAME, RefusalAnswer.of()));
+        ConfidenceCascadePlanner planner = plannerFallingBack(model, FallbackStrategy.ESCALATE);
+
+        assertThat(cascade(SupportCascade.class, planner, faqAgent, expertAgent).ask(REQUEST))
+                .isEqualTo("expert answer");
+        assertThat(expertAgent.calls).hasValue(1);
+    }
+
+    @Test
+    void shouldFallBackWhenTheResponseOfTheDecisionModelIsInvalid() {
+        // the response has no answer to the grading question, so the decision model rejects it
+        MockDecisionModel model = MockDecisionModel.thatAnswers(Map.of("otherQuestion", YesNoAnswer.from(0.9)));
+        ConfidenceCascadePlanner planner = plannerFallingBack(model, FallbackStrategy.ACCEPT);
+
+        assertThat(cascade(SupportCascade.class, planner, faqAgent, expertAgent).ask(REQUEST))
+                .isEqualTo("faq answer");
+        assertThat(expertAgent.calls).hasValue(0);
+    }
+
+    static Stream<Arguments> failuresThatNeverFallBack() {
+        List<RuntimeException> failures = List.of(
+                new AuthenticationException("invalid API key"),
+                new ModelNotFoundException("unknown model"),
+                new UnsupportedFeatureException("images are not supported"),
+                new IllegalArgumentException("model name must be set"),
+                new CancellationException("cancelled"),
+                new CompletionException(new UnsupportedFeatureException("images are not supported")));
+        return Stream.of(FallbackStrategy.ACCEPT, FallbackStrategy.ESCALATE)
+                .flatMap(strategy -> failures.stream().map(failure -> Arguments.of(strategy, failure)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("failuresThatNeverFallBack")
+    void shouldFailOnAConfigurationErrorOrACancellationWhateverTheFallbackStrategy(
+            FallbackStrategy strategy, RuntimeException failure) {
+        MockDecisionModel model = MockDecisionModel.thatFails(failure);
+        ConfidenceCascadePlanner planner = plannerFallingBack(model, strategy);
+
+        assertThatThrownBy(() -> cascade(SupportCascade.class, planner, faqAgent, expertAgent)
+                        .ask(REQUEST))
+                .isSameAs(failure);
+        assertThat(expertAgent.calls).hasValue(0);
+    }
+
+    @Test
+    void shouldFailWhenInterruptedWhateverTheFallbackStrategy() {
+        MockDecisionModel model = MockDecisionModel.thatAnswersQuestions(question -> {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("interrupted while waiting for the decision model");
+        });
+        ConfidenceCascadePlanner planner = plannerFallingBack(model, FallbackStrategy.ESCALATE);
+
+        try {
+            assertThatThrownBy(() -> cascade(SupportCascade.class, planner, faqAgent, expertAgent)
+                            .ask(REQUEST))
+                    .hasMessageContaining("interrupted while waiting");
+            assertThat(expertAgent.calls).hasValue(0);
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void shouldFailByDefaultWhenTheDecisionModelFails() {
+        MockDecisionModel model = MockDecisionModel.thatFails(new RuntimeException("service down"));
+        ConfidenceCascadePlanner planner = ConfidenceCascadePlanner.builder()
                 .decisionModel(model)
                 .acceptanceThreshold(0.5)
+                .fallbackStrategy(null)
                 .build();
+
         assertThatThrownBy(() -> cascade(SupportCascade.class, planner, faqAgent, expertAgent)
                         .ask(REQUEST))
                 .hasMessageContaining("service down");
         assertThat(expertAgent.calls).hasValue(0);
-        assertThatThrownBy(() -> ConfidenceCascadePlanner.builder().onDecisionModelFailure(null))
-                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

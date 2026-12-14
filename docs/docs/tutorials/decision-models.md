@@ -667,10 +667,14 @@ requests fall back to what they would do without a decision model:
 | `DecisionModelFilteringToolProvider` | all tools are passed on, a warning is logged | `fallbackStrategy` |
 | `DecisionModelToolSearchStrategy` | the tool search fails, and the LLM receives the error like for any tool | no |
 | `DecisionScoringModel` | the scoring fails | no |
-| `ConfidenceCascadePlanner` | the cascade fails | `onDecisionModelFailure`: `THROW`, `ACCEPT`, or `REJECT` |
+| `ConfidenceCascadePlanner` | the cascade fails | `fallbackStrategy` |
 
 A question that the decision model [refuses to answer](#refusals) is handled the same way, except by the guardrails:
 a refused check fails, so the message is rejected. Decision Services throw a `ContentFilteredException`.
+
+The fallback strategy of `ConfidenceCascadePlanner` does not apply to errors that would happen again for every
+request, such as an invalid API key, an unknown model or an input that the decision model does not support: they
+fail the cascade whatever the strategy (see the [confidence cascade](/tutorials/agents#confidence-cascade-agentic-pattern)).
 
 Since these components call the decision model before the chat model, a slow decision model delays every request.
 Configure a short timeout and few retries on the decision model, so that the fallbacks apply quickly.
