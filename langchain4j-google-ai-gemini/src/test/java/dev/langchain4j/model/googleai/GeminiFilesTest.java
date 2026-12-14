@@ -372,8 +372,35 @@ class GeminiFilesTest {
             var request = requestCaptor.getValue();
 
             assertThat(request.method()).isEqualTo("GET");
-            assertThat(request.uri()).hasToString(TEST_BASE_URL + "/v1beta/files");
+            assertThat(request.uri()).hasToString(TEST_BASE_URL + "/v1beta/files?pageSize=100");
             assertThat(request.headers().firstValue("x-goog-api-key")).contains(TEST_API_KEY);
+        }
+
+        @Test
+        void should_listFilesFromAllPages() throws IOException, InterruptedException {
+            // Given
+            when(mockHttpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                    .thenAnswer(invocation -> createListFilesPageResponse("files/file1", "token/with+special=chars"))
+                    .thenAnswer(invocation -> createListFilesPageResponse("files/file2", ""));
+
+            var subject = GeminiFiles.builder()
+                    .apiKey(TEST_API_KEY)
+                    .httpClient(mockHttpClient)
+                    .baseUrl(TEST_BASE_URL)
+                    .build();
+
+            // When
+            var files = subject.listFiles();
+
+            // Then
+            assertThat(files).extracting(GeminiFile::name).containsExactly("files/file1", "files/file2");
+
+            verify(mockHttpClient, times(2)).send(requestCaptor.capture(), any(HttpResponse.BodyHandler.class));
+            assertThat(requestCaptor.getAllValues())
+                    .extracting(request -> request.uri().toString())
+                    .containsExactly(
+                            TEST_BASE_URL + "/v1beta/files?pageSize=100",
+                            TEST_BASE_URL + "/v1beta/files?pageSize=100&pageToken=token%2Fwith%2Bspecial%3Dchars");
         }
 
         @Test
@@ -714,6 +741,27 @@ class GeminiFilesTest {
                   ]
                 }
                 """;
+        HttpResponse<String> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(200);
+        when(response.body()).thenReturn(json);
+        return response;
+    }
+
+    private HttpResponse<String> createListFilesPageResponse(String fileName, String nextPageToken) {
+        var json = """
+                {
+                  "files": [
+                    {
+                      "name": "%s",
+                      "mimeType": "text/plain",
+                      "state": "ACTIVE"
+                    }
+                  ],
+                  "nextPageToken": "%s"
+                }
+                """
+                .formatted(fileName, nextPageToken);
+
         HttpResponse<String> response = mock(HttpResponse.class);
         when(response.statusCode()).thenReturn(200);
         when(response.body()).thenReturn(json);
