@@ -1,5 +1,6 @@
 ---
 sidebar_position: 15
+description: "Use OpenAI models in Java with LangChain4j: chat and streaming models, structured outputs, reasoning, the Responses API, prompt caching, moderation, speech and Spring Boot."
 ---
 
 # OpenAI
@@ -31,7 +32,7 @@ LangChain4j provides 3 different integrations with OpenAI for using chat models,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.0</version>
 </dependency>
 ```
 
@@ -40,7 +41,7 @@ LangChain4j provides 3 different integrations with OpenAI for using chat models,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 

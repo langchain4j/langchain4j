@@ -23,6 +23,7 @@ import dev.langchain4j.invocation.CapturedContextSupport;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.PartialResponse;
@@ -35,9 +36,7 @@ import dev.langchain4j.observability.api.event.AiServiceRequestIssuedEvent;
 import dev.langchain4j.observability.api.event.AiServiceStartedEvent;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.tool.BeforeToolExecution;
-import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecution;
-import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import java.util.List;
 import java.util.Optional;
@@ -46,6 +45,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 
 @Internal
 public class AiServiceTokenStream implements TokenStream {
@@ -53,17 +53,20 @@ public class AiServiceTokenStream implements TokenStream {
     private final List<ChatMessage> messages;
 
     private final ToolServiceContext toolServiceContext;
-    private final ToolArgumentsErrorHandler toolArgumentsErrorHandler;
-    private final ToolExecutionErrorHandler toolExecutionErrorHandler;
     private final Executor toolExecutor;
     private final Executor completeResponseProcessingExecutor;
 
     private final List<Content> retrievedContents;
     private final AiServiceContext context;
+    private final @Nullable StreamingChatModel streamingChatModel;
     private final InvocationContext invocationContext;
     private final GuardrailRequestParams commonGuardrailParams;
     private final Object methodKey;
     private final AtomicBoolean startedBefore = new AtomicBoolean();
+    // of the first run, which can be cancelled before it starts
+    private final TokenStreamCancellation firstRun = new TokenStreamCancellation();
+    // of the run that the last call of start() began, or of the first run before it starts
+    private volatile TokenStreamCancellation cancellation = firstRun;
 
     private Consumer<String> partialResponseHandler;
     private BiConsumer<PartialResponse, PartialResponseContext> partialResponseWithContextHandler;
@@ -79,6 +82,7 @@ public class AiServiceTokenStream implements TokenStream {
     private Consumer<ChatResponse> completeResponseHandler;
     private Consumer<Throwable> errorHandler;
     private Consumer<ToolApprovalRequest> toolApprovalRequestedHandler;
+    private Runnable cancelledHandler;
     private final ToolApprovalResponse toolApprovalResponse;
 
     private int onPartialResponseInvoked;
@@ -95,6 +99,7 @@ public class AiServiceTokenStream implements TokenStream {
     private int onToolExecutedInvoked;
     private int onErrorInvoked;
     private int onToolApprovalRequestedInvoked;
+    private int onCancelledInvoked;
     private int ignoreErrorsInvoked;
 
     /**
@@ -106,14 +111,15 @@ public class AiServiceTokenStream implements TokenStream {
         ensureNotNull(parameters, "parameters");
         this.messages = copy(ensureNotEmpty(parameters.messages(), "messages"));
         this.toolServiceContext = parameters.toolServiceContext();
-        this.toolArgumentsErrorHandler = parameters.toolArgumentsErrorHandler();
-        this.toolExecutionErrorHandler = parameters.toolExecutionErrorHandler();
         this.toolExecutor = CapturedContextSupport.restoringIn(parameters.toolExecutor(), parameters.invocationContext());
         this.completeResponseProcessingExecutor = CapturedContextSupport.restoringIn(
                 parameters.completeResponseProcessingExecutor(), parameters.invocationContext());
         this.retrievedContents = copy(parameters.retrievedContents());
         this.context = ensureNotNull(parameters.context(), "context");
-        ensureNotNull(this.context.streamingChatModel, "streamingChatModel");
+        this.streamingChatModel = parameters.streamingChatModel();
+        if (this.streamingChatModel == null) {
+            ensureNotNull(this.context.streamingChatModel, "streamingChatModel");
+        }
         this.invocationContext = parameters.invocationContext();
         this.commonGuardrailParams = parameters.commonGuardrailParams();
         this.methodKey = parameters.methodKey();
@@ -213,6 +219,14 @@ public class AiServiceTokenStream implements TokenStream {
     }
 
     @Override
+    @Experimental
+    public TokenStream onCancelled(Runnable cancelledHandler) {
+        this.cancelledHandler = ensureNotNull(cancelledHandler, "cancelledHandler");
+        this.onCancelledInvoked++;
+        return this;
+    }
+
+    @Override
     public TokenStream onError(Consumer<Throwable> errorHandler) {
         this.errorHandler = errorHandler;
         this.onErrorInvoked++;
@@ -234,9 +248,25 @@ public class AiServiceTokenStream implements TokenStream {
         });
     }
 
+    @Override
+    @Experimental
+    public void cancel() {
+        cancellation.cancel();
+    }
+
+    private StreamingChatModel streamingChatModel() {
+        return streamingChatModel != null ? streamingChatModel : context.streamingChatModel;
+    }
+
     private void startRun() {
         boolean startedAgain = startedBefore.getAndSet(true);
         InvocationContext runContext = startedAgain ? newRunContext() : invocationContext;
+        // each run is cancelled, and ends, on its own: its state is never read back from the field, which another
+        // call of start() can have set meanwhile
+        TokenStreamCancellation run = startedAgain ? new TokenStreamCancellation() : firstRun;
+        if (startedAgain) {
+            cancellation = run;
+        }
         try {
             if (startedAgain) {
                 fireStartedEvent(runContext);
@@ -250,22 +280,54 @@ public class AiServiceTokenStream implements TokenStream {
                                 .messages(),
                         runContext.chatMemoryId());
             }
-            start(runContext);
+            start(runContext, run);
         } catch (VirtualMachineError e) {
             throw e;
         } catch (ToolApprovalStateException e) {
-            TerminalEvents.fireError(context.eventListenerRegistrar, runContext, e);
+            boolean endedTheRun = fireErrorUnlessEnded(run, runContext, e);
             if (errorHandler == null) {
                 throw e;
             }
-            errorHandler.accept(e); // like the suspension checks of a new stream
+            if (endedTheRun || !run.isCancelled()) {
+                errorHandler.accept(e); // like the suspension checks of a new stream
+            } // else the run ended as cancelled, and the application was told so: it is not told a failure too
         } catch (Throwable t) {
-            TerminalEvents.fireError(context.eventListenerRegistrar, runContext, t);
+            fireErrorUnlessEnded(run, runContext, t);
             throw t;
         }
     }
 
-    private void start(InvocationContext runContext) {
+    /**
+     * Ends the run with the failure that start() throws, unless it has ended already: a cancellation that comes later,
+     * for example in a finally block of the caller, then finds nothing to settle or to roll back.
+     *
+     * @return whether the failure ended the run
+     */
+    private boolean fireErrorUnlessEnded(TokenStreamCancellation run, InvocationContext runContext, Throwable error) {
+        if (run.end()) {
+            TerminalEvents.fireError(context.eventListenerRegistrar, runContext, error);
+            return true;
+        }
+        return false;
+    }
+
+    private void fireCancelledUnlessEnded(TokenStreamCancellation run, InvocationContext runContext) {
+        if (run.end()) {
+            try {
+                TerminalEvents.fireCancelled(context.eventListenerRegistrar, runContext);
+            } finally {
+                AiServiceStreamingResponseHandler.notifyCancelled(cancelledHandler);
+            }
+        }
+    }
+
+    private void start(InvocationContext runContext, TokenStreamCancellation run) {
+        if (run.isCancelled()) {
+            // cancelled before it started: nothing is prepared, and the model is not called
+            fireCancelledUnlessEnded(run, runContext);
+            return;
+        }
+
         List<ToolSpecification> effectiveTools =
                 toolServiceContext != null ? toolServiceContext.effectiveTools() : null;
 
@@ -278,7 +340,7 @@ public class AiServiceTokenStream implements TokenStream {
                                 .build(),
                         runContext.chatMemoryId()));
 
-        ChatExecutor chatExecutor = ChatExecutor.builder(context.streamingChatModel)
+        ChatExecutor chatExecutor = ChatExecutor.builder(streamingChatModel())
                 .chatRequest(chatRequest)
                 .invocationContext(runContext)
                 .eventListenerRegistrar(context.eventListenerRegistrar)
@@ -288,7 +350,9 @@ public class AiServiceTokenStream implements TokenStream {
                 chatRequest,
                 chatExecutor,
                 context,
+                streamingChatModel,
                 runContext,
+                run,
                 partialResponseHandler,
                 partialResponseWithContextHandler,
                 partialThinkingHandler,
@@ -301,18 +365,23 @@ public class AiServiceTokenStream implements TokenStream {
                 intermediateResponseHandler,
                 completeResponseHandler,
                 toolApprovalRequestedHandler,
+                cancelledHandler,
                 errorHandler,
                 initTemporaryMemory(context, messages),
                 null,
                 toolServiceContext(runContext),
                 context.toolService.maxToolCallingRoundTrips(),
-                toolArgumentsErrorHandler,
-                toolExecutionErrorHandler,
                 toolExecutor,
                 completeResponseProcessingExecutor,
                 guardrailParams(runContext),
                 methodKey,
                 context.toolService.newCompensableExecutionsAccumulator());
+
+        if (!run.startRound(handler)) {
+            // cancelled while it was prepared
+            fireCancelledUnlessEnded(run, runContext);
+            return;
+        }
 
         if (toolApprovalResponse != null) {
             // a resumed invocation starts with the suspended tool calls, not with a model call
@@ -320,8 +389,12 @@ public class AiServiceTokenStream implements TokenStream {
             return;
         }
 
-        if (contentsHandler != null && retrievedContents != null) {
+        if (contentsHandler != null && !retrievedContents.isEmpty()) {
             contentsHandler.accept(retrievedContents);
+        }
+
+        if (run.isCancelled()) {
+            return; // cancelled from onRetrieved: the round settled the cancellation, and the model is not called
         }
 
         context.eventListenerRegistrar.fireEvent(AiServiceRequestIssuedEvent.builder()
@@ -329,8 +402,12 @@ public class AiServiceTokenStream implements TokenStream {
                 .request(chatRequest)
                 .build());
 
+        if (run.isCancelled()) {
+            return; // cancelled by a listener of the request
+        }
+
         CurrentInvocation.runWith(
-                runContext, () -> context.streamingChatModel.chat(chatRequest, HandlerWithoutInvocation.wrap(handler)));
+                runContext, () -> streamingChatModel().chat(chatRequest, HandlerWithoutInvocation.wrap(handler)));
     }
 
     /**
@@ -402,6 +479,9 @@ public class AiServiceTokenStream implements TokenStream {
         if (onToolApprovalRequestedInvoked > 1) {
             throw new IllegalConfigurationException(
                     "onToolApprovalRequested can be invoked on TokenStream at most 1 time");
+        }
+        if (onCancelledInvoked > 1) {
+            throw new IllegalConfigurationException("onCancelled can be invoked on TokenStream at most 1 time");
         }
         if (toolApprovalRequestedHandler == null && context.toolService.isToolApprovalEnabled()) {
             throw new IllegalConfigurationException("The AI Service has a tool call policy or a tool that requires"

@@ -5,6 +5,7 @@ import dev.langchain4j.Internal;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.StreamingHandle;
 import dev.langchain4j.rag.content.Content;
@@ -12,6 +13,7 @@ import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutor;
+import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import java.util.List;
@@ -37,6 +39,7 @@ public class AiServiceTokenStreamParameters {
     private final GuardrailRequestParams commonGuardrailParams;
     private final Object methodKey;
     private final ToolApprovalResponse toolApprovalResponse;
+    private final @Nullable StreamingChatModel streamingChatModel;
 
     protected AiServiceTokenStreamParameters(Builder builder) {
         this.messages = builder.messages;
@@ -50,6 +53,7 @@ public class AiServiceTokenStreamParameters {
         this.invocationContext = builder.invocationContext;
         this.commonGuardrailParams = builder.commonGuardrailParams;
         this.methodKey = builder.methodKey;
+        this.streamingChatModel = builder.streamingChatModel;
         this.toolApprovalResponse = builder.toolApprovalResponse;
     }
 
@@ -120,14 +124,20 @@ public class AiServiceTokenStreamParameters {
 
     /**
      * @since 1.4.0
+     * @deprecated It is not used: the tools of a {@link TokenStream} run with the handler of the tool service of the
+     *             AI Service, see {@link ToolService#argumentsErrorHandler(ToolArgumentsErrorHandler)}.
      */
+    @Deprecated(since = "1.26.0")
     public ToolArgumentsErrorHandler toolArgumentsErrorHandler() {
         return toolArgumentsErrorHandler;
     }
 
     /**
      * @since 1.4.0
+     * @deprecated It is not used: the tools of a {@link TokenStream} run with the handler of the tool service of the
+     *             AI Service, see {@link ToolService#executionErrorHandler(ToolExecutionErrorHandler)}.
      */
+    @Deprecated(since = "1.26.0")
     public ToolExecutionErrorHandler toolExecutionErrorHandler() {
         return toolExecutionErrorHandler;
     }
@@ -189,6 +199,15 @@ public class AiServiceTokenStreamParameters {
     }
 
     /**
+     * @return the model, or {@code null} if not set: the streamingChatModel of the context is used
+     * @see Builder#streamingChatModel(StreamingChatModel)
+     * @since 1.25.0
+     */
+    public @Nullable StreamingChatModel streamingChatModel() {
+        return streamingChatModel;
+    }
+
+    /**
      * Creates a new builder for {@link AiServiceTokenStreamParameters}.
      *
      * @return a new builder
@@ -214,6 +233,7 @@ public class AiServiceTokenStreamParameters {
         private GuardrailRequestParams commonGuardrailParams;
         private Object methodKey;
         private ToolApprovalResponse toolApprovalResponse;
+        private @Nullable StreamingChatModel streamingChatModel;
 
         protected Builder() {}
 
@@ -302,7 +322,11 @@ public class AiServiceTokenStreamParameters {
 
         /**
          * @since 1.4.0
+         * @deprecated It has no effect: the tools of a {@link TokenStream} run with the handler of the tool service
+         *             of the AI Service. Set it there, with
+         *             {@link ToolService#argumentsErrorHandler(ToolArgumentsErrorHandler)}.
          */
+        @Deprecated(since = "1.26.0")
         public Builder toolArgumentsErrorHandler(ToolArgumentsErrorHandler handler) {
             this.toolArgumentsErrorHandler = handler;
             return this;
@@ -310,7 +334,11 @@ public class AiServiceTokenStreamParameters {
 
         /**
          * @since 1.4.0
+         * @deprecated It has no effect: the tools of a {@link TokenStream} run with the handler of the tool service
+         *             of the AI Service. Set it there, with
+         *             {@link ToolService#executionErrorHandler(ToolExecutionErrorHandler)}.
          */
+        @Deprecated(since = "1.26.0")
         public Builder toolExecutionErrorHandler(ToolExecutionErrorHandler handler) {
             this.toolExecutionErrorHandler = handler;
             return this;
@@ -422,6 +450,24 @@ public class AiServiceTokenStreamParameters {
          */
         public Builder toolApprovalResponse(@Nullable ToolApprovalResponse toolApprovalResponse) {
             this.toolApprovalResponse = toolApprovalResponse;
+            return this;
+        }
+
+        /**
+         * Sets the {@link StreamingChatModel} of this invocation. {@link AiServiceTokenStream} and
+         * {@link AiServiceStreamingEventPublisher} send every request of the invocation to it: the first one, the ones
+         * that follow the execution of the tools, and the ones the output guardrails issue when they retry or reprompt.
+         * <p>
+         * If not set (or {@code null}), the {@code streamingChatModel} of the {@link #context(AiServiceContext)} is
+         * used, which is then mandatory.
+         * The model is selected when the stream is created, so supply it again when resuming a suspended invocation
+         * (see {@link #toolApprovalResponse(ToolApprovalResponse)}). The supplied {@link InvocationContext} should
+         * describe this model (its provider and default request parameters), which listeners read from there.
+         *
+         * @since 1.25.0
+         */
+        public Builder streamingChatModel(@Nullable StreamingChatModel streamingChatModel) {
+            this.streamingChatModel = streamingChatModel;
             return this;
         }
 

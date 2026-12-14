@@ -42,13 +42,14 @@ class OllamaChatModelIT extends AbstractChatModelIT {
      */
     private static final Map<String, LC4jOllamaContainer> CONTAINER_MAP = new HashMap<>();
 
-    private static final String MODEL_WITH_TOOLS = LLAMA_3_1;
+    // llama3.1 ignores the result of the tool in should_execute_a_tool_then_answer and invents an answer
+    private static final String MODEL_WITH_TOOLS = LLAMA_3_2;
     private static LC4jOllamaContainer ollamaWithTools;
 
     private static final String MODEL_WITH_VISION = GEMMA_4;
     private static LC4jOllamaContainer ollamaWithVision;
 
-    private static final String CUSTOM_MODEL_NAME = LLAMA_3_2;
+    private static final String CUSTOM_MODEL_NAME = LLAMA_3_1;
 
     static {
         if (isNullOrEmpty(OLLAMA_BASE_URL)) {
@@ -177,7 +178,7 @@ class OllamaChatModelIT extends AbstractChatModelIT {
 
     @Override
     protected ChatModel createModelWith(ChatRequestParameters parameters) {
-        String modelName = getOrDefault(parameters.modelName(), LLAMA_3_1);
+        String modelName = getOrDefault(parameters.modelName(), MODEL_WITH_TOOLS);
         String localOllamaImage = localOllamaImage(modelName);
         if (!CONTAINER_MAP.containsKey(localOllamaImage) && isNullOrEmpty(OLLAMA_BASE_URL)) {
             LC4jOllamaContainer ollamaContainer =

@@ -63,6 +63,7 @@ import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
+import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
@@ -807,6 +808,8 @@ public abstract class AiServices<T> {
      * Within this handler, you can either:
      * <p>
      * 1. Throw an exception: this will stop the AI Service flow. This is the default behavior if no handler is configured.
+     * When the AI Service has a chat memory, the tool call then gets a result there that only says that the tool
+     * failed, so that later calls of the same conversation still work.
      * <p>
      * 2. Return a text message (e.g., an error description) that will be sent back to the LLM,
      * allowing it to respond appropriately (for example, by correcting the error and retrying).
@@ -853,6 +856,8 @@ public abstract class AiServices<T> {
      * Within this handler, you can either:
      * <p>
      * 1. Throw an exception: this will stop the AI Service flow.
+     * When the AI Service has a chat memory, the tool call then gets a result there that only says that the tool
+     * failed, so that later calls of the same conversation still work.
      * <p>
      * 2. Return a text message (e.g., an error description) that will be sent back to the LLM,
      * allowing it to respond appropriately (for example, by correcting the error and retrying).
@@ -1716,8 +1721,8 @@ public abstract class AiServices<T> {
     /**
      * Enables or disables compensating actions on tool errors and on cancellation.
      * When enabled, if a tool fails or the invocation is cancelled, the compensating actions (declared with
-     * {@link CompensateFor}) of the tool calls that succeeded in the same invocation are called in reverse order, to
-     * undo their effects.
+     * {@link CompensateFor}, or set with {@link AiServiceTool.Builder#compensatingAction(ToolCompensatingAction)})
+     * of the tool calls that succeeded in the same invocation are called in reverse order, to undo their effects.
      * A tool error starts the rollback also when it ends the invocation (for example when the
      * {@link ToolExecutionErrorHandler} or the {@link ToolArgumentsErrorHandler} rethrows it, or when the LLM calls a
      * tool that does not exist): the tool calls are rolled back before the error reaches the caller.

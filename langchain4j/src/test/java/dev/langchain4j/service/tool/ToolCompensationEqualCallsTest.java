@@ -1,6 +1,8 @@
 package dev.langchain4j.service.tool;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.Tool;
@@ -9,6 +11,8 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.observability.api.event.ToolCompensatedEvent;
@@ -21,6 +25,10 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -249,5 +257,135 @@ class ToolCompensationEqualCallsTest {
                 .containsExactlyInAnyOrder(
                         "first transfer failed",
                         "Tool 'transfer' was executed successfully but was rolled back because tool 'transfer' failed");
+    }
+
+    @ParameterizedTest(name = "async = {0}")
+    @ValueSource(booleans = {false, true})
+    void when_one_of_two_equal_calls_fails_the_invocation_each_call_keeps_its_own_result_in_the_chat_memory(
+            boolean async) {
+        var bank = new BankWithFirstTransferFailing();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            var context = contextFailingTheInvocationOnToolErrors(bank, executor);
+
+            assertInvocationFails(
+                    async,
+                    context,
+                    AiMessage.from(Loop.call("transfer"), Loop.call("transfer")),
+                    memory,
+                    IllegalStateException.class,
+                    "first transfer failed");
+
+            assertThat(bank.attempts).hasValue(2);
+            assertThat(bank.compensatedResults).containsExactly("transferred");
+            // the calls run concurrently, so either one can be the one that fails
+            assertThat(toolResultTexts(memory))
+                    .containsExactlyInAnyOrder(
+                            "Tool 'transfer' failed, so the request was stopped",
+                            "Tool 'transfer' was executed successfully but was rolled back because tool 'transfer' failed");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @ParameterizedTest(name = "async = {0}")
+    @ValueSource(booleans = {false, true})
+    void when_the_executor_rejects_the_second_of_two_equal_calls_the_first_one_is_rolled_back(boolean async) {
+        var bank = new Bank();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        AtomicInteger submissions = new AtomicInteger();
+        Executor rejectingTheSecondCall = task -> {
+            if (submissions.incrementAndGet() == 2) {
+                throw new RejectedExecutionException("no thread left");
+            }
+            pool.execute(task);
+        };
+        try {
+            var context = contextFailingTheInvocationOnToolErrors(bank, rejectingTheSecondCall);
+
+            assertInvocationFails(
+                    async,
+                    context,
+                    AiMessage.from(Loop.call("transfer"), Loop.call("transfer")),
+                    memory,
+                    RejectedExecutionException.class,
+                    "no thread left");
+
+            assertThat(bank.transfers).hasValue(1);
+            assertThat(bank.compensatedResults).containsExactly("transferred 1");
+            assertThat(toolResultTexts(memory))
+                    .containsExactly(
+                            "Tool 'transfer' was executed successfully but was rolled back because tool 'transfer' failed",
+                            "Tool 'transfer' failed, so the request was stopped");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private static AiServiceContext contextFailingTheInvocationOnToolErrors(Object tool, Executor executor) {
+        var context = AiServiceContext.create(Assistant.class);
+        context.chatModel = MockChatModel.thatResponds("unreachable");
+        context.toolService.tools(List.of(tool));
+        context.toolService.compensateOnToolErrors(true);
+        context.toolService.executeToolsConcurrently(executor);
+        context.toolService.executionErrorHandler((error, errorContext) -> {
+            throw (error instanceof RuntimeException runtimeException)
+                    ? runtimeException
+                    : new RuntimeException(error);
+        });
+        return context;
+    }
+
+    private static void assertInvocationFails(
+            boolean async,
+            AiServiceContext context,
+            AiMessage aiMessage,
+            ChatMemory memory,
+            Class<? extends Throwable> errorType,
+            String errorMessage) {
+        memory.add(dev.langchain4j.data.message.UserMessage.from("hello"));
+        var invocationContext = InvocationContext.builder().build();
+        List<ChatMessage> messages = new ArrayList<>(memory.messages());
+        var toolServiceContext = context.toolService.createContext(invocationContext, null, messages);
+        var response = ChatResponse.builder().aiMessage(aiMessage).build();
+        if (async) {
+            assertThat(context.toolService.executeInferenceAndToolsLoopAsync(
+                            context,
+                            "memory",
+                            response,
+                            ChatRequestParameters.builder().build(),
+                            messages,
+                            memory,
+                            invocationContext,
+                            toolServiceContext,
+                            new CompletableFuture<>()))
+                    .failsWithin(10, SECONDS)
+                    .withThrowableThat()
+                    .havingRootCause()
+                    .isInstanceOf(errorType)
+                    .withMessage(errorMessage);
+        } else {
+            assertThatThrownBy(() -> context.toolService.executeInferenceAndToolsLoop(
+                            context,
+                            "memory",
+                            response,
+                            ChatRequestParameters.builder().build(),
+                            messages,
+                            memory,
+                            invocationContext,
+                            toolServiceContext,
+                            false))
+                    .isInstanceOf(errorType)
+                    .hasMessage(errorMessage);
+        }
+    }
+
+    private static List<String> toolResultTexts(ChatMemory memory) {
+        return memory.messages().stream()
+                .filter(ToolExecutionResultMessage.class::isInstance)
+                .map(message -> ((ToolExecutionResultMessage) message).text())
+                .toList();
     }
 }

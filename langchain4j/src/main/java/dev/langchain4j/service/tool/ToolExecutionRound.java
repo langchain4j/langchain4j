@@ -63,7 +63,7 @@ import java.util.stream.Stream;
  *     start a call that is still waiting for one of its threads when the round is canceled;</li>
  *     <li><b>out:</b> once every call has run, {@link #complete()} or {@link #completeAsync()} (also for a
  *     canceled round) reports the round: the calls as they were executed and their results
- *     ({@link #failBeforeRethrow(Throwable, List, ChatMemory, List)} for a blocking round that fails with an
+ *     ({@link #failBeforeRethrow(List, Throwable, List, ChatMemory, List)} for a blocking round that fails with an
  *     exception).</li>
  * </ul>
  * <p>
@@ -217,7 +217,7 @@ public final class ToolExecutionRound {
      * Executes a call of the round, blocking: its tool, through the tool guardrails of the tool if it has any, with
      * the callbacks of the {@link ToolService} and the given ones. Every exception that ends the call is thrown (a
      * fatal guardrail failure, an error of the tool that its error handler rethrows, a failing callback), and the round
-     * records it, for {@link #failBeforeRethrow(Throwable, List, ChatMemory, List)}; a {@link VirtualMachineError}
+     * records it, for {@link #failBeforeRethrow(List, Throwable, List, ChatMemory, List)}; a {@link VirtualMachineError}
      * is rethrown without being recorded.
      *
      * @param index               the position of the call in the {@link AiMessage} of the LLM
@@ -233,6 +233,20 @@ public final class ToolExecutionRound {
             Consumer<BeforeToolExecution> beforeToolExecution,
             Consumer<ToolExecution> afterToolExecution) {
         return execute(claim(index, call), beforeToolExecution, afterToolExecution);
+    }
+
+    /**
+     * Records that a call of the round does not start because the invocation was canceled, for a caller that executes
+     * the calls one after the other with {@link #executeTool(int, ToolExecutionRequest, Consumer, Consumer)} and stops
+     * when it is canceled: neither its tool nor its callbacks run, the round does not report the call, and its
+     * position is among {@link #skippedOnCancellation()}.
+     *
+     * @param index the position of the call in the {@link AiMessage} of the LLM
+     * @param call  the call of the LLM
+     * @since 1.26.0
+     */
+    public void skipOnCancellation(int index, ToolExecutionRequest call) {
+        claim(index, call).skipped = true;
     }
 
     /**
@@ -322,6 +336,13 @@ public final class ToolExecutionRound {
         } catch (RuntimeException | Error e) {
             call.error = e;
             throw e;
+        } catch (Throwable checked) {
+            // nothing here declares a checked exception, but a tool error handler can throw one anyway (one written
+            // in Kotlin, or one that rethrows the error of the tool through a generic method): the call fails with it
+            // like with any other exception
+            RuntimeException e = ToolErrors.asRuntimeException(checked);
+            call.error = e;
+            throw e;
         }
     }
 
@@ -372,6 +393,17 @@ public final class ToolExecutionRound {
      * is added as suppressed to {@code errorToRethrow}, and so is the failure of a compensating action, which does not
      * stop the others.
      *
+     * <p>
+     * When the LLM response of the round is in the history, the chat memory also gets a result for each of its calls,
+     * so that none of them is left without one, also the calls that did not run because a call before them failed.
+     * </p>
+     *
+     * @param callsInHistory        the calls of the LLM response of the round, in its order, when the response is in the
+     *                              history and its calls are the calls of the round; empty when the response is not in
+     *                              the history (for example when a tool call policy failed before it was stored), or
+     *                              when its calls cannot be matched to the calls of the round (a streaming model that
+     *                              announced a call at a position its response does not have), so that no result is
+     *                              saved for them
      * @param errorToRethrow        the exception the caller rethrows once this method returns
      * @param compensableExecutions the compensable tools collected across rounds, or {@code null} when compensation is
      *                              disabled
@@ -380,13 +412,33 @@ public final class ToolExecutionRound {
      *                              {@code null}
      */
     public void failBeforeRethrow(
+            List<ToolExecutionRequest> callsInHistory,
             Throwable errorToRethrow,
             List<ToolService.CompensableToolExecution> compensableExecutions,
             ChatMemory chatMemory,
             List<ChatMessage> messages) {
+        if (callsByIndex.size() < callsInHistory.size()) {
+            // the calls run one after the other, from position 0: the calls after the one that failed did not start
+            for (int i = 0; i < callsInHistory.size(); i++) {
+                callsByIndex.putIfAbsent(i, new Call(i, callsInHistory.get(i)));
+            }
+        }
+        if (!callsInHistory.isEmpty()) {
+            // a call denied or rejected before the round ran keeps the result it was decided with, also when the
+            // round failed before it reached the call
+            calls().stream()
+                    .filter(call -> isNotRun(call) && (call.execution == null))
+                    .forEach(this::recordNotRun);
+        }
         ToolService.fireEventsOfFailedRound(invocationContext, this, listenerRegistrar);
         toolService.failRoundBeforeRethrow(
-                this, settled(calls()), errorToRethrow, compensableExecutions, chatMemory, messages);
+                this,
+                settled(calls()),
+                !callsInHistory.isEmpty(),
+                errorToRethrow,
+                compensableExecutions,
+                chatMemory,
+                messages);
     }
 
     AiServiceListenerRegistrar listenerRegistrar() {
@@ -411,7 +463,7 @@ public final class ToolExecutionRound {
         return Optional.ofNullable(call.error);
     }
 
-    private Map<String, ToolExecutor> toolExecutors() {
+    Map<String, ToolExecutor> toolExecutors() {
         return (this.toolServiceContext != null) ? this.toolServiceContext.toolExecutors() : Map.of();
     }
 
@@ -742,6 +794,11 @@ public final class ToolExecutionRound {
         } catch (RuntimeException | Error e) {
             known.error = e;
             throw e;
+        } catch (Throwable checked) {
+            // a checked exception that the tool arguments error handler threw without declaring it, as in execute
+            RuntimeException e = ToolErrors.asRuntimeException(checked);
+            known.error = e;
+            throw e;
         }
     }
 
@@ -942,6 +999,7 @@ public final class ToolExecutionRound {
      * that did not start because the round was canceled, for a caller that executes the calls itself and has to tell
      * them apart from the calls that ran and failed: a call at one of these positions ran nothing, fired no event and
      * called no callback, the round failed it with a {@link CancellationException}, and the round does not report it.
+     * Also the positions given to {@link #skipOnCancellation(int, ToolExecutionRequest)}.
      * A call of {@link #startTool(int, ToolExecutionRequest, Consumer, Consumer, Executor)} is never in here.
      */
     public Set<Integer> skippedOnCancellation() {
@@ -1011,7 +1069,8 @@ public final class ToolExecutionRound {
      * {@link AiMessage}: a provider can give a call another id in its final response, or format its arguments
      * differently. Each call is executed as it was started, and reported with the request of the {@link AiMessage} at
      * its position, which the history keeps, with the arguments it was executed with when an input guardrail rewrote
-     * them.
+     * them. The compensating action of a call gets the request the call was executed with; the events and the chat
+     * memory get the reported request.
      *
      * @param aiMessageCalls the calls of the {@link AiMessage}, in its order; the round must hold as many calls, which
      *                       are matched to them in the order of their positions
@@ -1100,14 +1159,25 @@ public final class ToolExecutionRound {
         return ((DefaultToolExecutionRoundOutcome) outcome).calls();
     }
 
-    private ToolExecutionRoundCall roundCall(Call call, ToolExecutionResult result) {
-        return new ToolExecutionRoundCall(
-                reportedRequest(call),
+    /** The outcome of a call, with a null result if it never ran. */
+    private ToolExecutionRoundCall roundCall(Call call, @Nullable ToolExecutionResult result) {
+        ToolExecutionRequest request = reportedRequest(call);
+        ToolExecutionRoundCall roundCall = new ToolExecutionRoundCall(
+                request,
                 result,
                 call.toolResult,
                 guardrailFailure(call).orElse(null),
                 call.execution,
-                call.notRun);
+                call.notRun,
+                call.error != null,
+                null,
+                request);
+        if (!roundCall.hasRunSuccessfully()) {
+            return roundCall;
+        }
+        String toolName = call.request().name();
+        AiServiceTool tool = (toolName == null) ? null : tools().get(toolName);
+        return roundCall.withCompensatingAction(toolService.compensatingActionOf(toolName, tool));
     }
 
     /**
