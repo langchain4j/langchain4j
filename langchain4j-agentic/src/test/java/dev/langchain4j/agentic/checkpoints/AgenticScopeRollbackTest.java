@@ -641,6 +641,37 @@ class AgenticScopeRollbackTest {
     }
 
     @Test
+    void every_listener_is_told_of_the_rollback_and_a_failing_one_does_not_fail_it() {
+        List<String> notified = new CopyOnWriteArrayList<>();
+        Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(step("a", "input"), step("b", "a"))
+                .outputKey("b")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .listener(new AgentListener() {
+                    @Override
+                    public void afterAgenticScopeRolledBack(AgenticScope agenticScope, AgenticScopeCheckpoint checkpoint) {
+                        notified.add("failing");
+                        throw new IllegalStateException("listener failed");
+                    }
+                })
+                .listener(new AgentListener() {
+                    @Override
+                    public void afterAgenticScopeRolledBack(AgenticScope agenticScope, AgenticScopeCheckpoint checkpoint) {
+                        notified.add("second " + checkpoint.event());
+                    }
+                })
+                .build();
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        scope.rollback(checkpointAfter(scope, "a"));
+
+        assertThat(notified).containsExactly("failing", "second ROLLED_BACK");
+        assertThat(scope.hasState("b")).isFalse();
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("b(a(in))");
+    }
+
+    @Test
     void monitor_records_the_call_after_the_rollback_of_a_suspended_scope_as_a_new_execution() {
         AgentMonitor monitor = new AgentMonitor();
         Workflow workflow = approval(new InMemoryAgenticScopeStore(), monitor);

@@ -3760,7 +3760,7 @@ MedicalExpertWithMemory medicalExpert = AgenticServices
 Generally this is enough for single agents used in isolation, but can be limiting for agents participating in an agentic system. Supposing that also the technical and legal experts have been provided with a memory, and also the `ExpertRouterAgent` has been redefined to have it:
 
 ```java
-public interface ExpertRouterAgentWithMemory {
+public interface ExpertRouterAgentWithMemory extends AgenticScopeAccess {
 
     @Agent
     String ask(@MemoryId String memoryId, @V("request") String request);
@@ -4206,7 +4206,7 @@ public interface AgenticScopeCheckpointStore extends AgenticScopeStore {
 }
 ```
 
-`saveCheckpoint` is called in place of `save`: it has to make the given scope the one that `load` returns, and to keep it as that checkpoint. How many checkpoints are kept, and for how long, is up to the store. Its `delete` method has to delete them with the scope.
+`saveCheckpoint` is called in place of `save`: it has to make the given scope the one that `load` returns, and to keep it as that checkpoint. The scope goes on changing after the call, so the store keeps a copy of it, like the JSON returned by `AgenticScopeSerializer.toJson`, and `loadCheckpoint` returns a new instance read from that copy. How many checkpoints are kept, and for how long, is up to the store. Its `delete` method has to delete them with the scope.
 
 A store shared by several instances of an application can also [check the version](#agenticscope-and-agentic-systems-recoverability) of the scopes it saves, by returning `true` from `checksVersion()`. A store that keeps checkpoints then has to implement the check in `saveCheckpoint(key, checkpoint, scope, expectedVersion)` too, a method of `AgenticScopeCheckpointStore` that is called in place of `saveCheckpoint(key, checkpoint, scope)` for it: it saves the scope and keeps the checkpoint only when the copy it holds still has `expectedVersion`, and returns `false` otherwise, as `save(key, scope, expectedVersion)` does. A store that checks versions and does not implement it fails at its first save with an `UnsupportedOperationException`, instead of saving its checkpoints without the check. An instance whose save is refused has its call fail with an `AgenticScopeConflictException` and adds nothing to the history. A rollback is saved as the next version of the scope, whatever the version of the checkpoint it goes back to, and a fork starts the versions of its own scope.
 

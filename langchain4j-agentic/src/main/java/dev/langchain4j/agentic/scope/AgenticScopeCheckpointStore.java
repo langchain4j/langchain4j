@@ -25,7 +25,8 @@ public interface AgenticScopeCheckpointStore extends AgenticScopeStore {
 
     /**
      * Saves the given scope as the one that {@link #load} returns for its key, and keeps it as the given checkpoint,
-     * in one operation.
+     * in one operation. The scope goes on changing after this call, so the store has to keep a copy of it as it is
+     * now, for instance its JSON from {@link AgenticScopeSerializer#toJson}, and not the given instance.
      *
      * @param key the key of the scope
      * @param checkpoint what identifies and describes the copy to keep
@@ -85,7 +86,8 @@ public interface AgenticScopeCheckpointStore extends AgenticScopeStore {
      *
      * @param key the key of the scope
      * @param checkpointId the {@link AgenticScopeCheckpoint#id() id} of the checkpoint
-     * @return the scope as it was saved for that checkpoint, or empty when the store holds no such checkpoint
+     * @return a new instance of the scope as it was saved for that checkpoint, for instance read with
+     *         {@link AgenticScopeSerializer#fromJson}, or empty when the store holds no such checkpoint
      */
     Optional<DefaultAgenticScope> loadCheckpoint(AgenticScopeKey key, long checkpointId);
 }

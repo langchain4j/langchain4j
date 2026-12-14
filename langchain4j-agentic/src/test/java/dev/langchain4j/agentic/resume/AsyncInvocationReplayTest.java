@@ -197,11 +197,11 @@ class AsyncInvocationReplayTest {
                         "a(one) compensated=" + nestedCompensates, "a(two) compensated=" + nestedCompensates, "b");
     }
 
-    /** An asynchronous agent that writes no result to the scope. */
-    private Object detached(Runnable beforeCompleting) {
+    /** An asynchronous agent that writes no result to the scope, and records its invocation with the given label. */
+    private Object detached(String label, Runnable beforeCompleting) {
         return AgenticServices.<Object>nonAiAgentBuilder(scope -> {
                     beforeCompleting.run();
-                    invoked.add("detached");
+                    invoked.add(label);
                     return null;
                 })
                 .name("detached")
@@ -213,7 +213,7 @@ class AsyncInvocationReplayTest {
     void asynchronous_agent_without_an_output_key_is_invoked_again() {
         RecordingStore store = new RecordingStore();
         Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
-                .subAgents(detached(this::awaitRelease), step("b"))
+                .subAgents(detached("detached", this::awaitRelease), step("b"))
                 .output(scope -> "done")
                 .agenticScopeStore(store)
                 .build();
@@ -229,12 +229,12 @@ class AsyncInvocationReplayTest {
         invoked.clear();
         release.countDown();
         Workflow resumed = AgenticServices.sequenceBuilder(Workflow.class)
-                .subAgents(detached(() -> {}), step("b"))
+                .subAgents(detached("detached again", () -> {}), step("b"))
                 .output(scope -> "done")
                 .agenticScopeStore(store.holdingOnly(savedAfterTheSubmission))
                 .build();
         assertThat(resumed.run(MEMORY_ID, "in")).isEqualTo("done");
-        await().atMost(10, SECONDS).until(() -> invoked.contains("detached") && invoked.contains("b"));
+        await().atMost(10, SECONDS).until(() -> invoked.contains("detached again") && invoked.contains("b"));
     }
 
     @Test
