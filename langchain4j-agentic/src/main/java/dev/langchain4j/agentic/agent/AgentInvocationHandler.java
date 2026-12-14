@@ -268,7 +268,7 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
     }
 
     @Override
-    public void enableCrossAgentCompensation() {
+    public synchronized void enableCrossAgentCompensation() {
         if (crossAgentCompensationEnabled) {
             return;
         }
