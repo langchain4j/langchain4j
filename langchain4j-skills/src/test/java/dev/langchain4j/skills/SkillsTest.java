@@ -11,8 +11,10 @@ import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
+import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 
@@ -21,10 +23,15 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
+import static dev.langchain4j.agent.tool.ToolHint.CLOSED_WORLD;
+import static dev.langchain4j.agent.tool.ToolHint.NON_DESTRUCTIVE;
+import static dev.langchain4j.agent.tool.ToolHint.READ_ONLY;
 import static dev.langchain4j.service.AiServicesIT.verifyNoMoreInteractionsFor;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.inOrder;
@@ -294,6 +301,33 @@ class SkillsTest {
         verify(spyTools).process("Klaus", 177, "Heisler");
         verify(spyTools).reset();
         verifyNoMoreInteractions(spyTools);
+    }
+
+    @Test
+    void the_built_in_tools_are_read_only_and_closed_world() {
+
+        // given
+        Skill skill = Skill.builder()
+                .name("with-resources")
+                .description("A skill with a resource")
+                .content("Read [this](references/a.md).")
+                .resources(List.of(SkillResource.builder()
+                        .relativePath("references/a.md")
+                        .content("A")
+                        .build()))
+                .build();
+
+        // when
+        List<AiServiceTool> tools =
+                Skills.from(skill).toolProvider().provideTools(null).aiServiceTools();
+
+        // then
+        assertThat(tools)
+                .extracting(AiServiceTool::name, AiServiceTool::hints)
+                .containsExactly(
+                        tuple("activate_skill", Set.of(READ_ONLY, NON_DESTRUCTIVE, CLOSED_WORLD)),
+                        tuple("read_skill_resource", Set.of(READ_ONLY, NON_DESTRUCTIVE, CLOSED_WORLD)));
+        assertThat(tools).noneMatch(ToolCallPolicy::hasSideEffectsToApprove);
     }
 
     @Test

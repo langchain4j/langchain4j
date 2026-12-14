@@ -52,7 +52,9 @@ class McpToolProviderToolHintsTest {
              {"name":"meta_only","inputSchema":{"type":"object"},
               "_meta":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}},
              {"name":"annotation_wins_over_meta","inputSchema":{"type":"object"},
-              "annotations":{"readOnlyHint":false},"_meta":{"readOnlyHint":true}}]""";
+              "annotations":{"readOnlyHint":false},"_meta":{"readOnlyHint":true}},
+             {"name":"meta_not_booleans","inputSchema":{"type":"object"},
+              "_meta":{"readOnlyHint":"true","destructiveHint":"false","openWorldHint":"false"}}]""";
 
     @Test
     void maps_the_tool_annotations_of_a_trusted_server_to_hints() {
@@ -69,6 +71,9 @@ class McpToolProviderToolHintsTest {
         assertThat(tools.get("not_booleans").hints()).isEmpty();
         assertThat(tools.get("meta_only").hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE, CLOSED_WORLD);
         assertThat(tools.get("annotation_wins_over_meta").hints()).isEmpty();
+        assertThat(tools.get("meta_not_booleans").hints()).isEmpty();
+        assertThat(tools.get("meta_not_booleans").toolSpecification().metadata())
+                .containsEntry(McpToolMetadataKeys.READ_ONLY_HINT, "true");
     }
 
     @Test

@@ -214,7 +214,32 @@ class AiServiceToolHintsTest {
                         .toolExecutor(new DefaultToolExecutor(new Notes(), readNotes))
                         .build()
                         .hints())
-                .containsExactly(CLOSED_WORLD);
+                .containsExactly(READ_ONLY, NON_DESTRUCTIVE);
+    }
+
+    @Test
+    void to_builder_drops_the_hints_set_on_the_builder_when_the_executor_changes() {
+        AiServiceTool readOnly = programmaticTool().toBuilder().hints(READ_ONLY).build();
+        ToolExecutor otherExecutor = (request, memoryId) -> "other";
+
+        assertThat(readOnly.toBuilder().toolExecutor(otherExecutor).build().hints())
+                .isEmpty();
+        assertThat(readOnly.toBuilder()
+                        .toolExecutor(otherExecutor)
+                        .hints(readOnly.hints())
+                        .build()
+                        .hints())
+                .containsExactly(READ_ONLY, NON_DESTRUCTIVE);
+        assertThat(readOnly.toBuilder()
+                        .toolSpecification(ToolSpecification.builder().name("renamed").build())
+                        .build()
+                        .hints())
+                .containsExactly(READ_ONLY, NON_DESTRUCTIVE);
+        assertThat(readOnly.toBuilder()
+                        .toolExecutor(readOnly.toolExecutor())
+                        .build()
+                        .hints())
+                .containsExactly(READ_ONLY, NON_DESTRUCTIVE);
     }
 
     @Test

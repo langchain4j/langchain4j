@@ -1,8 +1,9 @@
 package dev.langchain4j.service.tool.policy;
 
-import static dev.langchain4j.agent.tool.ToolHint.NON_DESTRUCTIVE;
 import static dev.langchain4j.agent.tool.ToolHint.CLOSED_WORLD;
+import static dev.langchain4j.agent.tool.ToolHint.NON_DESTRUCTIVE;
 import static dev.langchain4j.agent.tool.ToolHint.READ_ONLY;
+import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.NO_HINTS_REASON;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.aiServiceTool;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.call;
 import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.request;
@@ -20,10 +21,6 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 class RequireApprovalForSideEffectsPolicyTest {
-
-    private static final String NO_HINTS_REASON =
-            "The tool may change data (no READ_ONLY hint), may delete or overwrite data (no NON_DESTRUCTIVE hint)"
-                    + " and may reach the outside world (no CLOSED_WORLD hint).";
 
     private final ToolCallPolicy policy = ToolCallPolicy.requireApprovalForSideEffects();
 
@@ -47,6 +44,19 @@ class RequireApprovalForSideEffectsPolicyTest {
         assertThat(decision.isAllowed()).isEqualTo(allowed);
         assertThat(decision.isApprovalRequired()).isEqualTo(!allowed);
         assertThat(decision.isApplicationApprovalRequired()).isFalse();
+    }
+
+    @ParameterizedTest
+    @MethodSource("hints_and_decisions")
+    void has_side_effects_to_approve_follows_the_rule_of_the_policy(ToolHint[] hints, boolean allowed) {
+        assertThat(ToolCallPolicy.hasSideEffectsToApprove(aiServiceTool("tool", hints))).isEqualTo(!allowed);
+    }
+
+    @Test
+    void has_side_effects_to_approve_fails_on_a_null_tool() {
+        assertThatThrownBy(() -> ToolCallPolicy.hasSideEffectsToApprove(null))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("tool cannot be null");
     }
 
     @Test
@@ -118,6 +128,20 @@ class RequireApprovalForSideEffectsPolicyTest {
         assertThatThrownBy(() -> policy.decide(null))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessage("request cannot be null");
+    }
+
+    @Test
+    void can_be_made_stricter_by_naming_tools() {
+        ToolCallPolicy strict =
+                ToolCallPolicy.strictest(policy, ToolCallPolicy.requireApprovalFor("searchWeb"));
+
+        assertThat(strict.decide(request(
+                                List.of(aiServiceTool("getBalance", READ_ONLY), aiServiceTool("searchWeb", READ_ONLY)),
+                                call("1", "getBalance"),
+                                call("2", "searchWeb")))
+                        .decisions())
+                .extracting(ToolCallPolicyDecision::isApprovalRequired)
+                .containsExactly(false, true);
     }
 
     @Test

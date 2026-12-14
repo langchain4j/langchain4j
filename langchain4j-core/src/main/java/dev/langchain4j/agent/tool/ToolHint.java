@@ -12,9 +12,9 @@ import dev.langchain4j.Experimental;
  * <p>
  * Every hint is a safe claim, never a warning: a tool without hints is treated as the worst case, a tool that may
  * change or delete data and may interact with an open world of external entities. So a forgotten hint can only lead
- * to more approvals, never to fewer. More hints may be added in later versions; each of them will also be a safe
- * claim. So do not {@code switch} over this enum without a {@code default} branch: check whether a set of hints
- * contains a hint instead.
+ * to more approvals, never to fewer. More hints may be added in later versions; each of them is meant to be a
+ * safe claim too. So do not {@code switch} over this enum without a {@code default} branch: check whether a set of
+ * hints contains a hint instead.
  * <p>
  * Give hints with {@link Tool#hints()}:
  * <pre>{@code

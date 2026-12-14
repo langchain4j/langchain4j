@@ -16,6 +16,10 @@ final class ToolCallPolicyTestData {
             .methodName("chat")
             .build();
 
+    static final String NO_HINTS_REASON =
+            "The tool may change data (no READ_ONLY hint), may delete or overwrite data (no NON_DESTRUCTIVE hint)"
+                    + " and may reach the outside world (no CLOSED_WORLD hint).";
+
     private ToolCallPolicyTestData() {}
 
     static ToolExecutionRequest call(String id, String toolName) {

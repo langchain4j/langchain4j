@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool.policy;
 
 import static dev.langchain4j.agent.tool.ToolSpecifications.toolSpecificationFrom;
+import static dev.langchain4j.service.tool.policy.ToolCallPolicyTestData.NO_HINTS_REASON;
 import static dev.langchain4j.test.mock.MockChatModel.toolCall;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -32,10 +33,6 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 class ToolApprovalToolHintsTest {
 
-    private static final String NO_HINTS_REASON =
-            "The tool may change data (no READ_ONLY hint), may delete or overwrite data (no NON_DESTRUCTIVE hint)"
-                    + " and may reach the outside world (no CLOSED_WORLD hint).";
-
     static class Bank {
 
         final List<String> calls = new CopyOnWriteArrayList<>();
@@ -62,6 +59,17 @@ class ToolApprovalToolHintsTest {
         String transferMoney(@P(name = "to") String to) {
             calls.add("transferMoney " + to);
             return "transferred";
+        }
+    }
+
+    static class CardTools {
+
+        final List<String> calls = new CopyOnWriteArrayList<>();
+
+        @Tool(description = "Shows the full card number", hints = ToolHint.READ_ONLY, requiresApproval = true)
+        String cardNumber() {
+            calls.add("cardNumber");
+            return "4111 1111 1111 1111";
         }
     }
 
@@ -111,6 +119,23 @@ class ToolApprovalToolHintsTest {
 
         assertThat(resumed.answer()).isEqualTo("Done.");
         assertThat(bank.calls).containsExactlyInAnyOrder("balance", "addNote VIP", "sendEmail Ann", "transferMoney Bob");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_tool_that_requires_approval_waits_whatever_its_hints_are(Mode mode) {
+        CardTools cardTools = new CardTools();
+        Service service = ToolApprovalHarness.service(
+                mode,
+                model(mode, AiMessage.from(toolCall("cardNumber", Map.of()))),
+                services -> services.tools(cardTools).toolCallPolicy(ToolCallPolicy.requireApprovalForSideEffects()));
+
+        ToolApprovalRequest suspended = service.chat("Show my card number").suspension();
+
+        assertThat(suspended.toolCalls())
+                .extracting(ToolCallWithStatus::toolName, ToolCallWithStatus::status)
+                .containsExactly(tuple("cardNumber", ToolCallWithStatus.Status.APPROVAL_REQUIRED));
+        assertThat(cardTools.calls).isEmpty();
     }
 
     @ParameterizedTest

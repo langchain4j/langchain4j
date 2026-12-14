@@ -156,11 +156,10 @@ public final class McpToolCallPolicy {
      * @param toolSpecification the specification of an MCP tool, as {@link McpToolProvider} gives it
      * @return {@code true} if a call of the tool must be approved
      * @since 1.25.0
-     * @deprecated use the {@link AiServiceTool#hints() hints} of the tools that {@link McpToolProvider} gives instead:
-     * they are empty for the tools of an MCP server whose hints are not trusted, so a call has no side effect to
-     * approve when its tool's hints contain {@link ToolHint#READ_ONLY}, or both {@link ToolHint#NON_DESTRUCTIVE} and
-     * {@link ToolHint#CLOSED_WORLD}, the rule of {@link ToolCallPolicy#requireApprovalForSideEffects()}. This method
-     * will be removed in a later version.
+     * @deprecated use {@link ToolCallPolicy#hasSideEffectsToApprove(AiServiceTool)} with the tools that
+     * {@link McpToolProvider} gives instead. It reads the {@link AiServiceTool#hints() hints} of the tool, which are
+     * empty for the tools of an MCP server whose hints are not trusted, so it also checks the trust. This method will
+     * be removed in a later version.
      */
     @Deprecated(since = "1.26.0", forRemoval = true)
     public static boolean hasSideEffectsToApprove(ToolSpecification toolSpecification) {

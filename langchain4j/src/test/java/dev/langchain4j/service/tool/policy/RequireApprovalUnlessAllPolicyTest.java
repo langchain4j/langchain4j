@@ -65,6 +65,46 @@ class RequireApprovalUnlessAllPolicyTest {
     }
 
     @Test
+    void non_destructive_can_be_a_required_hint() {
+        ToolCallPolicy nonDestructiveClosedWorld = ToolCallPolicy.requireApprovalUnlessAll(NON_DESTRUCTIVE, CLOSED_WORLD);
+
+        assertThat(nonDestructiveClosedWorld.decide(request(
+                                List.of(
+                                        aiServiceTool("updateAddress", CLOSED_WORLD),
+                                        aiServiceTool("addNote", NON_DESTRUCTIVE, CLOSED_WORLD),
+                                        aiServiceTool("getBalance", READ_ONLY, CLOSED_WORLD)),
+                                call("1", "updateAddress"),
+                                call("2", "addNote"),
+                                call("3", "getBalance")))
+                        .decisions())
+                .containsExactly(
+                        ToolCallPolicyDecision.requireApproval(
+                                "The tool may delete or overwrite data (no NON_DESTRUCTIVE hint)."),
+                        ToolCallPolicyDecision.allow(),
+                        ToolCallPolicyDecision.allow());
+    }
+
+    @Test
+    void a_read_only_tool_is_non_destructive() {
+        ToolCallPolicy nonDestructive = ToolCallPolicy.requireApprovalUnlessAll(NON_DESTRUCTIVE);
+
+        assertThat(nonDestructive
+                        .decide(request(List.of(aiServiceTool("getBalance", READ_ONLY)), call("1", "getBalance")))
+                        .decisions())
+                .containsExactly(ToolCallPolicyDecision.allow());
+    }
+
+    @Test
+    void ignores_repeated_hints() {
+        ToolCallPolicy readOnly = ToolCallPolicy.requireApprovalUnlessAll(READ_ONLY, READ_ONLY);
+
+        assertThat(readOnly).hasToString("ToolCallPolicy.requireApprovalUnlessAll([READ_ONLY])");
+        assertThat(readOnly.decide(request(List.of(aiServiceTool("getBalance", READ_ONLY)), call("1", "getBalance")))
+                        .decisions())
+                .containsExactly(ToolCallPolicyDecision.allow());
+    }
+
+    @Test
     void allows_a_call_of_an_unknown_tool() {
         ToolCallPolicyRequest request = request(List.of(aiServiceTool("getBalance")), call("1", "madeUp"));
 

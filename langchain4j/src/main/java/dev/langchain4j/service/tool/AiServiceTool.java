@@ -61,8 +61,11 @@ public class AiServiceTool {
         this.toolInputGuardrails = copy(builder.toolInputGuardrails);
         this.toolOutputGuardrails = copy(builder.toolOutputGuardrails);
         this.requiresApproval = builder.requiresApproval || annotatedAsRequiringApproval(builder.toolExecutor);
-        this.hints = withImpliedHints(builder.hints != null ? builder.hints : annotatedHints(builder.toolExecutor));
-        this.explicitHints = builder.hints;
+        Collection<ToolHint> givenHints = builder.hints != null
+                ? builder.hints
+                : builder.toolExecutor == builder.copiedHintsToolExecutor ? builder.copiedHints : null;
+        this.hints = withImpliedHints(givenHints != null ? givenHints : annotatedHints(builder.toolExecutor));
+        this.explicitHints = givenHints;
         this.compensatingAction = builder.compensatingAction;
     }
 
@@ -200,9 +203,10 @@ public class AiServiceTool {
      * {@link ToolCallPolicy#requireApprovalForSideEffects()}.
      * <p>
      * They are the hints set with {@link Builder#hints(Collection)} or {@link Builder#hints(ToolHint...)}. When none
-     * were set there, they are the {@link Tool#hints() hints} of the {@code @Tool} method that the tool runs, if any,
-     * whatever the way the tool was registered. A tool of an {@code McpToolProvider} has the hints that a trusted MCP
-     * server gives in its tool annotations.
+     * were set there, they are the {@link Tool#hints() hints} of the {@code @Tool} method that the tool runs through
+     * a {@link DefaultToolExecutor}, whatever the way the tool was registered. A framework that runs {@code @Tool}
+     * methods with its own executors passes their hints with {@link Builder#hints(ToolHint...)}. A tool of an
+     * {@code McpToolProvider} has the hints that a trusted MCP server gives in its tool annotations.
      * <p>
      * A tool with {@link ToolHint#READ_ONLY} also has {@link ToolHint#NON_DESTRUCTIVE}, even when it was not given:
      * a tool that does not modify its environment does not delete or overwrite anything either.
@@ -210,6 +214,9 @@ public class AiServiceTool {
      * Each hint is a claim of whoever describes the tool; LangChain4j does not check it. An empty set means that
      * nothing is claimed, so the tool is treated as the worst case: it may change or delete data and may reach the
      * outside world.
+     * <p>
+     * Hints only let a policy allow a call: a tool that {@link #requiresApproval() requires approval} waits for
+     * approval whatever its hints are.
      *
      * @return the hints of this tool, in the order of {@link ToolHint}; never {@code null} and cannot be modified.
      * @since 1.26.0
@@ -305,7 +312,7 @@ public class AiServiceTool {
     }
 
     public Builder toBuilder() {
-        return builder()
+        Builder builder = builder()
                 .toolSpecification(toolSpecification)
                 .toolExecutor(toolExecutor)
                 .returnBehavior(returnBehavior)
@@ -313,8 +320,10 @@ public class AiServiceTool {
                 .toolInputGuardrails(toolInputGuardrails)
                 .toolOutputGuardrails(toolOutputGuardrails)
                 .requiresApproval(requiresApproval)
-                .explicitHints(explicitHints)
                 .compensatingAction(compensatingAction);
+        builder.copiedHints = explicitHints;
+        builder.copiedHintsToolExecutor = toolExecutor;
+        return builder;
     }
 
     public static Builder builder() {
@@ -331,6 +340,8 @@ public class AiServiceTool {
         private List<ToolOutputGuardrail> toolOutputGuardrails;
         private boolean requiresApproval;
         private @Nullable Collection<ToolHint> hints;
+        private @Nullable Collection<ToolHint> copiedHints;
+        private @Nullable ToolExecutor copiedHintsToolExecutor;
         private @Nullable ToolCompensatingAction compensatingAction;
 
         public Builder toolSpecification(ToolSpecification toolSpecification) {
@@ -460,9 +471,16 @@ public class AiServiceTool {
          * also when none are set: {@code hints()} with no arguments makes a tool without hints. When this method is not
          * called, the tool has the hints of its {@code @Tool} method, if any.
          * <p>
-         * {@link AiServiceTool#toBuilder()} keeps only the hints set here. The hints of a {@code @Tool} method are read
-         * again from the tool executor of the new tool, so a tool built with another executor does not keep the hints
-         * of the old one.
+         * {@link AiServiceTool#toBuilder()} keeps the hints set here only as long as the tool executor stays the same.
+         * The hints describe what the executor does, so a tool built with another executor does not keep them: it has
+         * the hints of its own {@code @Tool} method, if any, or no hints. To keep the hints when you wrap the executor,
+         * set them again:
+         * <pre>{@code
+         * AiServiceTool logged = tool.toBuilder()
+         *         .toolExecutor(new LoggingToolExecutor(tool.toolExecutor())) // your own wrapper
+         *         .hints(tool.hints())
+         *         .build();
+         * }</pre>
          *
          * @param hints the hints of the tool; not {@code null} and none {@code null}.
          * @return this builder
@@ -489,11 +507,6 @@ public class AiServiceTool {
         @Experimental
         public Builder hints(Collection<ToolHint> hints) {
             this.hints = List.copyOf(ensureNoNullElements(ensureNotNull(hints, "hints"), "hints"));
-            return this;
-        }
-
-        private Builder explicitHints(@Nullable Collection<ToolHint> hints) {
-            this.hints = hints;
             return this;
         }
 

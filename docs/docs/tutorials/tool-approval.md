@@ -362,6 +362,10 @@ or its parameters:
 So a programmatic tool that was replaced by another one under the same name is not noticed. Neither is an MCP tool
 that a changed tool name mapper of the `McpToolProvider` now maps to another tool of the same MCP server.
 
+The [hints](#approval-by-what-a-tool-does-tool-hints) of a tool are not compared either. A call that the policy allowed
+because of the hints of its tool still runs when the tool lost these hints in the meantime, for example because the
+MCP client no longer trusts the hints of its server. The new hints apply from the next round of tool calls.
+
 If the AI Service no longer has the method that suspended (for example after a deploy that renamed it), the resume method
 takes its place: its return type, response format and output guardrails apply.
 
@@ -509,26 +513,32 @@ Naming every tool that needs approval works for a few tools. With many tools, or
 ```java
 class BankTools {
 
-    @Tool(description = "Returns the balance of an account", hints = ToolHint.READ_ONLY)
+    private final BankService bank; // your own service
+
+    BankTools(BankService bank) {
+        this.bank = bank;
+    }
+
+    @Tool(description = "Returns the balance of an account", hints = {ToolHint.READ_ONLY, ToolHint.CLOSED_WORLD})
     double getBalance(String accountId) {
-        ...
+        return bank.balance(accountId);
     }
 
     @Tool(description = "Adds a note to an account", hints = {ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD})
     void addNote(String accountId, String note) {
-        ...
+        bank.addNote(accountId, note);
     }
 
     @Tool("Transfers money between two accounts")
     void transferMoney(String fromAccountId, String toAccountId, double amount) {
-        ...
+        bank.transfer(fromAccountId, toAccountId, amount);
     }
 }
 
 Assistant assistant = AiServices.builder(Assistant.class)
         .chatModel(chatModel)
         .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
-        .tools(new BankTools())
+        .tools(new BankTools(bank))
         .toolCallPolicy(ToolCallPolicy.requireApprovalForSideEffects())
         .build();
 ```
@@ -573,8 +583,9 @@ client trusts the hints of its server (see [Approving MCP tool calls](/tutorials
 Two policies decide by the hints:
 
 - `ToolCallPolicy.requireApprovalForSideEffects()`: a call runs without approval when its tool is `READ_ONLY`, or both
-  `NON_DESTRUCTIVE` and `CLOSED_WORLD`. Every other call must be approved. This is the same rule as MCP clients that
-  run read-only tools, and non-destructive tools of a closed world, without asking.
+  `NON_DESTRUCTIVE` and `CLOSED_WORLD`. Every other call must be approved. This follows the meaning of the MCP
+  annotations: a read-only tool changes nothing, and a non-destructive tool of a closed world only adds to data inside
+  its own domain.
 - `ToolCallPolicy.requireApprovalUnlessAll(hints...)`: a call runs without approval only when its tool has **all** the
   given hints. For example, `requireApprovalUnlessAll(ToolHint.READ_ONLY, ToolHint.CLOSED_WORLD)` lets only the tools
   that read and stay inside a closed world run. Each hint in the list makes the policy stricter: removing one lets more
@@ -1374,8 +1385,8 @@ To let a model approve too, use `DecisionModelToolCallApprover` (see
 `ToolCallPolicy.requireApprovalForSideEffects()` requires approval for every MCP tool that the server does not mark
 as read-only, or as non-destructive and closed world, and for every tool of a server whose hints the client does not
 trust (see [tool hints](#approval-by-what-a-tool-does-tool-hints)). If you know that one of these tools is safe in your
-application, for example a tool that only creates a draft, approve its calls with an approver. A second policy could not do this, because `strictest(...)` can only make
-the decision stricter:
+application, for example a tool that only creates a draft, approve its calls with an approver. A second policy could
+not do this, because `strictest(...)` can only make the decision stricter:
 
 ```java
 Assistant assistant = AiServices.builder(Assistant.class)

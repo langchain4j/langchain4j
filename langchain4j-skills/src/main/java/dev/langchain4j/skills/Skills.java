@@ -1,6 +1,7 @@
 package dev.langchain4j.skills;
 
 import dev.langchain4j.Experimental;
+import dev.langchain4j.agent.tool.ToolHint;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.service.tool.AiServiceTool;
@@ -12,8 +13,8 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.service.tool.ToolProviderRequest;
 
+import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -109,11 +110,19 @@ public class Skills {
         return new Builder();
     }
 
+    private static AiServiceTool readOnlyTool(ToolSpecification specification, ToolExecutor executor) {
+        return AiServiceTool.builder()
+                .toolSpecification(specification)
+                .toolExecutor(executor)
+                .hints(ToolHint.READ_ONLY, ToolHint.CLOSED_WORLD)
+                .build();
+    }
+
     private ToolProvider createToolProvider(Builder builder) {
         Map<String, Skill> skillsByName = new LinkedHashMap<>();
         skills.forEach(skill -> skillsByName.put(skill.name(), skill));
 
-        Map<ToolSpecification, ToolExecutor> skillManagementTools = new HashMap<>();
+        List<AiServiceTool> skillManagementTools = new ArrayList<>();
 
         ActivateSkillToolConfig asc = getOrDefault(builder.activateSkillToolConfig, ActivateSkillToolConfig.builder().build());
 
@@ -127,7 +136,7 @@ public class Skills {
                 .addMetadata(METADATA_SEARCH_BEHAVIOR, ALWAYS_VISIBLE)
                 .build();
 
-        skillManagementTools.put(activateSkillTool, new ActivateSkillToolExecutor(asc, skillsByName));
+        skillManagementTools.add(readOnlyTool(activateSkillTool, new ActivateSkillToolExecutor(asc, skillsByName)));
 
         boolean hasResources = skills.stream().anyMatch(skill -> !skill.resources().isEmpty());
         if (hasResources) {
@@ -144,7 +153,7 @@ public class Skills {
                     .addMetadata(METADATA_SEARCH_BEHAVIOR, ALWAYS_VISIBLE)
                     .build();
 
-            skillManagementTools.put(readResourceTool, new ReadResourceToolExecutor(rrc, skillsByName));
+            skillManagementTools.add(readOnlyTool(readResourceTool, new ReadResourceToolExecutor(rrc, skillsByName)));
         }
 
         ToolProviderResult skillManagementResult = ToolProviderResult.builder().addAll(skillManagementTools).build();

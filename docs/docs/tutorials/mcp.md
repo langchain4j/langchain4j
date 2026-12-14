@@ -592,6 +592,7 @@ meaningful only when `readOnlyHint` is `false`. `idempotentHint` gives no hint. 
 annotations but is in the `_meta` field of the tool, with the value `true` or `false`, is used like an annotation.
 
 The tools of any other server have no hints, so every call of them waits for approval, whatever their annotations say.
+The only exceptions are the synthetic resource tools (see below), whose hints come from your application.
 The annotations stay in the metadata of the tools in both cases (see [above](#mcp-tool-metadata)).
 A client of your own that wraps another `McpClient`, for example to add logging or metrics, must delegate
 `trustsToolHints()` and `hasExplicitKey()` to the wrapped client. Otherwise their default values apply: the hints of
@@ -635,10 +636,38 @@ clients trust.
 
 :::note
 `McpToolCallPolicy` is deprecated. Replace `McpToolCallPolicy.requireApprovalForSideEffects()` with
-`ToolCallPolicy.requireApprovalForSideEffects()`: MCP tools get the same decisions. The difference is for the other
-tools of the AI Service: `McpToolCallPolicy` allowed all their calls, while `ToolCallPolicy.requireApprovalForSideEffects()`
-requires approval for the calls of tools without hints. Give these tools hints, or combine the policy with
-`strictest(...)` as you need.
+`ToolCallPolicy.requireApprovalForSideEffects()`. For the tools of an `McpToolProvider`, the calls that run and the
+calls that wait for approval stay the same. Three things change:
+
+- The other tools of the AI Service: `McpToolCallPolicy` allowed all their calls, while
+  `ToolCallPolicy.requireApprovalForSideEffects()` requires approval for the calls of tools without hints. This
+  includes MCP tools that do not come from an `McpToolProvider`, and tools whose `ToolSpecification` your own code
+  changed after the provider gave them (the hints are copied from the provider's tool, not read from the metadata).
+- The approval reason that the person sees is new: it says what the tool may do because of the hints it lacks, for
+  example "The tool may change data (no READ_ONLY hint), may delete or overwrite data (no NON_DESTRUCTIVE hint) and
+  may reach the outside world (no CLOSED_WORLD hint)."
+- `McpToolCallPolicy.hasSideEffectsToApprove(ToolSpecification)` is deprecated too: use
+  `ToolCallPolicy.hasSideEffectsToApprove(AiServiceTool)` with the tools of an `McpToolProvider` (see
+  [Using MCP without AI Services](#using-mcp-without-ai-services)). It reads the hints of the tool, so it also respects
+  whether the client trusts the hints of its server.
+
+Give your other tools hints. To keep the old behaviour exactly, judge only MCP tools by their hints and allow the
+calls of all other tools:
+
+```java
+ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) -> {
+    AiServiceTool tool = call.tool();
+    if (tool == null || !(tool.toolSource() instanceof ToolSource.Mcp)) {
+        return ToolCallPolicyDecision.allow();
+    }
+    return ToolCallPolicy.hasSideEffectsToApprove(tool)
+            ? ToolCallPolicyDecision.requireApproval("The MCP tool may have side effects")
+            : ToolCallPolicyDecision.allow();
+});
+```
+
+`strictest(...)` cannot do this: it only adds approvals, so it cannot allow a call that the hint policy sends to
+approval.
 :::
 
 ### MCP tool result conversion
@@ -1121,18 +1150,36 @@ String toolResult = mcpClient.executeTool(request);
 When your own code runs the tool calls of the LLM, as above, no [tool call policy](/tutorials/tool-approval) runs.
 To decide which calls must be approved by the same rule as `ToolCallPolicy.requireApprovalForSideEffects()`, take the
 tools from an `McpToolProvider`: it gives each tool the hints of a trusted server, and no hints for a server whose
-hints the client does not trust.
+hints the client does not trust. `ToolCallPolicy.hasSideEffectsToApprove(tool)` then applies the rule of the policy to
+one tool. Offer the LLM the tools of the provider, and run each call with the tool of the same name from the same list:
 
 ```java
 McpToolProvider toolProvider = McpToolProvider.builder().mcpClients(mcpClient).build();
-List<AiServiceTool> tools = toolProvider
-        .provideTools(new ToolProviderRequest("default", UserMessage.from("What will the weather be like?")))
-        .aiServiceTools();
+UserMessage userMessage = UserMessage.from("What will the weather be like in London tomorrow?");
+Map<String, AiServiceTool> tools = new LinkedHashMap<>();
+for (AiServiceTool tool : toolProvider.provideTools(new ToolProviderRequest("default", userMessage)).aiServiceTools()) {
+    tools.put(tool.name(), tool);
+}
 
-// for the tool that the LLM calls:
-Set<ToolHint> hints = tool.hints();
-boolean approvalRequired = !(hints.contains(ToolHint.READ_ONLY)
-        || hints.containsAll(Set.of(ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD)));
+ChatRequest chatRequest = ChatRequest.builder()
+        .messages(userMessage)
+        .toolSpecifications(tools.values().stream().map(AiServiceTool::toolSpecification).toList())
+        .build();
+AiMessage aiMessage = chatModel.chat(chatRequest).aiMessage();
+
+List<ToolExecutionResultMessage> results = new ArrayList<>();
+for (ToolExecutionRequest request : aiMessage.toolExecutionRequests()) {
+    AiServiceTool tool = tools.get(request.name());
+    if (tool == null) {
+        results.add(ToolExecutionResultMessage.from(request, "There is no tool named " + request.name()));
+        continue;
+    }
+    if (ToolCallPolicy.hasSideEffectsToApprove(tool) && !userApproves(request)) { // userApproves: your own code
+        results.add(ToolExecutionResultMessage.from(request, "The user did not approve this call"));
+        continue;
+    }
+    results.add(ToolExecutionResultMessage.from(request, tool.toolExecutor().execute(request, "default")));
+}
 ```
 
 :::note

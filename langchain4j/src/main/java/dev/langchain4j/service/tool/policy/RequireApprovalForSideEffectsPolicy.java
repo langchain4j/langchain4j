@@ -5,6 +5,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.agent.tool.ToolHint;
 import dev.langchain4j.service.tool.AiServiceTool;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -17,7 +18,8 @@ final class RequireApprovalForSideEffectsPolicy implements ToolCallPolicy {
 
     static final RequireApprovalForSideEffectsPolicy INSTANCE = new RequireApprovalForSideEffectsPolicy();
 
-    private static final Set<ToolHint> ALL_HINTS = EnumSet.allOf(ToolHint.class);
+    private static final Set<ToolHint> RULE_HINTS = Collections.unmodifiableSet(
+            EnumSet.of(ToolHint.READ_ONLY, ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD));
 
     private RequireApprovalForSideEffectsPolicy() {}
 
@@ -30,15 +32,17 @@ final class RequireApprovalForSideEffectsPolicy implements ToolCallPolicy {
     }
 
     private static ToolCallPolicyDecision decide(@Nullable AiServiceTool tool) {
-        if (tool == null) {
+        if (tool == null || !hasSideEffectsToApprove(tool)) {
             return ToolCallPolicyDecision.allow();
         }
-        Set<ToolHint> hints = tool.hints();
-        if (hints.contains(ToolHint.READ_ONLY)
-                || (hints.contains(ToolHint.NON_DESTRUCTIVE) && hints.contains(ToolHint.CLOSED_WORLD))) {
-            return ToolCallPolicyDecision.allow();
-        }
-        return ToolCallPolicyDecision.requireApproval(RequireApprovalUnlessAllPolicy.approvalReason(ALL_HINTS, hints));
+        return ToolCallPolicyDecision.requireApproval(
+                RequireApprovalUnlessAllPolicy.approvalReason(RULE_HINTS, tool.hints()));
+    }
+
+    static boolean hasSideEffectsToApprove(AiServiceTool tool) {
+        Set<ToolHint> hints = ensureNotNull(tool, "tool").hints();
+        return !hints.contains(ToolHint.READ_ONLY)
+                && !(hints.contains(ToolHint.NON_DESTRUCTIVE) && hints.contains(ToolHint.CLOSED_WORLD));
     }
 
     @Override

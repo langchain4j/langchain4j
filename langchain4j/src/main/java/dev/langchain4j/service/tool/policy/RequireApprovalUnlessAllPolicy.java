@@ -4,13 +4,13 @@ import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.ValidationUtils.ensureNoNullElements;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
-import static java.util.stream.Collectors.joining;
 
 import dev.langchain4j.agent.tool.ToolHint;
 import dev.langchain4j.service.tool.AiServiceTool;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import org.jspecify.annotations.Nullable;
@@ -50,14 +50,14 @@ final class RequireApprovalUnlessAllPolicy implements ToolCallPolicy {
     static String approvalReason(Set<ToolHint> wantedHints, Set<ToolHint> hints) {
         Set<ToolHint> missingHints = EnumSet.copyOf(wantedHints);
         missingHints.removeAll(hints);
-        String risks = missingHints.stream()
+        List<String> risks = missingHints.stream()
                 .map(hint -> "may " + risk(hint) + " (no " + hint + " hint)")
-                .collect(joining(", "));
-        int lastComma = risks.lastIndexOf(", ");
-        if (lastComma >= 0) {
-            risks = risks.substring(0, lastComma) + " and " + risks.substring(lastComma + 2);
-        }
-        return "The tool " + risks + ".";
+                .toList();
+        String lastRisk = risks.get(risks.size() - 1);
+        String allRisks = risks.size() == 1
+                ? lastRisk
+                : String.join(", ", risks.subList(0, risks.size() - 1)) + " and " + lastRisk;
+        return "The tool " + allRisks + ".";
     }
 
     private static String risk(ToolHint missingHint) {
@@ -65,6 +65,7 @@ final class RequireApprovalUnlessAllPolicy implements ToolCallPolicy {
             case READ_ONLY -> "change data";
             case NON_DESTRUCTIVE -> "delete or overwrite data";
             case CLOSED_WORLD -> "reach the outside world";
+            default -> "do what the " + missingHint + " hint rules out";
         };
     }
 
