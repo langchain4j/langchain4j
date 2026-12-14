@@ -225,7 +225,9 @@ EmbeddingSearchRequest searchRequest = EmbeddingSearchRequest.builder()
 
 The filter is applied inside the vector search, as an Atlas Vector Search
 [pre-filter](https://www.mongodb.com/docs/atlas/atlas-vector-search/vector-search-stage/#atlas-vector-search-pre-filter).
-The search returns up to `maxResults` documents, all of them matching the filter.
+The approximate vector search returns up to `maxResults` documents, all of them matching the filter.
+A filter set on the builder with `filter(Bson)` is applied to every search, and
+the results match both filters.
 This has the following requirements:
 
 - Every metadata key that you use in a filter must be indexed as a `filter` field
@@ -234,6 +236,10 @@ This has the following requirements:
   as shown above with `website`. When you create the index yourself, add a
   `{"type": "filter", "path": "metadata.<key>"}` field for each key.
   If a key is not indexed, MongoDB rejects the search.
+- `IndexMapping` is used only when the store creates a new index. An index that
+  already exists is not changed. To use a new key in filters, add its `filter`
+  field to the existing index in Atlas (or create a new index and set it with
+  `indexName(...)`), and wait until the index is ready before you search with it.
 - `ContainsString` is not supported, because Atlas Vector Search does not support it
   in a pre-filter. The search throws an `UnsupportedOperationException`.
 - MongoDB 7.0 rejects filters on UUID values and `Not` filters. Use MongoDB 8.0

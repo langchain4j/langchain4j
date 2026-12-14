@@ -26,10 +26,11 @@ class MongoDbMetadataFilterMapper {
     }
 
     private static void ensureNoContainsString(Filter filter) {
-        if (filter instanceof ContainsString) {
-            throw new UnsupportedOperationException(
-                    "ContainsString is not supported in search filters of MongoDbEmbeddingStore, because MongoDB Atlas "
-                            + "Vector Search does not support it as a pre-filter. Use IsEqualTo or IsIn instead.");
+        if (filter instanceof ContainsString containsString) {
+            throw new UnsupportedOperationException("ContainsString (metadata key '" + containsString.key()
+                    + "') is not supported in search filters of MongoDbEmbeddingStore, because MongoDB Atlas "
+                    + "Vector Search does not support it as a pre-filter. "
+                    + "For exact matches, use IsEqualTo or IsIn instead.");
         } else if (filter instanceof And and) {
             ensureNoContainsString(and.left());
             ensureNoContainsString(and.right());

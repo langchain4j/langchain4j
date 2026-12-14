@@ -84,7 +84,7 @@ class MongoDbMetadataFilterMapperTest {
     void should_reject_contains_string_in_vector_search_filter(Filter filter) {
         assertThatThrownBy(() -> MongoDbMetadataFilterMapper.mapVectorSearchFilter(filter))
                 .isExactlyInstanceOf(UnsupportedOperationException.class)
-                .hasMessageContaining("ContainsString is not supported");
+                .hasMessageContaining("is not supported in search filters");
     }
 
     static Stream<Filter> should_reject_contains_string_in_vector_search_filter() {
@@ -93,6 +93,7 @@ class MongoDbMetadataFilterMapperTest {
         return Stream.of(
                 contains,
                 and(equal, contains),
+                and(contains, equal),
                 or(contains, equal),
                 not(contains),
                 and(equal, or(equal, not(contains))));

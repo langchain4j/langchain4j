@@ -88,9 +88,11 @@ import org.slf4j.LoggerFactory;
  * <p>
  * The {@link Filter} of an {@link EmbeddingSearchRequest} is applied inside the vector search
  * (as a <a href="https://www.mongodb.com/docs/atlas/atlas-vector-search/vector-search-stage/#atlas-vector-search-pre-filter">pre-filter</a>),
- * so a search returns the {@code maxResults} most similar documents among those that match the filter.
- * Every metadata key used in a filter must be indexed as a {@code filter} field
- * (see {@link IndexMapping#getMetadataFieldNames()}), otherwise the search fails.
+ * so the approximate vector search returns up to {@code maxResults} documents, all of them matching the filter
+ * (and {@link EmbeddingSearchRequest#minScore()}).
+ * Every metadata key used in a filter must be indexed as a {@code filter} field of the vector search index,
+ * otherwise the search fails: list it in {@link IndexMapping#getMetadataFieldNames()} when this store creates the index,
+ * or add it to an existing index in Atlas.
  * {@link ContainsString} is not supported in search filters.
  */
 public class MongoDbEmbeddingStore implements EmbeddingStore<TextSegment> {
@@ -219,13 +221,17 @@ public class MongoDbEmbeddingStore implements EmbeddingStore<TextSegment> {
         }
 
         /**
-         * Document query filter, all fields included in filter must be contained in {@link IndexMapping#metadataFieldNames}
+         * Sets a filter that is applied to every search of this store, inside the vector search
+         * (as a pre-filter). When an {@link EmbeddingSearchRequest} has a {@link Filter} too,
+         * the results match both filters.
+         * Every field used in this filter must be indexed as a {@code filter} field of the vector search index
+         * (see {@link IndexMapping#getMetadataFieldNames()}). Metadata keys are stored under {@code metadata.}.
          *
          * <p>For example:</p>
          *
          * <ul>
-         *     <li>AND filter: Filters.and(Filters.in("type", asList("TXT", "md")), Filters.eqFull("test-key", "test-value"))</li>
-         *     <li>OR filter: Filters.or(Filters.in("type", asList("TXT", "md")), Filters.eqFull("test-key", "test-value"))</li>
+         *     <li>AND filter: Filters.and(Filters.in("metadata.type", asList("TXT", "md")), Filters.eq("metadata.test-key", "test-value"))</li>
+         *     <li>OR filter: Filters.or(Filters.in("metadata.type", asList("TXT", "md")), Filters.eq("metadata.test-key", "test-value"))</li>
          * </ul>
          *
          * @param filter document query filter
@@ -241,7 +247,9 @@ public class MongoDbEmbeddingStore implements EmbeddingStore<TextSegment> {
          * and the index does not exist yet. It is not used otherwise.
          *
          * <p>Every metadata key used in a search {@link Filter} must be listed in
-         * {@link IndexMapping#getMetadataFieldNames()}, so that it is indexed as a {@code filter} field.</p>
+         * {@link IndexMapping#getMetadataFieldNames()}, so that it is indexed as a {@code filter} field.
+         * An existing index is not changed: add the missing {@code filter} fields to it in Atlas,
+         * or drop it so that it is created again.</p>
          *
          * @param indexMapping MongoDB search index fields mapping
          * @return builder
@@ -343,6 +351,10 @@ public class MongoDbEmbeddingStore implements EmbeddingStore<TextSegment> {
         ArrayList<Bson> pipeline = new ArrayList<>();
         pipeline.add(vectorSearch(
                 fieldPath("embedding"), queryVector, indexName, request.maxResults(), vectorSearchOptions));
+        if (preFilter != null) {
+            // the vector search index is updated asynchronously, so the returned documents are checked again
+            pipeline.add(match(preFilter));
+        }
         pipeline.add(project(fields(metaVectorSearchScore("score"), include("embedding", "metadata", "text"))));
         if (request.minScore() > 0) {
             pipeline.add(match(Filters.gte("score", request.minScore())));
