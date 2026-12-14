@@ -12,6 +12,7 @@ import static dev.langchain4j.store.embedding.mongodb.MappingUtils.*;
 import static dev.langchain4j.store.embedding.mongodb.MappingUtils.fromIndexMapping;
 import static dev.langchain4j.store.embedding.mongodb.MappingUtils.toMongoDbDocument;
 import static dev.langchain4j.store.embedding.mongodb.MongoDbMetadataFilterMapper.map;
+import static dev.langchain4j.store.embedding.mongodb.MongoDbMetadataFilterMapper.mapVectorSearchFilter;
 import static java.util.Collections.singletonList;
 import static java.util.stream.Collectors.toList;
 import static org.bson.codecs.configuration.CodecRegistries.fromProviders;
@@ -37,6 +38,7 @@ import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingSearchResult;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.filter.Filter;
+import dev.langchain4j.store.embedding.filter.comparison.ContainsString;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -83,6 +85,13 @@ import org.slf4j.LoggerFactory;
  * }
  * </pre>
  * -&gt; Next -&gt; Create Search Index
+ * <p>
+ * The {@link Filter} of an {@link EmbeddingSearchRequest} is applied inside the vector search
+ * (as a <a href="https://www.mongodb.com/docs/atlas/atlas-vector-search/vector-search-stage/#atlas-vector-search-pre-filter">pre-filter</a>),
+ * so a search returns the {@code maxResults} most similar documents among those that match the filter.
+ * Every metadata key used in a filter must be indexed as a {@code filter} field
+ * (see {@link IndexMapping#getMetadataFieldNames()}), otherwise the search fails.
+ * {@link ContainsString} is not supported in search filters.
  */
 public class MongoDbEmbeddingStore implements EmbeddingStore<TextSegment> {
 
@@ -228,9 +237,11 @@ public class MongoDbEmbeddingStore implements EmbeddingStore<TextSegment> {
         }
 
         /**
-         * set MongoDB search index fields mapping
+         * Sets the fields of the vector search index that is created when {@link Builder#createIndex} is true
+         * and the index does not exist yet. It is not used otherwise.
          *
-         * <p>if {@link Builder#createIndex} is true, then indexMapping not work</p>
+         * <p>Every metadata key used in a search {@link Filter} must be listed in
+         * {@link IndexMapping#getMetadataFieldNames()}, so that it is indexed as a {@code filter} field.</p>
          *
          * @param indexMapping MongoDB search index fields mapping
          * @return builder
@@ -319,26 +330,22 @@ public class MongoDbEmbeddingStore implements EmbeddingStore<TextSegment> {
                 .collect(toList());
         long numCandidates = request.maxResults() * maxResultRatio;
 
-        Bson postFilter = null;
-        if (request.minScore() > 0) {
-            postFilter = Filters.gte("score", request.minScore());
-        }
+        Bson preFilter = this.globalPrefilter;
         if (request.filter() != null) {
-            Bson newFilter = map(request.filter());
-            postFilter = postFilter == null ? newFilter : Filters.and(postFilter, newFilter);
+            Bson requestFilter = mapVectorSearchFilter(request.filter());
+            preFilter = preFilter == null ? requestFilter : Filters.and(preFilter, requestFilter);
         }
 
-        VectorSearchOptions vectorSearchOptions = this.globalPrefilter == null
+        VectorSearchOptions vectorSearchOptions = preFilter == null
                 ? approximateVectorSearchOptions(numCandidates)
-                : approximateVectorSearchOptions(numCandidates).filter(this.globalPrefilter);
+                : approximateVectorSearchOptions(numCandidates).filter(preFilter);
 
         ArrayList<Bson> pipeline = new ArrayList<>();
         pipeline.add(vectorSearch(
                 fieldPath("embedding"), queryVector, indexName, request.maxResults(), vectorSearchOptions));
         pipeline.add(project(fields(metaVectorSearchScore("score"), include("embedding", "metadata", "text"))));
-        if (postFilter != null) {
-            Bson match = match(postFilter);
-            pipeline.add(match);
+        if (request.minScore() > 0) {
+            pipeline.add(match(Filters.gte("score", request.minScore())));
         }
 
         try {

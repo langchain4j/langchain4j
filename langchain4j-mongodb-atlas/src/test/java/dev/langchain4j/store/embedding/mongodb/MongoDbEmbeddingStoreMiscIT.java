@@ -1,6 +1,7 @@
 package dev.langchain4j.store.embedding.mongodb;
 
 import static dev.langchain4j.store.embedding.TestUtils.awaitUntilAsserted;
+import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 import static dev.langchain4j.store.embedding.mongodb.MongoDbTestFixture.EMBEDDING_MODEL;
 import static dev.langchain4j.store.embedding.mongodb.MongoDbTestFixture.createDefaultClient;
 import static java.util.Arrays.asList;
@@ -18,6 +19,7 @@ import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingStore;
+import java.util.ArrayList;
 import java.util.List;
 import org.bson.BsonDocument;
 import org.junit.jupiter.api.AfterEach;
@@ -108,6 +110,46 @@ class MongoDbEmbeddingStoreMiscIT {
             assertThat(match.embeddingId()).isEqualTo(ids.get(0));
             assertThat(match.embedding()).isEqualTo(embedding);
             assertThat(match.embedded()).isEqualTo(segment);
+        });
+    }
+
+    @Test
+    void should_return_max_results_of_filtered_documents_when_other_documents_are_more_similar() {
+        // given
+        fixture = new MongoDbTestFixture(createClient()).initialize();
+
+        String query = "What is the capital of France?";
+        List<TextSegment> aliceSegments = List.of(
+                TextSegment.from("Paris is a large city", Metadata.from("userId", "alice")),
+                TextSegment.from("France is a country in Europe", Metadata.from("userId", "alice")),
+                TextSegment.from("The Eiffel Tower is in Paris", Metadata.from("userId", "alice")),
+                TextSegment.from("Lyon is a city in France", Metadata.from("userId", "alice")),
+                TextSegment.from("French is spoken in France", Metadata.from("userId", "alice")),
+                TextSegment.from("The Seine flows through Paris", Metadata.from("userId", "alice")));
+        List<TextSegment> bobSegments = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            bobSegments.add(TextSegment.from(query, Metadata.from("userId", "bob")));
+        }
+        List<TextSegment> segments = new ArrayList<>(aliceSegments);
+        segments.addAll(bobSegments);
+        embeddingStore().addAll(embeddingModel().embedAll(segments).content(), segments);
+
+        EmbeddingSearchRequest searchRequest = EmbeddingSearchRequest.builder()
+                .queryEmbedding(embeddingModel().embed(query).content())
+                .filter(metadataKey("userId").isEqualTo("alice"))
+                .maxResults(5)
+                .build();
+
+        awaitUntilAsserted(() -> {
+            // when
+            List<EmbeddingMatch<TextSegment>> matches =
+                    embeddingStore().search(searchRequest).matches();
+
+            // then
+            assertThat(matches).hasSize(5);
+            assertThat(matches).allSatisfy(match -> assertThat(
+                            match.embedded().metadata().getString("userId"))
+                    .isEqualTo("alice"));
         });
     }
 

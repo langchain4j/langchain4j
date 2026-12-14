@@ -1,6 +1,11 @@
 package dev.langchain4j.store.embedding.mongodb;
 
+import static dev.langchain4j.store.embedding.filter.Filter.and;
+import static dev.langchain4j.store.embedding.filter.Filter.not;
+import static dev.langchain4j.store.embedding.filter.Filter.or;
+import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.mongodb.MongoClientSettings;
 import dev.langchain4j.store.embedding.filter.Filter;
@@ -10,7 +15,10 @@ import java.util.Map;
 import java.util.regex.Pattern;
 import org.bson.BsonDocument;
 import org.bson.conversions.Bson;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class MongoDbMetadataFilterMapperTest {
 
@@ -69,5 +77,34 @@ class MongoDbMetadataFilterMapperTest {
                 return value;
             }
         };
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    void should_reject_contains_string_in_vector_search_filter(Filter filter) {
+        assertThatThrownBy(() -> MongoDbMetadataFilterMapper.mapVectorSearchFilter(filter))
+                .isExactlyInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("ContainsString is not supported");
+    }
+
+    static Stream<Filter> should_reject_contains_string_in_vector_search_filter() {
+        Filter contains = metadataKey("name").containsString("lang");
+        Filter equal = metadataKey("userId").isEqualTo("alice");
+        return Stream.of(
+                contains,
+                and(equal, contains),
+                or(contains, equal),
+                not(contains),
+                and(equal, or(equal, not(contains))));
+    }
+
+    @Test
+    void should_map_vector_search_filter_like_map() {
+        Filter filter = and(
+                metadataKey("userId").isEqualTo("alice"),
+                or(metadataKey("age").isGreaterThan(18), not(metadataKey("city").isIn("Paris", "Rome"))));
+
+        assertThat(toBsonDocument(MongoDbMetadataFilterMapper.mapVectorSearchFilter(filter)))
+                .isEqualTo(toBsonDocument(MongoDbMetadataFilterMapper.map(filter)));
     }
 }
