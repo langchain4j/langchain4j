@@ -6,7 +6,7 @@ sidebar_position: 7
 
 ## Get started
 
-To get started follow the steps outlined in the `Get started` section of [Vertex AI Gemini integration tutorial](../language-models/google-vertex-ai-gemini) to create a
+To get started follow the steps outlined in the `Get started` section of [Vertex AI Gemini integration tutorial](../language-models/google-vertex-ai-gemini.md) to create a
 Google Cloud Platform account and establish a new project with access to Vertex AI API.
 
 ## Add dependencies
@@ -17,14 +17,14 @@ Add the following dependencies to your project's `pom.xml`:
 <dependency>
   <groupId>dev.langchain4j</groupId>
   <artifactId>langchain4j-vertex-ai</artifactId>
-  <version>1.24.1-beta34</version>
+  <version>1.25.0-beta35</version>
 </dependency>
 ```
 
 or project's `build.gradle`:
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j-vertex-ai:1.24.1-beta34'
+implementation 'dev.langchain4j:langchain4j-vertex-ai:1.25.0-beta35'
 ```
 
 ### Try out an example code:

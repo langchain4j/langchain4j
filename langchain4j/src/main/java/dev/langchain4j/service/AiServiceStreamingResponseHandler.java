@@ -44,9 +44,7 @@ import dev.langchain4j.observability.api.event.AiServiceResponseReceivedEvent;
 import dev.langchain4j.service.guardrail.GuardedToolExecution;
 import dev.langchain4j.service.memory.ChatMemoryService;
 import dev.langchain4j.service.tool.BeforeToolExecution;
-import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecution;
-import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionRound;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolService.CompensableToolExecution;
@@ -56,14 +54,15 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -82,7 +81,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     private final AiServiceContext context;
     private final @Nullable StreamingChatModel streamingChatModel;
     private final InvocationContext invocationContext;
-    private final AtomicBoolean terminated = new AtomicBoolean();
+    // the cancellation of the run, shared with the handlers of its other rounds
+    private final TokenStreamCancellation run;
     // the decision of the tool call policy about the calls of the response, cancelled when the invocation is
     private volatile @Nullable CompletableFuture<?> pendingDecision;
     private volatile ObservedStreamingHandle observedStreamingHandle;
@@ -101,6 +101,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     private final Consumer<ChatResponse> intermediateResponseHandler;
     private final Consumer<ChatResponse> completeResponseHandler;
     private final Consumer<ToolApprovalRequest> toolApprovalRequestedHandler;
+    private final @Nullable Runnable cancelledHandler;
     /**
      * Whether a tool call policy decides about the calls of this round: then no tool starts before the response is
      * complete, since the policy decides about all calls of the response at once.
@@ -122,16 +123,18 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     private final TokenUsage tokenUsage;
 
     private final ToolServiceContext toolServiceContext;
-    private final ToolArgumentsErrorHandler toolArgumentsErrorHandler;
-    private final ToolExecutionErrorHandler toolExecutionErrorHandler;
     private final Executor toolExecutor;
     private final Executor completeResponseProcessingExecutor;
+    // the handle of a model that gives none: the run can still be cancelled with it, but the model call goes on
+    private static final StreamingHandle CANCELLATION_UNSUPPORTED = new CancellationUnsupportedStreamingHandle();
+
     private final Queue<StartedTool> startedTools = new ConcurrentLinkedQueue<>();
     private final Set<Integer> announcedPositions = ConcurrentHashMap.newKeySet();
     private final ToolExecutionRound toolRound;
     private final @Nullable List<CompensableToolExecution> compensableExecutions;
 
     // Written under the monitor of cancellationLock, which also serializes the handoff of startedTools.
+    // Set when the run is cancelled while this round is the one in progress (see TokenStreamCancellation).
     // A cancellation rolls back the tools of this round itself, unless the response of the round was claimed first by
     // its processing, which then runs the tools that started to the end, saves their results and rolls them back, or
     // delivers the final answer.
@@ -161,6 +164,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             AiServiceContext context,
             @Nullable StreamingChatModel streamingChatModel,
             InvocationContext invocationContext,
+            TokenStreamCancellation run,
             Consumer<String> partialResponseHandler,
             BiConsumer<PartialResponse, PartialResponseContext> partialResponseWithContextHandler,
             Consumer<PartialThinking> partialThinkingHandler,
@@ -173,13 +177,12 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             Consumer<ChatResponse> intermediateResponseHandler,
             Consumer<ChatResponse> completeResponseHandler,
             Consumer<ToolApprovalRequest> toolApprovalRequestedHandler,
+            @Nullable Runnable cancelledHandler,
             Consumer<Throwable> errorHandler,
             ChatMemory temporaryMemory,
             TokenUsage tokenUsage,
             ToolServiceContext toolServiceContext,
             int toolCallingRoundTripsLeft,
-            ToolArgumentsErrorHandler toolArgumentsErrorHandler,
-            ToolExecutionErrorHandler toolExecutionErrorHandler,
             Executor toolExecutor,
             Executor completeResponseProcessingExecutor,
             GuardrailRequestParams commonGuardrailParams,
@@ -190,6 +193,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         this.context = ensureNotNull(context, "context");
         this.streamingChatModel = streamingChatModel;
         this.invocationContext = ensureNotNull(invocationContext, "invocationContext");
+        this.run = ensureNotNull(run, "run");
         this.methodKey = methodKey;
 
         this.partialResponseHandler = partialResponseHandler;
@@ -201,6 +205,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         this.intermediateResponseHandler = intermediateResponseHandler;
         this.completeResponseHandler = completeResponseHandler;
         this.toolApprovalRequestedHandler = toolApprovalRequestedHandler;
+        this.cancelledHandler = cancelledHandler;
         this.beforeToolExecutionHandler = beforeToolExecutionHandler;
         this.rawEventHandler = rawEventHandler;
         this.toolExecutionHandler = toolExecutionHandler;
@@ -215,8 +220,6 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 toolServiceContext, invocationContext, context.eventListenerRegistrar, cancellation);
         this.decidesToolCalls = (toolServiceContext != null)
                 && context.toolService.toolCallPolicy(toolServiceContext).isPresent();
-        this.toolArgumentsErrorHandler = ensureNotNull(toolArgumentsErrorHandler, "toolArgumentsErrorHandler");
-        this.toolExecutionErrorHandler = ensureNotNull(toolExecutionErrorHandler, "toolExecutionErrorHandler");
         this.toolExecutor = toolExecutor;
         this.completeResponseProcessingExecutor = completeResponseProcessingExecutor;
 
@@ -228,19 +231,25 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
     @Override
     public void onPartialResponse(String partialResponse) {
+        if (run.isCancelled()) {
+            return; // nothing is delivered once the run is cancelled
+        }
         // If we're using output guardrails, then buffer the partial response until the guardrails have completed
         if (hasOutputGuardrails) {
             responseBuffer.add(partialResponse);
         } else if (partialResponseHandler != null) {
             partialResponseHandler.accept(partialResponse);
         } else if (partialResponseWithContextHandler != null) {
-            PartialResponseContext context = new PartialResponseContext(new CancellationUnsupportedStreamingHandle());
+            PartialResponseContext context = new PartialResponseContext(observeCancellation(CANCELLATION_UNSUPPORTED));
             partialResponseWithContextHandler.accept(new PartialResponse(partialResponse), context);
         }
     }
 
     @Override
     public void onPartialResponse(PartialResponse partialResponse, PartialResponseContext context) {
+        if (!run.keepModelHandle(context.streamingHandle())) {
+            return;
+        }
         // If we're using output guardrails, then buffer the partial response until the guardrails have completed
         if (hasOutputGuardrails) {
             responseBuffer.add(partialResponse.text());
@@ -254,16 +263,22 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
     @Override
     public void onPartialThinking(PartialThinking partialThinking) {
+        if (run.isCancelled()) {
+            return;
+        }
         if (partialThinkingHandler != null) {
             partialThinkingHandler.accept(partialThinking);
         } else if (partialThinkingWithContextHandler != null) {
-            PartialThinkingContext context = new PartialThinkingContext(new CancellationUnsupportedStreamingHandle());
+            PartialThinkingContext context = new PartialThinkingContext(observeCancellation(CANCELLATION_UNSUPPORTED));
             partialThinkingWithContextHandler.accept(partialThinking, context);
         }
     }
 
     @Override
     public void onPartialThinking(PartialThinking partialThinking, PartialThinkingContext context) {
+        if (!run.keepModelHandle(context.streamingHandle())) {
+            return;
+        }
         if (partialThinkingHandler != null) {
             partialThinkingHandler.accept(partialThinking);
         } else if (partialThinkingWithContextHandler != null) {
@@ -274,16 +289,22 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
     @Override
     public void onPartialToolCall(PartialToolCall partialToolCall) {
+        if (run.isCancelled()) {
+            return;
+        }
         if (partialToolCallHandler != null) {
             partialToolCallHandler.accept(partialToolCall);
         } else if (partialToolCallWithContextHandler != null) {
-            PartialToolCallContext context = new PartialToolCallContext(new CancellationUnsupportedStreamingHandle());
+            PartialToolCallContext context = new PartialToolCallContext(observeCancellation(CANCELLATION_UNSUPPORTED));
             partialToolCallWithContextHandler.accept(partialToolCall, context);
         }
     }
 
     @Override
     public void onPartialToolCall(PartialToolCall partialToolCall, PartialToolCallContext context) {
+        if (!run.keepModelHandle(context.streamingHandle())) {
+            return;
+        }
         if (partialToolCallHandler != null) {
             partialToolCallHandler.accept(partialToolCall);
         } else if (partialToolCallWithContextHandler != null) {
@@ -332,13 +353,18 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         StartedTool startedTool = new StartedTool(index, toolRequest, execution);
         boolean registered;
         synchronized (cancellationLock) {
-            registered = !cancelled;
+            registered = !roundCancelled();
             if (registered) {
                 startedTools.add(startedTool);
             }
         }
         if (registered) {
             start.complete(null);
+        } else {
+            // the call gets a result that says it did not start, where the results of the cancelled round are saved
+            toolRound.skipOnCancellation(index, toolRequest);
+            execution.completeExceptionally(new CancellationException());
+            startedTools.add(startedTool);
         }
     }
 
@@ -349,7 +375,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
     @Override
     public void onUnmappedRawEvent(Object rawEvent) {
-        if (rawEventHandler != null) {
+        if ((rawEventHandler != null) && !run.isCancelled()) {
             rawEventHandler.accept(rawEvent);
         }
     }
@@ -373,31 +399,75 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
         @Override
         public void cancel() {
-            delegate.cancel();
-            if (terminated.compareAndSet(false, true)) {
-                // before the listeners, so that no tool call starts while they run
-                List<StartedTool> toRollBack = stopStartingTools();
-                try {
-                    TerminalEvents.fireCancelled(context.eventListenerRegistrar, invocationContext);
-                } finally {
-                    rollBackOnCancellation(toRollBack);
-                    CompletableFuture<?> decision = pendingDecision;
-                    if (decision != null) {
-                        decision.cancel(true);
-                    }
-                }
-            }
+            // the run, not only the model call of this handle: the handle of an earlier round cancels it too
+            run.cancel();
         }
 
         @Override
         public boolean isCancelled() {
-            return delegate.isCancelled();
+            return delegate.isCancelled() || run.isCancelled();
         }
     }
 
-    private <T> void fireInvocationComplete(T result) {
-        if (terminated.compareAndSet(false, true)) {
+    /**
+     * Settles this round when the run is cancelled while this round is the one in progress: no tool call starts any
+     * more, the listeners and the application are told, the tools that ran are rolled back, and a decision that the
+     * tool call policy has not taken yet is cancelled. Called once, by {@link TokenStreamCancellation#cancel()}.
+     */
+    void cancelRound() {
+        // before the listeners, so that no tool call starts while they run
+        List<StartedTool> toRollBack = stopStartingTools();
+        try {
+            try {
+                TerminalEvents.fireCancelled(context.eventListenerRegistrar, invocationContext);
+            } finally {
+                notifyCancelled(cancelledHandler);
+            }
+        } finally {
+            rollBackOnCancellation(toRollBack);
+            CompletableFuture<?> decision = pendingDecision;
+            if (decision != null) {
+                decision.cancel(true);
+            }
+        }
+    }
+
+    /**
+     * Tells the application that the run ended as cancelled, which is the only thing it is told from then on. Like
+     * the error handler, a handler that throws an {@link Exception} is logged.
+     */
+    static void notifyCancelled(@Nullable Runnable cancelledHandler) {
+        if (cancelledHandler != null) {
+            try {
+                // like the other callbacks: a cancellation can come from a tool, which runs as part of the invocation
+                CurrentInvocation.runWithout(cancelledHandler);
+            } catch (Exception e) {
+                LOG.error("The handler of the cancellation failed", e);
+            }
+        }
+    }
+
+    /**
+     * Ends the invocation with its result, and tells whether it did. It does not when the invocation was cancelled
+     * while the result was prepared: an invocation ends once, for the listeners and for the application, so the caller
+     * delivers the result to the application only when this returns {@code true}, and otherwise treats the round as
+     * cancelled (see {@link #rollBackAfterCancellation()}).
+     */
+    private <T> boolean fireInvocationComplete(T result) {
+        if (run.end()) {
             TerminalEvents.fireCompleted(context.eventListenerRegistrar, invocationContext, result);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Rolls back when the invocation was cancelled while this round was about to complete it, after its processing
+     * claimed the response: like a cancellation at any other point, it rolls back the tools that ran.
+     */
+    private void rollBackAfterCancellation() {
+        if (run.isCancelled()) {
+            compensateOnCancellation(null, null);
         }
     }
 
@@ -416,14 +486,22 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 .build());
     }
 
-    private void fireErrorReceived(Throwable error) {
-        if (terminated.compareAndSet(false, true)) {
+    /**
+     * Ends the invocation with a failure, and tells whether it did. It does not when the invocation had ended before:
+     * as completed (the failure is then one of what followed the completion, a callback of the application for
+     * example), or as cancelled.
+     */
+    private boolean fireErrorReceived(Throwable error) {
+        if (run.end()) {
             TerminalEvents.fireError(context.eventListenerRegistrar, invocationContext, error);
+            return true;
         }
+        return false;
     }
 
     @Override
     public void onCompleteResponse(ChatResponse chatResponse) {
+        run.modelCallEnded();
         if (completeResponseProcessingExecutor == null) {
             try {
                 processCompleteResponse(chatResponse);
@@ -480,11 +558,20 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     }
 
     private void processCompleteResponse(ChatResponse chatResponse) {
+        boolean claimed;
         synchronized (cancellationLock) {
-            if (cancelled) {
-                return; // the cancellation settled this round, nothing is delivered
+            claimed = !cancelled;
+            responseClaimed = claimed;
+        }
+        if (!claimed) {
+            // the cancellation settled this round, nothing is delivered
+            AiMessage resumedAiMessage = resumedReply;
+            if (resumedAiMessage != null) {
+                // cancelled before the resumed round ran, with its suspension off already: no call of the resumed LLM
+                // response may stay without a result
+                storeMissingResultsAfterCancellation(resumedAiMessage);
             }
-            responseClaimed = true;
+            return;
         }
 
         if (!resumed) {
@@ -515,7 +602,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                         invocationContext,
                         context.eventListenerRegistrar);
                 pendingDecision = decision;
-                if (terminated.get()) {
+                if (run.isCancelled()) {
                     decision.cancel(true); // cancelled before the decision started
                 }
                 BiConsumer<List<ToolCallWithStatus>, Throwable> continuation = (decidedCalls, error) -> {
@@ -550,7 +637,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
      */
     private void continueAfterDecision(
             ChatResponse chatResponse, AiMessage aiMessage, List<ToolCallWithStatus> decidedCalls, Throwable error) {
-        if (terminated.get()) {
+        if (run.isCancelled()) {
             // only a cancel ends the invocation while the policy decides: nothing may wait for approval, and the
             // tools of the earlier rounds are rolled back, as after a cancel at any other point (each one once)
             compensateOnCancellation(null, null);
@@ -575,7 +662,13 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 intermediateResponseHandler.accept(chatResponse);
             }
             // listeners get the suspended response, with its mark and the token usage of the whole invocation
-            fireInvocationComplete(finalResponse(chatResponse, marked));
+            if (!fireInvocationComplete(finalResponse(chatResponse, marked))) {
+                // cancelled while the suspension was stored: nobody gets its request, so its calls get a result that
+                // says so, and nothing waits for approval
+                storeMissingResultsAfterCancellation(marked);
+                rollBackAfterCancellation();
+                return;
+            }
             toolApprovalRequestedHandler.accept(suspension.get());
             return;
         }
@@ -684,6 +777,12 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             }
         } else {
             for (int i = 0; i < calls.size(); i++) {
+                if (roundCancelled()) {
+                    // a tool that has not started does not start any more: its call gets a result that says so,
+                    // where the results of the cancelled round are saved
+                    toolRound.skipOnCancellation(i, calls.get(i));
+                    continue;
+                }
                 try {
                     execute(i, calls.get(i));
                 } catch (VirtualMachineError e) {
@@ -701,7 +800,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         ToolService.ToolResultsOutcome outcome = context.toolService.processToolResults(
                 context, round, new ArrayList<>(), invocationContext, toolServiceContext);
 
-        if (cancelled) {
+        if (roundCancelled()) {
             // saved first, so that no tool call in the chat memory is left without a result, including the calls that
             // the cancellation kept from starting
             int saved = 0;
@@ -726,6 +825,15 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                     memory.add(results.next());
                     saved++;
                 }
+                if (toolExecutor == null) {
+                    // and the ones after them, which the cancellation kept from starting
+                    skippedPositions.stream()
+                            .sorted()
+                            .forEach(position -> memory.add(ToolService.cancelledResultMessage(calls.get(position))));
+                }
+            } catch (RuntimeException e) {
+                // nothing is delivered once the run is cancelled, a failure included: there is nobody to report it to
+                LOG.warn("Failed to save the results of the tool calls of a cancelled invocation", e);
             } finally {
                 List<ToolExecutionRequest> requests = round.requests();
                 compensateOnCancellation(round, requests.subList(saved, requests.size()));
@@ -752,7 +860,10 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
         if (ToolService.shouldReturnImmediately(outcome.anyToolErrored(), outcome.returnBehaviors())) {
             ChatResponse finalChatResponse = finalResponse(chatResponse, aiMessage);
-            fireInvocationComplete(finalChatResponse);
+            if (!fireInvocationComplete(finalChatResponse)) {
+                rollBackAfterCancellation();
+                return;
+            }
 
             if (completeResponseHandler != null) {
                 completeResponseHandler.accept(finalChatResponse);
@@ -771,16 +882,13 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 toolResults,
                 parameters);
 
-        if (rolledBackOnCancellation()) {
-            return;
-        }
-
         var handler = new AiServiceStreamingResponseHandler(
                 next.chatRequest(),
                 chatExecutor,
                 context,
                 streamingChatModel,
                 invocationContext,
+                run,
                 partialResponseHandler,
                 partialResponseWithContextHandler,
                 partialThinkingHandler,
@@ -793,18 +901,23 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 intermediateResponseHandler,
                 completeResponseHandler,
                 toolApprovalRequestedHandler,
+                cancelledHandler,
                 errorHandler,
                 temporaryMemory,
                 TokenUsage.sum(tokenUsage, chatResponse.metadata().tokenUsage()),
                 next.toolServiceContext(),
                 toolCallingRoundTripsLeft,
-                toolArgumentsErrorHandler,
-                toolExecutionErrorHandler,
                 toolExecutor,
                 completeResponseProcessingExecutor,
                 commonGuardrailParams,
                 methodKey,
                 compensableExecutions);
+
+        if (!run.startRound(handler)) {
+            // cancelled: the request of the next round is not sent
+            compensateOnCancellation(null, null);
+            return;
+        }
 
         CurrentInvocation.runWith(invocationContext, () -> streamingChatModel().chat(next.chatRequest(), HandlerWithoutInvocation.wrap(handler)));
     }
@@ -844,21 +957,34 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 // If we have output guardrails, we should process all of the partial responses first before
                 // completing
                 if (partialResponseHandler != null) {
-                    responseBuffer.forEach(partialResponseHandler::accept);
+                    heldBackPartialResponses().forEach(partialResponseHandler::accept);
                 } else if (partialResponseWithContextHandler != null) {
                     PartialResponseContext partialResponseContext =
-                            new PartialResponseContext(new CancellationUnsupportedStreamingHandle());
-                    responseBuffer.forEach(s -> partialResponseWithContextHandler.accept(
-                            new PartialResponse(s), partialResponseContext));
+                            new PartialResponseContext(observeCancellation(CANCELLATION_UNSUPPORTED));
+                    heldBackPartialResponses()
+                            .forEach(s -> partialResponseWithContextHandler.accept(
+                                    new PartialResponse(s), partialResponseContext));
                 }
                 responseBuffer.clear();
             }
 
-            fireInvocationComplete(finalChatResponse);
-            completeResponseHandler.accept(finalChatResponse);
-        } else {
-            fireInvocationComplete(finalChatResponse);
+            if (fireInvocationComplete(finalChatResponse)) {
+                completeResponseHandler.accept(finalChatResponse);
+            } else {
+                // cancelled while the final answer was processed: it is not delivered
+                rollBackAfterCancellation();
+            }
+        } else if (!fireInvocationComplete(finalChatResponse)) {
+            rollBackAfterCancellation();
         }
+    }
+
+    /**
+     * The partial responses that were held back while the output guardrails ran, up to a cancellation: nothing is
+     * delivered once the run is cancelled.
+     */
+    private Stream<String> heldBackPartialResponses() {
+        return responseBuffer.stream().takeWhile(ignored -> !run.isCancelled());
     }
 
     /**
@@ -949,12 +1075,20 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     }
 
     /**
+     * Whether this round is cancelled, also when the run was cancelled and the cancellation has not settled this round
+     * yet: it settles it only once the model call is cancelled.
+     */
+    private boolean roundCancelled() {
+        return cancelled || run.isCancelled();
+    }
+
+    /**
      * Rolls back when the invocation was cancelled after this processing claimed the response, once the results of
      * its round are saved. The round is not passed on: {@code compensateIfNeeded} already collected its compensable
      * tools, or already rolled them back when one of its tools failed.
      */
     private boolean rolledBackOnCancellation() {
-        if (!cancelled) {
+        if (!roundCancelled()) {
             return false;
         }
         compensateOnCancellation(null, null);
@@ -1033,6 +1167,22 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         return toolRound.executeTool(index, toolRequest, beforeToolExecutionHandler, toolExecutionHandler);
     }
 
+    /**
+     * Stores a result for each call of an LLM response in the chat memory that has none and will get none, because
+     * the invocation was cancelled: the response of a resume whose round did not run, or of a suspension that nobody
+     * was told about.
+     */
+    private void storeMissingResultsAfterCancellation(AiMessage aiMessage) {
+        CancellationException cancellation = new CancellationException();
+        ToolApprovalMarker.storeMissingResults(getMemory(), aiMessage, cancellation);
+        if (cancellation.getSuppressed().length > 0) {
+            // the invocation was cancelled: there is nobody to report it to
+            LOG.warn(
+                    "Failed to store the results of the tool calls of an invocation that was cancelled",
+                    cancellation.getSuppressed()[0]);
+        }
+    }
+
     private ChatMemory getMemory() {
         return getMemory(invocationContext.chatMemoryId());
     }
@@ -1054,10 +1204,19 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             // the suspension is off: no call of the resumed LLM response may stay without a result
             ToolApprovalMarker.storeMissingResults(getMemory(), resumedAiMessage, error);
         }
+        boolean endedTheRun = true; // it did when a listener of its event throws
         try {
-            fireErrorReceived(error);
+            endedTheRun = fireErrorReceived(error);
         } catch (Exception e) {
             LOG.error("Failed to fire the error event", e);
+        }
+        // asked only once the failure could not end the run, so that a cancellation that comes at the same time as
+        // the failure either wins, and the failure is dropped here, or finds the run ended, and does nothing
+        if (!endedTheRun && run.isCancelled()) {
+            // nothing is delivered once the run is cancelled, a failure included: some models report the call that
+            // was cancelled as a failure
+            LOG.debug("Ignored an error that followed the cancellation", error);
+            return;
         }
         if (errorHandler != null) {
             try {

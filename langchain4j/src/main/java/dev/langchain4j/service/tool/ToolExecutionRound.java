@@ -236,6 +236,20 @@ public final class ToolExecutionRound {
     }
 
     /**
+     * Records that a call of the round does not start because the invocation was canceled, for a caller that executes
+     * the calls one after the other with {@link #executeTool(int, ToolExecutionRequest, Consumer, Consumer)} and stops
+     * when it is canceled: neither its tool nor its callbacks run, the round does not report the call, and its
+     * position is among {@link #skippedOnCancellation()}.
+     *
+     * @param index the position of the call in the {@link AiMessage} of the LLM
+     * @param call  the call of the LLM
+     * @since 1.26.0
+     */
+    public void skipOnCancellation(int index, ToolExecutionRequest call) {
+        claim(index, call).skipped = true;
+    }
+
+    /**
      * Executes a call of the round on a thread of {@code executor}, blocking that thread, as
      * {@link #executeTool(int, ToolExecutionRequest, Consumer, Consumer)} does. Nothing is thrown: every exception that ends
      * the call fails the returned future as it was thrown (not wrapped), and the round records it. When
@@ -320,6 +334,13 @@ public final class ToolExecutionRound {
         } catch (VirtualMachineError e) {
             throw e;
         } catch (RuntimeException | Error e) {
+            call.error = e;
+            throw e;
+        } catch (Throwable checked) {
+            // nothing here declares a checked exception, but a tool error handler can throw one anyway (one written
+            // in Kotlin, or one that rethrows the error of the tool through a generic method): the call fails with it
+            // like with any other exception
+            RuntimeException e = ToolErrors.asRuntimeException(checked);
             call.error = e;
             throw e;
         }
@@ -773,6 +794,11 @@ public final class ToolExecutionRound {
         } catch (RuntimeException | Error e) {
             known.error = e;
             throw e;
+        } catch (Throwable checked) {
+            // a checked exception that the tool arguments error handler threw without declaring it, as in execute
+            RuntimeException e = ToolErrors.asRuntimeException(checked);
+            known.error = e;
+            throw e;
         }
     }
 
@@ -973,6 +999,7 @@ public final class ToolExecutionRound {
      * that did not start because the round was canceled, for a caller that executes the calls itself and has to tell
      * them apart from the calls that ran and failed: a call at one of these positions ran nothing, fired no event and
      * called no callback, the round failed it with a {@link CancellationException}, and the round does not report it.
+     * Also the positions given to {@link #skipOnCancellation(int, ToolExecutionRequest)}.
      * A call of {@link #startTool(int, ToolExecutionRequest, Consumer, Consumer, Executor)} is never in here.
      */
     public Set<Integer> skippedOnCancellation() {
@@ -1042,7 +1069,8 @@ public final class ToolExecutionRound {
      * {@link AiMessage}: a provider can give a call another id in its final response, or format its arguments
      * differently. Each call is executed as it was started, and reported with the request of the {@link AiMessage} at
      * its position, which the history keeps, with the arguments it was executed with when an input guardrail rewrote
-     * them.
+     * them. The compensating action of a call gets the request the call was executed with; the events and the chat
+     * memory get the reported request.
      *
      * @param aiMessageCalls the calls of the {@link AiMessage}, in its order; the round must hold as many calls, which
      *                       are matched to them in the order of their positions
@@ -1133,15 +1161,17 @@ public final class ToolExecutionRound {
 
     /** The outcome of a call, with a null result if it never ran. */
     private ToolExecutionRoundCall roundCall(Call call, @Nullable ToolExecutionResult result) {
+        ToolExecutionRequest request = reportedRequest(call);
         ToolExecutionRoundCall roundCall = new ToolExecutionRoundCall(
-                reportedRequest(call),
+                request,
                 result,
                 call.toolResult,
                 guardrailFailure(call).orElse(null),
                 call.execution,
                 call.notRun,
                 call.error != null,
-                null);
+                null,
+                request);
         if (!roundCall.hasRunSuccessfully()) {
             return roundCall;
         }

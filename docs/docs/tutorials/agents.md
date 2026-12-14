@@ -1,12 +1,14 @@
 ---
 sidebar_position: 7
-description: "Build agentic AI applications in Java with the langchain4j-agentic module: workflows, supervisor agents, custom patterns, A2A and MCP."
+title: "Agents and Agentic AI in Java"
+sidebar_label: "Agents and Agentic AI"
+description: "Build AI agents in Java with the langchain4j-agentic module: sequential, parallel and loop workflows, supervisor agents, human-in-the-loop, A2A and MCP."
 ---
 
 # Agents and Agentic AI
 
 :::note
-This section describes how to build agentic AI applications using the `langchain4j-agentic` module. Please note that the whole module has to be considered experimental and is subject to change in future releases.
+This section describes how to build agentic AI applications using the `langchain4j-agentic` module. Like most LangChain4j integration modules, the agentic modules have a `-beta` version: their API can still change in a future release.
 :::
 
 ## Agentic systems
@@ -1376,9 +1378,25 @@ In a very similar way, annotating other `static` methods in the agent interface,
 | `@RetrievalAugmentorSupplier` | Returns the `RetrievalAugmentor` to be used by this agent.                                                                                                    |
 | `@ToolsSupplier`              | Returns the tool or set of tools to be used by this agent.<br/> It can return either a single `Object` or a `Object[]`                                        |
 | `@ToolProviderSupplier`          | Returns the `ToolProvider` to be used by this agent.                                                                                                          |
+| `@HallucinatedToolNameStrategySupplier`  | Answers the calls to a tool that doesn't exist. It takes the `ToolExecutionRequest` and returns the `ToolExecutionResultMessage` sent back to the LLM.        |
 | `@ToolSearchStrategySupplier`    | Returns the `ToolSearchStrategy` used by this agent to discover its tools.                                                                                    |
 | `@SystemMessageProviderSupplier` | Provides a dynamic system message. The method receives the memoryId as an `Object` and returns a `String`.                                                    |
 | `@UserMessageProviderSupplier`   | Provides a dynamic user message. The method receives the memoryId as an `Object` and returns a `String`.                                                      |
+
+By default an agent fails when the LLM calls a tool that doesn't exist. A method annotated with `@HallucinatedToolNameStrategySupplier` answers such a call instead, so that the LLM can correct itself. It applies only to the AI agent declaring it: declaring it on a workflow, supervisor or planner agent is a configuration error.
+
+```java
+public interface Assistant {
+
+    @Agent
+    String assist(@V("request") String request);
+
+    @HallucinatedToolNameStrategySupplier
+    static ToolExecutionResultMessage onUnknownTool(ToolExecutionRequest request) {
+        return ToolExecutionResultMessage.from(request, "There is no tool named " + request.name());
+    }
+}
+```
 
 To give another example of this declarative API, let's redefine through it the `ExpertsAgent` demonstrated in the conditional workflow section.
 

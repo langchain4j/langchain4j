@@ -1,5 +1,7 @@
 ---
-description: "Connect to Model Context Protocol (MCP) servers over Streamable HTTP or stdio and use their tools, resources and prompts in LangChain4j."
+title: "Java MCP Client: Model Context Protocol (MCP)"
+sidebar_label: "Model Context Protocol (MCP)"
+description: "Use LangChain4j as a Java MCP client: connect to Model Context Protocol servers over Streamable HTTP or stdio, and use their tools, resources and prompts."
 ---
 
 # Model Context Protocol (MCP)
@@ -11,7 +13,7 @@ website](https://modelcontextprotocol.io/).
 
 :::note
 Looking to build an MCP **server** in Java?
-See [Building a Java MCP server](./mcp-stdio-server).
+See [Building a Java MCP server](./mcp-stdio-server.md).
 :::
 
 The protocol specifies two types of transport, both of these are supported:

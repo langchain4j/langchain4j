@@ -114,6 +114,7 @@ public class DefaultMcpClient implements McpClient {
     private final String clientVersion;
     private final String protocolVersion;
     private volatile boolean modernProtocol;
+    private volatile String modernProtocolVersion;
     private final Duration initializationTimeout;
     private final Duration protocolDetectionTimeout;
     private final Duration toolExecutionTimeout;
@@ -300,15 +301,29 @@ public class DefaultMcpClient implements McpClient {
         transport.start(messageHandler);
         String resolvedVersion = protocolVersion;
 
-        if (resolvedVersion == null || resolvedVersion.isEmpty()) {
-            autoDetect(PROTOCOL_VERSION_MODERN, PROTOCOL_VERSION_LEGACY);
-        } else if (isModernVersion(resolvedVersion)) {
-            initializeModern(resolvedVersion, false);
-        } else if (PROTOCOL_VERSION_LEGACY.equals(resolvedVersion)
-                || PROTOCOL_VERSION_LEGACY_OLD.equals(resolvedVersion)) {
-            initializeLegacy(resolvedVersion);
-        } else {
-            autoDetect(resolvedVersion, resolvedVersion);
+        try {
+            if (resolvedVersion == null || resolvedVersion.isEmpty()) {
+                autoDetect(PROTOCOL_VERSION_MODERN, PROTOCOL_VERSION_LEGACY);
+            } else if (isModernVersion(resolvedVersion)) {
+                initializeModern(resolvedVersion, false);
+            } else if (PROTOCOL_VERSION_LEGACY.equals(resolvedVersion)
+                    || PROTOCOL_VERSION_LEGACY_OLD.equals(resolvedVersion)) {
+                initializeLegacy(resolvedVersion);
+            } else {
+                autoDetect(resolvedVersion, resolvedVersion);
+            }
+        } catch (RuntimeException e) {
+            // protocol detection switches the transport mode and version before it knows the outcome, so a
+            // failed reconnection must not leave the transport in a mode or version the client does not use
+            try {
+                transport.setModernProtocol(modernProtocol);
+                if (modernProtocol) {
+                    transport.setProtocolVersion(modernProtocolVersion);
+                }
+            } catch (RuntimeException restoreFailure) {
+                e.addSuppressed(restoreFailure);
+            }
+            throw e;
         }
     }
 
@@ -498,6 +513,7 @@ public class DefaultMcpClient implements McpClient {
             McpServerDiscoverResponse.Result discovered = McpJson.deserialize(response, McpServerDiscoverResponse.class)
                     .getResult();
             initializeResult = toInitializeResultFromDiscover(response, discovered);
+            modernProtocolVersion = versionToAdvertise;
             modernProtocol = true;
             McpDiscoverResult discoverResult = toDiscoverResult(discovered);
             notifyListeners(l -> l.afterServerDiscover(context, discoverResult));

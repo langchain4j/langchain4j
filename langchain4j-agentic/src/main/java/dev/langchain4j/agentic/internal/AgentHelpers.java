@@ -15,6 +15,7 @@ import dev.langchain4j.agentic.declarative.DecisionModelSupplier;
 import dev.langchain4j.agentic.declarative.DecisionThresholdSupplier;
 import dev.langchain4j.agentic.declarative.ErrorHandler;
 import dev.langchain4j.agentic.declarative.ExitCondition;
+import dev.langchain4j.agentic.declarative.HallucinatedToolNameStrategySupplier;
 import dev.langchain4j.agentic.declarative.McpClientSupplier;
 import dev.langchain4j.agentic.declarative.Output;
 import dev.langchain4j.agentic.declarative.ParallelExecutor;
@@ -78,6 +79,7 @@ public final class AgentHelpers {
             ToolsSupplier.class,
             ToolProviderSupplier.class,
             ToolSearchStrategySupplier.class,
+            HallucinatedToolNameStrategySupplier.class,
             ContentRetrieverSupplier.class,
             RetrievalAugmentorSupplier.class,
             ChatMemorySupplier.class,

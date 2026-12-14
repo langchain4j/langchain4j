@@ -1,5 +1,6 @@
 ---
 sidebar_position: 14
+description: "Run local LLMs with Ollama in Java: chat and streaming models, JSON mode and structured outputs, thinking, images, and Ollama in Testcontainers."
 ---
 
 # Ollama
@@ -36,7 +37,7 @@ To get started, add the following dependencies to your project's `pom.xml`:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-ollama</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.0</version>
 </dependency>
 
 <dependency>
@@ -316,7 +317,7 @@ Import the Spring Boot starter for Ollama:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-ollama-spring-boot4-starter</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 

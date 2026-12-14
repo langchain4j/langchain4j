@@ -1,5 +1,6 @@
 ---
 sidebar_position: 7
+description: "Use Google Gemini models in Java with the Gemini API: chat and streaming, tools, structured outputs, thinking, multimodal input, files, caching and batches."
 ---
 
 # Google AI Gemini
@@ -44,7 +45,7 @@ To answer yes/no, choice and scale questions with probabilities, see the
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-google-ai-gemini</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.0</version>
 </dependency>
 ```
 

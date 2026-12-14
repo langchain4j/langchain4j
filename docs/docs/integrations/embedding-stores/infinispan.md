@@ -24,7 +24,7 @@ From 15.2 Infinispan Server and above, metadata filtering is supported.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-infinispan</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -128,6 +128,132 @@ InfinispanEmbeddingStore store = InfinispanEmbeddingStore.builder()
 
 See the [Infinispan indexing documentation](https://infinispan.org/docs/stable/titles/query/query.html)
 for the full list of available analyzers and annotation options.
+
+## Spring Boot
+
+LangChain4j has two Spring Boot starters for Infinispan. They create an `InfinispanEmbeddingStore` bean that connects
+to an Infinispan server. The starters are available since `1.25.0-beta35`.
+
+For Spring Boot 3:
+
+```xml
+<dependency>
+    <groupId>dev.langchain4j</groupId>
+    <artifactId>langchain4j-infinispan-spring-boot-starter</artifactId>
+    <version>1.25.0-beta35</version>
+</dependency>
+```
+
+For Spring Boot 4:
+
+```xml
+<dependency>
+    <groupId>dev.langchain4j</groupId>
+    <artifactId>langchain4j-infinispan-spring-boot4-starter</artifactId>
+    <version>1.25.0-beta35</version>
+</dependency>
+```
+
+### Infinispan client version
+
+The embedding store needs the Infinispan client 16 or later. Spring Boot 3.5 and 4.0 manage Infinispan 15.2, so with
+them you must set a newer version yourself. If you do not, the application fails at startup with a message that
+says what to change. Spring Boot 4.1 manages Infinispan 16.1, so with it you do not need to change anything.
+
+With Maven and `spring-boot-starter-parent`, set the `infinispan.version` property:
+
+```xml
+<properties>
+    <infinispan.version>16.3.1</infinispan.version>
+</properties>
+```
+
+With Gradle and the `io.spring.dependency-management` plugin, set the same property:
+
+```groovy
+ext['infinispan.version'] = '16.3.1'
+```
+
+If you import `spring-boot-dependencies` in your own `<dependencyManagement>` section, import
+`org.infinispan:infinispan-bom` with a 16.x version before it.
+
+### Configuration
+
+Set the dimension of the embeddings, and the connection to the server if it is not `localhost:11222`:
+
+```properties
+langchain4j.infinispan.host=infinispan.example.com
+langchain4j.infinispan.username=my-user
+langchain4j.infinispan.password=my-password
+langchain4j.infinispan.embedding-store.cache-name=documents
+langchain4j.infinispan.embedding-store.dimension=384
+```
+
+If you do not set the dimension, the starter takes it from your `EmbeddingModel` bean.
+
+Connection properties:
+
+| Property | Description | Default |
+|---|---|---|
+| `langchain4j.infinispan.host` | Host of the Infinispan server | `localhost` |
+| `langchain4j.infinispan.port` | Hot Rod port of the Infinispan server | `11222` |
+| `langchain4j.infinispan.username` | User name. Set it together with the password, or leave both unset to connect without authentication | |
+| `langchain4j.infinispan.password` | Password. Set it together with the user name | |
+
+Embedding store properties:
+
+| Property | Description | Default |
+|---|---|---|
+| `langchain4j.infinispan.embedding-store.enabled` | Set it to `false` to turn off the auto-configuration | `true` |
+| `langchain4j.infinispan.embedding-store.cache-name` | Name of the cache that holds the embeddings | `langchain4j-cache` |
+| `langchain4j.infinispan.embedding-store.dimension` | Dimension of the embeddings | taken from the `EmbeddingModel` bean |
+| `langchain4j.infinispan.embedding-store.distance` | Number of nearest neighbours (k) that the vector query searches for | `3` |
+| `langchain4j.infinispan.embedding-store.similarity` | Vector similarity of the index: `L2`, `INNER_PRODUCT`, `MAX_INNER_PRODUCT` or `COSINE` | `COSINE` |
+| `langchain4j.infinispan.embedding-store.cache-config` | Full cache configuration, used when the cache is created | a distributed cache that indexes the embeddings |
+| `langchain4j.infinispan.embedding-store.create-cache` | Whether to create the cache when it does not exist. Set it to `false` when your user is not allowed to create caches | `true` |
+| `langchain4j.infinispan.embedding-store.register-schema` | Whether to register the Protobuf schema on the server. Set it to `false` when your user is not allowed to register schemas | `true` |
+| `langchain4j.infinispan.embedding-store.text-field-annotation` | Protobuf annotation of the text field. Set it to `@Text(projectable=true, analyzer="standard")` to use the cache with an `InfinispanContentRetriever` | `@Basic(projectable=true)` |
+| `langchain4j.infinispan.embedding-store.package-name` | Package of the Protobuf schema | `dev.langchain4j` |
+| `langchain4j.infinispan.embedding-store.file-name` | File name of the Protobuf schema | `<package>.dimension.<dimension>.proto` |
+| `langchain4j.infinispan.embedding-store.langchain-item-name` | Name of the Protobuf message of an entry | `LangChainItem<dimension>` |
+| `langchain4j.infinispan.embedding-store.metadata-item-name` | Name of the Protobuf message of the metadata | `LangChainMetadata<dimension>` |
+
+The default schema names depend only on the dimension. If several applications use the same Infinispan server and
+the same dimension, but different settings, give each of them its own `package-name`. Otherwise they overwrite each
+other's schema.
+
+### Your own client configuration
+
+The starter builds the Hot Rod client from a `ConfigurationBuilder` bean. To use TLS, several servers or other client
+settings, define this bean yourself. The connection properties above are then ignored:
+
+```java
+@Configuration
+class InfinispanConfig {
+
+    @Bean
+    ConfigurationBuilder infinispanConfigurationBuilder() {
+        ConfigurationBuilder builder = new ConfigurationBuilder();
+        builder.addServers("infinispan-1.example.com:11222;infinispan-2.example.com:11222");
+        builder.security()
+                .authentication()
+                .username("my-user")
+                .password("my-password");
+        builder.security()
+                .ssl()
+                .enable()
+                .trustStoreFileName("/path/to/truststore.p12")
+                .trustStorePassword("truststore-password".toCharArray());
+        return builder;
+    }
+}
+```
+
+The embedding store adds its own cache configuration and Protobuf marshaller to this builder, so do not use the same
+builder for other Infinispan clients.
+
+To configure the store completely yourself, define your own `InfinispanEmbeddingStore` bean. The starter then does not
+create one.
 
 ## Examples
 
