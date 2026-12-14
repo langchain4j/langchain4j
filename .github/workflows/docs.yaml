@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up JDK 25
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           java-version: '25'
           distribution: 'temurin'
@@ -50,7 +50,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: '20.x'
+          node-version: '26.x'
 
       - run: cd docs && npm ci --ignore-scripts
       - run: cd docs && npm run build
@@ -78,6 +78,11 @@ jobs:
     needs: build
     # A manual run on another branch builds the site but never publishes it
     if: github.ref == 'refs/heads/main'
+    # GitHub Pages rejects a deployment while another one is in progress: deployments wait for each other,
+    # and a newer waiting deployment replaces an older one that has not started yet
+    concurrency:
+      group: docs-deploy
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       pages: write

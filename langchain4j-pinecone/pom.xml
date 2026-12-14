@@ -28,7 +28,7 @@
         <dependency>
             <groupId>io.pinecone</groupId>
             <artifactId>pinecone-client</artifactId>
-            <version>3.1.0</version>
+            <version>6.3.1</version>
         </dependency>
 
         <dependency>

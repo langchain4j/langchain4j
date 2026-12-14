@@ -1,6 +1,8 @@
 ---
 sidebar_position: 7
-description: "Let the LLM call your Java methods: declare tools with @Tool or programmatically, use them in AI Services, and control how tool calls run."
+title: "Tools and Function Calling in Java"
+sidebar_label: "Tools (Function Calling)"
+description: "Tool calling (function calling) in Java: let the LLM call your Java methods with @Tool, use tools in AI Services, and control how tool calls run."
 ---
 
 # Tools (Function Calling)
@@ -1616,17 +1618,39 @@ of those calls, and an immediate return does not keep sensitive data away from t
 
 Output guardrails (`@OutputGuardrails`) do not run on an immediate return, because the LLM has not produced a final answer to check. [Tool guardrails](/tutorials/tool-guardrails) do run: the guarded result is what the `Result` holds, and a call that a tool input or output guardrail rejects does not return immediately (the LLM gets the failure message instead).
 
+:::note
+A tool choice of `ToolChoice.REQUIRED`, set in the default request parameters of the model or in the
+`ChatRequestParameters` of the AI Service method, applies to every request of an AI Service invocation, also to the
+requests that follow the tool calls. The LLM is then forced to call a tool again after each tool call, until the
+invocation fails because `maxToolCallingRoundTrips` is exceeded. Such an AI Service needs a tool that returns
+immediately, which ends the invocation without another request, or a
+[`chatRequestTransformer`](/tutorials/ai-services#programmatic-chatrequest-rewriting) that sets the tool choice to
+`AUTO` once the request has tool results.
+:::
+
 #### Non-`Result` AI Service method Return Types
 
 If your AI Service method signatures do not return a `Result` type, then your
 chat method calls may or may not succeed when there are immediate tool calls based on the following rules:
 
 * If an AI Service method return type is void, the request will succeed.
-* If there are any non-immediate tool calls, the request will fail with a `IllegalConfigurationException` exception.
+* If there are any non-immediate tool calls (a `TO_LLM` tool before a last `IMMEDIATE_IF_LAST` tool), the request will fail with a `IllegalConfigurationException` exception.
 * If all tool executions have a null (or void) result and the return type is not a primitive, the request will succeed and the return value will be `null`.
 * If there is one and only one non-null tool execution result, and the result can be resolved to the return type, then the request will succeed and return that tool result.
 * If there are multiple non-null tool execution results, the request will fail with a `IllegalConfigurationException` exception.
 * If there is one tool execution result and it cannot be resolved to the return type, the request will fail with a `IllegalConfigurationException` exception.
+
+These rules are about the tool calls of the LLM response that ended the loop, which is the response the
+[immediate-return rule](#immediate-return-rule-with-multiple-tool-calls-in-a-single-response) was applied to. The tool
+calls of the earlier LLM responses, whose results were sent to the LLM, do not count: the LLM can look something up
+with an ordinary tool, then call an immediate tool whose value the method returns. A `Result` lists the tool
+executions of every LLM response.
+
+Whether a request fails under these rules depends on the tools the LLM chose to call in that response, and it is
+only known once they ran: a tool that fails makes the LLM process the results instead of returning immediately. The
+tools have run by then, and their results are in the `ChatMemory`, so the conversation can go on. If the LLM can call
+a tool with `IMMEDIATE_IF_LAST` together with ordinary tools, or several immediate tools that return a value, use
+`Result` as the return type, which has no such limits.
 
 The tool execution result in these rules is the Java object that a `@Tool` method returned
 (`ToolExecution.resultObject()`), not the text the LLM would see. A programmatic `ToolExecutor` or an MCP tool usually
@@ -2357,8 +2381,9 @@ To let the LLM correct wrong tool arguments instead of ending the call, configur
 :::
 
 The rollback also happens when you cancel the call: when you cancel the returned `CompletableFuture`,
-cancel the subscription to the `Flow.Publisher`, or call `cancel()` on the `StreamingHandle` that a
-`TokenStream` callback receives in its context, for example in `onPartialResponseWithContext`
+cancel the subscription to the `Flow.Publisher`, or call `cancel()` on the `TokenStream` or on the
+`StreamingHandle` that a `TokenStream` callback receives in its context, for example in
+`onPartialResponseWithContext`
 (see [Streaming Cancellation](/tutorials/ai-services#streaming-cancellation)).
 This also applies to a "stop" button that cancels the call while the final answer is streaming:
 the tool calls that already ran are undone, even though only the answer was stopped.
@@ -2367,16 +2392,18 @@ compensating action is undone. So the rollback can still be running after the ca
 A tool call that has not started yet when you cancel (for example, one that is still waiting for a thread of the
 tool executor) does not start at all: its tool does not run, `beforeToolExecution` and `afterToolExecution` are
 not called, and it fires no `ToolExecutedEvent` or `ToolCompensatedEvent`, since there is nothing to undo. The
-rule is the same with a `CompletableFuture`, a `Flow.Publisher` and a `TokenStream`. Tool calls that are executed
-one after the other (without `executeToolsConcurrently(..)`) never wait for a thread of an executor, so the
-remaining tool calls of a response that is being processed still run.
+rule is the same with a `CompletableFuture`, a `Flow.Publisher` and a `TokenStream`. When the tool calls of a
+`TokenStream` are executed one after the other (without `executeToolsConcurrently(..)`), the calls that come after
+the one that is running when you cancel do not start either.
 For a `TokenStream`, the rollback runs on the thread that calls `cancel()` when no tool call is running
 and no response is being processed, so `cancel()` then returns only after the compensating actions have run.
 When tool calls are still running, it runs on the thread that finishes the last of them.
 When a response is being processed, it runs on the thread that processes it,
 once the results of its tool calls are saved in the `ChatMemory`.
-If the complete final answer of a `TokenStream` has already arrived and is being processed when you cancel,
-it is still delivered, and nothing is undone.
+A call ends once. If you cancel a `TokenStream` while its complete final answer is being processed, for example
+while its output guardrails run, the call ends as cancelled: the answer is not delivered, and the tool calls are
+undone as for any other cancellation. Once the answer is delivered to `onCompleteResponse`, the call has completed,
+and cancelling does nothing.
 If the rollback fails, the error is logged at WARN level (see also the notes below).
 To find out when a tool call has been rolled back,
 listen for the `ToolCompensatedEvent` (see [Observability](/tutorials/observability)):

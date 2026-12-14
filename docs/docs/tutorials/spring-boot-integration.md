@@ -1,6 +1,6 @@
 ---
 sidebar_position: 27
-description: "Use LangChain4j with Spring Boot 3 and 4: starters for models and stores, declarative AI Services with @AiService, observability and testing."
+description: "Use LangChain4j with Spring Boot 3 and 4: Spring Boot starters for LLMs and embedding stores, declarative AI Services with @AiService, observability and testing."
 ---
 
 # Spring Boot Integration
