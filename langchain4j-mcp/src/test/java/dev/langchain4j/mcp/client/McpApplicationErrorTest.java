@@ -84,6 +84,28 @@ class McpApplicationErrorTest {
     }
 
     @Test
+    void protocol_error_with_64_bit_error_code_should_preserve_code_and_not_be_visible_to_the_llm() {
+
+        String response =
+                """
+                {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "error": {"code": 10990201005, "message": "Moderation blocked"}
+                }
+                """;
+
+        Throwable thrown = catchError(response);
+        assertThat(thrown)
+                .isExactlyInstanceOf(ToolExecutionException.class)
+                .isNotInstanceOf(ToolErrorVisibleToLlm.class)
+                .hasMessage("Moderation blocked");
+        ToolExecutionException exception = (ToolExecutionException) thrown;
+        assertThat(exception.errorCode()).isNull();
+        assertThat(exception.errorCodeAsLong()).isEqualTo(10990201005L);
+    }
+
+    @Test
     void the_error_handler_that_honors_the_marker_should_send_the_text_of_the_server_to_the_llm() {
 
         String response =

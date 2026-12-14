@@ -634,8 +634,50 @@ public class DefaultMcpClientTest {
         assertThat(thrown).isInstanceOf(McpException.class);
         final McpException exception = (McpException) thrown;
         assertThat(exception.errorCode()).isEqualTo(-32001);
+        assertThat(exception.errorCodeAsLong()).isEqualTo(-32001L);
         assertThat(exception.errorDataAsJson()).isEqualTo("{\"retryAfter\":5}");
         assertThat(exception.errorDataAsMap()).containsEntry("retryAfter", 5);
+    }
+
+    @Test
+    public void should_preserve_64_bit_error_code_when_tool_list_is_refused() throws Exception {
+        final McpTransport transport = getMinimalMcpTransportMock();
+        final DefaultMcpClient client =
+                new DefaultMcpClient.Builder().transport(transport).build();
+        final ObjectNode errorResponse = JsonNodeFactory.instance.objectNode();
+        errorResponse.put("jsonrpc", "2.0").put("id", 1);
+        errorResponse.putObject("error").put("code", 10990201005L).put("message", "Moderation blocked");
+        when(transport.sendRequest(any(McpCallContext.class)))
+                .thenReturn(CompletableFuture.completedFuture(errorResponse.toString()));
+
+        final Throwable thrown = catchThrowable(client::listTools);
+
+        assertThat(thrown).isInstanceOf(McpException.class).hasMessage("Code: 10990201005, message: Moderation blocked");
+        final McpException exception = (McpException) thrown;
+        assertThat(exception.errorCodeAsLong()).isEqualTo(10990201005L);
+    }
+
+    @Test
+    public void should_notify_execute_tool_error_for_64_bit_protocol_error_code() throws Exception {
+        final McpTransport transport = getMinimalMcpTransportMock();
+        final McpClientListener listener = mock(McpClientListener.class);
+        final DefaultMcpClient client = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .addListener(listener)
+                .build();
+        final ObjectNode errorResponse = JsonNodeFactory.instance.objectNode();
+        errorResponse.put("jsonrpc", "2.0").put("id", 1);
+        errorResponse.putObject("error").put("code", 10990201005L).put("message", "Moderation blocked");
+        when(transport.sendRequest(any(McpCallContext.class)))
+                .thenReturn(CompletableFuture.completedFuture(errorResponse.toString()));
+
+        final Throwable thrown = catchThrowable(() ->
+                client.executeTool(ToolExecutionRequest.builder().name("testTool").arguments("{}").build()));
+
+        assertThat(thrown).isExactlyInstanceOf(ToolExecutionException.class).hasMessage("Moderation blocked");
+        assertThat(((ToolExecutionException) thrown).errorCodeAsLong()).isEqualTo(10990201005L);
+        verify(listener).onExecuteToolError(any(McpCallContext.class), same((ToolExecutionException) thrown));
+        verify(listener, never()).afterExecuteTool(any(), any(), any());
     }
 
     @Test
