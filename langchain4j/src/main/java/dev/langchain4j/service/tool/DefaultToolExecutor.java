@@ -537,7 +537,15 @@ public class DefaultToolExecutor implements ToolExecutor {
 
         if (Collection.class.isAssignableFrom(parameterClass) || Map.class.isAssignableFrom(parameterClass)) {
             // Conversion to JSON and back is required when parameterType is a POJO
-            return Json.fromJson(Json.toJson(argument), parameterType);
+            try {
+                return Json.fromJson(Json.toJson(argument), parameterType);
+            } catch (RuntimeException e) {
+                throw new IllegalArgumentException(
+                        String.format(
+                                "Argument \"%s\" is not convertable to %s, got %s: <%s>",
+                                parameterName, parameterType.getTypeName(), argument.getClass().getName(), argument),
+                        e);
+            }
         }
 
         if (parameterClass == UUID.class) {

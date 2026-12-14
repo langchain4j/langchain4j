@@ -1088,4 +1088,31 @@ class DefaultToolExecutorTest implements WithAssertions {
                 .extracting(content -> ((TextContent) content).text())
                 .containsExactly("a", "b");
     }
+
+    @Test
+    void should_coerce_list_of_strings() throws Exception {
+        Method method = ListTool.class.getDeclaredMethod("options", List.class);
+        Object result = coerceArgument(
+                asList("a", "b"), "options", List.class, method.getGenericParameterTypes()[0]);
+        assertThat(result).isEqualTo(asList("a", "b"));
+    }
+
+    @Test
+    void should_report_list_of_strings_receiving_objects_as_illegal_argument() throws Exception {
+        Method method = ListTool.class.getDeclaredMethod("options", List.class);
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> coerceArgument(
+                        asList(singletonMap("label", "a")),
+                        "options",
+                        List.class,
+                        method.getGenericParameterTypes()[0]))
+                .withMessageContaining("Argument \"options\" is not convertable to java.util.List<java.lang.String>")
+                .withMessageContaining("label");
+    }
+
+    private static class ListTool {
+
+        @Tool
+        void options(List<String> options) {}
+    }
 }
