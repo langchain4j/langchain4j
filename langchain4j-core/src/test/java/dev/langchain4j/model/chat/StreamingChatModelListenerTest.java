@@ -254,10 +254,8 @@ class StreamingChatModelListenerTest {
 
         // given
         ChatModelListener listener = spy(new ChatModelListener() {});
-        TestStreamingChatModel model = new TestStreamingChatModel(List.of(listener), handler -> {
-            handler.onPartialThinking(new PartialThinking("hmm"));
-            handler.onPartialResponse("hi");
-        });
+        TestStreamingChatModel model = new TestStreamingChatModel(
+                List.of(listener), handler -> handler.onPartialThinking(new PartialThinking("hmm")));
 
         // when
         model.chat(ChatRequest.builder().messages(UserMessage.from("hi")).build(), new StreamingChatResponseHandler() {
