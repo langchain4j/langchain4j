@@ -10,6 +10,7 @@ import static org.mockito.Mockito.spy;
 import dev.langchain4j.exception.ContentFilteredException;
 import dev.langchain4j.model.decision.request.DecisionRequest;
 import dev.langchain4j.model.decision.request.FieldsInput;
+import dev.langchain4j.model.decision.response.DecisionAnswer;
 import dev.langchain4j.model.decision.response.RefusalAnswer;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.exception.InvalidDecisionResponseException;
@@ -28,6 +29,7 @@ import dev.langchain4j.model.scoring.request.DefaultScoringRequestParameters;
 import dev.langchain4j.model.scoring.request.ScoringRequest;
 import dev.langchain4j.model.scoring.response.ScoringResponse;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.time.Duration;
@@ -165,13 +167,110 @@ class DecisionScoringModelTest {
     }
 
     @Test
-    void should_fail_when_decision_model_refuses_to_score_a_segment() {
+    void should_give_a_refused_segment_a_score_of_0() {
 
         ScoringModel scoringModel =
                 new DecisionScoringModel(MockDecisionModel.thatAnswersQuestions(question -> RefusalAnswer.of()));
 
-        assertThatThrownBy(() -> scoringModel.scoreAll(List.of(TextSegment.from("a document")), "the query"))
+        Response<List<Double>> response = scoringModel.scoreAll(List.of(TextSegment.from("a document")), "the query");
+
+        assertThat(response.content()).containsExactly(0.0);
+    }
+
+    @Test
+    void should_score_the_segments_of_a_refused_request_alone() {
+
+        MockDecisionModel decisionModel = refusingRequestsWith("blocked");
+
+        Response<List<Double>> response = new DecisionScoringModel(decisionModel)
+                .scoreAll(
+                        List.of(
+                                TextSegment.from("relevant"),
+                                TextSegment.from("blocked"),
+                                TextSegment.from("other")),
+                        "query");
+
+        assertThat(response.content()).containsExactly(0.9, 0.0, 0.1);
+        assertThat(decisionModel.requests())
+                .extracting(request -> request.questions().size())
+                .containsExactly(3, 1, 1, 1);
+    }
+
+    @Test
+    void should_score_the_segments_of_a_refused_request_alone_asynchronously() {
+
+        MockDecisionModel decisionModel = refusingRequestsWith("blocked");
+        ScoringModel scoringModel = DecisionScoringModel.builder()
+                .decisionModel(reporting(decisionModel, new TokenUsage(10, 1), null, null))
+                .maxSegmentsPerRequest(2)
+                .build();
+
+        ScoringResponse response = scoringModel
+                .scoreAsync(ScoringRequest.builder()
+                        .documents(List.of("relevant", "blocked", "other"))
+                        .query("query")
+                        .build())
+                .join();
+
+        assertThat(response.scores()).containsExactly(0.9, 0.0, 0.1);
+        assertThat(response.tokenUsage()).isEqualTo(new TokenUsage(40, 4)); // 2 batches + 2 segments scored alone
+        assertThat(decisionModel.requests()).hasSize(4);
+    }
+
+    @Test
+    void should_not_score_refused_segments_alone_when_disabled() {
+
+        MockDecisionModel decisionModel = refusingRequestsWith("blocked");
+        ScoringModel scoringModel = DecisionScoringModel.builder()
+                .decisionModel(decisionModel)
+                .scoreRefusedSegmentsAlone(false)
+                .refusedScore(0.2)
+                .build();
+
+        Response<List<Double>> response =
+                scoringModel.scoreAll(List.of(TextSegment.from("relevant"), TextSegment.from("blocked")), "query");
+
+        assertThat(response.content()).containsExactly(0.2, 0.2);
+        assertThat(decisionModel.requests()).hasSize(1);
+    }
+
+    @Test
+    void should_fail_on_a_refused_segment_when_the_refused_score_is_null() {
+
+        ScoringModel scoringModel = DecisionScoringModel.builder()
+                .decisionModel(refusingRequestsWith("blocked"))
+                .refusedScore(null)
+                .build();
+
+        assertThatThrownBy(() -> scoringModel.scoreAll(
+                        List.of(TextSegment.from("relevant"), TextSegment.from("blocked")), "query"))
                 .isInstanceOf(ContentFilteredException.class);
+        assertThat(scoringModel.scoreAsync(ScoringRequest.builder()
+                        .documents(List.of("relevant", "blocked"))
+                        .query("query")
+                        .build()))
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableThat()
+                .havingRootCause()
+                .isInstanceOf(ContentFilteredException.class);
+    }
+
+    @Test
+    void should_fail_async_scoring_when_scoring_a_refused_segment_alone_fails() {
+
+        MockDecisionModel decisionModel = MockDecisionModel.thatAnswersQuestions(question -> RefusalAnswer.of())
+                .thenFails(new RuntimeException("down"))
+                .thenRepeats();
+
+        assertThat(new DecisionScoringModel(decisionModel)
+                        .scoreAsync(ScoringRequest.builder()
+                                .documents(List.of("first", "second"))
+                                .query("query")
+                                .build()))
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableThat()
+                .havingRootCause()
+                .withMessage("down");
     }
 
     @Test
@@ -390,6 +489,29 @@ class DecisionScoringModelTest {
                         .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("maxSegmentsPerRequest");
+        assertThatThrownBy(() -> DecisionScoringModel.builder()
+                        .decisionModel(decisionModel)
+                        .refusedScore(1.5)
+                        .build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("refusedScore");
+    }
+
+    // like Google's decision models: every question of a request is refused when one segment contains the word
+    private static MockDecisionModel refusingRequestsWith(String word) {
+        return MockDecisionModel.thatAnswers((DecisionRequest request) -> {
+                    boolean refused = request.questions().values().stream()
+                            .anyMatch(question -> question.text().contains(word));
+                    Map<String, DecisionAnswer> answers = new HashMap<>();
+                    request.questions()
+                            .forEach((name, question) -> answers.put(
+                                    name,
+                                    refused
+                                            ? RefusalAnswer.of()
+                                            : YesNoAnswer.from(question.text().contains("relevant") ? 0.9 : 0.1)));
+                    return answers;
+                })
+                .thenRepeats();
     }
 
     @SuppressWarnings("unchecked")

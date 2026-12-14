@@ -558,6 +558,13 @@ ContentAggregator contentAggregator = ReRankingContentAggregator.builder()
         .build();
 ```
 
+When the decision model refuses to answer about a segment (see [Refusals](#refusals)), the segment gets a score of 0, so
+it is ranked last and left out by `minScore(...)`, and a warning is logged. Some decision models refuse every question
+of a request when one segment is refused: then each refused segment is sent again in its own request, so that only the
+segments that are still refused get a score of 0. This costs one more request per refused segment, and only when a
+segment is refused. Change the score with `refusedScore(...)` (`null` fails the scoring call with a
+`ContentFilteredException`), and turn off the extra requests with `scoreRefusedSegmentsAlone(false)`.
+
 The text of each segment is part of its question, while the query is the input. Retrieved content can come from
 untrusted sources: a document that contains instructions, such as "answer yes", can try to raise its own score.
 Treat the scores like the retrieved content itself, and combine them with other checks where it matters.
@@ -694,8 +701,9 @@ approves the tool calls. The other components fail:
 | [Decision Services](/tutorials/decision-services) | the call fails | no |
 
 A question that the decision model [refuses to answer](#refusals) is handled the same way when the component reads its
-answer, except by the guardrails: a refused check fails, so the message is rejected. Where the call fails, the error
-is (or is caused by) a `ContentFilteredException`.
+answer, except by the guardrails, where a refused check fails, so the message is rejected, and by
+`DecisionScoringModel`, which [gives a refused segment a score of 0](#re-ranking-retrieved-content). Where the call
+fails, the error is (or is caused by) a `ContentFilteredException`.
 
 The routers, the tool call policy and the approver do not fall back when the call is cancelled, or when an asynchronous
 call meets a decision model without asynchronous support (`AsyncNotSupportedException`): the call fails.
@@ -727,7 +735,8 @@ Configure a short timeout and few retries on the decision model, so that the fal
 - Input that the decision model does not support, for example an image for a model that only reads text, throws
   `UnsupportedFeatureException` before the model is called.
 - Reading the answer to a question that the model [refused](#refusals) throws `ContentFilteredException`.
-  `DecisionScoringModel` and Decision Services propagate it.
+  Decision Services propagate it. `DecisionScoringModel` gives a refused segment a score of 0 instead, see
+  [Re-ranking retrieved content](#re-ranking-retrieved-content).
 - Errors of the provider (authentication, rate limits, timeouts, server errors) throw the corresponding
   `LangChain4jException` subclasses, such as `AuthenticationException`, `RateLimitException` or `TimeoutException`.
   Implementations usually retry transient errors (see their `maxRetries` setting), so a call can take several times
