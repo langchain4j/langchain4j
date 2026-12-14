@@ -7,6 +7,7 @@ import static dev.langchain4j.model.output.FinishReason.CONTENT_FILTER;
 import static dev.langchain4j.model.output.FinishReason.LENGTH;
 import static java.util.Collections.emptyList;
 import static java.util.Collections.singletonList;
+import static net.sf.jsqlparser.parser.CCJSqlParserConstants.EOF;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.data.message.AiMessage;
@@ -32,8 +33,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
 import net.sf.jsqlparser.JSQLParserException;
+import net.sf.jsqlparser.parser.CCJSqlParser;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.statement.select.Select;
 
@@ -340,8 +343,9 @@ public class SqlDatabaseContentRetriever implements ContentRetriever {
 
     protected boolean isSelect(String sqlQuery) {
         try {
-            net.sf.jsqlparser.statement.Statement statement = CCJSqlParserUtil.parse(sqlQuery);
-            return statement instanceof Select;
+            AtomicReference<CCJSqlParser> parser = new AtomicReference<>();
+            net.sf.jsqlparser.statement.Statement statement = CCJSqlParserUtil.parse(sqlQuery, parser::set);
+            return statement instanceof Select && parser.get().getToken(1).kind == EOF;
         } catch (JSQLParserException e) {
             return false;
         }
