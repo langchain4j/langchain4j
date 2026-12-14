@@ -81,6 +81,11 @@ public class TypeSafeClient {
         if (authorizationHeader != null) {
             builder.addHeader("Authorization", authorizationHeader);
         }
+        if (request.assets != null
+                || request.customParameters != null && request.customParameters.containsKey("assets")) {
+            // images are an experimental feature that the API accepts only with this header
+            builder.addHeader("TypeSafe-Danger-Zone-Images", "true");
+        }
         Map<String, String> customHeaders = customHeadersSupplier.get();
         if (customHeaders != null) {
             customHeaders.forEach(builder::addHeader);

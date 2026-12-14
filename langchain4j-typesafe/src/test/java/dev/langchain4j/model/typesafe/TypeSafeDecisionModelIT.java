@@ -3,6 +3,7 @@ package dev.langchain4j.model.typesafe;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.common.AbstractDecisionModelIT;
 import dev.langchain4j.model.decision.listener.DecisionModelListener;
@@ -12,6 +13,7 @@ import dev.langchain4j.model.decision.response.DecisionResponse;
 import dev.langchain4j.exception.AuthenticationException;
 import dev.langchain4j.model.decision.request.DecisionRequestParameters;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
@@ -69,6 +71,30 @@ class TypeSafeDecisionModelIT extends AbstractDecisionModelIT {
         // then
         assertThat(response.yesNo("spam").probability()).isGreaterThan(0.5);
         assertThat(response.modelName()).isEqualTo("jev-1.13.0");
+    }
+
+    // 400 × 400 pixels: TypeSafe needs at least 280 pixels on each side
+    private static final String RED_SQUARE_ON_WHITE_PNG =
+            "iVBORw0KGgoAAAANSUhEUgAAAZAAAAGQAQMAAAC6caSPAAAABlBMVEX////cFBTlJRwCAAAAQklEQVR42u3LMQ0AAAgDsPk3DQYQsJD2bwIAAAAAAAAAAAC0moOiKIqiKIqiKIqiKIqiKIqiKIqiKIqiKF0FAPhrAe2WdDU3mpMPAAAAAElFTkSuQmCC";
+
+    @Test
+    void should_decide_about_images() {
+
+        // given
+        DecisionRequest request = DecisionRequest.builder()
+                .inputFields(Map.of(
+                        "comment", "The photo of my order",
+                        "photo", ImageContent.from(RED_SQUARE_ON_WHITE_PNG, "image/png")))
+                .question("red", YesNoQuestion.from("Does `photo` show a red square?"))
+                .question("blue", YesNoQuestion.from("Does `photo` show a blue circle?"))
+                .build();
+
+        // when
+        DecisionResponse response = model.decide(request);
+
+        // then
+        assertThat(response.yesNo("red").probability()).isGreaterThan(0.5);
+        assertThat(response.yesNo("blue").probability()).isLessThan(0.5);
     }
 
     @Test
