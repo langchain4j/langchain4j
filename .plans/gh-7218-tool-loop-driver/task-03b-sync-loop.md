@@ -24,6 +24,7 @@ Group 1 on `sync()` only (without suspension, compensation, and policy), the com
 
 ## Session rules
 
+- Before starting, run the routine in [Before each task and step](PLAN.md#before-each-task-and-step).
 - Read [PLAN.md](PLAN.md) first, especially [Agreed decisions](PLAN.md#agreed-decisions) (the Naming row overrides placeholder names in other rows) and the check sub-bullets under Task 01, decision 2. Do not change a decision while implementing: raise any conflict for discussion.
 - Leave all work uncommitted for the user's review; the user decides how it splits into commits. No spotless. No PR.
 - Keep the existing loops untouched (Build strategy row): Tasks 04 and 05 migrate them.

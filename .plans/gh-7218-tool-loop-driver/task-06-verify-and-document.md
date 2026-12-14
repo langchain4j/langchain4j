@@ -19,6 +19,11 @@ Finish with one tool-loop driver and evidence for both behavior corrections and 
 
 `langchain4j` module, `langchain4j/revapi.json`, API Javadoc, and `docs/docs/tutorials/`.
 
+## Session rules
+
+- Before starting, run the routine in [Before each task and step](PLAN.md#before-each-task-and-step).
+- Leave all work uncommitted for the user's review. No spotless. No PR until the user asks. Raise any conflict with a recorded decision instead of changing it.
+
 ## Done when
 
 - [ ] The PR describes the entry point Quarkus can use and gives evidence for whole-loop delegation. Link the downstream migration issue.

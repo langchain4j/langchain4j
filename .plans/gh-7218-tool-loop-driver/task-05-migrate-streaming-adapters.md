@@ -28,6 +28,7 @@ Preserve each adapter’s event delivery while `ToolLoopRunner` (Task 03) owns e
 
 ## Session rules
 
-Leave all work uncommitted for the user's review. No spotless. No PR. Raise any conflict with a recorded decision instead of changing it.
+- Before starting, run the routine in [Before each task and step](PLAN.md#before-each-task-and-step).
+- Leave all work uncommitted for the user's review. No spotless. No PR. Raise any conflict with a recorded decision instead of changing it.
 
 [Return to the task plan](PLAN.md)
