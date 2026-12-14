@@ -1,5 +1,6 @@
 package dev.langchain4j.model.typesafe.internal;
 
+import dev.langchain4j.Internal;
 import static dev.langchain4j.http.client.HttpMethod.POST;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Utils.ensureTrailingForwardSlash;
@@ -7,7 +8,6 @@ import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static java.time.Duration.ofSeconds;
 
-import dev.langchain4j.Internal;
 import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpClientBuilderLoader;
@@ -39,10 +39,9 @@ public class TypeSafeClient {
         HttpClientBuilder httpClientBuilder =
                 getOrDefault(builder.httpClientBuilder, HttpClientBuilderLoader::loadHttpClientBuilder);
         HttpClient httpClient = httpClientBuilder
-                .connectTimeout(
-                        getOrDefault(getOrDefault(builder.timeout, httpClientBuilder.connectTimeout()), ofSeconds(15)))
-                .readTimeout(
-                        getOrDefault(getOrDefault(builder.timeout, httpClientBuilder.readTimeout()), ofSeconds(60)))
+                .connectTimeout(getOrDefault(
+                        getOrDefault(builder.timeout, httpClientBuilder.connectTimeout()), ofSeconds(15)))
+                .readTimeout(getOrDefault(getOrDefault(builder.timeout, httpClientBuilder.readTimeout()), ofSeconds(60)))
                 .build();
         if (builder.logRequests || builder.logResponses) {
             this.httpClient =
@@ -83,6 +82,7 @@ public class TypeSafeClient {
             builder.addHeader("Authorization", authorizationHeader);
         }
         if (request.assets != null
+                || request.customParameters != null && request.customParameters.containsKey("assets")
                 || request.questions != null
                         && request.questions.values().stream().anyMatch(question -> "box".equals(question.type))) {
             // images and box questions are an experimental feature that the API accepts only with this header

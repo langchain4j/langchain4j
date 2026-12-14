@@ -6,14 +6,14 @@ import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 
 import dev.langchain4j.Internal;
+import dev.langchain4j.exception.InvalidDecisionResponseException;
 import dev.langchain4j.data.image.Image;
-import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.ImageContent;
-import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.exception.InvalidDecisionResponseException;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.internal.DecisionModelInputUtils;
 import dev.langchain4j.model.decision.request.ChoiceQuestion;
@@ -40,6 +40,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -51,8 +52,6 @@ public final class TypeSafeMapper {
 
     private static final double PROBABILITY_TOLERANCE = 1e-6;
 
-    // unlikely to appear in text, since the server replaces every occurrence with the image
-    private static final String IMAGE_REFERENCE_PREFIX = "{{langchain4j-image-";
     private static final Map<String, String> IMAGE_FORMATS =
             Map.of("image/png", "png", "image/jpeg", "jpeg", "image/jpg", "jpg");
 
@@ -66,9 +65,9 @@ public final class TypeSafeMapper {
         }
         TypeSafeRequest typeSafeRequest = new TypeSafeRequest();
         typeSafeRequest.model = request.modelName();
-        Map<String, Map<String, String>> assets = new LinkedHashMap<>();
+        Assets assets = new Assets();
         typeSafeRequest.state = state(request.input(), assets);
-        typeSafeRequest.assets = assets.isEmpty() ? null : assets;
+        typeSafeRequest.assets = assets.byReference.isEmpty() ? null : assets.byReference;
         typeSafeRequest.questions = new LinkedHashMap<>();
         request.questions()
                 .forEach((name, question) ->
@@ -82,6 +81,13 @@ public final class TypeSafeMapper {
                         + "Either add the instructions to the questions in the custom 'questions', "
                         + "or remove the custom 'questions'");
             }
+            if (typeSafeRequest.assets != null
+                    && (customParameters.containsKey("state") || customParameters.containsKey("assets"))) {
+                throw new IllegalArgumentException("Images in the input of the DecisionRequest cannot be combined "
+                        + "with the custom parameter 'state' or 'assets': the images are sent as assets that the state "
+                        + "refers to. Either send the images only in the input, or send both 'state' and 'assets' as "
+                        + "custom parameters");
+            }
             typeSafeRequest.customParameters = customParameters;
             // a custom parameter replaces the field of the same name, which is then omitted (not sent twice)
             if (customParameters.containsKey("model")) typeSafeRequest.model = null;
@@ -92,20 +98,20 @@ public final class TypeSafeMapper {
         return typeSafeRequest;
     }
 
-    private static Object state(DecisionInput input, Map<String, Map<String, String>> assets) {
+    private static Object state(DecisionInput input, Assets assets) {
         if (input instanceof TextInput text) {
             return text.text();
         } else if (input instanceof FieldsInput fields) {
             Map<String, Object> state = new LinkedHashMap<>();
-            fields.fields()
-                    .forEach((name, value) -> state.put(
-                            name,
-                            value instanceof Content
-                                            || value instanceof List<?> list
-                                                    && !list.isEmpty()
-                                                    && list.get(0) instanceof Content
-                                    ? text(value instanceof Content ? List.of(value) : (List<?>) value, assets)
-                                    : value));
+            fields.fields().forEach((name, value) -> {
+                if (value instanceof Content content) {
+                    state.put(name, text(List.of(content), assets));
+                } else if (value instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof Content) {
+                    state.put(name, text(list, assets));
+                } else {
+                    state.put(name, value);
+                }
+            });
             return state;
         } else if (input instanceof ContentsInput contents) {
             return text(contents.contents(), assets);
@@ -122,20 +128,12 @@ public final class TypeSafeMapper {
                 }
             }
             // a conversation is sent as a transcript
-            return Map.of(
-                    "messages",
-                    DecisionModelInputUtils.transcript(messages.messages(), "TypeSafe")
-                            .messages());
+            return Map.of("messages", DecisionModelInputUtils.transcript(messages.messages(), "TypeSafe").messages());
         }
-        throw new UnsupportedFeatureException(
-                "TypeSafe does not support " + input.getClass().getName() + " as input");
+        throw new UnsupportedFeatureException("TypeSafe does not support " + input.getClass().getName() + " as input");
     }
 
-    /**
-     * Images are sent as assets, and each one is referred to in the text by its reference, which the server replaces
-     * with the image.
-     */
-    private static String text(List<?> contents, Map<String, Map<String, String>> assets) {
+    private static String text(List<?> contents, Assets assets) {
         StringBuilder text = new StringBuilder();
         for (Object content : contents) {
             if (!text.isEmpty()) {
@@ -144,15 +142,30 @@ public final class TypeSafeMapper {
             if (content instanceof TextContent textContent) {
                 text.append(textContent.text());
             } else if (content instanceof ImageContent imageContent) {
-                String reference = IMAGE_REFERENCE_PREFIX + (assets.size() + 1) + "}}";
-                assets.put(reference, asset(imageContent.image()));
-                text.append(reference);
+                text.append(assets.add(imageContent.image()));
             } else {
                 throw new UnsupportedFeatureException("TypeSafe supports only text and image input, but the input "
                         + "contains " + ((Content) content).type());
             }
         }
         return text.toString();
+    }
+
+    /**
+     * Images are sent as assets, and each one is referred to in the text by its reference, which the server replaces
+     * with the image. The server replaces every occurrence of a reference in the request, so the references are
+     * random: text of the input cannot contain them by chance, or on purpose.
+     */
+    private static final class Assets {
+
+        private final String id = UUID.randomUUID().toString();
+        private final Map<String, Map<String, String>> byReference = new LinkedHashMap<>();
+
+        String add(Image image) {
+            String reference = "{{langchain4j-image-" + id + "-" + (byReference.size() + 1) + "}}";
+            byReference.put(reference, asset(image));
+            return reference;
+        }
     }
 
     private static Map<String, String> asset(Image image) {
@@ -225,8 +238,8 @@ public final class TypeSafeMapper {
         request.questions().forEach((name, question) -> {
             TypeSafeAnswer answer = answers.get(name);
             if (answer == null) {
-                throw new InvalidDecisionResponseException(
-                        "The response contains no answer to question '%s'".formatted(name));
+                throw new InvalidDecisionResponseException("The response contains no answer to question '%s'"
+                        .formatted(name));
             }
             builder.answer(name, toAnswer(name, answer, question));
         });
@@ -264,8 +277,7 @@ public final class TypeSafeMapper {
         if (answer.probabilities != null && !answer.probabilities.isEmpty()) {
             answer.probabilities.keySet().forEach(level -> {
                 if (!isLevelIndex(level, levels)) {
-                    throw invalid(
-                            name, "has a probability for level '%s', but the levels are 0 to %s", level, levels - 1);
+                    throw invalid(name, "has a probability for level '%s', but the levels are 0 to %s", level, levels - 1);
                 }
             });
             for (int level = 0; level < levels; level++) {
@@ -282,13 +294,14 @@ public final class TypeSafeMapper {
 
     private static TypeSafeBoxAnswer box(String name, TypeSafeAnswer answer) {
         ensureType(name, answer, "box");
-        Map<String, Double> box = required(name, "box", answer.box);
-        double top = probability(name, "top edge", box.get("top"));
-        double bottom = probability(name, "bottom edge", box.get("bottom"));
-        double left = probability(name, "left edge", box.get("left"));
-        double right = probability(name, "right edge", box.get("right"));
-        if (top > bottom || left > right) {
-            throw invalid(name, "has an invalid box: %s", box);
+        TypeSafeAnswer.Box box = required(name, "box", answer.box);
+        double top = probability(name, "top edge", box.top);
+        double bottom = probability(name, "bottom edge", box.bottom);
+        double left = probability(name, "left edge", box.left);
+        double right = probability(name, "right edge", box.right);
+        if (top >= bottom || left >= right) {
+            throw invalid(
+                    name, "has an invalid box: top %s, bottom %s, left %s, right %s", top, bottom, left, right);
         }
         return TypeSafeBoxAnswer.builder()
                 .top(top)

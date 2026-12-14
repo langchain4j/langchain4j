@@ -94,7 +94,8 @@ The confidence of choice and scale answers is computed by the server.
 
 ### Images
 
-Jev 1.13 and later can judge images, as an [experimental feature](https://docs.typesafe.ai/go/images) of the API.
+Jev 1.13 and later can judge images. This is an [experimental feature](https://docs.typesafe.ai/go/images) of the
+API: TypeSafe says it is not ready for production yet, and its format and limits can change between releases.
 Images can be part of a list of contents (`inputContents(...)`), or values of named fields (`inputFields(...)`), so
 that a question can refer to them by name:
 
@@ -107,14 +108,12 @@ DecisionRequest request = DecisionRequest.builder()
         .build();
 ```
 
-Each image is sent as an asset and replaced in the input by a reference such as `{{langchain4j-image-1}}`, which the
-server replaces with the image. When the request contains images, the `TypeSafe-Danger-Zone-Images: true` header is
-sent to enable the feature.
+Each image is sent as an asset, and replaced in the input by a random reference that the server replaces with the
+image. When the request contains images, the `TypeSafe-Danger-Zone-Images: true` header is sent to enable the feature.
 Only PNG and JPEG images given as base64 data are supported: other formats and images given by URL throw an
 `UnsupportedFeatureException` without calling the API. Other limits are checked by the server, see the
-[TypeSafe documentation](https://docs.typesafe.ai/go/images): for example, each side must be 256 to 1568 pixels and
-an image must have at least 78,400 pixels in total (so 256 × 256 is too small), an image can be at most 16 MiB and
-the request body at most 32 MiB.
+[TypeSafe documentation](https://docs.typesafe.ai/go/images): for example, each side must be 280 to 1568 pixels, an
+image can be at most 16 MiB and the request body at most 32 MiB.
 Like all models, decision models answer less reliably about images than about text, so keep the questions simple.
 
 ### Box questions
@@ -123,34 +122,40 @@ Jev 1.14 and later can also find where something is in an image, with a
 [Box question](https://docs.typesafe.ai/go/box), an experimental question type specific to TypeSafe.
 `TypeSafeBoxQuestion` names the target and the image, and is answered with a `TypeSafeBoxAnswer`: the four edges
 of the smallest box around the target, as fractions of the image's width (`left`, `right`) and height (`top`,
-`bottom`), measured from the top-left corner, and a confidence.
+`bottom`), measured from the top-left corner, and a confidence, if the model reports one.
+Box questions need a model that supports them, such as `jev-1.14.0` or `jev-preview`:
 
 ```java
+DecisionModel decisionModel = TypeSafeDecisionModel.builder()
+        .apiKey(System.getenv("TYPESAFE_API_KEY"))
+        .modelName("jev-1.14.0")
+        .build();
+
 DecisionRequest request = DecisionRequest.builder()
         .inputFields(Map.of("photo", ImageContent.from(base64Image, "image/jpeg")))
         .question("mug_visible", YesNoQuestion.from("Is there a coffee mug in `photo`?"))
-        .question("mug", TypeSafeBoxQuestion.of("the coffee mug in `photo`"))
+        .question("mug", TypeSafeBoxQuestion.from("the coffee mug in `photo`"))
         .build();
 
 DecisionResponse response = decisionModel.decide(request);
 
 if (response.yesNo("mug_visible").isYes(0.5)) {
     TypeSafeBoxAnswer mug = response.answer("mug", TypeSafeBoxAnswer.class);
-    int x = (int) Math.round(mug.left() * imageWidth);
-    int y = (int) Math.round(mug.top() * imageHeight);
-    int width = (int) Math.round((mug.right() - mug.left()) * imageWidth);
-    int height = (int) Math.round((mug.bottom() - mug.top()) * imageHeight);
+    // pixels of the box, in an image of imageWidth × imageHeight pixels
+    int x1 = (int) Math.floor(mug.left() * imageWidth);
+    int y1 = (int) Math.floor(mug.top() * imageHeight);
+    int x2 = (int) Math.ceil(mug.right() * imageWidth);
+    int y2 = (int) Math.ceil(mug.bottom() * imageHeight);
 }
 ```
 
 A Box answer is always a box, even when the target is not in the image, so ask a `YesNoQuestion` in the same request
-when the target may be absent, as above. Each Box question finds one target. Box questions need a model that supports
-them, such as `jev-1.14.0` or `jev-preview`. When the request contains a Box question, the
-`TypeSafe-Danger-Zone-Images: true` header is sent.
+when the target may be absent, as above. Each Box question finds one target. When the request contains a Box
+question, the `TypeSafe-Danger-Zone-Images: true` header is sent.
 
 Answers are validated against the request: a missing answer, an answer of the wrong type, an option that was not
-offered, a probability outside of 0 to 1, a scale mean outside of the levels, or a box edge outside of 0 to 1, or a
-box whose `top` is greater than its `bottom` or whose `left` is greater than its `right` throws
+offered, a probability outside of 0 to 1, a scale mean outside of the levels, a box edge outside of 0 to 1, or a
+box whose `top` is not less than its `bottom` or whose `left` is not less than its `right` throws
 `InvalidDecisionResponseException`. Levels of a scale answer without a reported probability get a probability of 0.
 
 The input and the questions are sent to the server you configure. When using a hosted service, check its data
@@ -186,7 +191,9 @@ Values are written to JSON as they are, so a `Map` value becomes a JSON object a
 A custom parameter with the same name as a parameter that LangChain4j sends, such as `model`, replaces it. To choose
 the model, use `modelName(...)`: a `model` custom parameter is not reflected in `modelName()` or in what listeners
 receive. Answers are always read against the questions of the `DecisionRequest`, so do not replace `questions` or
-`state`.
+`state`. Images in the input are sent as `assets` that the `state` refers to, so a request with images and a custom
+`state` or `assets` fails with an `IllegalArgumentException`. If the request has no images but a custom `assets`, the
+`TypeSafe-Danger-Zone-Images: true` header is sent.
 
 Passing the parameters class of another decision model to `TypeSafeDecisionModel` fails with an
 `IllegalArgumentException`. `DecisionRequestParameters.builder()`, which has only the parameters common to all

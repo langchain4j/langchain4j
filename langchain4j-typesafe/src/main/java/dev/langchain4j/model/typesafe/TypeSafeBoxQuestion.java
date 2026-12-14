@@ -13,17 +13,20 @@ import java.util.Objects;
  * DecisionRequest request = DecisionRequest.builder()
  *         .inputFields(Map.of("photo", ImageContent.from(base64Image, "image/jpeg")))
  *         .question("mug_visible", YesNoQuestion.from("Is there a coffee mug in `photo`?"))
- *         .question("mug", TypeSafeBoxQuestion.of("the coffee mug in `photo`"))
+ *         .question("mug", TypeSafeBoxQuestion.from("the coffee mug in `photo`"))
  *         .build();
  *
- * TypeSafeBoxAnswer mug = decisionModel.decide(request).answer("mug", TypeSafeBoxAnswer.class);
+ * DecisionResponse response = decisionModel.decide(request);
+ * if (response.yesNo("mug_visible").isYes(0.5)) {
+ *     TypeSafeBoxAnswer mug = response.answer("mug", TypeSafeBoxAnswer.class);
+ * }
  * }</pre>
  * The answer is always a box, even when the target is not in the image, so ask a {@code YesNoQuestion} in the same
  * request when the target may be absent.
  * <p>
  * Box questions are an experimental feature of the TypeSafe API, and need Jev 1.14 or later.
  *
- * @since 1.23.0
+ * @since 1.26.0
  */
 @Experimental
 public final class TypeSafeBoxQuestion implements Question {
@@ -44,8 +47,10 @@ public final class TypeSafeBoxQuestion implements Question {
 
     /**
      * Creates a Box question that finds what the given text describes, for example "the coffee mug in `photo`".
+     *
+     * @throws IllegalArgumentException if the text is {@code null} or blank
      */
-    public static TypeSafeBoxQuestion of(String text) {
+    public static TypeSafeBoxQuestion from(String text) {
         return new TypeSafeBoxQuestion(text);
     }
 

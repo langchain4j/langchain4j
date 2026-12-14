@@ -1,11 +1,12 @@
 package dev.langchain4j.model.typesafe;
 
-import static dev.langchain4j.internal.ValidationUtils.ensureBetween;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.internal.ValidationUtils.ensureTrue;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.model.decision.response.DecisionAnswer;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The answer to a {@link TypeSafeBoxQuestion}: the smallest box around the target, given as its four edges.
@@ -14,7 +15,7 @@ import java.util.Objects;
  * {@link #right()} are fractions of the width, {@link #top()} and {@link #bottom()} fractions of the height. To get
  * pixels, multiply them by the image's width or height.
  *
- * @since 1.23.0
+ * @since 1.26.0
  */
 @Experimental
 public final class TypeSafeBoxAnswer implements DecisionAnswer {
@@ -23,16 +24,22 @@ public final class TypeSafeBoxAnswer implements DecisionAnswer {
     private final double bottom;
     private final double left;
     private final double right;
-    private final Double confidence;
+    private final @Nullable Double confidence;
 
     private TypeSafeBoxAnswer(Builder builder) {
-        this.top = ensureBetween(builder.top, 0, 1, "top");
-        this.bottom = ensureBetween(builder.bottom, 0, 1, "bottom");
-        this.left = ensureBetween(builder.left, 0, 1, "left");
-        this.right = ensureBetween(builder.right, 0, 1, "right");
-        ensureTrue(top <= bottom, "top must not be greater than bottom");
-        ensureTrue(left <= right, "left must not be greater than right");
-        this.confidence = builder.confidence == null ? null : ensureBetween(builder.confidence, 0, 1, "confidence");
+        this.top = ensureFraction(builder.top, "top");
+        this.bottom = ensureFraction(builder.bottom, "bottom");
+        this.left = ensureFraction(builder.left, "left");
+        this.right = ensureFraction(builder.right, "right");
+        ensureTrue(top < bottom, "top must be less than bottom, but top is " + top + " and bottom is " + bottom);
+        ensureTrue(left < right, "left must be less than right, but left is " + left + " and right is " + right);
+        this.confidence = builder.confidence == null ? null : ensureFraction(builder.confidence, "confidence");
+    }
+
+    private static double ensureFraction(Double value, String name) {
+        ensureNotNull(value, name);
+        ensureTrue(value >= 0 && value <= 1, name + " must be between 0 and 1, but is " + value);
+        return value;
     }
 
     /**
@@ -66,7 +73,7 @@ public final class TypeSafeBoxAnswer implements DecisionAnswer {
     /**
      * How sure the model is of the box, from 0 to 1, or {@code null} if not reported.
      */
-    public Double confidence() {
+    public @Nullable Double confidence() {
         return confidence;
     }
 
@@ -102,33 +109,59 @@ public final class TypeSafeBoxAnswer implements DecisionAnswer {
         private Double bottom;
         private Double left;
         private Double right;
-        private Double confidence;
+        private @Nullable Double confidence;
 
+        /**
+         * The top edge, as a fraction of the image's height, from 0 to 1. Required, and must be less than the bottom
+         * edge.
+         */
         public Builder top(Double top) {
             this.top = top;
             return this;
         }
 
+        /**
+         * The bottom edge, as a fraction of the image's height, from 0 to 1. Required, and must be greater than the top
+         * edge.
+         */
         public Builder bottom(Double bottom) {
             this.bottom = bottom;
             return this;
         }
 
+        /**
+         * The left edge, as a fraction of the image's width, from 0 to 1. Required, and must be less than the right
+         * edge.
+         */
         public Builder left(Double left) {
             this.left = left;
             return this;
         }
 
+        /**
+         * The right edge, as a fraction of the image's width, from 0 to 1. Required, and must be greater than the left
+         * edge.
+         */
         public Builder right(Double right) {
             this.right = right;
             return this;
         }
 
-        public Builder confidence(Double confidence) {
+        /**
+         * How sure the model is of the box, from 0 to 1, or {@code null} (the default) if not reported.
+         */
+        public Builder confidence(@Nullable Double confidence) {
             this.confidence = confidence;
             return this;
         }
 
+        /**
+         * Builds the answer.
+         *
+         * @throws IllegalArgumentException if an edge is missing or not between 0 and 1, if the top edge is not less
+         *                                  than the bottom edge, if the left edge is not less than the right edge, or
+         *                                  if the confidence is not between 0 and 1
+         */
         public TypeSafeBoxAnswer build() {
             return new TypeSafeBoxAnswer(this);
         }

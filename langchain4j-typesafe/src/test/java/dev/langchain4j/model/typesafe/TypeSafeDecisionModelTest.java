@@ -3,19 +3,18 @@ package dev.langchain4j.model.typesafe;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import dev.langchain4j.agent.tool.ToolExecutionRequest;
-import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.data.message.ImageContent;
-import dev.langchain4j.data.message.TextContent;
-import dev.langchain4j.data.message.ToolExecutionResultMessage;
-import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.AuthenticationException;
 import dev.langchain4j.exception.HttpException;
 import dev.langchain4j.exception.InternalServerException;
-import dev.langchain4j.exception.InvalidDecisionResponseException;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpRequest;
+import dev.langchain4j.data.message.ImageContent;
+import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.http.client.MockHttpClient;
 import dev.langchain4j.http.client.MockHttpClientBuilder;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
@@ -23,23 +22,24 @@ import dev.langchain4j.http.client.sse.ServerSentEventListener;
 import dev.langchain4j.http.client.sse.ServerSentEventParser;
 import dev.langchain4j.internal.Json;
 import dev.langchain4j.model.ModelProvider;
-import dev.langchain4j.model.decision.listener.DecisionModelErrorContext;
+import dev.langchain4j.exception.InvalidDecisionResponseException;
 import dev.langchain4j.model.decision.listener.DecisionModelListener;
 import dev.langchain4j.model.decision.listener.DecisionModelRequestContext;
 import dev.langchain4j.model.decision.listener.DecisionModelResponseContext;
 import dev.langchain4j.model.decision.request.ChoiceQuestion;
 import dev.langchain4j.model.decision.request.DecisionInputType;
 import dev.langchain4j.model.decision.request.DecisionRequest;
-import dev.langchain4j.model.decision.request.DecisionRequestParameters;
 import dev.langchain4j.model.decision.request.DefaultDecisionRequestParameters;
+import dev.langchain4j.model.decision.request.DecisionRequestParameters;
+import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.decision.request.Question;
 import dev.langchain4j.model.decision.request.ScaleQuestion;
-import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.decision.response.ChoiceAnswer;
 import dev.langchain4j.model.decision.response.DecisionResponse;
-import dev.langchain4j.model.decision.response.ScaleAnswer;
 import dev.langchain4j.model.decision.response.YesNoAnswer;
+import dev.langchain4j.model.decision.response.ScaleAnswer;
 import dev.langchain4j.model.output.TokenUsage;
+import dev.langchain4j.model.decision.listener.DecisionModelErrorContext;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -49,14 +49,15 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 class TypeSafeDecisionModelTest {
 
-    private static final String RESPONSE = """
+    private static final String RESPONSE =
+            """
             {
               "model": "jev-1.13.0",
               "answers": {
@@ -157,27 +158,61 @@ class TypeSafeDecisionModelTest {
         assertThat(body).containsOnlyOnce("\"questions\"");
     }
 
-    @Test
-    void custom_assets_parameter_should_replace_image_assets() {
+    @ParameterizedTest
+    @CsvSource({"state", "assets"})
+    void should_reject_images_together_with_custom_state_or_assets_without_calling_the_api(String parameter) {
 
         // given
-        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(boxAnswer(
-                "{\"type\": \"box\", \"box\": {\"top\": 0.2, \"bottom\": 0.8, \"left\": 0.1, \"right\": 0.5}}")));
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(DAMAGED_RESPONSE));
+        TypeSafeDecisionModel model = model(httpClient);
+        DecisionRequest request = DecisionRequest.builder()
+                .inputFields(Map.of("photo", ImageContent.from("iVBORw0KGgo=", "image/png")))
+                .question("damaged", YesNoQuestion.from("Is the item in `photo` damaged?"))
+                .parameters(TypeSafeDecisionRequestParameters.builder()
+                        .customParameters(Map.of(parameter, Map.of()))
+                        .build())
+                .build();
+
+        // when-then
+        assertThatThrownBy(() -> model.decide(request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Images in the input of the DecisionRequest cannot be combined with the custom parameter "
+                        + "'state' or 'assets': the images are sent as assets that the state refers to. Either send "
+                        + "the images only in the input, or send both 'state' and 'assets' as custom parameters");
+        assertThat(model.decideAsync(request))
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseInstanceOf(IllegalArgumentException.class);
+        assertThat(httpClient.requests()).isEmpty();
+    }
+
+    @Test
+    void should_send_images_header_with_custom_assets() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(DAMAGED_RESPONSE));
+        Map<String, Object> assets =
+                Map.of("{{photo}}", Map.of("type", "image", "format", "png", "data_base64", "iVBORw0KGgo="));
         TypeSafeDecisionModel model = TypeSafeDecisionModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(httpClient))
                 .apiKey("test-key")
                 .modelName("jev-latest")
-                .customParameters(Map.of("assets", Map.of("custom", Map.of("type", "image", "part", "photo"))))
+                .customParameters(Map.of("state", Map.of("photo", "{{photo}}"), "assets", assets))
                 .build();
 
         // when
-        model.decide(BOX_REQUEST);
+        model.decide(DecisionRequest.builder()
+                .input("replaced by the custom state")
+                .question("damaged", YesNoQuestion.from("Is the item in `photo` damaged?"))
+                .build());
 
         // then
-        String body = httpClient.request().body();
-        assertThat(Json.fromJson(body, Map.class))
-                .containsEntry("assets", Map.of("custom", Map.of("type", "image", "part", "photo")));
-        assertThat(body).containsOnlyOnce("\"assets\"");
+        HttpRequest request = httpClient.request();
+        assertThat(request.headers().get("TypeSafe-Danger-Zone-Images")).containsExactly("true");
+        assertThat(Json.fromJson(request.body(), Map.class))
+                .containsEntry("state", Map.of("photo", "{{photo}}"))
+                .containsEntry("assets", assets);
+        assertThat(request.body()).containsOnlyOnce("\"assets\"");
     }
 
     @Test
@@ -199,14 +234,10 @@ class TypeSafeDecisionModelTest {
                         .build())
                 .build());
         model.decide(REQUEST.toBuilder()
-                .parameters(TypeSafeDecisionRequestParameters.builder()
-                        .customParameters(Map.of())
-                        .build())
+                .parameters(TypeSafeDecisionRequestParameters.builder().customParameters(Map.of()).build())
                 .build());
         model.decide(REQUEST.toBuilder()
-                .parameters(DecisionRequestParameters.builder()
-                        .modelName("other-model")
-                        .build())
+                .parameters(DecisionRequestParameters.builder().modelName("other-model").build())
                 .build());
 
         // then
@@ -256,11 +287,7 @@ class TypeSafeDecisionModelTest {
                                                         "type", "noul",
                                                         "instructions", "Does this need attention today?",
                                                         "criteria",
-                                                                Map.of(
-                                                                        "true",
-                                                                        "Money is not reaching the customer",
-                                                                        "false",
-                                                                        "")),
+                                                                Map.of("true", "Money is not reaching the customer", "false", "")),
                                         "frustration",
                                                 Map.of(
                                                         "type", "score",
@@ -272,7 +299,8 @@ class TypeSafeDecisionModelTest {
     void should_omit_yes_no_criteria_when_not_set() {
 
         // given
-        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok("""
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(
+                """
                 {"model": "jev-1.13.0", "answers": {"spam": {"type": "noul", "noul": 0.1}}}
                 """));
         TypeSafeDecisionModel model = model(httpClient);
@@ -293,7 +321,8 @@ class TypeSafeDecisionModelTest {
     void should_send_names_as_descriptions_of_options_without_descriptions() {
 
         // given
-        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok("""
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(
+                """
                 {"model": "jev-1.13.0", "answers": {"sentiment": {"type": "choice", "choice": "positive"}}}
                 """));
         TypeSafeDecisionModel model = model(httpClient);
@@ -313,7 +342,8 @@ class TypeSafeDecisionModelTest {
     void should_send_text_contents_as_text_state() {
 
         // given
-        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok("""
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(
+                """
                 {"model": "jev-1.13.0", "answers": {"spam": {"type": "noul", "noul": 0.1}}}
                 """));
         TypeSafeDecisionModel model = model(httpClient);
@@ -382,15 +412,7 @@ class TypeSafeDecisionModelTest {
                                         "assistant",
                                         "tool_calls",
                                         List.of(Map.of("id", "call_1", "name", "getOrder", "arguments", "{}"))),
-                                Map.of(
-                                        "role",
-                                        "tool",
-                                        "tool_call_id",
-                                        "call_1",
-                                        "name",
-                                        "getOrder",
-                                        "text",
-                                        "shipped"))));
+                                Map.of("role", "tool", "tool_call_id", "call_1", "name", "getOrder", "text", "shipped"))));
     }
 
     @Test
@@ -410,13 +432,15 @@ class TypeSafeDecisionModelTest {
         assertThat(httpClient.requests()).isEmpty();
     }
 
+    private static final String DAMAGED_RESPONSE = """
+            {"model": "jev-1.14.0", "answers": {"damaged": {"type": "noul", "noul": 0.9}}}
+            """;
+
     @Test
     void should_send_images_as_assets() {
 
         // given
-        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok("""
-                {"model": "jev-1.14.0", "answers": {"damaged": {"type": "noul", "noul": 0.9}}}
-                """));
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(DAMAGED_RESPONSE));
         TypeSafeDecisionModel model = model(httpClient);
 
         // when
@@ -432,22 +456,21 @@ class TypeSafeDecisionModelTest {
         HttpRequest request = httpClient.request();
         assertThat(request.headers().get("TypeSafe-Danger-Zone-Images")).containsExactly("true");
         Map<?, ?> body = Json.fromJson(request.body(), Map.class);
-        assertThat(body.get("state")).isEqualTo("Is it damaged?\n\n{{langchain4j-image-1}}\n\n{{langchain4j-image-2}}");
+        List<String> references = imageReferences(body);
+        assertThat(references).hasSize(2).allMatch(reference -> reference.matches(IMAGE_REFERENCE));
+        assertThat(body.get("state"))
+                .isEqualTo("Is it damaged?\n\n" + references.get(0) + "\n\n" + references.get(1));
         assertThat(body.get("assets"))
                 .isEqualTo(Map.of(
-                        "{{langchain4j-image-1}}",
-                                Map.of("type", "image", "format", "png", "data_base64", "iVBORw0KGgo="),
-                        "{{langchain4j-image-2}}",
-                                Map.of("type", "image", "format", "jpeg", "data_base64", "/9j/4AAQ")));
+                        references.get(0), Map.of("type", "image", "format", "png", "data_base64", "iVBORw0KGgo="),
+                        references.get(1), Map.of("type", "image", "format", "jpeg", "data_base64", "/9j/4AAQ")));
     }
 
     @Test
-    void should_send_images_in_map_input_as_assets_numbered_across_values() {
+    void should_send_images_in_map_input_as_assets() {
 
         // given
-        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok("""
-                {"model": "jev-1.14.0", "answers": {"damaged": {"type": "noul", "noul": 0.9}}}
-                """));
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(DAMAGED_RESPONSE));
         TypeSafeDecisionModel model = model(httpClient);
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("comment", "Arrived like this");
@@ -462,17 +485,42 @@ class TypeSafeDecisionModelTest {
 
         // then
         Map<?, ?> body = Json.fromJson(httpClient.request().body(), Map.class);
+        List<String> references = imageReferences(body);
         assertThat(body.get("state"))
                 .isEqualTo(Map.of(
                         "comment", "Arrived like this",
-                        "photo", "{{langchain4j-image-1}}",
-                        "photos", "{{langchain4j-image-2}}"));
+                        "photo", references.get(0),
+                        "photos", references.get(1)));
         assertThat(body.get("assets"))
                 .isEqualTo(Map.of(
-                        "{{langchain4j-image-1}}",
-                                Map.of("type", "image", "format", "png", "data_base64", "iVBORw0KGgo="),
-                        "{{langchain4j-image-2}}",
-                                Map.of("type", "image", "format", "jpg", "data_base64", "/9j/4AAQ")));
+                        references.get(0), Map.of("type", "image", "format", "png", "data_base64", "iVBORw0KGgo="),
+                        references.get(1), Map.of("type", "image", "format", "jpg", "data_base64", "/9j/4AAQ")));
+    }
+
+    @Test
+    void should_use_new_image_references_for_each_request_so_that_text_cannot_match_them() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(DAMAGED_RESPONSE));
+        TypeSafeDecisionModel model = model(httpClient);
+        DecisionRequest request = DecisionRequest.builder()
+                .inputContents(List.of(
+                        TextContent.from("Quoted from an earlier request: {{langchain4j-image-1}}"),
+                        ImageContent.from("iVBORw0KGgo=", "image/png")))
+                .question("damaged", YesNoQuestion.from("Is the item damaged?"))
+                .build();
+
+        // when
+        model.decide(request);
+        model.decide(request);
+
+        // then
+        Map<?, ?> first = Json.fromJson(httpClient.requests().get(0).body(), Map.class);
+        Map<?, ?> second = Json.fromJson(httpClient.requests().get(1).body(), Map.class);
+        String reference = imageReferences(first).get(0);
+        assertThat(reference).isNotEqualTo(imageReferences(second).get(0));
+        assertThat(first.get("state"))
+                .isEqualTo("Quoted from an earlier request: {{langchain4j-image-1}}\n\n" + reference);
     }
 
     @Test
@@ -515,7 +563,7 @@ class TypeSafeDecisionModelTest {
 
     private static final DecisionRequest BOX_REQUEST = DecisionRequest.builder()
             .inputFields(Map.of("photo", ImageContent.from("/9j/4AAQ", "image/jpeg")))
-            .question("mug", TypeSafeBoxQuestion.of("the coffee mug in `photo`"))
+            .question("mug", TypeSafeBoxQuestion.from("the coffee mug in `photo`"))
             .build();
 
     @Test
@@ -527,14 +575,18 @@ class TypeSafeDecisionModelTest {
         TypeSafeDecisionModel model = model(httpClient);
 
         // when
-        model.decide(BOX_REQUEST);
+        model.decide(DecisionRequest.builder()
+                .input("A photo of a desk")
+                .question("mug", TypeSafeBoxQuestion.from("the coffee mug"))
+                .build());
 
         // then
         HttpRequest request = httpClient.request();
         assertThat(request.headers().get("TypeSafe-Danger-Zone-Images")).containsExactly("true");
         Map<?, ?> body = Json.fromJson(request.body(), Map.class);
+        assertThat(body.containsKey("assets")).isFalse();
         assertThat(body.get("questions"))
-                .isEqualTo(Map.of("mug", Map.of("type", "box", "instructions", "the coffee mug in `photo`")));
+                .isEqualTo(Map.of("mug", Map.of("type", "box", "instructions", "the coffee mug")));
     }
 
     @Test
@@ -544,7 +596,7 @@ class TypeSafeDecisionModelTest {
         TypeSafeDecisionModel model = model(MockHttpClient.thatAlwaysResponds(ok(boxAnswer("""
                 {
                   "type": "box",
-                  "box": {"top": 0.25, "bottom": 0.82, "left": 0.44, "right": 1.0000000002},
+                  "box": {"top": 0.25, "bottom": 0.82, "left": 0.44, "right": 1.0000000002, "label": {"name": "mug"}},
                   "confidence": 0.92
                 }
                 """))));
@@ -561,6 +613,23 @@ class TypeSafeDecisionModelTest {
                         .right(1.0)
                         .confidence(0.92)
                         .build());
+    }
+
+    @Test
+    void should_decide_box_questions_async() throws Exception {
+
+        // given
+        TypeSafeDecisionModel model = model(MockHttpClient.thatAlwaysResponds(ok(boxAnswer(
+                "{\"type\": \"box\", \"box\": {\"top\": 0.25, \"bottom\": 0.82, \"left\": 0.44, \"right\": 0.84}}"))));
+
+        // when
+        DecisionResponse response = model.decideAsync(BOX_REQUEST).get();
+
+        // then
+        TypeSafeBoxAnswer mug = response.answer("mug", TypeSafeBoxAnswer.class);
+        assertThat(mug.top()).isEqualTo(0.25);
+        assertThat(mug.right()).isEqualTo(0.84);
+        assertThat(mug.confidence()).isNull();
     }
 
     @ParameterizedTest
@@ -591,6 +660,12 @@ class TypeSafeDecisionModelTest {
                         "{\"type\": \"box\", \"box\": {\"top\": 0.2, \"bottom\": 0.8, \"left\": 0.6, \"right\": 0.5}}",
                         "has an invalid box"),
                 Arguments.of(
+                        "{\"type\": \"box\", \"box\": {\"top\": 0.5, \"bottom\": 0.5, \"left\": 0.1, \"right\": 0.5}}",
+                        "has an invalid box"),
+                Arguments.of(
+                        "{\"type\": \"box\", \"box\": {\"top\": 0.2, \"bottom\": 0.8, \"left\": 0.5, \"right\": 0.5}}",
+                        "has an invalid box"),
+                Arguments.of(
                         "{\"type\": \"box\", \"box\": {\"top\": 0.2, \"bottom\": 0.8, \"left\": 0.1, \"right\": 0.5},"
                                 + " \"confidence\": 1.5}",
                         "invalid confidence: 1.5"));
@@ -598,6 +673,13 @@ class TypeSafeDecisionModelTest {
 
     private static String boxAnswer(String answer) {
         return "{\"model\": \"jev-1.14.0\", \"answers\": {\"mug\": " + answer + "}}";
+    }
+
+    private static final String IMAGE_REFERENCE = "\\{\\{langchain4j-image-[0-9a-f-]{36}-\\d+}}";
+
+    @SuppressWarnings("unchecked")
+    private static List<String> imageReferences(Map<?, ?> body) {
+        return new ArrayList<>(((Map<String, ?>) body.get("assets")).keySet());
     }
 
     @Test
@@ -675,7 +757,8 @@ class TypeSafeDecisionModelTest {
     void should_send_levels_with_descriptions_as_objects() {
 
         // given
-        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok("""
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(
+                """
                 {"model": "jev-1.13.0", "answers": {"severity": {"type": "score", "score": 1.0}}}
                 """));
         TypeSafeDecisionModel model = model(httpClient);
@@ -703,7 +786,8 @@ class TypeSafeDecisionModelTest {
     void should_send_text_contents_of_map_input_as_text() {
 
         // given
-        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok("""
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(
+                """
                 {"model": "jev-1.13.0", "answers": {"spam": {"type": "noul", "noul": 0.1}}}
                 """));
         TypeSafeDecisionModel model = model(httpClient);
@@ -737,8 +821,7 @@ class TypeSafeDecisionModelTest {
 
         // then
         assertThat(httpClient.request().body())
-                .contains(
-                        "\"state\":{\"ticket\":\"Help! My payouts have been failing for 3 days.\",\"assignee\":null}");
+                .contains("\"state\":{\"ticket\":\"Help! My payouts have been failing for 3 days.\",\"assignee\":null}");
     }
 
     @Test
@@ -776,7 +859,8 @@ class TypeSafeDecisionModelTest {
     void should_accept_answers_without_probabilities_and_confidence() {
 
         // given
-        TypeSafeDecisionModel model = model(MockHttpClient.thatAlwaysResponds(ok("""
+        TypeSafeDecisionModel model = model(MockHttpClient.thatAlwaysResponds(ok(
+                """
                 {
                   "model": "local",
                   "answers": {
@@ -795,7 +879,8 @@ class TypeSafeDecisionModelTest {
         assertThat(team.probabilities()).isEmpty();
         assertThat(team.confidence()).isNull();
         assertThat(response.yesNo("urgent").probability()).isEqualTo(1.0);
-        assertThat(response.scale("frustration").probabilities()).isEmpty();
+        assertThat(response.scale("frustration").probabilities())
+                .isEmpty();
         assertThat(response.tokenUsage()).isNull();
     }
 
@@ -1105,8 +1190,7 @@ class TypeSafeDecisionModelTest {
 
                     @Override
                     public void onRequest(DecisionModelRequestContext context) {
-                        events.add("request:" + context.modelProvider() + ":"
-                                + context.decisionRequest().modelName());
+                        events.add("request:" + context.modelProvider() + ":" + context.decisionRequest().modelName());
                     }
 
                     @Override
@@ -1308,7 +1392,8 @@ class TypeSafeDecisionModelTest {
                 Arguments.of(
                         answers(urgent, frustration, "\"team\": {\"type\": \"noul\", \"noul\": 0.5}"),
                         "has type 'noul' instead of 'choice'"),
-                Arguments.of(answers(frustration, team, "\"urgent\": {\"type\": \"noul\"}"), "'urgent' has no 'noul'"),
+                Arguments.of(
+                        answers(frustration, team, "\"urgent\": {\"type\": \"noul\"}"), "'urgent' has no 'noul'"),
                 Arguments.of(
                         answers(frustration, team, "\"urgent\": {\"type\": \"noul\", \"noul\": 1.3}"),
                         "invalid noul: 1.3"),
