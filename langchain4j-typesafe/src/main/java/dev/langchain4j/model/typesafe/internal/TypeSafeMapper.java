@@ -32,8 +32,6 @@ import dev.langchain4j.model.decision.response.DecisionResponse;
 import dev.langchain4j.model.decision.response.ScaleAnswer;
 import dev.langchain4j.model.decision.response.YesNoAnswer;
 import dev.langchain4j.model.output.TokenUsage;
-import dev.langchain4j.model.typesafe.TypeSafeBoxAnswer;
-import dev.langchain4j.model.typesafe.TypeSafeBoxQuestion;
 import dev.langchain4j.model.typesafe.TypeSafeDecisionRequestParameters;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -204,8 +202,6 @@ public final class TypeSafeMapper {
         } else if (question instanceof ScaleQuestion scale) {
             result.type = "score";
             result.criteria = levels(scale);
-        } else if (question instanceof TypeSafeBoxQuestion) {
-            result.type = "box";
         } else {
             throw new UnsupportedFeatureException(
                     "TypeSafe does not support " + question.getClass().getName() + " questions");
@@ -267,9 +263,6 @@ public final class TypeSafeMapper {
                     .confidence(answer.confidence == null ? null : probability(name, "confidence", answer.confidence))
                     .build();
         }
-        if (question instanceof TypeSafeBoxQuestion) {
-            return box(name, answer);
-        }
         ScaleQuestion scale = (ScaleQuestion) question;
         ensureType(name, answer, "score");
         int levels = scale.levels().size();
@@ -288,26 +281,6 @@ public final class TypeSafeMapper {
         return ScaleAnswer.builder()
                 .mean(level(name, required(name, "score", answer.score), levels))
                 .probabilities(probabilities)
-                .confidence(answer.confidence == null ? null : probability(name, "confidence", answer.confidence))
-                .build();
-    }
-
-    private static TypeSafeBoxAnswer box(String name, TypeSafeAnswer answer) {
-        ensureType(name, answer, "box");
-        TypeSafeAnswer.Box box = required(name, "box", answer.box);
-        double top = probability(name, "top edge", box.top);
-        double bottom = probability(name, "bottom edge", box.bottom);
-        double left = probability(name, "left edge", box.left);
-        double right = probability(name, "right edge", box.right);
-        if (top >= bottom || left >= right) {
-            throw invalid(
-                    name, "has an invalid box: top %s, bottom %s, left %s, right %s", top, bottom, left, right);
-        }
-        return TypeSafeBoxAnswer.builder()
-                .top(top)
-                .bottom(bottom)
-                .left(left)
-                .right(right)
                 .confidence(answer.confidence == null ? null : probability(name, "confidence", answer.confidence))
                 .build();
     }

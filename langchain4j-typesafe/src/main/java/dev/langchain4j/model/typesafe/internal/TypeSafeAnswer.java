@@ -12,18 +12,6 @@ public class TypeSafeAnswer {
     public Double noul;
     public String choice;
     public Double score;
-
-    public Box box;
-
     public Map<String, Double> probabilities;
     public Double confidence;
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public static class Box {
-
-        public Double top;
-        public Double bottom;
-        public Double left;
-        public Double right;
-    }
 }
