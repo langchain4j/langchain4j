@@ -13,7 +13,6 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import java.util.List;
 
-import static dev.langchain4j.model.bedrock.TestedModels.thinkingDisabled;
 import static dev.langchain4j.model.bedrock.common.BedrockAiServicesIT.sleepIfNeeded;
 import static dev.langchain4j.model.chat.Capability.RESPONSE_FORMAT_JSON_SCHEMA;
 
@@ -21,8 +20,7 @@ import static dev.langchain4j.model.chat.Capability.RESPONSE_FORMAT_JSON_SCHEMA;
 class BedrockChatModelWithVisionIT extends AbstractChatModelIT {
 
     static ChatModel model = BedrockChatModel.builder()
-            .modelId("global.anthropic.claude-haiku-5-5")
-            .defaultRequestParameters(thinkingDisabled().build())
+            .modelId("us.anthropic.claude-haiku-4-5-20251001-v1:0")
             .logRequests(false) // images are huge in logs
             .logResponses(true)
             .build();
@@ -47,8 +45,7 @@ class BedrockChatModelWithVisionIT extends AbstractChatModelIT {
         BedrockChatModel.Builder builder = BedrockChatModel.builder().defaultRequestParameters(parameters);
         if (parameters.modelName() == null) {
             // Claude excludes the stop sequence from the response, as should_respect_stopSequences_* expects
-            builder.modelId("global.anthropic.claude-haiku-5-5")
-                    .defaultRequestParameters(thinkingDisabled().overrideWith(parameters).build());
+            builder.modelId("us.anthropic.claude-haiku-4-5-20251001-v1:0");
         }
         return builder.build();
     }

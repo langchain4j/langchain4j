@@ -971,7 +971,8 @@ public class ToolService {
             TokenUsage aggregateTokenUsage,
             ToolApprovalRequest toolApprovalRequest,
             List<ChatMessage> messages,
-            ChatRequest lastChatRequest) {
+            ChatRequest lastChatRequest,
+            ToolServiceContext toolServiceContext) {
         return ToolServiceResult.builder()
                 .intermediateResponses(intermediateResponses)
                 .finalResponse(chatResponse)
@@ -980,6 +981,7 @@ public class ToolService {
                 .messages(messages)
                 .lastChatRequest(lastChatRequest)
                 .toolApprovalRequest(toolApprovalRequest)
+                .toolServiceContext(toolServiceContext)
                 .build();
     }
 
@@ -1557,7 +1559,8 @@ public class ToolService {
                             aggregateTokenUsage,
                             suspension.get(),
                             chatMemory == null ? messages : List.of(),
-                            lastChatRequest);
+                            lastChatRequest,
+                            toolServiceContext);
                 }
             }
 
@@ -1585,6 +1588,7 @@ public class ToolService {
                     decidedRound);
 
             List<ToolExecutionRoundCall> calls = ToolExecutionRound.callsOf(round);
+            int executionsBeforeRound = toolExecutions.size();
             ToolResultsOutcome outcome =
                     processToolResults(context, calls, toolExecutions, invocationContext, toolServiceContext);
 
@@ -1610,7 +1614,12 @@ public class ToolService {
                     intermediateResponses.add(chatResponse);
                 }
                 return immediateToolServiceResult(
-                        intermediateResponses, toolExecutions, aggregateTokenUsage, lastChatRequest);
+                        intermediateResponses,
+                        toolExecutions,
+                        toolExecutions.subList(executionsBeforeRound, toolExecutions.size()),
+                        aggregateTokenUsage,
+                        lastChatRequest,
+                        toolServiceContext);
             }
 
             NextChatRequest next = prepareNextChatRequest(
@@ -1640,7 +1649,8 @@ public class ToolService {
                 toolExecutions,
                 aggregateTokenUsage,
                 chatMemory == null ? messages : List.of(),
-                lastChatRequest);
+                lastChatRequest,
+                toolServiceContext);
     }
 
     /**
@@ -1974,22 +1984,23 @@ public class ToolService {
                                                     CompletableFuture.failedFuture(new CancellationException()));
                                 }
                                 return suspension.isPresent()
-                                        ? CompletableFuture.completedFuture(suspendedToolServiceResult(
-                                                chatResponse,
-                                                intermediateResponses,
-                                                toolExecutions,
-                                                aggregateTokenUsage,
-                                                suspension.get(),
-                                                chatMemory == null ? accumulator : List.of(),
-                                                lastChatRequest))
-                                        : executeCalls(
-                                                chatResponse,
-                                                round,
-                                                parameters,
-                                                toolServiceContext,
-                                                aggregateTokenUsage,
-                                                roundTripsLeft,
-                                                accumulator);
+                                    ? CompletableFuture.completedFuture(suspendedToolServiceResult(
+                                            chatResponse,
+                                            intermediateResponses,
+                                            toolExecutions,
+                                            aggregateTokenUsage,
+                                            suspension.get(),
+                                            chatMemory == null ? accumulator : List.of(),
+                                            lastChatRequest,
+                                            toolServiceContext))
+                                    : executeCalls(
+                                            chatResponse,
+                                            round,
+                                            parameters,
+                                            toolServiceContext,
+                                            aggregateTokenUsage,
+                                            roundTripsLeft,
+                                            accumulator);
                             });
                         });
             }
@@ -2015,7 +2026,8 @@ public class ToolService {
                                     toolExecutions,
                                     aggregateTokenUsage,
                                     chatMemory == null ? accumulator : List.of(),
-                                    lastChatRequest));
+                                    lastChatRequest,
+                                    toolServiceContext));
                         }
 
                         return executeCalls(
@@ -2144,6 +2156,7 @@ public class ToolService {
                         firstError instanceof CancellationException ? firstError : new CancellationException());
             }
 
+            int executionsBeforeRound = toolExecutions.size();
             ToolResultsOutcome outcome = (firstError == null)
                     ? processToolResults(context, calls, toolExecutions, invocationContext, toolServiceContext)
                     : processToolResultsOfFailedRound(
@@ -2201,8 +2214,10 @@ public class ToolService {
                                         return CompletableFuture.completedFuture(immediateToolServiceResult(
                                                 intermediateResponses,
                                                 toolExecutions,
+                                                toolExecutions.subList(executionsBeforeRound, toolExecutions.size()),
                                                 aggregateTokenUsage,
-                                                lastChatRequest));
+                                                lastChatRequest,
+                                                toolServiceContext));
                                     }
                                     return callModelAndContinue(
                                             parameters,
@@ -2628,7 +2643,8 @@ public class ToolService {
      * Builds the next round's {@link ChatRequest}, shared by every AI Service mode: given the already-resolved
      * {@code messages} to send (see {@link #resolveMessagesForNextRequest}), it refreshes dynamic tool providers,
      * folds in any tools found by tool search, overrides the tool specifications on the carried-forward
-     * {@code parameters}, applies the chat-request transformer, and fires the {@link AiServiceRequestIssuedEvent}.
+     * {@code parameters}, which default to the {@link ToolServiceContext#requestParametersAfterTools()} of the
+     * context, applies the chat-request transformer, and fires the {@link AiServiceRequestIssuedEvent}.
      * Reading the messages from memory is left to each mode (synchronously or composed) so this method performs no
      * memory I/O. Each mode supplies how the returned request is actually dispatched.
      *
@@ -2689,6 +2705,11 @@ public class ToolService {
         if (toolSearchService != null) {
             toolServiceContext = ToolSearchService.addFoundTools(toolServiceContext, toolResults);
         }
+        ChatRequestParameters parametersAfterTools = toolServiceContext.requestParametersAfterTools();
+        if (parametersAfterTools != null) {
+            // under the parameters of the invocation, which win
+            parameters = parameters.defaultedBy(parametersAfterTools);
+        }
         parameters = parameters.overrideWith(ChatRequestParameters.builder()
                 .toolSpecifications(toolServiceContext.effectiveTools())
                 .build());
@@ -2703,19 +2724,27 @@ public class ToolService {
         return new NextChatRequest(chatRequest, messages, toolServiceContext, parameters);
     }
 
+    /**
+     * @param lastRoundToolExecutions the tool executions of the LLM response that ended the loop
+     * @param toolServiceContext      the context of the tools when the loop ended
+     */
     private static ToolServiceResult immediateToolServiceResult(
             List<ChatResponse> intermediateResponses,
             List<ToolExecution> toolExecutions,
+            List<ToolExecution> lastRoundToolExecutions,
             TokenUsage aggregateTokenUsage,
-            ChatRequest lastChatRequest) {
+            ChatRequest lastChatRequest,
+            ToolServiceContext toolServiceContext) {
         ChatResponse finalResponse = intermediateResponses.remove(intermediateResponses.size() - 1);
         return ToolServiceResult.builder()
                 .intermediateResponses(intermediateResponses)
                 .finalResponse(finalResponse)
                 .toolExecutions(toolExecutions)
+                .lastRoundToolExecutions(lastRoundToolExecutions)
                 .aggregateTokenUsage(aggregateTokenUsage)
                 .immediateToolReturn(true)
                 .lastChatRequest(lastChatRequest)
+                .toolServiceContext(toolServiceContext)
                 .build();
     }
 
@@ -2729,7 +2758,8 @@ public class ToolService {
             List<ToolExecution> toolExecutions,
             TokenUsage aggregateTokenUsage,
             List<ChatMessage> messages,
-            ChatRequest lastChatRequest) {
+            ChatRequest lastChatRequest,
+            ToolServiceContext toolServiceContext) {
         return ToolServiceResult.builder()
                 .intermediateResponses(intermediateResponses)
                 .finalResponse(finalResponse)
@@ -2737,6 +2767,7 @@ public class ToolService {
                 .aggregateTokenUsage(aggregateTokenUsage)
                 .messages(messages)
                 .lastChatRequest(lastChatRequest)
+                .toolServiceContext(toolServiceContext)
                 .build();
     }
 
@@ -4354,7 +4385,8 @@ public class ToolService {
             return CompletableFuture.completedFuture(
                     toolErrorResult(e, toolRequest, invocationContext, argumentsErrorHandler, executionErrorHandler));
         } catch (Exception handlerException) {
-            return CompletableFuture.failedFuture(handlerException);
+            // also a checked exception that the handler did not declare, which fails the call as the blocking modes do
+            return CompletableFuture.failedFuture(ToolErrors.asRuntimeException(handlerException));
         }
     }
 

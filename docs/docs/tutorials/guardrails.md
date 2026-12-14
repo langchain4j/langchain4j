@@ -1,7 +1,7 @@
 ---
 sidebar_position: 12
 toc_max_heading_level: 5
-description: "Check and fix what goes into and comes out of an LLM with input and output guardrails in AI Services: rewrite, fail, retry or reprompt."
+description: "Guardrails for LLM applications in Java: check and fix what goes into and comes out of the LLM in AI Services, and rewrite, fail, retry or reprompt."
 ---
 
 import Tabs from '@theme/Tabs';

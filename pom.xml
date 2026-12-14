@@ -160,6 +160,17 @@
     </properties>
 
     <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <!-- the version for the CI compliance job, which calls this plugin by groupId:artifactId only;
+                         without it, Maven looks the version up on Maven Central, and fails when Central is unreachable -->
+                    <groupId>org.honton.chas</groupId>
+                    <artifactId>license-maven-plugin</artifactId>
+                    <version>0.0.6</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -233,7 +244,7 @@
             <extension>
                 <groupId>io.github.gitflow-incremental-builder</groupId>
                 <artifactId>gitflow-incremental-builder</artifactId>
-                <version>4.8.1</version>
+                <version>5.0.0</version>
             </extension>
         </extensions>
     </build>

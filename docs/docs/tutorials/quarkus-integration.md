@@ -1,6 +1,6 @@
 ---
 sidebar_position: 24
-description: "Use LangChain4j in Quarkus with the Quarkus LangChain4j extension: declarative AI Services, configuration properties, native images and Dev UI."
+description: "Build LLM-powered Java applications with Quarkus: the Quarkus LangChain4j extension adds declarative AI Services, configuration properties, native images and Dev UI."
 ---
 
 # Quarkus Integration

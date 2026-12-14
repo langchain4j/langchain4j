@@ -7,15 +7,13 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import java.util.List;
 
-import static dev.langchain4j.model.bedrock.TestedModels.thinkingDisabled;
 import static dev.langchain4j.model.chat.Capability.RESPONSE_FORMAT_JSON_SCHEMA;
 
 @EnabledIfEnvironmentVariable(named = "AWS_SECRET_ACCESS_KEY", matches = ".+")
 class BedrockAiServiceWithJsonSchemaIT extends AbstractAiServiceWithJsonSchemaIT {
 
     static ChatModel model = BedrockChatModel.builder()
-            .modelId("global.anthropic.claude-haiku-5-5")
-            .defaultRequestParameters(thinkingDisabled().build())
+            .modelId("us.anthropic.claude-haiku-4-5-20251001-v1:0")
             .supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA)
             .logRequests(true)
             .logResponses(true)

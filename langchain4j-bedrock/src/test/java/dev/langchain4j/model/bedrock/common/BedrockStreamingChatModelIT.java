@@ -81,7 +81,7 @@ class BedrockStreamingChatModelIT extends AbstractStreamingChatModelIT {
     }
 
     protected String customModelName() {
-        return "global.anthropic.claude-haiku-5-5";
+        return "us.anthropic.claude-haiku-4-5-20251001-v1:0";
     }
 
     @Override
@@ -286,7 +286,7 @@ class BedrockStreamingChatModelIT extends AbstractStreamingChatModelIT {
 
     @Test
     void should_call_tool_with_chunked_parameters() {
-        StreamingChatModel model = TestedModels.STREAMING_CLAUDE_HAIKU_5_5;
+        StreamingChatModel model = TestedModels.STREAMING_CLAUDE_HAIKU_4_5;
 
         UserMessage userMessage = userMessage(
                 "Create a clear timeline to be displayed in mermaid.live with iconic dinosaurs and major milestones of the Mesozoic era.");

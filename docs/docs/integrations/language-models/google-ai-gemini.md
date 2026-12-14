@@ -1,5 +1,6 @@
 ---
 sidebar_position: 7
+description: "Use Google Gemini models in Java with the Gemini API: chat and streaming, tools, structured outputs, thinking, multimodal input, files, caching and batches."
 ---
 
 # Google AI Gemini
