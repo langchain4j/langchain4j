@@ -333,7 +333,7 @@ Team team = supportDesk.route(ticket, DecisionRequestParameters.builder()
 
 Often the answer depends on rules: what counts as spam, what a community allows, when a ticket is urgent.
 The model uses such rules wherever they appear, in the question or in the input,
-so Decision Services have no separate attributes for them. Use whichever is simpler:
+so `@Decide` has no separate attributes for them. Use whichever is simpler:
 
 - **Rules that never change** belong in the question.
   Java text blocks keep longer questions readable:
@@ -345,6 +345,21 @@ so Decision Services have no separate attributes for them. Use whichever is simp
         No: a genuine opinion, question or complaint, even if it is rude.""")
 boolean isSpam(String comment);
 ```
+
+- **Rules that apply to all questions of the service**, such as definitions of terms or what to ignore in the input,
+  are set once with `instructions(...)` on the builder, and are sent with every request
+  (see [Instructions for all questions](/tutorials/decision-models#instructions-for-all-questions)):
+
+```java
+SupportDesk supportDesk = DecisionServices.builder(SupportDesk.class)
+        .decisionModel(decisionModel)
+        .instructions("The tickets come from users of an invoicing app. "
+                + "An 'export' is a PDF export of an invoice. Ignore greetings and signatures.")
+        .build();
+```
+
+  Only put text you trust in the instructions: text written by users, or taken from documents or tool results,
+  belongs in the arguments of the methods.
 
 - **Rules that differ per call** (per customer, per tenant, loaded from a database or from configuration)
   are passed as a parameter, and are sent as part of the input:

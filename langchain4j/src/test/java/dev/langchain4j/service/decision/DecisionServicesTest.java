@@ -393,6 +393,82 @@ class DecisionServicesTest {
         boolean isSpam(@V("message") String message, DecisionRequestParameters parameters);
     }
 
+    // instructions
+
+    @Test
+    void should_send_instructions_with_every_request() {
+
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9).thenRepeats();
+        SpamFilter spamFilter = DecisionServices.builder(SpamFilter.class)
+                .decisionModel(model)
+                .instructions("The messages come from a forum about gardening.")
+                .build();
+
+        spamFilter.isSpam("Buy cheap seeds!");
+        spamFilter.isSpam("My tomatoes are yellow.");
+
+        assertThat(model.requests())
+                .extracting(DecisionRequest::instructions)
+                .containsExactly(
+                        "The messages come from a forum about gardening.",
+                        "The messages come from a forum about gardening.");
+    }
+
+    @Test
+    void should_send_instructions_with_async_requests() {
+
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9);
+        AsyncSpamFilter spamFilter = DecisionServices.builder(AsyncSpamFilter.class)
+                .decisionModel(model)
+                .instructions("The messages come from a forum about gardening.")
+                .build();
+
+        assertThat(spamFilter.isSpam("Buy cheap seeds!", null).join()).isTrue();
+
+        assertThat(model.request().instructions()).isEqualTo("The messages come from a forum about gardening.");
+    }
+
+    @Test
+    void should_send_no_instructions_by_default() {
+
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9);
+        SpamFilter spamFilter = DecisionServices.create(SpamFilter.class, model);
+
+        spamFilter.isSpam("Buy cheap seeds!");
+
+        assertThat(model.request().instructions()).isNull();
+    }
+
+    @Test
+    void should_keep_the_instructions_of_a_request_built_by_a_framework() throws Exception {
+
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9);
+        DecisionMethod method = DecisionMethod.from(SpamFilter.class.getMethod("isSpam", String.class));
+        DecisionServiceConfig config = DecisionServiceConfig.builder()
+                .serviceInterface(SpamFilter.class)
+                .decisionModel(model)
+                .instructions("service instructions")
+                .build();
+        DecisionRequest request = method.toRequest(new Object[] {"Buy cheap seeds!"}).toBuilder()
+                .instructions("request instructions")
+                .build();
+
+        method.invokeWithResponse(config, request);
+
+        assertThat(model.request().instructions()).isEqualTo("request instructions");
+    }
+
+    @Test
+    void should_reject_blank_instructions() {
+
+        assertThatThrownBy(() -> DecisionServices.builder(SpamFilter.class)
+                        .decisionModel(MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9))
+                        .instructions(" ")
+                        .build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("instructions");
+    }
+
     @Test
     void should_pass_request_parameters_and_not_send_them_as_input() {
 
