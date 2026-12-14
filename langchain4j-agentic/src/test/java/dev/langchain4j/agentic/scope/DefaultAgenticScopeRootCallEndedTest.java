@@ -54,7 +54,7 @@ class DefaultAgenticScopeRootCallEndedTest {
         });
         scope.writeState("late", response);
         response.onComplete(completed -> {
-            scope.asyncEnded("late", completed);
+            scope.asyncEnded(pending("lateAgent", "late"), completed);
             ended.countDown();
         });
 
@@ -82,7 +82,7 @@ class DefaultAgenticScopeRootCallEndedTest {
             return "stale";
         });
         response.onComplete(completed -> {
-            scope.asyncEnded("key", completed);
+            scope.asyncEnded(pending("keyAgent", "key"), completed);
             ended.countDown();
         });
         scope.writeState("key", "fresh");
@@ -157,7 +157,7 @@ class DefaultAgenticScopeRootCallEndedTest {
             registry.evict("session-1", null);
             release.countDown();
             response.blockingGet();
-            scope.asyncEnded("late", response);
+            scope.asyncEnded(pending("lateAgent", "late"), response);
 
             assertThat(store.getJson(key)).isNull();
         } finally {
@@ -176,7 +176,7 @@ class DefaultAgenticScopeRootCallEndedTest {
             return "late";
         });
         scope.writeState("late", response);
-        scope.asyncPending("lateAgent", "late", response);
+        scope.asyncPending(pending("lateAgent", "late"), response);
         scope.rootCallEnded(null, null, false);
 
         CompletableFuture<Void> nextCall = CompletableFuture.runAsync(() -> scope.rootCallStarted(null));
@@ -198,7 +198,7 @@ class DefaultAgenticScopeRootCallEndedTest {
             throw new IllegalStateException("sandbox unavailable");
         });
         scope.writeState("fix", response);
-        scope.asyncPending("remediate", "fix", response);
+        scope.asyncPending(pending("remediate", "fix"), response);
         scope.rootCallEnded(null, null, false);
 
         // kept during the call that produced it, so that a reader of the result fails
@@ -208,6 +208,31 @@ class DefaultAgenticScopeRootCallEndedTest {
 
         // dropped at the next root call, as the saved copy of a persistent scope would have dropped it
         assertThat(scope.hasState("fix")).isFalse();
+    }
+
+    @Test
+    void async_agent_that_completed_before_it_is_tracked_while_the_scope_cannot_be_saved_does_not_block_its_tracker() {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        AgenticScopeRegistry registry = new AgenticScopeRegistry("root", store);
+        DefaultAgenticScope scope = registry.create("session-1");
+        scope.rootCallStarted(registry);
+        scope.rootCallEnded(registry, null, false);
+        AsyncResponse<String> response = new AsyncResponse<>(() -> "late");
+        response.blockingGet();
+        scope.writeState("late", response);
+
+        // what the loop of an agentic system still running after its root call does: it tracks the agent together
+        // with the state of its planner, while the scope cannot be saved, and then saves the scope
+        CompletableFuture<Void> tracker = CompletableFuture.runAsync(() -> {
+            scope.withoutBeingSaved(() -> scope.asyncPending(pending("lateAgent", "late"), response));
+            scope.save(AgenticScopeCheckpoint.Event.AGENT_COMPLETED, "lateAgent", "lateAgent");
+        });
+
+        assertThatCode(() -> tracker.get(10, TimeUnit.SECONDS)).doesNotThrowAnyException();
+        assertThat(scope.state().get("late")).isEqualTo("late");
+        assertThat(store.getJson(new AgenticScopeKey("root", "session-1")))
+                .contains("\"late\":\"late\"")
+                .doesNotContain("pendingAsyncInvocations");
     }
 
     @Test
@@ -225,7 +250,7 @@ class DefaultAgenticScopeRootCallEndedTest {
             });
             scope.rootCallStarted(registry);
             scope.writeState("late", response);
-            scope.asyncPending("lateAgent", "late", response);
+            scope.asyncPending(pending("lateAgent", "late"), response);
 
             scope.rootCallSuspended(registry, null);
 
@@ -390,5 +415,9 @@ class DefaultAgenticScopeRootCallEndedTest {
             Thread.currentThread().interrupt();
             throw new RuntimeException(e);
         }
+    }
+
+    private static PendingAsyncInvocation pending(String agentName, String outputKey) {
+        return new PendingAsyncInvocation(agentName, agentName, agentName, outputKey, java.util.Map.of(), false);
     }
 }

@@ -4,6 +4,7 @@ import static dev.langchain4j.agentic.resume.ResumeConformance.assertSoundResume
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
 import dev.langchain4j.agentic.resume.ResumeConformance.AgentRuns;
@@ -406,5 +407,106 @@ class SupervisorResumeTest {
                 .contains("\"agentName\":\"second\"")
                 .doesNotContain("conversation")
                 .doesNotContain(PLANNER_PROMPT);
+    }
+
+    // ── A supervisor and nested systems ──
+
+    public interface Workflow {
+
+        @Agent
+        String run(@MemoryId String memoryId, @V("input") String input);
+    }
+
+    /** A sequence of two steps that the model of {@link #plannerModel()} sees as the agent "first". */
+    private static Object nestedFirst(AgentRuns runs) {
+        return AgenticServices.sequenceBuilder()
+                .name("first")
+                .description("Does the first part of the work")
+                .subAgents(
+                        AgenticServices.agentAction(scope -> {
+                            scope.writeState("firstStep", "firstStep-done");
+                            if (runs != null) {
+                                runs.completed("firstStep");
+                            }
+                        }),
+                        AgenticServices.agentAction(scope -> {
+                            scope.writeState("firstOut", "first-done");
+                            if (runs != null) {
+                                runs.completed("secondStep");
+                            }
+                        }))
+                .outputKey("firstOut")
+                .build();
+    }
+
+    private static Supervisor supervisorWithANestedSequence(
+            MockChatModel model, AgentRuns runs, JsonInMemoryAgenticScopeStore store) {
+        return AgenticServices.supervisorBuilder(Supervisor.class)
+                .chatModel(model)
+                .responseStrategy(SupervisorResponseStrategy.LAST)
+                .contextGenerationStrategy(SupervisorContextStrategy.CHAT_MEMORY)
+                .subAgents(nestedFirst(runs), worker(runs, "second"))
+                .agenticScopeStore(store)
+                .build();
+    }
+
+    @Test
+    void supervisor_with_a_nested_sequence() {
+        assertSoundResume(runs ->
+                supervisorWithANestedSequence(plannerModel(), runs, null).invoke(MEMORY_ID, "do the work"));
+    }
+
+    @Test
+    void supervisor_nested_in_a_sequence() {
+        assertSoundResume(runs -> AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.agentAction(scope -> {
+                            scope.writeState("request", "do the work");
+                            runs.completed("request");
+                        }),
+                        AgenticServices.supervisorBuilder()
+                                .chatModel(plannerModel())
+                                .responseStrategy(SupervisorResponseStrategy.LAST)
+                                .contextGenerationStrategy(SupervisorContextStrategy.CHAT_MEMORY)
+                                .subAgents(worker(runs, "first"), worker(runs, "second"))
+                                .outputKey("supervised")
+                                .build(),
+                        AgenticServices.agentAction(scope -> {
+                            scope.writeState("out", "out(" + scope.readState("supervised") + ")");
+                            runs.completed("after");
+                        }))
+                .outputKey("out")
+                .build()
+                .run(MEMORY_ID, "in"));
+    }
+
+    @Test
+    void supervisor_resumed_inside_its_first_nested_agent_does_not_ask_its_model_again() {
+        RecordingStore store = new RecordingStore(null);
+        MockChatModel model = plannerModel();
+        assertThat(supervisorWithANestedSequence(model, null, store).invoke(MEMORY_ID, "do the work"))
+                .isEqualTo("second-done");
+        assertThat(model.requests()).hasSize(3);
+
+        // the copy saved by the nested sequence after its first step, when no agent of the supervisor completed yet:
+        // it holds what the supervisor chose, and not only the position of the nested sequence
+        String insideTheNestedAgent = store.savedScopes.stream()
+                .filter(scope -> scope.contains("firstStep-done") && !scope.contains("first-done"))
+                .findFirst()
+                .orElseThrow();
+        assertThat(AgenticScopeSerializer.fromJson(insideTheNestedAgent).state().keySet())
+                .filteredOn(key -> key.startsWith("__planner_state_"))
+                .hasSize(2);
+
+        JsonInMemoryAgenticScopeStore storeAfterCrash = new JsonInMemoryAgenticScopeStore();
+        storeAfterCrash.save(
+                store.getAllKeys().iterator().next(), AgenticScopeSerializer.fromJson(insideTheNestedAgent));
+        MockChatModel modelAfterCrash = plannerModel();
+        assertThat(supervisorWithANestedSequence(modelAfterCrash, null, storeAfterCrash)
+                        .invoke(MEMORY_ID, "do the work"))
+                .isEqualTo("second-done");
+
+        // the model is not asked again for the choice it had made: only for the two that were left
+        assertThat(modelAfterCrash.requests()).hasSize(2);
     }
 }

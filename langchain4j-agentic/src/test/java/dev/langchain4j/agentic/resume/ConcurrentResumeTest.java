@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.UntypedAgent;
+import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import dev.langchain4j.agentic.scope.AgenticScopeConflictException;
 import dev.langchain4j.agentic.scope.AgenticScopeKey;
 import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
@@ -20,6 +23,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -82,6 +86,11 @@ class ConcurrentResumeTest {
         public Set<AgenticScopeKey> getAllKeys() {
             return json.keySet();
         }
+    }
+
+    /** Saves the scope through the registry it was created in or loaded from, as a step of an agentic system does. */
+    private static void save(DefaultAgenticScope scope) {
+        scope.save(AgenticScopeCheckpoint.Event.AGENT_COMPLETED, null, null);
     }
 
     @Test
@@ -151,6 +160,34 @@ class ConcurrentResumeTest {
     }
 
     @Test
+    void a_conflict_inside_a_nested_system_stops_the_call_whatever_the_error_handler() {
+        VersionedStore store = new VersionedStore();
+        List<String> ran = new CopyOnWriteArrayList<>();
+        UntypedAgent nested = AgenticServices.sequenceBuilder()
+                .subAgents(
+                        AgenticServices.agentAction(s -> {
+                            ran.add("b");
+                            // another instance loads the scope and saves it, while this one is in the nested system
+                            save(new AgenticScopeRegistry(Workflow.class.getName(), store).get("order-1"));
+                        }),
+                        AgenticServices.agentAction(s -> ran.add("c")))
+                .build();
+        Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
+                .agenticScopeStore(store)
+                .subAgents(
+                        AgenticServices.agentAction(s -> ran.add("a")),
+                        nested,
+                        AgenticServices.agentAction(s -> ran.add("d")))
+                .errorHandler(context -> ErrorRecoveryResult.result("recovered"))
+                .output(s -> "done")
+                .build();
+
+        // the step of the nested system is not saved, and that is no failure of an agent to recover from
+        assertThatThrownBy(() -> workflow.run("order-1", "in")).isInstanceOf(AgenticScopeConflictException.class);
+        assertThat(ran).containsExactly("a", "b");
+    }
+
+    @Test
     void a_failed_save_keeps_the_version_so_the_next_save_is_no_conflict() {
         AtomicBoolean failNext = new AtomicBoolean();
         VersionedStore store = new VersionedStore() {
@@ -167,10 +204,10 @@ class ConcurrentResumeTest {
         assertThat(scope.version()).isEqualTo(1);
 
         failNext.set(true);
-        assertThatThrownBy(() -> registry.update(scope)).hasMessage("store down");
+        assertThatThrownBy(() -> save(scope)).hasMessage("store down");
         assertThat(scope.version()).isEqualTo(1);
 
-        registry.update(scope);
+        save(scope);
         assertThat(scope.version()).isEqualTo(2);
         assertThat(registry.getInMemory("id")).isSameAs(scope);
     }
@@ -185,8 +222,8 @@ class ConcurrentResumeTest {
         DefaultAgenticScope firstScope = first.get("id");
         DefaultAgenticScope secondScope = second.get("id");
 
-        first.update(firstScope);
-        assertThatThrownBy(() -> second.update(secondScope))
+        save(firstScope);
+        assertThatThrownBy(() -> save(secondScope))
                 .isInstanceOf(AgenticScopeConflictException.class)
                 .isInstanceOf(LangChain4jException.class);
         assertThat(second.getInMemory("id")).isNull();
@@ -210,7 +247,7 @@ class ConcurrentResumeTest {
         };
         AgenticScopeRegistry registry = new AgenticScopeRegistry("agent", store);
         DefaultAgenticScope scope = registry.create("id");
-        registry.update(scope);
+        save(scope);
 
         assertThat(scope.version()).isZero();
         assertThat(registry.getInMemory("id")).isSameAs(scope);

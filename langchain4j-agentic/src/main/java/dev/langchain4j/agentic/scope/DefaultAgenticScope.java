@@ -22,6 +22,7 @@ import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.internal.UserMessageTransformer;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.planner.AgentInstance;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
@@ -44,7 +45,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Future;
-import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -74,6 +74,30 @@ public class DefaultAgenticScope implements AgenticScope {
     private final List<AgentInvocation> agentInvocations = new CopyOnWriteArrayList<>();
     private final List<AgentMessage> context = new CopyOnWriteArrayList<>();
 
+    /**
+     * The invocations of the asynchronous agents that did not complete yet, by {@link PendingAsyncInvocation#key()}.
+     * They are saved with the scope, which their responses are not, so that a root call on a scope that lost those
+     * responses invokes the agents again: see {@link #lostAsyncInvocations()}. Absent from the saved scope when
+     * there is none.
+     */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private final Map<String, PendingAsyncInvocation> pendingAsyncInvocations = new ConcurrentHashMap<>();
+
+    /**
+     * The id of the last checkpoint of this scope, in a store that keeps checkpoints: the ids of a scope are a
+     * sequence, saved with it so that it goes on after the scope is loaded from the store. It stays {@code null},
+     * and so absent from the saved scope, when the scope has no history.
+     */
+    private Long lastCheckpointId;
+
+    /**
+     * The chat memory of each agent as it was when its last invocation completed, by agent id: see
+     * {@link #recordChatMemory}. They are recorded only for a scope that has a history, so they are absent from the
+     * saved scope otherwise.
+     */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private final Map<String, RecordedChatMemory> chatMemories = new ConcurrentHashMap<>();
+
     private final transient Map<String, Object> agents = new ConcurrentHashMap<>();
     private final transient Map<String, Object> executionContexts = new ConcurrentHashMap<>();
     private final transient List<CompensableExecution> compensableExecutions =
@@ -98,10 +122,10 @@ public class DefaultAgenticScope implements AgenticScope {
     private final transient Map<CompletableFuture<Void>, String> runningAsyncAgents = new ConcurrentHashMap<>();
 
     /**
-     * The output keys of the asynchronous agents submitted on this instance of the scope, see
-     * {@link #asyncResponseLost(String)}.
+     * The asynchronous invocations submitted on this instance of the scope, by {@link PendingAsyncInvocation#key()},
+     * see {@link #lostAsyncInvocations()}.
      */
-    private final transient Set<String> asyncOutputKeysSubmitted = ConcurrentHashMap.newKeySet();
+    private final transient Set<String> asyncInvocationsSubmitted = ConcurrentHashMap.newKeySet();
 
     private transient boolean evicted;
 
@@ -112,6 +136,17 @@ public class DefaultAgenticScope implements AgenticScope {
      */
     @JsonInclude(NON_DEFAULT)
     private volatile long version;
+
+    /**
+     * Whether a call of the root agent is running on this scope, which is when it cannot be rolled back.
+     */
+    private transient volatile boolean rootCallRunning;
+
+    /**
+     * The registry this scope is registered in, through which it saves itself: set when the scope is created or
+     * loaded from the store, see {@link #attach(AgenticScopeRegistry)}.
+     */
+    private transient volatile AgenticScopeRegistry registry;
 
     private static Predicate<Object> serializableStateFilter = Predicate.not(DefaultAgenticScope::isProxy)
             .and(Predicate.not(DefaultAgenticScope::isTokenStream))
@@ -150,6 +185,14 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
+     * Replaces every argument of the pending asynchronous invocations with the one returned by the given converter,
+     * for a JSON codec adapting them before writing the scope or after reading it.
+     */
+    void replacePendingAsyncArguments(UnaryOperator<Object> converter) {
+        pendingAsyncInvocations.replaceAll((key, invocation) -> invocation.withArguments(converter));
+    }
+
+    /**
      * The state that is safe to persist. Public so that a JSON codec supplied through the SPI can
      * reach it from another package.
      */
@@ -165,6 +208,10 @@ public class DefaultAgenticScope implements AgenticScope {
         agentInvocations.forEach(invocation -> copy.agentInvocations.add(invocation.persistable()));
         copy.context.addAll(context);
         copy.version = version;
+        pendingAsyncInvocations.forEach(
+                (key, invocation) -> copy.pendingAsyncInvocations.put(key, invocation.persistable()));
+        copy.lastCheckpointId = lastCheckpointId;
+        copy.chatMemories.putAll(chatMemories);
         return copy;
     }
 
@@ -183,7 +230,7 @@ public class DefaultAgenticScope implements AgenticScope {
      * AgenticScope that is not in a frozen state. That's why the read lock is acquired for the first and a write lock
      * when the second happens.
      */
-    private final transient ReadWriteLock lock;
+    private final transient ReentrantReadWriteLock lock;
 
     DefaultAgenticScope(Kind kind) {
         this(Utils.randomUUID(), kind);
@@ -354,6 +401,14 @@ public class DefaultAgenticScope implements AgenticScope {
      * current value of its output key would.
      */
     public void rootCallStarted(AgenticScopeRegistry registry) {
+        rootCallRunning = true;
+        awaitRunningAsyncAgents();
+        compensableExecutions.clear();
+        dropFailedAsyncResponses();
+        registryAfterRootCall = null;
+    }
+
+    private void awaitRunningAsyncAgents() {
         if (!runningAsyncAgents.isEmpty()) {
             Map<CompletableFuture<Void>, String> running = Map.copyOf(runningAsyncAgents);
             LOG.debug(
@@ -362,10 +417,86 @@ public class DefaultAgenticScope implements AgenticScope {
                     running.values());
             running.keySet().forEach(CompletableFuture::join);
         }
-        compensableExecutions.clear();
+    }
+
+    private void dropFailedAsyncResponses() {
         withReadLock(() ->
                 state.values().removeIf(value -> value instanceof AsyncResponse<?> response && response.isFailed()));
-        registryAfterRootCall = null;
+    }
+
+    /**
+     * The asynchronous invocations that this scope has a record of and no response for: the ones that were still
+     * running when the scope was saved, in a scope that was loaded from the store since then, or whose content was
+     * replaced by the one of a saved copy. An instance that submitted an agent itself still holds its response or
+     * its result, or dropped its failure, so nothing is lost for it.
+     */
+    public List<PendingAsyncInvocation> lostAsyncInvocations() {
+        return pendingAsyncInvocations.values().stream()
+                .filter(invocation -> !asyncInvocationsSubmitted.contains(invocation.key()))
+                .filter(invocation -> !invocation.hasOutputKey() || !state.containsKey(invocation.outputKey()))
+                .toList();
+    }
+
+    /**
+     * Forgets a pending asynchronous invocation that cannot be invoked again.
+     */
+    public void dropAsyncInvocation(PendingAsyncInvocation invocation) {
+        withReadLock(() -> pendingAsyncInvocations.remove(invocation.key(), invocation));
+    }
+
+    /**
+     * Waits for the asynchronous agents of a previous root call that the starting one invoked again because their
+     * responses were lost, as {@link #rootCallStarted(AgenticScopeRegistry)} waits for the ones still running when
+     * nothing was lost. One that fails is logged and its response dropped, as the failed response of an agent of a
+     * previous call is, and the starting call goes on.
+     */
+    public void awaitAsyncAgentsInvokedAgain() {
+        awaitRunningAsyncAgents();
+        Map.copyOf(state).forEach((key, value) -> {
+            if (value instanceof AsyncResponse<?> response && response.isFailed() && response.reportFailureOnce()) {
+                try {
+                    response.blockingGet();
+                } catch (RuntimeException e) {
+                    LOG.warn(
+                            "Asynchronous agent producing '{}', invoked again for the previous call on AgenticScope"
+                                    + " '{}', failed",
+                            key,
+                            memoryId,
+                            e);
+                }
+            }
+        });
+        dropFailedAsyncResponses();
+    }
+
+    /**
+     * Runs the given action while this scope cannot be saved, so that what the action changes is in the same saved
+     * copies: all of it, or none. The action cannot save the scope either, so the caller saves it afterwards: an
+     * asynchronous agent that the action tracks, and that completed already, has its result settled without the
+     * save that would follow it, see {@link #asyncEnded(PendingAsyncInvocation, AsyncResponse)}.
+     */
+    public void withoutBeingSaved(Runnable action) {
+        withReadLock(action);
+    }
+
+    /**
+     * @return whether the current thread is running an action of {@link #withoutBeingSaved(Runnable)}. It holds the
+     *         read lock of this scope then, and asking for the write lock that a save takes would make it wait for
+     *         itself forever
+     */
+    private boolean cannotBeSavedByThisThread() {
+        return lock.getReadHoldCount() > 0;
+    }
+
+    /**
+     * Tells this scope that the call of the root agent started with {@link #rootCallStarted(AgenticScopeRegistry)}
+     * is over, however it ended. A call that ends or suspends tells it with {@link #rootCallEnded} or
+     * {@link #rootCallSuspended}; this is for the one that leaves in a way that neither of them sees, like a failure
+     * before its first agent is invoked, or an error that is not an exception: no call is running on the scope
+     * anymore, so it can be rolled back.
+     */
+    public void rootCallOver() {
+        rootCallRunning = false;
     }
 
     /**
@@ -378,6 +509,7 @@ public class DefaultAgenticScope implements AgenticScope {
      * before notifying, so that one left while the listener runs is notified again rather than never.
      */
     public void rootCallSuspended(AgenticScopeRegistry registry, AgentListener agentListener) {
+        rootCallRunning = false;
         Set<String> notifiedResponseIds = pendingResponseIds();
         onAgenticSystemSuspended(agentListener, this);
         Map.copyOf(state).forEach((key, value) -> {
@@ -401,6 +533,7 @@ public class DefaultAgenticScope implements AgenticScope {
      * the agentic system by one of them, which the call returned without noticing, is notified to the listener.
      */
     public void rootCallEnded(AgenticScopeRegistry registry, AgentListener agentListener, boolean failed) {
+        rootCallRunning = false;
         // ensure that all pending streaming and deferred responses are completed before ending the root call
         List<String> stillRunning = new ArrayList<>();
         Map.copyOf(state).forEach((key, value) -> {
@@ -427,7 +560,7 @@ public class DefaultAgenticScope implements AgenticScope {
             // saved now without the results still pending, and again when each of them arrives: the registry is
             // published before saving, so that a result arriving during the save is saved again by its agent
             registryAfterRootCall = registry;
-            flush(registry);
+            flush(registry, failed ? Event.CALL_FAILED : Event.CALL_ENDED, null, null, null, null);
         }
 
         compensableExecutions.clear();
@@ -467,20 +600,19 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
-     * Tracks the response of an asynchronous agent just written to this scope: its result takes the place of the
-     * response when it completes, see {@link #asyncEnded(String, AsyncResponse)}, and until then the next root call
-     * on this scope waits for it. Called after the write, so that the result of an agent completing before it is
-     * settled anyway.
+     * Tracks the invocation of an asynchronous agent whose response was just written to this scope: its result takes
+     * the place of the response when it completes, see {@link #asyncEnded(PendingAsyncInvocation, AsyncResponse)},
+     * until then the next root call on this scope waits for it, and the invocation is recorded, so that it is saved
+     * with the scope. Called after the write, so that the result of an agent completing before it is settled anyway.
      */
-    public void asyncPending(String agentName, String outputKey, AsyncResponse<?> response) {
-        if (outputKey != null && !outputKey.isBlank()) {
-            asyncOutputKeysSubmitted.add(outputKey);
-        }
+    public void asyncPending(PendingAsyncInvocation invocation, AsyncResponse<?> response) {
+        asyncInvocationsSubmitted.add(invocation.key());
+        withReadLock(() -> pendingAsyncInvocations.put(invocation.key(), invocation));
         CompletableFuture<Void> ended = new CompletableFuture<>();
-        runningAsyncAgents.put(ended, agentName);
+        runningAsyncAgents.put(ended, invocation.agentName());
         response.onComplete(completed -> {
             try {
-                asyncEnded(outputKey, completed);
+                asyncEnded(invocation, completed);
             } finally {
                 runningAsyncAgents.remove(ended);
                 ended.complete(null);
@@ -489,37 +621,34 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
-     * Tells whether the response of an asynchronous agent writing to the given output key, which was pending when
-     * this scope was saved, was lost with the instance of the scope that held it. That is the case when this
-     * instance was loaded from the store afterwards: it does not hold that response, which a saved copy never
-     * contains, and it has not seen that agent submitted. An instance that submitted the agent itself still holds
-     * its response or its result, or dropped its failure.
-     */
-    public boolean asyncResponseLost(String outputKey) {
-        return !state.containsKey(outputKey) && !asyncOutputKeysSubmitted.contains(outputKey);
-    }
-
-    /**
      * Completes an asynchronous agent, on the thread of its executor. Its result replaces the response under its
      * output key, if the key still holds that response, as reading it would have done, while a failure is left in
-     * place, so that reading it still fails, until the next root call on this scope drops it. A persistent scope
-     * whose root call already ended is then saved again, with the result.
+     * place, so that reading it still fails, until the next root call on this scope drops it. Its invocation is no
+     * longer pending, in the same saved copies that hold its result. A persistent scope whose root call already
+     * ended is then saved again, with the result.
+     * <p>
+     * An agent that completed before it was tracked is completed here by the thread that tracks it, see
+     * {@link #asyncPending(PendingAsyncInvocation, AsyncResponse)}. When that thread does it while the scope cannot
+     * be saved, as the loop of an agentic system does, the scope is not saved here: that thread saves it afterwards.
      */
-    public void asyncEnded(String outputKey, AsyncResponse<?> response) {
-        if (outputKey != null && !outputKey.isBlank() && !response.isFailed()) {
-            Object result = response.blockingGet();
-            withReadLock(() -> {
+    void asyncEnded(PendingAsyncInvocation invocation, AsyncResponse<?> response) {
+        withReadLock(() -> {
+            if (invocation.hasOutputKey() && !response.isFailed()) {
+                Object result = response.blockingGet();
                 if (result == null) {
-                    state.remove(outputKey, response);
+                    state.remove(invocation.outputKey(), response);
                 } else {
-                    state.replace(outputKey, response, result);
+                    state.replace(invocation.outputKey(), response, result);
                 }
-            });
-        }
+            }
+            // unless the agent was submitted again in the meantime, under the same key
+            pendingAsyncInvocations.computeIfPresent(
+                    invocation.key(), (key, pending) -> pending == invocation ? null : pending);
+        });
         AgenticScopeRegistry registry = registryAfterRootCall;
-        if (registry != null) {
+        if (registry != null && !cannotBeSavedByThisThread()) {
             try {
-                flush(registry);
+                flush(registry, Event.ASYNC_COMPLETED, null, invocation.agentName(), invocation.agentId(), null);
             } catch (RuntimeException e) {
                 LOG.error(
                         "Failed to save AgenticScope '{}' after the completion of its asynchronous agent", memoryId, e);
@@ -544,15 +673,243 @@ public class DefaultAgenticScope implements AgenticScope {
         }
     }
 
-    private void flush(AgenticScopeRegistry registry) {
+    /**
+     * Saves this scope through the given registry, unless it was evicted, as what happened to it: the event and the
+     * agent that the event is about describe the checkpoint, when the store keeps checkpoints.
+     *
+     * @return the checkpoint that was saved, or {@code null} when the scope has no history or was evicted
+     */
+    private AgenticScopeCheckpoint flush(
+            AgenticScopeRegistry registry,
+            Event event,
+            String name,
+            String agentName,
+            String agentId,
+            AgenticScopeCheckpoint.Source source) {
         lock.writeLock().lock();
         try {
-            if (!evicted) {
-                registry.update(this);
-            }
+            return evicted ? null : registry.save(this, event, name, agentName, agentId, source);
         } finally {
             lock.writeLock().unlock();
         }
+    }
+
+    boolean isPersistent() {
+        return kind == Kind.PERSISTENT;
+    }
+
+    /**
+     * The id of the next checkpoint of this scope. Called while the scope is being saved, under its write lock.
+     */
+    long nextCheckpointId() {
+        lastCheckpointId = lastCheckpointId == null ? 1 : lastCheckpointId + 1;
+        return lastCheckpointId;
+    }
+
+    @Override
+    public List<AgenticScopeCheckpoint> checkpoints() {
+        AgenticScopeRegistry registry = this.registry;
+        return registry == null ? List.of() : registry.checkpoints(this);
+    }
+
+    @Override
+    public AgenticScopeCheckpoint checkpoint(String name) {
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("The name of a checkpoint cannot be null or blank");
+        }
+        AgenticScopeCheckpoint checkpoint =
+                flush(registryOfHistory("save a checkpoint of"), Event.NAMED, name, null, null, null);
+        if (checkpoint == null) {
+            throw new IllegalStateException(
+                    "Cannot save a checkpoint of the AgenticScope '" + memoryId + "': it was evicted");
+        }
+        return checkpoint;
+    }
+
+    @Override
+    public void rollback(long checkpointId) {
+        AgenticScopeRegistry registry = registryOfHistory("roll back");
+        if (rootCallRunning) {
+            throw new IllegalStateException("Cannot roll back the AgenticScope '" + memoryId
+                    + "' while a call of the root agent is running on it");
+        }
+        registry.rollback(this, checkpointId);
+    }
+
+    @Override
+    public AgenticScope fork(long checkpointId, Object newMemoryId) {
+        return registryOfHistory("fork").fork(this, checkpointId, newMemoryId);
+    }
+
+    /**
+     * @return the registry of this scope, which has a history
+     * @throws IllegalStateException if this scope has no history, saying what it takes to have one
+     */
+    private AgenticScopeRegistry registryOfHistory(String operation) {
+        if (evicted) {
+            throw new IllegalStateException("Cannot " + operation + " the AgenticScope '" + memoryId + "': it was evicted");
+        }
+        AgenticScopeRegistry registry = this.registry;
+        if (kind != Kind.PERSISTENT || registry == null || !registry.keepsCheckpoints()) {
+            throw new IllegalStateException("Cannot " + operation + " the AgenticScope '" + memoryId
+                    + "': it has no history. A scope has checkpoints when it has a memory id and the store of its"
+                    + " agentic system keeps them, which is an AgenticScopeCheckpointStore, like the"
+                    + " InMemoryAgenticScopeStore.");
+        }
+        return registry;
+    }
+
+    /**
+     * Replaces the content of this scope with the one of the given copy of it, loaded from one of its checkpoints,
+     * saves the scope as rolled back, and then has the chat memories of its agents made the ones recorded in that
+     * copy. All of it happens while the scope cannot be saved by anything else. The checkpoint counter goes on, and
+     * what this instance knew of the asynchronous agents it submitted is forgotten: the ones that were running at
+     * the checkpoint are invoked again by the next root call, as on a scope loaded from the store.
+     * <p>
+     * The scope is saved before any chat memory is written. When that save fails, also because the store refuses it
+     * to an instance that no longer has the latest copy, the scope gets back the content it had and no chat memory
+     * was touched, so nothing changed. When a chat memory cannot be written afterwards, the scope is rolled back, in
+     * memory and in the store, and the failure is thrown: rolling back to the same checkpoint again writes the chat
+     * memories again.
+     *
+     * @return the checkpoint recording the rollback
+     */
+    AgenticScopeCheckpoint rolledBackTo(
+            DefaultAgenticScope content,
+            long checkpointId,
+            AgenticScopeRegistry registry,
+            Consumer<DefaultAgenticScope> chatMemoriesRestorer) {
+        awaitRunningAsyncAgents();
+        lock.writeLock().lock();
+        try {
+            if (evicted) {
+                throw new IllegalStateException("Cannot roll back the AgenticScope '" + memoryId + "': it was evicted");
+            }
+            if (rootCallRunning) {
+                throw new IllegalStateException("Cannot roll back the AgenticScope '" + memoryId
+                        + "' while a call of the root agent is running on it");
+            }
+            DefaultAgenticScope previous = new DefaultAgenticScope(memoryId, kind);
+            previous.takeContentOf(this);
+            Set<String> previouslySubmitted = Set.copyOf(asyncInvocationsSubmitted);
+            List<CompensableExecution> previousCompensations = new ArrayList<>(compensableExecutions);
+            takeContentOf(content);
+            asyncInvocationsSubmitted.clear();
+            compensableExecutions.clear();
+            AgenticScopeCheckpoint checkpoint;
+            boolean saved = false;
+            try {
+                checkpoint = registry.save(
+                        this,
+                        Event.ROLLED_BACK,
+                        null,
+                        null,
+                        null,
+                        new AgenticScopeCheckpoint.Source(memoryId, checkpointId));
+                saved = true;
+            } finally {
+                if (!saved) {
+                    takeContentOf(previous);
+                    asyncInvocationsSubmitted.addAll(previouslySubmitted);
+                    compensableExecutions.addAll(previousCompensations);
+                }
+            }
+            chatMemoriesRestorer.accept(this);
+            return checkpoint;
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    /**
+     * Makes what this scope holds and saves, which is its state, its agent invocations, its context, the pending
+     * invocations of its asynchronous agents and the recorded chat memories, the content of the given scope.
+     */
+    private void takeContentOf(DefaultAgenticScope other) {
+        state.clear();
+        state.putAll(other.state);
+        agentInvocations.clear();
+        agentInvocations.addAll(other.agentInvocations);
+        context.clear();
+        context.addAll(other.context);
+        pendingAsyncInvocations.clear();
+        pendingAsyncInvocations.putAll(other.pendingAsyncInvocations);
+        chatMemories.clear();
+        chatMemories.putAll(other.chatMemories);
+    }
+
+    /**
+     * A new scope with the content of the given one, loaded from a checkpoint, under another memory id: the memory
+     * id that the state holds becomes the new one, and all the recorded chat memories become the ones that the
+     * agents keep under it. It has no checkpoint yet, so its history starts from one.
+     *
+     * @param memoryIdKeys the keys under which a call of the root agent writes the memory id it is given
+     */
+    static DefaultAgenticScope forkOf(DefaultAgenticScope content, Object newMemoryId, Set<String> memoryIdKeys) {
+        DefaultAgenticScope fork = new DefaultAgenticScope(newMemoryId, Kind.PERSISTENT);
+        fork.takeContentOf(content);
+        memoryIdKeys.forEach(key -> fork.state.computeIfPresent(key, (name, memoryId) -> newMemoryId));
+        fork.chatMemories.replaceAll((agentId, recorded) -> RecordedChatMemory.ofTheScope(recorded.messages()));
+        return fork;
+    }
+
+    /**
+     * Saves this scope, just created as a fork of the given checkpoint, as the first checkpoint of its history.
+     */
+    void savedAsForkOf(AgenticScopeCheckpoint.Source source, AgenticScopeRegistry registry) {
+        flush(registry, Event.FORKED, null, null, null, source);
+    }
+
+    /**
+     * Forgets the chat memories recorded in this scope, a fork that is being taken back: an agent asked to restore
+     * its chat memory for it then clears the one it was given.
+     */
+    void forgetRecordedChatMemories() {
+        chatMemories.clear();
+    }
+
+    /**
+     * @return whether the chat memories of the agents are recorded in this scope, which they are when it has a
+     *         history
+     */
+    public boolean recordsChatMemories() {
+        AgenticScopeRegistry registry = this.registry;
+        return kind == Kind.PERSISTENT && registry != null && registry.keepsCheckpoints();
+    }
+
+    /**
+     * Records the messages that the chat memory of an agent holds now that an invocation of that agent completed,
+     * so that they are saved with the next checkpoints of this scope, if it has a history. An agent completing after
+     * the root call ended, like one streaming its answer, has the scope saved again, unless it is an asynchronous
+     * agent, whose completion saves it anyway.
+     *
+     * @param chatMemoryId the id that the invocation used for its chat memory
+     */
+    public void recordChatMemory(String agentId, String agentName, Object chatMemoryId, List<ChatMessage> messages) {
+        if (!recordsChatMemories()) {
+            return;
+        }
+        RecordedChatMemory recorded = memoryId.equals(chatMemoryId)
+                ? RecordedChatMemory.ofTheScope(new ArrayList<>(messages))
+                : new RecordedChatMemory(chatMemoryId, new ArrayList<>(messages));
+        withReadLock(() -> chatMemories.put(agentId, recorded));
+        AgenticScopeRegistry registry = registryAfterRootCall;
+        boolean savedByItsCompletion = pendingAsyncInvocations.values().stream()
+                .anyMatch(invocation -> agentId.equals(invocation.agentId()));
+        if (registry != null && !savedByItsCompletion) {
+            try {
+                flush(registry, Event.ASYNC_COMPLETED, null, agentName, agentId, null);
+            } catch (RuntimeException e) {
+                LOG.error("Failed to save AgenticScope '{}' after the completion of its agent '{}'", memoryId, agentName, e);
+            }
+        }
+    }
+
+    /**
+     * @return the chat memory recorded for the agent with the given id, or {@code null} when there is none
+     */
+    public RecordedChatMemory recordedChatMemory(String agentId) {
+        return chatMemories.get(agentId);
     }
 
     private void registerContextFromChatMemory(String agentName, String agentId, ChatMemory chatMemory) {
@@ -731,15 +1088,27 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
-     * Checkpoints the current state of this scope by persisting it to the store.
-     * This is a no-op for non-persistent scopes. For persistent scopes, it acquires
-     * the write lock and flushes the current state to the store.
-     *
-     * @param registry the registry managing this scope's persistence
+     * Binds this scope to the registry it is registered in, which is the one of the root agent of its agentic
+     * system.
      */
-    public void checkpoint(AgenticScopeRegistry registry) {
-        if (kind == Kind.PERSISTENT) {
-            flush(registry);
+    void attach(AgenticScopeRegistry registry) {
+        this.registry = registry;
+    }
+
+    /**
+     * Saves the current state of this scope to the store of its agentic system. This is a no-op for a scope that
+     * is not persistent. For a persistent one, it acquires the write lock and flushes the current state to the
+     * store. It is called after each step by the execution loop of every agentic system working on this scope: the
+     * root one, and the ones nested in it.
+     *
+     * @param event what the scope is saved for, which describes the checkpoint when the store keeps checkpoints
+     * @param agentName the name of the agent that the event is about
+     * @param agentId the id of that agent
+     */
+    public void save(Event event, String agentName, String agentId) {
+        AgenticScopeRegistry registry = this.registry;
+        if (kind == Kind.PERSISTENT && registry != null) {
+            flush(registry, event, null, agentName, agentId, null);
         }
     }
 

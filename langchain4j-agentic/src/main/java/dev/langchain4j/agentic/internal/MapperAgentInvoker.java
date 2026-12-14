@@ -61,6 +61,20 @@ public class MapperAgentInvoker extends AbstractAgentInvoker {
     }
 
     @Override
+    public boolean replaysRecordedArguments() {
+        return true;
+    }
+
+    /**
+     * An instance is created by the planner of its mapper for one item, so it is not in the tree of the agentic
+     * system: the agent to invoke again is the one it wraps, with the arguments of the instance, which hold its item.
+     */
+    @Override
+    public String asyncReplayTargetId() {
+        return agent.agentId();
+    }
+
+    @Override
     public AgentInvocationArguments toInvocationArguments(AgenticScope agenticScope) throws MissingArgumentException {
         if (injectionKey == null) {
             return AgentUtil.agentInvocationArguments(agenticScope, arguments());

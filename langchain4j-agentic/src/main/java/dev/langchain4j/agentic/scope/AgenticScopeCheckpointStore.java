@@ -1,0 +1,90 @@
+package dev.langchain4j.agentic.scope;
+
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * An {@link AgenticScopeStore} that keeps the copies of a scope it is given, as its
+ * {@link AgenticScopeCheckpoint checkpoints}, instead of only the latest one. A scope saved in such a store has a
+ * history, which {@link AgenticScope#checkpoints()} lists, and can be rolled back to a checkpoint or forked from one.
+ * <p>
+ * For a store of this kind the framework calls {@link #saveCheckpoint} wherever it calls
+ * {@link AgenticScopeStore#save} for another one, so each step of an agentic system is one write. When the store
+ * {@link #checksVersion() checks versions}, that is the {@code saveCheckpoint} taking the expected version.
+ * {@link AgenticScopeStore#delete} also deletes the checkpoints of the scope.
+ * <p>
+ * The store decides how many checkpoints it keeps. One that it discarded is no longer returned by
+ * {@link #checkpoints}, and cannot be loaded. A store that has to discard should keep the checkpoints that are most
+ * useful to go back to for the longest: the ones saved for an agent go first, then the ones saved when a call of the
+ * root agent ended, and the {@link AgenticScopeCheckpoint.Event#NAMED named} ones last.
+ * <p>
+ * Like any store it must be thread-safe, see {@link AgenticScopeStore}.
+ */
+public interface AgenticScopeCheckpointStore extends AgenticScopeStore {
+
+    /**
+     * Saves the given scope as the one that {@link #load} returns for its key, and keeps it as the given checkpoint,
+     * in one operation.
+     *
+     * @param key the key of the scope
+     * @param checkpoint what identifies and describes the copy to keep
+     * @param agenticScope the scope to save
+     */
+    void saveCheckpoint(AgenticScopeKey key, AgenticScopeCheckpoint checkpoint, DefaultAgenticScope agenticScope);
+
+    /**
+     * Saves the given scope and keeps it as the given checkpoint, in one operation, only if the copy that
+     * {@link #load} returns for its key still has the given version. Called instead of
+     * {@link #saveCheckpoint(AgenticScopeKey, AgenticScopeCheckpoint, DefaultAgenticScope)} when
+     * {@link #checksVersion()} is true, as {@link #save(AgenticScopeKey, DefaultAgenticScope, long)} is called
+     * instead of {@link #save(AgenticScopeKey, DefaultAgenticScope)}, and with the same contract: the scope already
+     * carries its new version, which is {@code expectedVersion + 1}, and a store that does not save it returns
+     * false, keeping no checkpoint of it.
+     * <p>
+     * A store that checks versions has to implement this method. The default implementation cannot check anything,
+     * and a store checking the versions with {@link #save(AgenticScopeKey, DefaultAgenticScope, long)} only would
+     * save every scope that has a history without the check it promises: so for a store whose
+     * {@link #checksVersion()} is true the default implementation fails. For another one, which the framework
+     * never calls this method for, it calls
+     * {@link #saveCheckpoint(AgenticScopeKey, AgenticScopeCheckpoint, DefaultAgenticScope)} and returns true.
+     *
+     * @param key the key of the scope
+     * @param checkpoint what identifies and describes the copy to keep
+     * @param agenticScope the scope to save
+     * @param expectedVersion the version of the copy in the store that this scope was loaded from or last saved as,
+     *        0 when it was never saved
+     * @return true if the scope was saved, false if the copy in the store has another version
+     * @throws UnsupportedOperationException if this store checks versions and does not implement this method
+     */
+    default boolean saveCheckpoint(
+            AgenticScopeKey key,
+            AgenticScopeCheckpoint checkpoint,
+            DefaultAgenticScope agenticScope,
+            long expectedVersion) {
+        if (checksVersion()) {
+            throw new UnsupportedOperationException("The AgenticScopeCheckpointStore "
+                    + getClass().getName() + " checks versions, since its checksVersion() returns true, but it"
+                    + " does not implement saveCheckpoint(AgenticScopeKey, AgenticScopeCheckpoint,"
+                    + " DefaultAgenticScope, long): the AgenticScope '" + key.memoryId()
+                    + "' would be saved without checking that the store still holds its version " + expectedVersion);
+        }
+        saveCheckpoint(key, checkpoint, agenticScope);
+        return true;
+    }
+
+    /**
+     * @param key the key of a scope
+     * @return the checkpoints that the store still holds for that scope, oldest first, or an empty list when it
+     *         holds none
+     */
+    List<AgenticScopeCheckpoint> checkpoints(AgenticScopeKey key);
+
+    /**
+     * Loads the copy of a scope kept as a checkpoint.
+     *
+     * @param key the key of the scope
+     * @param checkpointId the {@link AgenticScopeCheckpoint#id() id} of the checkpoint
+     * @return the scope as it was saved for that checkpoint, or empty when the store holds no such checkpoint
+     */
+    Optional<DefaultAgenticScope> loadCheckpoint(AgenticScopeKey key, long checkpointId);
+}

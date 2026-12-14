@@ -1,0 +1,85 @@
+package dev.langchain4j.agentic.scope;
+
+import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT;
+import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import dev.langchain4j.Internal;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.function.UnaryOperator;
+
+/**
+ * The invocation of an asynchronous agent that did not complete yet. An {@link AgenticScope} keeps one for each such
+ * agent and saves it with its state, since the response of the agent is not part of a saved scope: a root call
+ * resuming on a scope that lost that response invokes the agent again from this record, wherever the agent is in the
+ * agentic system and whichever call submitted it.
+ *
+ * @param targetAgentId the id of the agent to invoke again, as it is found in the tree of the agentic system. For
+ *        an instance of a parallel mapper, which is not in that tree, it is the id of the agent that the mapper
+ *        invokes for each item
+ * @param agentId the id that the invocation had
+ * @param agentName the name that the invocation had
+ * @param outputKey the key that the agent writes its result to, or {@code null} when it has none
+ * @param arguments the arguments of the invocation, by name, so that the agent runs again on what it was first given
+ *        instead of what the scope holds when it is invoked again, or {@code null} for an agent whose input is the
+ *        whole state of the scope, which is read again
+ * @param compensated whether the tools that the agent executes take part in the cross-agent compensation, as the
+ *        invocation of the agentic system that submitted the agent decided: it is invoked again in the same way,
+ *        by the root agent, which could not tell it for an agent of a system nested in it. Absent from the saved
+ *        scope when false
+ */
+@Internal
+@JsonInclude(NON_NULL)
+public record PendingAsyncInvocation(
+        @JsonProperty("targetAgentId") String targetAgentId,
+        @JsonProperty("agentId") String agentId,
+        @JsonProperty("agentName") String agentName,
+        @JsonProperty("outputKey") String outputKey,
+        @JsonProperty("arguments") Map<String, Object> arguments,
+        @JsonProperty("compensated") @JsonInclude(NON_DEFAULT) boolean compensated) {
+
+    /**
+     * @return whether the agent writes its result to the scope
+     */
+    public boolean hasOutputKey() {
+        return outputKey != null && !outputKey.isBlank();
+    }
+
+    /**
+     * @return what the scope keeps this invocation under: its output key, or the id of its agent when it has none
+     */
+    public String key() {
+        return hasOutputKey() ? outputKey : agentId;
+    }
+
+    /**
+     * @return this invocation without the arguments that cannot be saved with a scope, which are read from the scope
+     *         when the agent is invoked again
+     */
+    PendingAsyncInvocation persistable() {
+        if (arguments == null) {
+            return this;
+        }
+        Map<String, Object> persistable = new LinkedHashMap<>();
+        arguments.forEach((name, value) -> {
+            if (DefaultAgenticScope.isSerializable(value)) {
+                persistable.put(name, value);
+            }
+        });
+        return new PendingAsyncInvocation(targetAgentId, agentId, agentName, outputKey, persistable, compensated);
+    }
+
+    /**
+     * @return this invocation with each of its arguments replaced by the one that the given converter returns
+     */
+    PendingAsyncInvocation withArguments(UnaryOperator<Object> converter) {
+        if (arguments == null) {
+            return this;
+        }
+        Map<String, Object> converted = new LinkedHashMap<>();
+        arguments.forEach((name, value) -> converted.put(name, converter.apply(value)));
+        return new PendingAsyncInvocation(targetAgentId, agentId, agentName, outputKey, converted, compensated);
+    }
+}

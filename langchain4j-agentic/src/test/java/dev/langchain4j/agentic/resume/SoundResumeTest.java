@@ -207,6 +207,95 @@ class SoundResumeTest {
                 .run(MEMORY_ID, "in"));
     }
 
+    // ── Nested systems, which save the scope at each of their own steps ──
+
+    @Test
+    void parallel_nested_in_a_loop() {
+        assertSoundResume(runs -> AgenticServices.loopBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.parallelBuilder()
+                                .subAgents(step(runs, "x"), slowStep(runs, "y", 200))
+                                .build(),
+                        step(runs, "z"))
+                .maxIterations(2)
+                .exitCondition(scope -> false)
+                .output(scope -> valuesOf(scope, "x", "y", "z"))
+                .build()
+                .run(MEMORY_ID, "in"));
+    }
+
+    @Test
+    void sequences_nested_in_a_parallel() {
+        assertSoundResume(runs -> AgenticServices.parallelBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.sequenceBuilder()
+                                .subAgents(step(runs, "a"), slowStep(runs, "b", 300))
+                                .build(),
+                        AgenticServices.sequenceBuilder()
+                                .subAgents(slowStep(runs, "c", 150), slowStep(runs, "d", 300))
+                                .build())
+                .output(scope -> valuesOf(scope, "a", "b", "c", "d"))
+                .build()
+                .run(MEMORY_ID, "in"));
+    }
+
+    @Test
+    void conditional_nested_in_a_sequence() {
+        assertSoundResume(runs -> AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(
+                        step(runs, "a"),
+                        AgenticServices.conditionalBuilder()
+                                .subAgents(scope -> true, step(runs, "x"), slowStep(runs, "y", 200))
+                                .build(),
+                        step(runs, "e"))
+                .output(scope -> valuesOf(scope, "a", "x", "y", "e"))
+                .build()
+                .run(MEMORY_ID, "in"));
+    }
+
+    @Test
+    void parallel_mapper_nested_in_a_sequence() {
+        assertSoundResume(runs -> AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.agentAction(scope -> {
+                            scope.writeState("items", List.of("i1", "i2", "i3"));
+                            runs.completed("items");
+                        }),
+                        AgenticServices.parallelMapperBuilder()
+                                .subAgents(new ItemMapper(runs))
+                                .itemsProvider("items")
+                                .outputKey("results")
+                                .build(),
+                        step(runs, "after"))
+                .output(scope -> scope.readState("results") + " " + valuesOf(scope, "after"))
+                .build()
+                .run(MEMORY_ID, "in"));
+    }
+
+    @Test
+    void asynchronous_agent_in_a_nested_sequence_still_in_progress() {
+        assertSoundResume(runs -> AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.sequenceBuilder()
+                                .subAgents(
+                                        asyncStep(runs, "a", "aOut"),
+                                        step(runs, "b"),
+                                        AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                                                    String value = "c(" + scope.readState("aOut") + ")";
+                                                    runs.completed("c");
+                                                    return value;
+                                                })
+                                                .name("c")
+                                                .inputs(new AgentArgument(String.class, "aOut"))
+                                                .outputKey("cOut")
+                                                .build())
+                                .build(),
+                        step(runs, "d"))
+                .output(scope -> valuesOf(scope, "cOut", "d"))
+                .build()
+                .run(MEMORY_ID, "in"));
+    }
+
     /** An asynchronous agent, still running in the first run when the agent after it is invoked. */
     private static Object asyncStep(AgentRuns runs, String name, String outputKey) {
         return AgenticServices.<Object>nonAiAgentBuilder(scope -> {
@@ -246,6 +335,98 @@ class SoundResumeTest {
         assertSoundResume(runs -> AgenticServices.sequenceBuilder(Workflow.class)
                 .subAgents(asyncStep(runs, "a", "aOut"), asyncStep(runs, "b", "bOut"))
                 .output(scope -> valuesOf(scope, "aOut", "bOut"))
+                .build()
+                .run(MEMORY_ID, "in"));
+    }
+
+    // ── Asynchronous agents that are not direct subagents of the root, invoked again from the record of the scope ──
+
+    @Test
+    void asynchronous_agent_in_a_nested_sequence_that_completed_before_it() {
+        assertSoundResume(runs -> AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.sequenceBuilder()
+                                .subAgents(asyncStep(runs, "a", "aOut"))
+                                .build(),
+                        AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                                    String value = "b(" + scope.readState("aOut") + ")";
+                                    runs.completed("b");
+                                    return value;
+                                })
+                                .name("b")
+                                .inputs(new AgentArgument(String.class, "aOut"))
+                                .outputKey("bOut")
+                                .build())
+                .outputKey("bOut")
+                .build()
+                .run(MEMORY_ID, "in"));
+    }
+
+    /** Maps an item asynchronously, still running in the first run when the mapper is told that it was submitted. */
+    public static class AsyncItemMapper {
+
+        private final AgentRuns runs;
+
+        AsyncItemMapper(AgentRuns runs) {
+            this.runs = runs;
+        }
+
+        @Agent(outputKey = "mapped", async = true)
+        public String map(@V("item") String item) {
+            if (runs.firstRun()) {
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(300));
+            }
+            runs.completed("map");
+            return "mapped-" + item;
+        }
+    }
+
+    @Test
+    void parallel_mapper_whose_agent_is_asynchronous() {
+        assertSoundResume(runs -> AgenticServices.parallelMapperBuilder(MapperWorkflow.class)
+                .subAgents(new AsyncItemMapper(runs))
+                .outputKey("results")
+                .build()
+                .mapAll(MEMORY_ID, List.of("i1", "i2")));
+    }
+
+    /** An asynchronous agent that is given its argument, still running in the first run when it is written again. */
+    public static class AsyncTopicReader {
+
+        private final AgentRuns runs;
+
+        AsyncTopicReader(AgentRuns runs) {
+            this.runs = runs;
+        }
+
+        @Agent(outputKey = "aOut", async = true)
+        public String read(@V("topic") String topic) {
+            if (runs.firstRun()) {
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(300));
+            }
+            runs.completed("a");
+            return "a(" + topic + ")";
+        }
+    }
+
+    @Test
+    void asynchronous_agent_whose_argument_is_written_again_before_it_completes() {
+        // invoked again, the agent runs on the argument it was first given, and not on the one the scope holds by then
+        assertSoundResume(runs -> AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.agentAction(scope -> scope.writeState("topic", "first")),
+                        new AsyncTopicReader(runs),
+                        AgenticServices.agentAction(scope -> scope.writeState("topic", "second")),
+                        AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                                    String value = "b(" + scope.readState("aOut") + ")";
+                                    runs.completed("b");
+                                    return value;
+                                })
+                                .name("b")
+                                .inputs(new AgentArgument(String.class, "aOut"))
+                                .outputKey("bOut")
+                                .build())
+                .outputKey("bOut")
                 .build()
                 .run(MEMORY_ID, "in"));
     }

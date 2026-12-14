@@ -19,9 +19,11 @@ import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.agentic.scope.PendingAsyncInvocation;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.service.TokenStream;
 import java.lang.reflect.Type;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -79,7 +81,7 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
                     yield recoveryResult.result();
                 }
                 agenticScope.registerContext(agentInvoker, invokedAgent, null, recoveryResult.result());
-                yield completeAgentInvocation(recoveryResult.result(), agenticScope, planner, args);
+                yield completeAgentInvocation(recoveryResult.result(), agenticScope, planner, args, compensated);
             }
         };
     }
@@ -139,10 +141,10 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             }
 
             Object response = agentResponse(agenticScope, invokedAgent, planner, args, async, compensated);
-            return completeAgentInvocation(response, agenticScope, planner, args);
+            return completeAgentInvocation(response, agenticScope, planner, args, compensated);
         } catch (AgenticSystemSuspendedException e) {
             if (planner != null) {
-                planner.onSubagentSuspended();
+                planner.onSubagentSuspended(this);
             }
             return null;
         } catch (AgentInvocationException e) {
@@ -178,27 +180,62 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
     }
 
     private Object completeAgentInvocation(
-            Object response, DefaultAgenticScope agenticScope, PlannerExecutor planner, AgentInvocationArguments args) {
+            Object response,
+            DefaultAgenticScope agenticScope,
+            PlannerExecutor planner,
+            AgentInvocationArguments args,
+            boolean compensated) {
         ActivationConditions.clearActivation(this, agenticScope);
         String outputKey = agentInvoker.outputKey();
         if (outputKey != null && !outputKey.isBlank()) {
             Object stateValue = response instanceof ResultWithAgenticScope<?> r ? r.result() : response;
             agenticScope.writeState(outputKey, stateValue);
         }
-        if (response instanceof AsyncResponse<?> asyncResponse) {
-            // tracked only now, after the response has been written to the scope, so that the result of an agent
-            // completing before that write takes its place anyway
-            agenticScope.asyncPending(name(), outputKey, asyncResponse);
-        }
-
         Map<String, Object> namedArgs = args != null ? args.namedArgs() : Map.of();
         AgentInvocation agentInvocation = new AgentInvocation(
                 type(), name(), agentId(), namedArgs, isSerializable(response) ? response : "<unknown>");
         agenticScope.registerAgentInvocation(agentInvocation);
-        if (planner != null) {
+        if (response instanceof AsyncResponse<?> asyncResponse) {
+            // tracked only now, after the response has been written to the scope, so that the result of an agent
+            // completing before that write takes its place anyway, and together with the state of the planner
+            // moving past this agent
+            PendingAsyncInvocation pending = new PendingAsyncInvocation(
+                    agentInvoker.asyncReplayTargetId(),
+                    agentId(),
+                    name(),
+                    outputKey,
+                    recordedArguments(args),
+                    compensated);
+            Runnable trackInvocation = () -> agenticScope.asyncPending(pending, asyncResponse);
+            if (planner != null) {
+                planner.onAsyncSubagentSubmitted(agentInvocation, trackInvocation);
+            } else {
+                trackInvocation.run();
+            }
+        } else if (planner != null) {
             planner.onSubagentInvoked(agentInvocation);
         }
         return response;
+    }
+
+    /**
+     * The arguments to record for an asynchronous invocation, so that the agent runs on them if it has to be invoked
+     * again. None for an agent that reads the scope itself: it reads it again.
+     */
+    private Map<String, Object> recordedArguments(AgentInvocationArguments args) {
+        return args != null && agentInvoker.replaysRecordedArguments() ? new HashMap<>(args.namedArgs()) : null;
+    }
+
+    /**
+     * Invokes this agent again for an asynchronous invocation that was lost with the scope instance that submitted
+     * it, as a call resuming on a scope loaded from its store finds it. Its planner is not notified: it had moved
+     * past the agent when the invocation was recorded. Its tools take part in the cross-agent compensation if they
+     * did in the invocation that was lost, which the record tells: the root agent invoking it again is not the
+     * agentic system that decided it, when the agent is in a system nested in it.
+     */
+    public void invokeAgain(DefaultAgenticScope agenticScope, PendingAsyncInvocation invocation) {
+        new AgentExecutor(new ReplayedAgentInvoker(agentInvoker, invocation), agent)
+                .execute(agenticScope, null, invocation.compensated());
     }
 
     private Object agentResponse(

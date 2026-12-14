@@ -720,7 +720,11 @@ public class AgentUtil {
         return (T) Proxy.newProxyInstance(
                 agentServiceClass.getClassLoader(),
                 new Class<?>[] {
-                    agentServiceClass, InternalAgent.class, AgenticScopeOwner.class, AgenticScopeAccess.class
+                    agentServiceClass,
+                    InternalAgent.class,
+                    AgenticScopeOwner.class,
+                    AgenticScopeAccess.class,
+                    ChatMemoryRestorer.class
                 },
                 invocationHandler);
     }

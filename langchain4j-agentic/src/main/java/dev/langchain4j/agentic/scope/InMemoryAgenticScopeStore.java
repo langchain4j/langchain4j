@@ -1,0 +1,147 @@
+package dev.langchain4j.agentic.scope;
+
+import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
+
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * An {@link AgenticScopeCheckpointStore} keeping the scopes and their checkpoints in memory, as JSON. It gives an
+ * agentic system a history of its scopes, to list, roll back and fork, without a database: for development, tests,
+ * and applications that do not need their scopes to outlive the JVM.
+ * <p>
+ * The scopes are serialized with {@link AgenticScopeSerializer}, so a domain object in the state of a scope has to
+ * be registered with it, as for any store keeping JSON.
+ * <p>
+ * It keeps at most a given number of checkpoints for each scope, {@value #DEFAULT_MAX_CHECKPOINTS_PER_SCOPE} by
+ * default. When a scope has more, it discards the oldest one saved for an agent, then the oldest one saved for a
+ * call of the root agent, and a {@link Event#NAMED named} one only when no other is left.
+ */
+public class InMemoryAgenticScopeStore implements AgenticScopeCheckpointStore {
+
+    public static final int DEFAULT_MAX_CHECKPOINTS_PER_SCOPE = 100;
+
+    private final int maxCheckpointsPerScope;
+    private final Map<AgenticScopeKey, SavedScope> scopes = new ConcurrentHashMap<>();
+
+    public InMemoryAgenticScopeStore() {
+        this(DEFAULT_MAX_CHECKPOINTS_PER_SCOPE);
+    }
+
+    /**
+     * @param maxCheckpointsPerScope how many checkpoints are kept for each scope, at least one
+     */
+    public InMemoryAgenticScopeStore(int maxCheckpointsPerScope) {
+        this.maxCheckpointsPerScope = ensureGreaterThanZero(maxCheckpointsPerScope, "maxCheckpointsPerScope");
+    }
+
+    @Override
+    public boolean save(AgenticScopeKey key, DefaultAgenticScope agenticScope) {
+        String json = AgenticScopeSerializer.toJson(agenticScope);
+        scopes.compute(key, (k, saved) -> (saved == null ? new SavedScope() : saved).withLatest(json));
+        return true;
+    }
+
+    @Override
+    public void saveCheckpoint(
+            AgenticScopeKey key, AgenticScopeCheckpoint checkpoint, DefaultAgenticScope agenticScope) {
+        String json = AgenticScopeSerializer.toJson(agenticScope);
+        scopes.compute(key, (k, saved) -> (saved == null ? new SavedScope() : saved)
+                .withCheckpoint(new SavedCheckpoint(checkpoint, json), maxCheckpointsPerScope));
+    }
+
+    @Override
+    public Optional<DefaultAgenticScope> load(AgenticScopeKey key) {
+        SavedScope saved = scopes.get(key);
+        return saved == null ? Optional.empty() : Optional.of(AgenticScopeSerializer.fromJson(saved.latest));
+    }
+
+    @Override
+    public boolean delete(AgenticScopeKey key) {
+        return scopes.remove(key) != null;
+    }
+
+    @Override
+    public Set<AgenticScopeKey> getAllKeys() {
+        return Set.copyOf(scopes.keySet());
+    }
+
+    @Override
+    public List<AgenticScopeCheckpoint> checkpoints(AgenticScopeKey key) {
+        SavedScope saved = scopes.get(key);
+        return saved == null
+                ? List.of()
+                : saved.checkpoints.stream().map(SavedCheckpoint::checkpoint).toList();
+    }
+
+    @Override
+    public Optional<DefaultAgenticScope> loadCheckpoint(AgenticScopeKey key, long checkpointId) {
+        SavedScope saved = scopes.get(key);
+        if (saved == null) {
+            return Optional.empty();
+        }
+        return saved.checkpoints.stream()
+                .filter(savedCheckpoint -> savedCheckpoint.checkpoint().id() == checkpointId)
+                .findFirst()
+                .map(savedCheckpoint -> AgenticScopeSerializer.fromJson(savedCheckpoint.json()));
+    }
+
+    private record SavedCheckpoint(AgenticScopeCheckpoint checkpoint, String json) {}
+
+    /**
+     * What is kept for a scope. It is immutable, and replaced as a whole when the scope is saved, so that a reader
+     * never sees it half updated.
+     */
+    private record SavedScope(String latest, List<SavedCheckpoint> checkpoints) {
+
+        SavedScope() {
+            this(null, List.of());
+        }
+
+        SavedScope withLatest(String json) {
+            return new SavedScope(json, checkpoints);
+        }
+
+        SavedScope withCheckpoint(SavedCheckpoint checkpoint, int maxCheckpoints) {
+            List<SavedCheckpoint> kept = new ArrayList<>(checkpoints);
+            kept.add(checkpoint);
+            while (kept.size() > maxCheckpoints) {
+                kept.remove(firstToDiscard(kept));
+            }
+            return new SavedScope(checkpoint.json(), List.copyOf(kept));
+        }
+
+        /**
+         * The oldest checkpoint of the kind that is discarded first, among the kinds that the list has. The last
+         * one, which was just saved, is not a candidate: it is the state of the scope.
+         */
+        private static SavedCheckpoint firstToDiscard(List<SavedCheckpoint> checkpoints) {
+            SavedCheckpoint first = checkpoints.get(0);
+            for (SavedCheckpoint checkpoint : checkpoints.subList(0, checkpoints.size() - 1)) {
+                if (retention(checkpoint) < retention(first)) {
+                    first = checkpoint;
+                }
+            }
+            return first;
+        }
+
+        /**
+         * How long a checkpoint is kept, compared to the others: the checkpoints saved for an agent are many and
+         * close to each other, while the ones saved for a call are where a caller goes back to in order to run a
+         * call again, and a named one was asked for.
+         */
+        private static int retention(SavedCheckpoint checkpoint) {
+            Event event = checkpoint.checkpoint().event();
+            return switch (event) {
+                case AGENT_COMPLETED, AGENT_SKIPPED, ASYNC_COMPLETED -> 0;
+                case CREATED, SUSPENDED, CALL_ENDED, CALL_FAILED, ROLLED_BACK, FORKED -> 1;
+                case NAMED -> 2;
+            };
+        }
+    }
+}

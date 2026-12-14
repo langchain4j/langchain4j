@@ -41,6 +41,8 @@ class DefaultAgenticScopeJsonCodec implements AgenticScopeJsonCodec {
         allowlist.addAllowedClass(AgentInvocation.class.getName());
         allowlist.addAllowedClass(PendingResponse.class.getName());
         allowlist.addAllowedClass(SuspendedResponse.class.getName());
+        allowlist.addAllowedClass(PendingAsyncInvocation.class.getName());
+        allowlist.addAllowedClass(RecordedChatMemory.class.getName());
         // the persistable form of the answers written to the scope by decision agents
         allowlist.addAllowedClass(PersistedDecisionAnswers.PersistedYesNoAnswer.class.getName());
         allowlist.addAllowedClass(PersistedDecisionAnswers.PersistedChoice.class.getName());
@@ -75,12 +77,14 @@ class DefaultAgenticScopeJsonCodec implements AgenticScopeJsonCodec {
     }
 
     /**
-     * Replaces every value of the state of the given scope, and every input and output of its registered
-     * invocations, with the one returned by the converter.
+     * Replaces every value of the state of the given scope, every input and output of its registered
+     * invocations, and every argument of its pending asynchronous invocations, with the one returned by the
+     * converter.
      */
     private static void replaceValues(DefaultAgenticScope agenticScope, UnaryOperator<Object> converter) {
         agenticScope.state().replaceAll((key, value) -> converter.apply(value));
         agenticScope.replaceAgentInvocations(invocation -> replaceValues(invocation, converter));
+        agenticScope.replacePendingAsyncArguments(converter);
     }
 
     /**

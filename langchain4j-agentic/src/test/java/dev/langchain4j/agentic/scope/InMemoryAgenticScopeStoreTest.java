@@ -1,0 +1,191 @@
+package dev.langchain4j.agentic.scope;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.Test;
+
+class InMemoryAgenticScopeStoreTest {
+
+    private static final AgenticScopeKey KEY = new AgenticScopeKey("agent", "memory");
+
+    /** A type that is not registered with the {@link AgenticScopeSerializer}. */
+    public static class NotRegistered {
+
+        public String value = "not registered";
+    }
+
+    private static DefaultAgenticScope scopeHolding(String value) {
+        DefaultAgenticScope scope = DefaultAgenticScope.ephemeralAgenticScope();
+        scope.writeState("value", value);
+        return scope;
+    }
+
+    private static AgenticScopeCheckpoint checkpoint(long id, Event event) {
+        return new AgenticScopeCheckpoint(id, event, event == Event.NAMED ? "name" : null, null, null, null, Instant.now());
+    }
+
+    private static List<String> described(List<AgenticScopeCheckpoint> checkpoints) {
+        return checkpoints.stream()
+                .map(checkpoint -> checkpoint.id() + " " + checkpoint.event())
+                .toList();
+    }
+
+    @Test
+    void checkpoint_is_kept_and_is_also_the_latest_copy() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+
+        store.saveCheckpoint(KEY, checkpoint(1, Event.CREATED), scopeHolding("first"));
+        store.saveCheckpoint(KEY, checkpoint(2, Event.AGENT_COMPLETED), scopeHolding("second"));
+
+        assertThat(described(store.checkpoints(KEY))).containsExactly("1 CREATED", "2 AGENT_COMPLETED");
+        assertThat(store.load(KEY).orElseThrow().readState("value")).isEqualTo("second");
+        assertThat(store.loadCheckpoint(KEY, 1).orElseThrow().readState("value")).isEqualTo("first");
+        assertThat(store.loadCheckpoint(KEY, 2).orElseThrow().readState("value")).isEqualTo("second");
+        assertThat(store.getAllKeys()).containsExactly(KEY);
+    }
+
+    @Test
+    void scope_that_was_never_saved_has_nothing() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+
+        assertThat(store.load(KEY)).isEmpty();
+        assertThat(store.checkpoints(KEY)).isEmpty();
+        assertThat(store.loadCheckpoint(KEY, 1)).isEmpty();
+        assertThat(store.delete(KEY)).isFalse();
+    }
+
+    @Test
+    void checkpoint_that_does_not_exist_is_not_loaded() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+        store.saveCheckpoint(KEY, checkpoint(1, Event.CREATED), scopeHolding("first"));
+
+        assertThat(store.loadCheckpoint(KEY, 2)).isEmpty();
+    }
+
+    @Test
+    void save_without_a_checkpoint_replaces_the_latest_copy_and_keeps_the_history() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+        store.saveCheckpoint(KEY, checkpoint(1, Event.CREATED), scopeHolding("first"));
+
+        assertThat(store.save(KEY, scopeHolding("second"))).isTrue();
+
+        assertThat(store.load(KEY).orElseThrow().readState("value")).isEqualTo("second");
+        assertThat(described(store.checkpoints(KEY))).containsExactly("1 CREATED");
+    }
+
+    @Test
+    void deleting_a_scope_deletes_its_checkpoints() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+        store.saveCheckpoint(KEY, checkpoint(1, Event.CREATED), scopeHolding("first"));
+
+        assertThat(store.delete(KEY)).isTrue();
+
+        assertThat(store.load(KEY)).isEmpty();
+        assertThat(store.checkpoints(KEY)).isEmpty();
+        assertThat(store.getAllKeys()).isEmpty();
+    }
+
+    @Test
+    void checkpoints_of_agents_are_discarded_before_the_ones_of_calls_and_named_ones_last() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore(4);
+        store.saveCheckpoint(KEY, checkpoint(1, Event.CREATED), scopeHolding("1"));
+        store.saveCheckpoint(KEY, checkpoint(2, Event.AGENT_COMPLETED), scopeHolding("2"));
+        store.saveCheckpoint(KEY, checkpoint(3, Event.NAMED), scopeHolding("3"));
+        store.saveCheckpoint(KEY, checkpoint(4, Event.AGENT_COMPLETED), scopeHolding("4"));
+
+        // the oldest one of an agent goes first
+        store.saveCheckpoint(KEY, checkpoint(5, Event.CALL_ENDED), scopeHolding("5"));
+        assertThat(described(store.checkpoints(KEY)))
+                .containsExactly("1 CREATED", "3 NAMED", "4 AGENT_COMPLETED", "5 CALL_ENDED");
+
+        // then the other one of an agent
+        store.saveCheckpoint(KEY, checkpoint(6, Event.CALL_FAILED), scopeHolding("6"));
+        assertThat(described(store.checkpoints(KEY)))
+                .containsExactly("1 CREATED", "3 NAMED", "5 CALL_ENDED", "6 CALL_FAILED");
+
+        // then the oldest one of a call, while the named one stays
+        store.saveCheckpoint(KEY, checkpoint(7, Event.CALL_ENDED), scopeHolding("7"));
+        assertThat(described(store.checkpoints(KEY)))
+                .containsExactly("3 NAMED", "5 CALL_ENDED", "6 CALL_FAILED", "7 CALL_ENDED");
+        assertThat(store.loadCheckpoint(KEY, 1)).isEmpty();
+        assertThat(store.load(KEY).orElseThrow().readState("value")).isEqualTo("7");
+    }
+
+    @Test
+    void checkpoint_just_saved_is_never_the_one_discarded() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore(2);
+        store.saveCheckpoint(KEY, checkpoint(1, Event.NAMED), scopeHolding("1"));
+        store.saveCheckpoint(KEY, checkpoint(2, Event.CALL_ENDED), scopeHolding("2"));
+
+        store.saveCheckpoint(KEY, checkpoint(3, Event.AGENT_COMPLETED), scopeHolding("3"));
+
+        assertThat(described(store.checkpoints(KEY))).containsExactly("1 NAMED", "3 AGENT_COMPLETED");
+    }
+
+    @Test
+    void named_checkpoints_are_discarded_when_nothing_else_is_left() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore(2);
+        store.saveCheckpoint(KEY, checkpoint(1, Event.NAMED), scopeHolding("1"));
+        store.saveCheckpoint(KEY, checkpoint(2, Event.NAMED), scopeHolding("2"));
+
+        store.saveCheckpoint(KEY, checkpoint(3, Event.NAMED), scopeHolding("3"));
+
+        assertThat(described(store.checkpoints(KEY))).containsExactly("2 NAMED", "3 NAMED");
+    }
+
+    @Test
+    void a_hundred_checkpoints_are_kept_by_default() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+
+        IntStream.rangeClosed(1, 120)
+                .forEach(id -> store.saveCheckpoint(KEY, checkpoint(id, Event.AGENT_COMPLETED), scopeHolding("" + id)));
+
+        assertThat(store.checkpoints(KEY)).hasSize(InMemoryAgenticScopeStore.DEFAULT_MAX_CHECKPOINTS_PER_SCOPE);
+        assertThat(store.checkpoints(KEY).get(0).id()).isEqualTo(21);
+    }
+
+    @Test
+    void maximum_number_of_checkpoints_has_to_be_positive() {
+        assertThatThrownBy(() -> new InMemoryAgenticScopeStore(0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("maxCheckpointsPerScope");
+    }
+
+    @Test
+    void scopes_saved_at_once_do_not_lose_checkpoints() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+
+        CompletableFuture.allOf(IntStream.range(0, 8)
+                        .mapToObj(scope -> CompletableFuture.runAsync(() -> IntStream.rangeClosed(1, 50)
+                                .forEach(id -> store.saveCheckpoint(
+                                        new AgenticScopeKey("agent", "memory-" + scope),
+                                        checkpoint(id, Event.AGENT_COMPLETED),
+                                        scopeHolding("" + id)))))
+                        .toArray(CompletableFuture[]::new))
+                .join();
+
+        assertThat(store.getAllKeys()).hasSize(8);
+        assertThat(store.getAllKeys()).allSatisfy(key -> assertThat(store.checkpoints(key)).hasSize(50));
+    }
+
+    @Test
+    void scope_holding_a_type_that_is_not_registered_is_saved_and_fails_to_load_with_the_message_of_the_serializer() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+        DefaultAgenticScope scope = DefaultAgenticScope.ephemeralAgenticScope();
+        scope.writeState("value", new NotRegistered());
+
+        store.saveCheckpoint(KEY, checkpoint(1, Event.AGENT_COMPLETED), scope);
+
+        assertThatThrownBy(() -> store.load(KEY))
+                .isInstanceOf(UnserializableAgenticScopeException.class)
+                .hasMessageContaining("allowDeserializationType");
+        assertThatThrownBy(() -> store.loadCheckpoint(KEY, 1))
+                .isInstanceOf(UnserializableAgenticScopeException.class);
+    }
+}

@@ -3,6 +3,7 @@ package dev.langchain4j.agentic.observability;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -186,6 +187,19 @@ public class AgentMonitor implements AgentListener {
      */
     @Override
     public void beforeAgenticScopeDestroyed(AgenticScope agenticScope) {
+        dropSuspendedExecution(agenticScope);
+    }
+
+    /**
+     * Drops the execution of the rolled back scope if it is suspended: the scope is not at the point where that
+     * execution was suspended anymore, so the next root call on that memory id is a new execution.
+     */
+    @Override
+    public void afterAgenticScopeRolledBack(AgenticScope agenticScope, AgenticScopeCheckpoint checkpoint) {
+        dropSuspendedExecution(agenticScope);
+    }
+
+    private void dropSuspendedExecution(AgenticScope agenticScope) {
         Object memoryId = agenticScope.memoryId();
         MonitoredExecution execution = ongoingExecutions.get(memoryId);
         if (execution != null && execution.suspended()) {

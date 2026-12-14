@@ -1,0 +1,110 @@
+package dev.langchain4j.agentic.checkpoints;
+
+import static dev.langchain4j.agentic.Models.baseModel;
+import static dev.langchain4j.agentic.checkpoints.CheckpointITSupport.agentsOf;
+import static dev.langchain4j.agentic.checkpoints.CheckpointITSupport.checkpointAfter;
+import static dev.langchain4j.agentic.checkpoints.CheckpointITSupport.described;
+import static dev.langchain4j.agentic.checkpoints.CheckpointITSupport.tokensOf;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import dev.langchain4j.agentic.Agent;
+import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.Agents.CreativeWriter;
+import dev.langchain4j.agentic.Agents.StyleEditor;
+import dev.langchain4j.agentic.Agents.StyleScorer;
+import dev.langchain4j.agentic.UntypedAgent;
+import dev.langchain4j.agentic.observability.AgentMonitor;
+import dev.langchain4j.agentic.observability.MonitoredExecution;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
+import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
+import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.V;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+
+/**
+ * Time travel: a story is written and reviewed, then the caller goes back to the checkpoint taken after the draft,
+ * replaces the draft with one written by hand, and has only the review run again.
+ */
+@EnabledIfEnvironmentVariable(named = "OPENAI_API_KEY", matches = ".+")
+class TimeTravelIT {
+
+    public interface StyledWriter extends AgenticScopeAccess {
+
+        @Agent
+        String writeStoryWithStyle(@MemoryId String memoryId, @V("topic") String topic, @V("style") String style);
+    }
+
+    @Test
+    void edit_the_draft_and_run_the_review_again() {
+        AgentMonitor monitor = new AgentMonitor();
+
+        CreativeWriter writer = AgenticServices.agentBuilder(CreativeWriter.class)
+                .chatModel(baseModel())
+                .name("writer")
+                .outputKey("story")
+                .build();
+        StyleScorer scorer = AgenticServices.agentBuilder(StyleScorer.class)
+                .chatModel(baseModel())
+                .name("scorer")
+                .outputKey("score")
+                .build();
+        StyleEditor editor = AgenticServices.agentBuilder(StyleEditor.class)
+                .chatModel(baseModel())
+                .name("editor")
+                .outputKey("story")
+                .build();
+        UntypedAgent review = AgenticServices.loopBuilder()
+                .subAgents(scorer, editor)
+                .maxIterations(3)
+                .exitCondition(scope -> scope.readState("score", 0.0) >= 0.8)
+                .build();
+
+        StyledWriter styledWriter = AgenticServices.sequenceBuilder(StyledWriter.class)
+                .subAgents(writer, review)
+                .outputKey("story")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .listener(monitor)
+                .build();
+
+        String story = styledWriter.writeStoryWithStyle("story-1", "dragons and wizards", "comedy");
+        System.out.println("First story: " + story);
+
+        // go back to the draft, and write another one by hand
+        AgenticScope scope = styledWriter.getAgenticScope("story-1");
+        AgenticScopeCheckpoint afterTheDraft = checkpointAfter(scope, "writer");
+        scope.rollback(afterTheDraft.id());
+        scope.writeState(
+                "story",
+                "Ember the dragon filed a formal complaint with the wizards' guild: the wizard next door kept"
+                        + " borrowing her fire to toast marshmallows, and never once offered her one.");
+
+        // the same call goes on from the checkpoint: the writer is not asked again
+        String reviewed = styledWriter.writeStoryWithStyle("story-1", "dragons and wizards", "comedy");
+        System.out.println("Story after the review of the edited draft: " + reviewed);
+
+        assertThat(reviewed).containsIgnoringCase("Ember");
+        List<MonitoredExecution> executions = monitor.successfulExecutionsFor("story-1");
+        assertThat(executions).hasSize(2);
+        assertThat(agentsOf(executions.get(0))).contains("writer", "scorer");
+        assertThat(agentsOf(executions.get(1))).contains("scorer").doesNotContain("writer");
+        System.out.println("Tokens of the first execution: " + tokensOf(executions.get(0))
+                + ", of the one after the rollback: " + tokensOf(executions.get(1)));
+
+        // the history keeps what was discarded, then the rollback and the steps that followed it
+        List<AgenticScopeCheckpoint> history = scope.checkpoints();
+        System.out.println("History: " + described(history));
+        AgenticScopeCheckpoint rollback = history.stream()
+                .filter(checkpoint -> checkpoint.event() == Event.ROLLED_BACK)
+                .findFirst()
+                .orElseThrow();
+        assertThat(rollback.source()).isEqualTo(new AgenticScopeCheckpoint.Source("story-1", afterTheDraft.id()));
+        List<AgenticScopeCheckpoint> afterTheRollback = history.subList(history.indexOf(rollback) + 1, history.size());
+        assertThat(afterTheRollback).extracting(AgenticScopeCheckpoint::agentName).contains("scorer").doesNotContain("writer");
+        assertThat(afterTheRollback).last().extracting(AgenticScopeCheckpoint::event).isEqualTo(Event.CALL_ENDED);
+    }
+}

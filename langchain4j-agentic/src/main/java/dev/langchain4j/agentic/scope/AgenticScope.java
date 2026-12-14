@@ -221,6 +221,113 @@ public interface AgenticScope extends LangChain4jManaged {
     }
 
     /**
+     * Returns the history of this scope: the copies of it that its store kept, one for each time it was saved, which
+     * is after each agent of its agentic system completed, was skipped or suspended the system, when a call of its
+     * root agent ended, and whenever one was asked for with {@link #checkpoint(String)}.
+     * <p>
+     * A scope has a history when it has a memory id and the store of its agentic system keeps checkpoints, as an
+     * {@link AgenticScopeCheckpointStore} does, for instance the {@link InMemoryAgenticScopeStore}.
+     *
+     * @return the checkpoints of this scope that its store still holds, oldest first, or an empty list when the
+     *         scope has no history
+     */
+    default List<AgenticScopeCheckpoint> checkpoints() {
+        return List.of();
+    }
+
+    /**
+     * Saves this scope now and keeps the saved copy as a checkpoint with the given name, in addition to the ones
+     * that the framework saves on its own. It can be called between two calls of the root agent, for instance to
+     * save a value just written with {@link #writeState(String, Object)}, or by an agent while it runs: a scope
+     * rolled back to a checkpoint asked for by a running agent runs that agent again.
+     *
+     * @param name the name of the checkpoint, which does not have to be unique: the checkpoints of a scope are told
+     *        apart by their {@link AgenticScopeCheckpoint#id() id}
+     * @return the checkpoint that was saved
+     * @throws IllegalArgumentException if the name is {@code null} or blank
+     * @throws IllegalStateException if this scope has no history, see {@link #checkpoints()}, or was evicted
+     */
+    default AgenticScopeCheckpoint checkpoint(String name) {
+        throw new UnsupportedOperationException(getClass().getName() + " does not support checkpoints");
+    }
+
+    /**
+     * Puts this scope back to one of its {@link #checkpoints() checkpoints}: its state, its agent invocations and
+     * its context become the ones of that checkpoint, and the chat memories of its agents the ones they had then.
+     * The next call of the root agent with the memory id of this scope goes on from there, as a call resuming on a
+     * scope saved at that point does after a restart: the agents that had completed by then are not invoked again,
+     * and the others are. A value written to the scope between the rollback and that call is the one they read.
+     * After a rollback to a checkpoint that is not in the middle of a call, like the
+     * {@link AgenticScopeCheckpoint.Event#CALL_ENDED} one of a previous call, there is nothing to resume, so the
+     * next call is a new one: this is how the last answer of a conversation is asked again.
+     * <p>
+     * The checkpoints saved after the one rolled back to are kept, and the rollback is itself recorded as a
+     * {@link AgenticScopeCheckpoint.Event#ROLLED_BACK} checkpoint, so that it can be undone by rolling back to the
+     * checkpoint before it.
+     * <p>
+     * A rollback does not undo what the agents did outside the scope and their chat memories, like the effects of
+     * their tools, and does not run the compensating actions of those tools. It does not rewind either a chat
+     * memory that is not bound to this scope, like the single chat memory of an agent whose method has no
+     * {@code @MemoryId} parameter, which is shared by all the scopes.
+     * <p>
+     * The checkpoints of a call that failed are kept like the others, and a rollback to one of them goes on with
+     * that call from there. When the failure ran the compensating actions of the tools of that call, what the agents
+     * that had completed did through those tools was undone, while the checkpoint still holds their results and they
+     * are not invoked again: roll back to a checkpoint taken before those agents instead, like the one where the
+     * previous call ended, so that they run again. The scope does not know which tools were compensated, so it does
+     * not refuse the other checkpoints.
+     * <p>
+     * The rolled back scope is saved before the chat memories are written back. When its store fails to save it, or
+     * refuses it, the failure is thrown and nothing has changed: neither this scope, nor its copy in the store, nor
+     * a chat memory. When a chat memory cannot be written afterwards, its failure is thrown with this scope already
+     * rolled back and saved: rolling back to the same checkpoint again writes the chat memories again.
+     * <p>
+     * It waits for the asynchronous agents of the last call that are still running, and cannot be asked for while a
+     * call of the root agent is running on this scope, so not by an agent of that call either. A rollback and a
+     * call of the root agent that starts at the same time are not excluded from each other, as an eviction and a
+     * call are not: the caller has to start the next call once the rollback has returned.
+     *
+     * @param checkpointId the {@link AgenticScopeCheckpoint#id() id} of the checkpoint to roll back to
+     * @throws IllegalArgumentException if the store of this scope holds no checkpoint with that id
+     * @throws IllegalStateException if this scope has no history, see {@link #checkpoints()}, was evicted, or has a
+     *         call of its root agent running
+     */
+    default void rollback(long checkpointId) {
+        throw new UnsupportedOperationException(getClass().getName() + " does not support checkpoints");
+    }
+
+    /**
+     * Creates another scope of the same agentic system from one of the {@link #checkpoints() checkpoints} of this
+     * one, under the given memory id. The new scope has the state, the agent invocations and the context of that
+     * checkpoint, and the chat memories that the agents had then, under its own memory id. This scope is left as it
+     * is, and can even have a call of the root agent running.
+     * <p>
+     * A call of the root agent with the new memory id goes on from the checkpoint, as described for
+     * {@link #rollback(long)}, independently from this scope: the two can then be given different inputs and their
+     * results compared. The new scope has its own history, which starts with a
+     * {@link AgenticScopeCheckpoint.Event#FORKED} checkpoint.
+     * <p>
+     * What the agents hold outside the scope and their chat memories is not copied: the new scope shares with this
+     * one a task waited for on a remote agent, and the chat memory of an agent whose method has no {@code @MemoryId}
+     * parameter.
+     * <p>
+     * A fork that fails does not exist. It is saved before its chat memories are written, so one that its store
+     * cannot save leaves no chat memory under the new memory id, and one whose chat memories cannot all be written
+     * is taken out of the store again, with the chat memories already written for it cleared as far as they can
+     * still be reached, before the failure is thrown.
+     *
+     * @param checkpointId the {@link AgenticScopeCheckpoint#id() id} of the checkpoint to fork
+     * @param newMemoryId the memory id of the new scope
+     * @return the new scope
+     * @throws IllegalArgumentException if the store of this scope holds no checkpoint with that id, the new memory
+     *         id is {@code null}, or the agentic system already has a scope with it
+     * @throws IllegalStateException if this scope has no history, see {@link #checkpoints()}, or was evicted
+     */
+    default AgenticScope fork(long checkpointId, Object newMemoryId) {
+        throw new UnsupportedOperationException(getClass().getName() + " does not support checkpoints");
+    }
+
+    /**
      * Stores non-serializable execution context in this scope, keyed by name.
      * <p>
      * This allows custom {@link dev.langchain4j.agentic.planner.Planner} implementations to store

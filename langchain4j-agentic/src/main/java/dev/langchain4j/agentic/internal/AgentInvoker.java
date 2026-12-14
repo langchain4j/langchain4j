@@ -13,6 +13,7 @@ import dev.langchain4j.agentic.observability.AgentResponse;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeConflictException;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.invocation.LangChain4jManaged;
@@ -28,6 +29,33 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
     Method method();
 
     AgentInvocationArguments toInvocationArguments(AgenticScope agenticScope) throws MissingArgumentException;
+
+    /**
+     * Tells whether the arguments of an asynchronous invocation of this agent are recorded with the scope, so that
+     * the agent runs on them if the invocation is lost and made again, instead of on what the scope holds by then.
+     * This is the case of an agent whose method receives its arguments. An agent that is given the scope, or its
+     * whole state, reads it itself, so there is nothing to record: it is invoked again on the scope as it is.
+     */
+    default boolean replaysRecordedArguments() {
+        return false;
+    }
+
+    /**
+     * Builds the arguments of an invocation from the ones recorded for an earlier invocation of this agent, see
+     * {@link #replaysRecordedArguments()}. What was not recorded, like the memory id, is read from the scope.
+     */
+    default AgentInvocationArguments toInvocationArguments(
+            AgenticScope agenticScope, Map<String, Object> recordedArguments) throws MissingArgumentException {
+        return toInvocationArguments(agenticScope);
+    }
+
+    /**
+     * @return the id of the agent to look for, in the tree of the agentic system, to invoke again an asynchronous
+     *         invocation of this invoker that was lost: its own, unless this invoker is not in that tree
+     */
+    default String asyncReplayTargetId() {
+        return agentId();
+    }
 
     /**
      * Invokes the agent, reports the invocation to its listeners with the response of the model it called, and
@@ -75,6 +103,11 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
             Throwable cause = e instanceof java.lang.reflect.InvocationTargetException ? e.getCause() : e;
             if (cause instanceof AgenticSystemSuspendedException suspended) {
                 throw suspended;
+            }
+            if (cause instanceof AgenticScopeConflictException conflict) {
+                // a nested agentic system could not save the scope, which another instance saved in the meantime:
+                // the call stops, and this is no failure of the agent for an error handler to recover from
+                throw conflict;
             }
             AgentInvocationException invocationException =
                     new AgentInvocationException("Failed to invoke agent method: " + method(), e);

@@ -5,8 +5,10 @@ import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.declarative.TypedKey;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpointStore;
 import dev.langchain4j.agentic.scope.AgenticScopePersister;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
+import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
 import java.util.Collection;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -172,6 +174,13 @@ public interface AgenticService<T, A> {
      * The store is used when this agentic system is invoked directly. When it runs as a subagent of another agentic
      * system it works on the scope of that system, persisted in the store of the root one, and the store set here
      * is not used.
+     * <p>
+     * The scope is saved after each agent of the system, at any depth, so the store is called once for each of
+     * them, with the whole scope. A store that keeps those copies, which is an
+     * {@link AgenticScopeCheckpointStore} like the {@link InMemoryAgenticScopeStore}, gives the scopes a history:
+     * {@link AgenticScope#checkpoints()} lists it, and a scope can be rolled back to one of its checkpoints or
+     * forked from one. The scopes of such a store also record the chat memories of the agents, so that these follow
+     * a rollback or a fork.
      *
      * @param agenticScopeStore the store of the scopes of this agentic system
      * @return this builder for fluent chaining

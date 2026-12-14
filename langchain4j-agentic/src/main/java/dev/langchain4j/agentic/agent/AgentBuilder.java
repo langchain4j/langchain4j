@@ -18,6 +18,7 @@ import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.declarative.TypedKey;
 import dev.langchain4j.agentic.internal.AgentUtil;
 import dev.langchain4j.agentic.internal.AgenticScopeOwner;
+import dev.langchain4j.agentic.internal.ChatMemoryRestorer;
 import dev.langchain4j.agentic.internal.Context;
 import dev.langchain4j.agentic.internal.CurrentAgentInvocation;
 import dev.langchain4j.agentic.internal.InternalAgent;
@@ -306,6 +307,7 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
             InternalAgent.class,
             AgenticScopeOwner.class,
             ChatMemoryAccess.class,
+            ChatMemoryRestorer.class,
             AiServiceResponseReceivedListener.class
         };
     }

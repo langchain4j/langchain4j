@@ -3,6 +3,7 @@ package dev.langchain4j.agentic.observability;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import dev.langchain4j.observability.api.listener.AiServiceListener;
 import java.util.List;
 
@@ -26,6 +27,18 @@ public interface AgentListener {
     default void afterAgenticScopeCreated(AgenticScope agenticScope) {}
 
     default void beforeAgenticScopeDestroyed(AgenticScope agenticScope) {}
+
+    /**
+     * Invoked after an {@link AgenticScope} was rolled back to one of its checkpoints with
+     * {@link AgenticScope#rollback(long)}: its content is the one of that checkpoint, and the next call of the root
+     * agent with its memory id goes on from there. A scope created by {@link AgenticScope#fork(long, Object)} is
+     * notified with {@link #afterAgenticScopeCreated(AgenticScope)} instead.
+     *
+     * @param agenticScope the scope that was rolled back
+     * @param checkpoint the {@link AgenticScopeCheckpoint.Event#ROLLED_BACK} checkpoint recording the rollback, whose
+     *        {@link AgenticScopeCheckpoint#source() source} is the checkpoint rolled back to
+     */
+    default void afterAgenticScopeRolledBack(AgenticScope agenticScope, AgenticScopeCheckpoint checkpoint) {}
 
     default void onAgenticSystemSuspended(AgenticScope agenticScope) {}
 

@@ -13,10 +13,15 @@ import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -41,6 +46,11 @@ import org.slf4j.LoggerFactory;
  * </ul>
  * If the maximum number of invocations is reached before the goal is satisfied, the planner throws an
  * {@link IllegalStateException}.
+ * <p>
+ * When the planner is invoked again on a scope it already ran on, for instance for the next request of a
+ * conversation, the values that its agents computed for the previous invocations are removed from the scope first,
+ * unless the new invocation passes them as arguments: the goal would otherwise be reached before anything runs. An
+ * invocation resuming an interrupted one removes nothing.
  */
 public class BlackboardPlanner implements Planner {
 
@@ -54,6 +64,11 @@ public class BlackboardPlanner implements Planner {
 
     private static final String INVOCATION_COUNTER_KEY = "invocationCounter";
     private static final String AGENTS_TO_RUN_KEY = "agentsToRun";
+    private static final String COMPUTED_KEYS_PREFIX = "__blackboard_computed_";
+
+    private AgentInstance plannerAgent;
+    // whether this invocation resumes an interrupted one, instead of being a new one
+    private boolean resumed;
 
     private Map<String, AgentActivator> agentActivators;
     private int invocationCounter = 0;
@@ -92,6 +107,7 @@ public class BlackboardPlanner implements Planner {
 
     @Override
     public void init(InitPlanningContext initPlanningContext) {
+        this.plannerAgent = initPlanningContext.plannerAgent();
         if (goalPredicate == null) {
             String outputKey = initPlanningContext.plannerAgent().outputKey();
             if (isNullOrBlank(outputKey)) {
@@ -111,10 +127,48 @@ public class BlackboardPlanner implements Planner {
     @Override
     public Action firstAction(PlanningContext planningContext) {
         AgenticScope scope = planningContext.agenticScope();
+        if (!resumed) {
+            forgetValuesOfPreviousInvocations(scope);
+        }
         if (goalPredicate.test(scope)) {
             return done();
         }
         return selectAndCall(planningContext);
+    }
+
+    /**
+     * Removes from the scope the values that the agents of this planner computed in its previous invocations on the
+     * same scope, except the ones that this invocation passes as arguments. They belong to those invocations, and
+     * with them in the scope this one would find its work already done, since its goal is tested on what the scope holds.
+     */
+    private void forgetValuesOfPreviousInvocations(AgenticScope scope) {
+        Collection<?> computedKeys = scope.readState(computedKeysKey(), List.of());
+        if (computedKeys.isEmpty()) {
+            return;
+        }
+        Set<String> arguments =
+                plannerAgent.arguments().stream().map(AgentArgument::name).collect(Collectors.toSet());
+        computedKeys.stream()
+                .map(String::valueOf)
+                .filter(key -> !arguments.contains(key))
+                .forEach(key -> scope.writeState(key, null));
+    }
+
+    /**
+     * Records, in the scope, a key that an agent of this planner computed, for its next invocations.
+     */
+    private void recordComputedKey(AgenticScope scope, String outputKey) {
+        if (outputKey == null || outputKey.isBlank()) {
+            return;
+        }
+        Set<Object> computedKeys = new LinkedHashSet<>(scope.readState(computedKeysKey(), List.of()));
+        if (computedKeys.add(outputKey)) {
+            scope.writeState(computedKeysKey(), new ArrayList<>(computedKeys));
+        }
+    }
+
+    private String computedKeysKey() {
+        return COMPUTED_KEYS_PREFIX + plannerAgent.agentId();
     }
 
     @Override
@@ -127,6 +181,7 @@ public class BlackboardPlanner implements Planner {
         // a skipped agent didn't change the state, so it doesn't activate other agents
         if (lastExecutedAgent != null && !lastInvocation.skipped()) {
             agentActivators.values().forEach(a -> a.onStateChanged(lastExecutedAgent.agent.outputKey()));
+            recordComputedKey(scope, lastExecutedAgent.agent.outputKey());
         }
 
         if (goalPredicate.test(scope)) {
@@ -200,6 +255,7 @@ public class BlackboardPlanner implements Planner {
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
+        this.resumed = true;
         Object savedCounter = state.get(INVOCATION_COUNTER_KEY);
         if (savedCounter instanceof Number n) {
             this.invocationCounter = n.intValue();
