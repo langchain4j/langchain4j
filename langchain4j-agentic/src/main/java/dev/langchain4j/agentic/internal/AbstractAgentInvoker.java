@@ -18,8 +18,6 @@ import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 public abstract class AbstractAgentInvoker implements AgentInvoker, InternalAgent {
     protected final Method method;
     protected final InternalAgent agent;
-    // the workflow invoking the agent with this invoker, while the agent only knows the last workflow that got it
-    private InternalAgent parent;
 
     protected AbstractAgentInvoker(Method method, InternalAgent agent) {
         this.method = method;
@@ -92,8 +90,13 @@ public abstract class AbstractAgentInvoker implements AgentInvoker, InternalAgen
     }
 
     @Override
-    public Object invoke(final DefaultAgenticScope agenticScope, final Object agent, final AgentInvocationArguments args) throws AgentInvocationException {
-        return AgentInvoker.super.invoke(agenticScope, agent, args);
+    public Object invoke(
+            final DefaultAgenticScope agenticScope,
+            final Object agent,
+            final AgentInvocationArguments args,
+            final boolean compensated)
+            throws AgentInvocationException {
+        return AgentInvoker.super.invoke(agenticScope, agent, args, compensated);
     }
 
     @Override
@@ -148,22 +151,12 @@ public abstract class AbstractAgentInvoker implements AgentInvoker, InternalAgen
     }
 
     @Override
-    public boolean compensatedByParent() {
-        if (parent != null) {
-            return parent.compensateOnError();
-        }
-        // an invoker wrapping another one, like the one of an item of a parallel mapper, has no parent of its own
-        return agent instanceof AgentInvoker invoker ? invoker.compensatedByParent() : agent.compensateOnError();
-    }
-
-    @Override
     public void enableCrossAgentCompensation() {
         agent.enableCrossAgentCompensation();
     }
 
     @Override
     public void setParent(InternalAgent parent) {
-        this.parent = parent;
         agent.setParent(parent);
     }
 

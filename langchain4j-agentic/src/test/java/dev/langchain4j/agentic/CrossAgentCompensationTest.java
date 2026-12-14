@@ -790,13 +790,20 @@ public class CrossAgentCompensationTest {
     @Test
     void should_keep_compensating_an_agent_built_with_the_flag_when_its_builder_is_reused_without_it() {
         compensationLog.clear();
-        var creditAgentBuilder = creditAgentBuilder().compensateOnError(true);
+        // the agent credits, then one of its tools fails, which is what its own flag compensates
+        var creditAgentBuilder = AgenticServices.agentBuilder(CreditAgentService.class)
+                .chatModel(modelThatCallsToolsSequentially(
+                        "credit", "{\"amount\": 100}",
+                        "failingTool", "{\"input\": \"test\"}"))
+                .tools(new CreditAndFailService())
+                .name("creditAgent")
+                .compensateOnError(true);
         var creditAgent = creditAgentBuilder.build();
         creditAgentBuilder.compensateOnError(false).build();
 
-        SharingAgent plainAgent = sharingAgent(false, creditAgent, failingAgent());
+        SharingAgent plainAgent = sharingAgent(false, creditAgent);
 
-        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+        plainAgent.run("test");
         assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
     }
 
@@ -871,6 +878,158 @@ public class CrossAgentCompensationTest {
 
         compensationLog.clear();
         assertThrows(AgentInvocationException.class, () -> compensatingAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+    }
+
+    // ----- Workflows shared by several workflows -----
+
+    /** A workflow built without the flag: it compensates when the workflow that invokes it does. */
+    static UntypedAgent nestedWorkflow(Object... subAgents) {
+        return AgenticServices.sequenceBuilder()
+                .subAgents(subAgents)
+                .name("nestedAgent")
+                .build();
+    }
+
+    @Test
+    void should_compensate_a_shared_nested_workflow_only_in_the_workflow_with_the_flag_when_it_got_it_first() {
+        compensationLog.clear();
+        UntypedAgent nestedAgent = nestedWorkflow(creditAgentBuilder().build());
+
+        SharingAgent compensatingAgent = sharingAgent(true, nestedAgent, failingAgent());
+        // the last workflow that gets the nested workflow does not compensate
+        SharingAgent plainAgent = sharingAgent(false, nestedAgent, failingAgent());
+
+        assertThrows(AgentInvocationException.class, () -> compensatingAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+
+        compensationLog.clear();
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100");
+    }
+
+    @Test
+    void should_compensate_a_shared_nested_workflow_only_in_the_workflow_with_the_flag_when_it_got_it_last() {
+        compensationLog.clear();
+        UntypedAgent nestedAgent = nestedWorkflow(creditAgentBuilder().build());
+
+        SharingAgent plainAgent = sharingAgent(false, nestedAgent, failingAgent());
+        // the last workflow that gets the nested workflow compensates
+        SharingAgent compensatingAgent = sharingAgent(true, nestedAgent, failingAgent());
+
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100");
+
+        compensationLog.clear();
+        assertThrows(AgentInvocationException.class, () -> compensatingAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+    }
+
+    @Test
+    void should_compensate_a_workflow_nested_twice_only_in_the_workflow_with_the_flag() {
+        compensationLog.clear();
+        // neither nested workflow has the flag: the decision of the invocation goes down through both of them
+        UntypedAgent nestedAgent = nestedWorkflow(nestedWorkflow(creditAgentBuilder().build()));
+
+        SharingAgent compensatingAgent = sharingAgent(true, nestedAgent, failingAgent());
+        SharingAgent plainAgent = sharingAgent(false, nestedAgent, failingAgent());
+
+        assertThrows(AgentInvocationException.class, () -> compensatingAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+
+        compensationLog.clear();
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100");
+    }
+
+    @Test
+    void should_compensate_a_shared_parallel_workflow_only_in_the_workflow_with_the_flag() {
+        compensationLog.clear();
+        // its agents run on the threads of its executor, where nothing tells which workflow invoked it
+        UntypedAgent parallelAgent = AgenticServices.parallelBuilder()
+                .subAgents(
+                        creditAgentBuilder().build(),
+                        AgenticServices.agentBuilder(DebitAgentService.class)
+                                .chatModel(modelThatCallsToolAtEachInvocation("debit", "{\"amount\": 50}"))
+                                .tools(new DebitService())
+                                .name("debitAgent")
+                                .build())
+                .name("parallelAgent")
+                .build();
+
+        SharingAgent compensatingAgent = sharingAgent(true, parallelAgent, failingAgent());
+        SharingAgent plainAgent = sharingAgent(false, parallelAgent, failingAgent());
+
+        assertThrows(AgentInvocationException.class, () -> compensatingAgent.run("test"));
+        assertThat(compensationLog)
+                .containsExactlyInAnyOrder("credit:100", "debit:50", "uncredit:100", "undebit:50");
+
+        compensationLog.clear();
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+        assertThat(compensationLog).containsExactlyInAnyOrder("credit:100", "debit:50");
+    }
+
+    @Test
+    void should_not_compensate_a_workflow_invoked_on_its_own_when_only_a_workflow_that_got_it_compensates() {
+        compensationLog.clear();
+        UntypedAgent nestedAgent = nestedWorkflow(creditAgentBuilder().build(), failingAgent());
+        sharingAgent(true, nestedAgent);
+
+        assertThrows(AgentInvocationException.class, () -> nestedAgent.invoke(Map.of("request", "test")));
+
+        assertThat(compensationLog).containsExactly("credit:100");
+    }
+
+    // ----- Which failure rolls back -----
+
+    @Test
+    void should_not_compensate_a_completed_nested_workflow_with_the_flag_when_an_agent_of_a_workflow_without_it_fails() {
+        compensationLog.clear();
+        UntypedAgent compensatingAgent = AgenticServices.sequenceBuilder()
+                .subAgents(creditAgentBuilder().build())
+                .compensateOnError(true)
+                .name("compensatingAgent")
+                .build();
+        SharingAgent plainAgent = sharingAgent(false, compensatingAgent, failingAgent());
+
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+
+        // the nested workflow completed, and the workflow of the agent that failed after it does not compensate: as
+        // when a tool of that agent fails
+        assertThat(compensationLog).containsExactly("credit:100");
+    }
+
+    @Test
+    void should_not_compensate_an_agent_built_with_the_flag_when_another_agent_of_a_workflow_without_it_fails() {
+        // the flag of an agent compensates when one of its own tools fails: a failure of another agent, or of a tool
+        // of another agent, only rolls back when the invocation it happens in compensates
+        compensationLog.clear();
+        SharingAgent failingTool =
+                sharingAgent(false, creditAgentBuilder().compensateOnError(true).build(), agentWithFailingTool());
+
+        failingTool.run("test");
+        assertThat(compensationLog).containsExactly("credit:100");
+
+        compensationLog.clear();
+        SharingAgent failingAgent =
+                sharingAgent(false, creditAgentBuilder().compensateOnError(true).build(), failingAgent());
+
+        assertThrows(AgentInvocationException.class, () -> failingAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100");
+    }
+
+    @Test
+    void should_compensate_a_nested_workflow_with_the_flag_that_fails_in_a_workflow_without_it() {
+        compensationLog.clear();
+        UntypedAgent compensatingAgent = AgenticServices.sequenceBuilder()
+                .subAgents(creditAgentBuilder().build(), failingAgent())
+                .compensateOnError(true)
+                .name("compensatingAgent")
+                .build();
+        SharingAgent plainAgent = sharingAgent(false, compensatingAgent);
+
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+
         assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
     }
 
