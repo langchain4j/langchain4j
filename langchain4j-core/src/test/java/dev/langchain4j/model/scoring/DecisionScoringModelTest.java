@@ -15,6 +15,9 @@ import dev.langchain4j.model.decision.response.RefusalAnswer;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.exception.InvalidDecisionResponseException;
 import dev.langchain4j.model.decision.DecisionModel;
+import dev.langchain4j.model.decision.listener.DecisionModelListener;
+import dev.langchain4j.model.decision.listener.DecisionModelRequestContext;
+import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.test.mock.MockDecisionModel;
 import dev.langchain4j.model.decision.response.DecisionResponse;
 import dev.langchain4j.model.decision.response.YesNoAnswer;
@@ -34,6 +37,11 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.time.Duration;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ExecutionException;
 import org.junit.jupiter.api.Test;
 
@@ -274,6 +282,143 @@ class DecisionScoringModelTest {
     }
 
     @Test
+    void should_score_segments_refused_only_together_when_the_refused_score_is_null() {
+
+        MockDecisionModel decisionModel = refusingRequestsWithSeveralSegments();
+        ScoringModel scoringModel = DecisionScoringModel.builder()
+                .decisionModel(decisionModel)
+                .refusedScore(null)
+                .build();
+
+        Response<List<Double>> response =
+                scoringModel.scoreAll(List.of(TextSegment.from("relevant"), TextSegment.from("other")), "query");
+
+        assertThat(response.content()).containsExactly(0.9, 0.1);
+        assertThat(decisionModel.requests())
+                .extracting(request -> request.questions().size())
+                .containsExactly(2, 1, 1);
+    }
+
+    @Test
+    void should_score_segments_refused_only_together_asynchronously_when_the_refused_score_is_null() {
+
+        MockDecisionModel decisionModel = refusingRequestsWithSeveralSegments();
+        ScoringModel scoringModel = DecisionScoringModel.builder()
+                .decisionModel(decisionModel)
+                .refusedScore(null)
+                .build();
+
+        ScoringResponse response = scoringModel
+                .scoreAsync(ScoringRequest.builder()
+                        .documents(List.of("relevant", "other"))
+                        .query("query")
+                        .build())
+                .join();
+
+        assertThat(response.scores()).containsExactly(0.9, 0.1);
+        assertThat(decisionModel.requests()).hasSize(3);
+    }
+
+    @Test
+    void should_name_the_position_of_a_segment_that_is_still_refused() {
+
+        ScoringModel scoringModel = DecisionScoringModel.builder()
+                .decisionModel(refusingRequestsWith("blocked"))
+                .refusedScore(null)
+                .build();
+
+        assertThatThrownBy(() -> scoringModel.scoreAll(
+                        List.of(TextSegment.from("relevant"), TextSegment.from("other"), TextSegment.from("blocked")),
+                        "query"))
+                .isInstanceOf(ContentFilteredException.class)
+                .hasMessage("The decision model refused to score the segment at index 2");
+    }
+
+    @Test
+    void should_fail_async_scoring_as_soon_as_scoring_a_segment_alone_fails() {
+
+        CountDownLatch release = new CountDownLatch(1);
+        MockDecisionModel decisionModel = MockDecisionModel.thatAnswersQuestions(question -> RefusalAnswer.of())
+                .thenFails(new RuntimeException("down"))
+                .thenAnswers((DecisionRequest request) -> {
+                    await(release); // the other segment is still being scored
+                    return Map.of("document1", YesNoAnswer.from(0.5));
+                });
+        try {
+            CompletableFuture<ScoringResponse> future = new DecisionScoringModel(decisionModel)
+                    .scoreAsync(ScoringRequest.builder()
+                            .documents(List.of("first", "second"))
+                            .query("query")
+                            .build());
+
+            assertThat(future)
+                    .failsWithin(Duration.ofSeconds(5))
+                    .withThrowableThat()
+                    .havingRootCause()
+                    .withMessage("down");
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    void should_not_send_more_requests_once_async_scoring_is_cancelled() {
+
+        CountDownLatch started = new CountDownLatch(1);
+        AtomicReference<CompletableFuture<ScoringResponse>> scoring = new AtomicReference<>();
+        MockDecisionModel decisionModel = MockDecisionModel.thatAnswers((DecisionRequest request) -> {
+                    await(started);
+                    return Map.of("document1", RefusalAnswer.of(), "document2", RefusalAnswer.of());
+                })
+                .thenAnswersQuestions(question -> YesNoAnswer.from(0.5))
+                .thenRepeats();
+        DecisionModelListener cancelOnFirstSegmentAlone = new DecisionModelListener() {
+            @Override
+            public void onRequest(DecisionModelRequestContext requestContext) {
+                if (requestContext.decisionRequest().questions().size() == 1) {
+                    scoring.get().cancel(true);
+                }
+            }
+        };
+        decisionModel.withListeners(cancelOnFirstSegmentAlone);
+
+        scoring.set(new DecisionScoringModel(decisionModel)
+                .scoreAsync(ScoringRequest.builder()
+                        .documents(List.of("first", "second"))
+                        .query("query")
+                        .build()));
+        started.countDown();
+
+        assertThat(scoring.get()).failsWithin(Duration.ofSeconds(5));
+        assertThat(decisionModel.requests()).hasSize(2); // the batch and the first segment alone, not the second
+    }
+
+    @Test
+    void should_keep_the_invocation_id_when_scoring_segments_alone_asynchronously() {
+
+        UUID invocationId = UUID.randomUUID();
+        List<UUID> invocationIds = new CopyOnWriteArrayList<>();
+        MockDecisionModel decisionModel = refusingRequestsWith("blocked");
+        decisionModel.withListeners(new DecisionModelListener() {
+            @Override
+            public void onRequest(DecisionModelRequestContext requestContext) {
+                invocationIds.add(requestContext.invocationId());
+            }
+        });
+        ScoringModel scoringModel = new DecisionScoringModel(decisionModel);
+
+        CompletableFuture<ScoringResponse> future = CurrentInvocation.callWithId(
+                invocationId,
+                () -> scoringModel.scoreAsync(ScoringRequest.builder()
+                        .documents(List.of("relevant", "blocked"))
+                        .query("query")
+                        .build()));
+        future.join();
+
+        assertThat(invocationIds).hasSize(3).containsOnly(invocationId);
+    }
+
+    @Test
     void should_score_in_batches_with_custom_question_template() {
 
         ScoringModel scoringModel = DecisionScoringModel.builder()
@@ -451,10 +596,10 @@ class DecisionScoringModelTest {
 
         CompletableFuture<DecisionResponse> pending = new CompletableFuture<>();
         MockDecisionModel decisionModel =
-                spy(MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.5)); // the first batch fails
+                spy(MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.5)); // the second batch fails
         doAnswer(invocation -> ((DecisionRequest) invocation.getArgument(0))
                                 .questions().values().stream()
-                                        .anyMatch(question -> question.text().contains("first"))
+                                        .anyMatch(question -> question.text().contains("second"))
                         ? CompletableFuture.failedFuture(new RuntimeException("down"))
                         : pending)
                 .when(decisionModel)
@@ -489,12 +634,43 @@ class DecisionScoringModelTest {
                         .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("maxSegmentsPerRequest");
-        assertThatThrownBy(() -> DecisionScoringModel.builder()
-                        .decisionModel(decisionModel)
-                        .refusedScore(1.5)
-                        .build())
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("refusedScore");
+        for (double refusedScore : new double[] {-0.1, 1.5, Double.NaN}) {
+            assertThatThrownBy(() -> DecisionScoringModel.builder()
+                            .decisionModel(decisionModel)
+                            .refusedScore(refusedScore)
+                            .build())
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("refusedScore");
+        }
+        for (double refusedScore : new double[] {0.0, 1.0}) {
+            DecisionScoringModel.builder()
+                    .decisionModel(decisionModel)
+                    .refusedScore(refusedScore)
+                    .build();
+        }
+    }
+
+    // every question of a request with several segments is refused, as when segments are blocked only in combination
+    private static MockDecisionModel refusingRequestsWithSeveralSegments() {
+        return MockDecisionModel.thatAnswers((DecisionRequest request) -> {
+                    Map<String, DecisionAnswer> answers = new HashMap<>();
+                    request.questions()
+                            .forEach((name, question) -> answers.put(
+                                    name,
+                                    request.questions().size() > 1
+                                            ? RefusalAnswer.of()
+                                            : YesNoAnswer.from(question.text().contains("relevant") ? 0.9 : 0.1)));
+                    return answers;
+                })
+                .thenRepeats();
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     // like Google's decision models: every question of a request is refused when one segment contains the word

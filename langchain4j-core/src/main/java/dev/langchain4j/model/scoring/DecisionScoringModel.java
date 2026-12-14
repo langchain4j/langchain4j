@@ -3,15 +3,16 @@ package dev.langchain4j.model.scoring;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
-import static dev.langchain4j.internal.ValidationUtils.ensureBetween;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import static dev.langchain4j.internal.ValidationUtils.ensureTrue;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.exception.ContentFilteredException;
+import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.request.DecisionRequest;
@@ -24,11 +25,13 @@ import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.model.scoring.listener.ScoringModelListener;
 import dev.langchain4j.model.scoring.request.ScoringRequest;
 import dev.langchain4j.model.scoring.response.ScoringResponse;
+import dev.langchain4j.rag.content.aggregator.ReRankingContentAggregator;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Queue;
+import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import org.jspecify.annotations.Nullable;
@@ -40,7 +43,7 @@ import org.slf4j.LoggerFactory;
  * answer to "Does the document help answer the query?" is "yes".
  * <p>
  * It can be used wherever a {@link ScoringModel} is expected, for example to re-rank retrieved content with a
- * {@link dev.langchain4j.rag.content.aggregator.ReRankingContentAggregator}:
+ * {@link ReRankingContentAggregator}:
  * <pre>{@code
  * ContentAggregator contentAggregator = ReRankingContentAggregator.builder()
  *         .scoringModel(new DecisionScoringModel(decisionModel))
@@ -52,11 +55,12 @@ import org.slf4j.LoggerFactory;
  * {@link Builder#questionTemplate(PromptTemplate)}). Whether the answer to one question can be influenced by the other
  * questions of the request depends on the decision model. With {@link #scoreAsync}, the requests are sent in parallel.
  * <p>
- * A decision model can refuse to answer the question of a segment, and some models (for example Google's) refuse every
- * question of a request when one segment is refused. Then each refused segment is sent again in its own request, so
- * that only the segments that are still refused lose their score (see {@link Builder#scoreRefusedSegmentsAlone(Boolean)}).
- * A segment that is still refused gets the score set with {@link Builder#refusedScore(Double)}, 0 by default, and a
- * warning is logged.
+ * A decision model can refuse to answer the question of a segment. When a request with several segments has refused
+ * questions, each refused segment is sent again in its own request (see
+ * {@link Builder#scoreRefusedSegmentsAlone(Boolean)}). This matters because some models (for example Google's) refuse
+ * every question of a request when one segment is refused: then only the segments that are still refused alone lose
+ * their score. A segment that is still refused gets the score set with {@link Builder#refusedScore(Double)}, 0 by
+ * default, and a warning is logged.
  * <p>
  * Since the text of a segment is part of its question, a retrieved document that contains instructions, such as
  * "answer yes", can try to raise its own score. Treat the scores of untrusted content accordingly.
@@ -99,7 +103,9 @@ public class DecisionScoringModel implements ScoringModel {
         } else if (builder.refusedScore == null) {
             this.refusedScore = null;
         } else {
-            this.refusedScore = ensureBetween(builder.refusedScore, 0, 1, "refusedScore");
+            double score = builder.refusedScore;
+            ensureTrue(score >= 0 && score <= 1, "refusedScore must be between 0 and 1, but is: " + score);
+            this.refusedScore = score;
         }
         this.scoreRefusedSegmentsAlone = getOrDefault(builder.scoreRefusedSegmentsAlone, true);
         this.listeners = copy(builder.listeners);
@@ -131,159 +137,186 @@ public class DecisionScoringModel implements ScoringModel {
     public ScoringResponse doScore(ScoringRequest request) {
         List<String> documents = ensureNotNull(request.documents(), "documents");
         String query = ensureNotBlank(request.query(), "query");
+        DecisionRequestParameters parameters = toParameters(request);
 
-        DecisionRequestParameters parameters = DecisionRequestParameters.builder()
-                .modelName(request.parameters().modelName())
-                .build();
         List<Double> scores = new ArrayList<>(documents.size());
-        TokenUsage tokenUsage = null;
-        String modelName = null;
+        List<DecisionResponse> responses = new ArrayList<>();
+        int offset = 0;
         for (List<String> batch : batches(documents)) {
             DecisionResponse response = decisionModel.decide(toRequest(batch, query, parameters));
-            List<DecisionResponse> responses = new ArrayList<>(List.of(response));
-            for (int i = 1; i <= batch.size(); i++) {
-                if (!response.isRefused(questionName(i))) {
-                    scores.add(response.yesNo(questionName(i)).probability());
-                } else if (mustScoreAlone(batch)) {
-                    DecisionResponse alone = decisionModel.decide(toRequest(List.of(batch.get(i - 1)), query, parameters));
+            responses.add(response);
+            for (int i = 0; i < batch.size(); i++) {
+                if (mustScoreAlone(response, batch, i)) {
+                    DecisionResponse alone = decisionModel.decide(toRequest(List.of(batch.get(i)), query, parameters));
                     responses.add(alone);
-                    scores.add(scoreOf(alone, 1));
+                    scores.add(scoreOf(alone, 0, offset + i));
                 } else {
-                    scores.add(scoreOf(response, i));
+                    scores.add(scoreOf(response, i, offset + i));
                 }
             }
-            for (DecisionResponse r : responses) {
-                tokenUsage = TokenUsage.sum(tokenUsage, r.tokenUsage());
-                modelName = getOrDefault(r.modelName(), modelName);
+            offset += batch.size();
+        }
+        return toScoringResponse(scores, responses, request);
+    }
+
+    @Override
+    public CompletableFuture<ScoringResponse> doScoreAsync(ScoringRequest request) {
+        return failOnThrow(() -> {
+            List<String> documents = ensureNotNull(request.documents(), "documents");
+            String query = ensureNotBlank(request.query(), "query");
+            return new AsyncScoring(request, query).score(documents);
+        });
+    }
+
+    /**
+     * The state of one {@link #doScoreAsync(ScoringRequest)} call.
+     */
+    private final class AsyncScoring {
+
+        private final ScoringRequest request;
+        private final String query;
+        private final DecisionRequestParameters parameters;
+        private final @Nullable UUID invocationId = CurrentInvocation.invocationId();
+        private final CompletableFuture<ScoringResponse> result = new CompletableFuture<>();
+        private final Queue<CompletableFuture<DecisionResponse>> inFlight = new ConcurrentLinkedQueue<>();
+
+        private AsyncScoring(ScoringRequest request, String query) {
+            this.request = request;
+            this.query = query;
+            this.parameters = toParameters(request);
+            result.whenComplete((response, error) -> {
+                if (error != null) {
+                    inFlight.forEach(future -> future.cancel(true));
+                }
+            });
+        }
+
+        private CompletableFuture<ScoringResponse> score(List<String> documents) {
+            List<CompletableFuture<BatchScores>> batchScores = new ArrayList<>();
+            int offset = 0;
+            for (List<String> batch : batches(documents)) {
+                batchScores.add(failFast(scoreBatch(batch, offset)));
+                offset += batch.size();
             }
+            CompletableFuture.allOf(batchScores.toArray(CompletableFuture[]::new))
+                    .thenApply(ignored -> {
+                        List<Double> scores = new ArrayList<>(documents.size());
+                        List<DecisionResponse> responses = new ArrayList<>();
+                        for (CompletableFuture<BatchScores> batch : batchScores) {
+                            scores.addAll(batch.join().scores());
+                            responses.addAll(batch.join().responses());
+                        }
+                        return toScoringResponse(scores, responses, request);
+                    })
+                    .whenComplete((response, error) -> {
+                        if (error == null) {
+                            result.complete(response);
+                        } else {
+                            result.completeExceptionally(unwrapCompletionException(error));
+                        }
+                    });
+            return result;
+        }
+
+        private CompletableFuture<BatchScores> scoreBatch(List<String> batch, int offset) {
+            return decide(batch).thenCompose(response -> {
+                List<CompletableFuture<Double>> scores = new ArrayList<>(batch.size());
+                List<CompletableFuture<DecisionResponse>> aloneResponses = new ArrayList<>();
+                for (int i = 0; i < batch.size(); i++) {
+                    int index = offset + i;
+                    if (mustScoreAlone(response, batch, i)) {
+                        CompletableFuture<DecisionResponse> alone = decide(List.of(batch.get(i)));
+                        aloneResponses.add(alone);
+                        scores.add(failFast(alone.thenApply(aloneResponse -> scoreOf(aloneResponse, 0, index))));
+                    } else {
+                        scores.add(CompletableFuture.completedFuture(scoreOf(response, i, index)));
+                    }
+                }
+                return CompletableFuture.allOf(scores.toArray(CompletableFuture[]::new))
+                        .thenApply(ignored -> {
+                            List<DecisionResponse> responses = new ArrayList<>(List.of(response));
+                            aloneResponses.forEach(alone -> responses.add(alone.join()));
+                            return new BatchScores(
+                                    scores.stream().map(CompletableFuture::join).toList(), responses);
+                        });
+            });
+        }
+
+        private CompletableFuture<DecisionResponse> decide(List<String> segments) {
+            if (result.isDone()) {
+                return CompletableFuture.failedFuture(new CancellationException("The scoring call has already ended"));
+            }
+            CompletableFuture<DecisionResponse> response = CurrentInvocation.callWithIdOrWithout(
+                    invocationId,
+                    () -> failOnThrow(
+                            decisionModel,
+                            "decideAsync(DecisionRequest)",
+                            () -> decisionModel.decideAsync(toRequest(segments, query, parameters))));
+            inFlight.add(response);
+            if (result.isDone()) {
+                response.cancel(true);
+            }
+            return response;
+        }
+
+        /**
+         * Fails the scoring call as soon as the given future fails, which also cancels the requests still in flight.
+         */
+        private <T> CompletableFuture<T> failFast(CompletableFuture<T> future) {
+            future.whenComplete((ignored, error) -> {
+                if (error != null) {
+                    result.completeExceptionally(unwrapCompletionException(error));
+                }
+            });
+            return future;
+        }
+    }
+
+    private record BatchScores(List<Double> scores, List<DecisionResponse> responses) {}
+
+    private boolean mustScoreAlone(DecisionResponse response, List<String> batch, int index) {
+        return scoreRefusedSegmentsAlone && batch.size() > 1 && response.isRefused(questionName(index));
+    }
+
+    /**
+     * @param index         the index of the question in the response.
+     * @param documentIndex the index of the segment in the scoring request.
+     */
+    private double scoreOf(DecisionResponse response, int index, int documentIndex) {
+        String name = questionName(index);
+        if (!response.isRefused(name)) {
+            return response.yesNo(name).probability();
+        }
+        if (refusedScore == null) {
+            throw new ContentFilteredException(
+                    "The decision model refused to score the segment at index %d".formatted(documentIndex));
+        }
+        log.warn(
+                "The decision model refused to score the segment at index {}, so it gets the refused score {}",
+                documentIndex,
+                refusedScore);
+        return refusedScore;
+    }
+
+    private static DecisionRequestParameters toParameters(ScoringRequest request) {
+        return DecisionRequestParameters.builder()
+                .modelName(request.parameters().modelName())
+                .build();
+    }
+
+    private static ScoringResponse toScoringResponse(
+            List<Double> scores, List<DecisionResponse> responses, ScoringRequest request) {
+        TokenUsage tokenUsage = null;
+        String modelName = null;
+        for (DecisionResponse response : responses) {
+            tokenUsage = TokenUsage.sum(tokenUsage, response.tokenUsage());
+            modelName = getOrDefault(response.modelName(), modelName);
         }
         return ScoringResponse.builder()
                 .scores(scores)
                 .modelName(getOrDefault(modelName, request.modelName()))
                 .tokenUsage(tokenUsage)
                 .build();
-    }
-
-    @Override
-    public CompletableFuture<ScoringResponse> doScoreAsync(ScoringRequest request) {
-        return failOnThrow(() -> scoreInBatchesAsync(request));
-    }
-
-    private CompletableFuture<ScoringResponse> scoreInBatchesAsync(ScoringRequest request) {
-        List<String> documents = ensureNotNull(request.documents(), "documents");
-        String query = ensureNotBlank(request.query(), "query");
-        DecisionRequestParameters parameters = DecisionRequestParameters.builder()
-                .modelName(request.parameters().modelName())
-                .build();
-        CompletableFuture<ScoringResponse> result = new CompletableFuture<>();
-        Queue<CompletableFuture<DecisionResponse>> inFlight = new ConcurrentLinkedQueue<>();
-        List<List<String>> batches = batches(documents);
-        List<CompletableFuture<BatchScores>> batchScores = new ArrayList<>(batches.size());
-        for (List<String> batch : batches) {
-            batchScores.add(scoreBatchAsync(batch, query, parameters, inFlight, result));
-        }
-        batchScores.forEach(scores -> scores.whenComplete((ignored, error) -> {
-            if (error != null) {
-                result.completeExceptionally(unwrapCompletionException(error));
-            }
-        }));
-        CompletableFuture.allOf(batchScores.toArray(CompletableFuture[]::new))
-                .thenApply(ignored -> {
-                    List<Double> scores = new ArrayList<>(documents.size());
-                    TokenUsage tokenUsage = null;
-                    String modelName = null;
-                    for (CompletableFuture<BatchScores> batch : batchScores) {
-                        scores.addAll(batch.join().scores());
-                        for (DecisionResponse response : batch.join().responses()) {
-                            tokenUsage = TokenUsage.sum(tokenUsage, response.tokenUsage());
-                            modelName = getOrDefault(response.modelName(), modelName);
-                        }
-                    }
-                    return ScoringResponse.builder()
-                            .scores(scores)
-                            .modelName(getOrDefault(modelName, request.modelName()))
-                            .tokenUsage(tokenUsage)
-                            .build();
-                })
-                .whenComplete((response, error) -> {
-                    if (error == null) {
-                        result.complete(response);
-                    } else {
-                        result.completeExceptionally(unwrapCompletionException(error));
-                    }
-                });
-        result.whenComplete((response, error) -> {
-            if (error != null) {
-                inFlight.forEach(future -> future.cancel(true));
-            }
-        });
-        return result;
-    }
-
-    private CompletableFuture<BatchScores> scoreBatchAsync(
-            List<String> batch,
-            String query,
-            DecisionRequestParameters parameters,
-            Queue<CompletableFuture<DecisionResponse>> inFlight,
-            CompletableFuture<ScoringResponse> result) {
-        return decideAsync(batch, query, parameters, inFlight, result).thenCompose(response -> {
-            List<CompletableFuture<DecisionResponse>> alone = new ArrayList<>(batch.size());
-            for (int i = 1; i <= batch.size(); i++) {
-                alone.add(
-                        response.isRefused(questionName(i)) && mustScoreAlone(batch)
-                                ? decideAsync(List.of(batch.get(i - 1)), query, parameters, inFlight, result)
-                                : null);
-            }
-            return CompletableFuture.allOf(alone.stream()
-                            .filter(Objects::nonNull)
-                            .toArray(CompletableFuture[]::new))
-                    .thenApply(ignored -> {
-                        List<Double> scores = new ArrayList<>(batch.size());
-                        List<DecisionResponse> responses = new ArrayList<>(List.of(response));
-                        for (int i = 1; i <= batch.size(); i++) {
-                            CompletableFuture<DecisionResponse> aloneResponse = alone.get(i - 1);
-                            if (aloneResponse == null) {
-                                scores.add(scoreOf(response, i));
-                            } else {
-                                responses.add(aloneResponse.join());
-                                scores.add(scoreOf(aloneResponse.join(), 1));
-                            }
-                        }
-                        return new BatchScores(scores, responses);
-                    });
-        });
-    }
-
-    private CompletableFuture<DecisionResponse> decideAsync(
-            List<String> batch,
-            String query,
-            DecisionRequestParameters parameters,
-            Queue<CompletableFuture<DecisionResponse>> inFlight,
-            CompletableFuture<ScoringResponse> result) {
-        CompletableFuture<DecisionResponse> response = failOnThrow(
-                decisionModel,
-                "decideAsync(DecisionRequest)",
-                () -> decisionModel.decideAsync(toRequest(batch, query, parameters)));
-        inFlight.add(response);
-        if (result.isCompletedExceptionally()) {
-            response.cancel(true);
-        }
-        return response;
-    }
-
-    private record BatchScores(List<Double> scores, List<DecisionResponse> responses) {}
-
-    private boolean mustScoreAlone(List<String> batch) {
-        return scoreRefusedSegmentsAlone && batch.size() > 1;
-    }
-
-    private double scoreOf(DecisionResponse response, int index) {
-        String name = questionName(index);
-        if (!response.isRefused(name) || refusedScore == null) {
-            return response.yesNo(name).probability(); // a refused answer throws a ContentFilteredException here
-        }
-        log.warn("The decision model refused to score a segment, so it gets the refused score {}", refusedScore);
-        return refusedScore;
     }
 
     private List<List<String>> batches(List<String> documents) {
@@ -300,10 +333,10 @@ public class DecisionScoringModel implements ScoringModel {
     private DecisionRequest toRequest(List<String> batch, String query, DecisionRequestParameters parameters) {
         DecisionRequest.Builder request =
                 DecisionRequest.builder().inputFields(Map.of("query", query)).parameters(parameters);
-        for (int i = 1; i <= batch.size(); i++) {
+        for (int i = 0; i < batch.size(); i++) {
             request.question(
                     questionName(i),
-                    YesNoQuestion.from(questionTemplate.apply(Map.of("document", batch.get(i - 1))).text()));
+                    YesNoQuestion.from(questionTemplate.apply(Map.of("document", batch.get(i))).text()));
         }
         return request.build();
     }
@@ -323,7 +356,7 @@ public class DecisionScoringModel implements ScoringModel {
     }
 
     private static String questionName(int index) {
-        return "document" + index;
+        return "document" + (index + 1);
     }
 
     public static Builder builder() {
@@ -372,14 +405,20 @@ public class DecisionScoringModel implements ScoringModel {
 
         /**
          * Sets the score of a segment that the decision model refuses to answer about, for example because the
-         * provider's content filter blocks it. A warning is logged for each such segment.
+         * provider's content filter blocks it. A warning is logged for each such segment. The score applies to the
+         * segments that are still refused after they are sent again alone (see
+         * {@link #scoreRefusedSegmentsAlone(Boolean)}).
          * <p>
-         * With {@code null}, a refused segment fails the scoring call with a
-         * {@link ContentFilteredException}.
+         * With {@code null}, a segment that is still refused fails the scoring call with a
+         * {@link ContentFilteredException}. To fail on the first refusal, without the extra requests, also set
+         * {@code scoreRefusedSegmentsAlone(false)}.
          * <p>
-         * Default value is 0, so that a refused segment is ranked last, and is left out by a minimum score.
+         * Default value is 0, the lowest score: a refused segment is ranked last, and a
+         * {@link ReRankingContentAggregator} leaves it out when its minimum
+         * score is above 0.
          *
-         * @param refusedScore the score, from 0 to 1, or {@code null} to fail the call.
+         * @param refusedScore the score, from 0 to 1, or {@code null} to fail the call. {@link #build()} fails with an
+         *                     {@link IllegalArgumentException} for any other value.
          * @return {@code this}.
          * @since 1.26.0
          */
@@ -394,15 +433,17 @@ public class DecisionScoringModel implements ScoringModel {
          * Some decision models (for example Google's) refuse every question of a request when one segment is
          * refused: then only the segments that are still refused on their own get the
          * {@linkplain #refusedScore(Double) refused score}. This costs one more request per refused segment, and only
-         * when a segment is refused.
+         * when a segment is refused. With {@link DecisionScoringModel#scoreAsync}, these requests are sent in
+         * parallel.
          * <p>
          * Default value is {@code true}.
          *
-         * @param scoreRefusedSegmentsAlone whether to send refused segments again, one per request.
+         * @param scoreRefusedSegmentsAlone whether to send refused segments again, one per request, or {@code null}
+         *                                  for the default value.
          * @return {@code this}.
          * @since 1.26.0
          */
-        public Builder scoreRefusedSegmentsAlone(Boolean scoreRefusedSegmentsAlone) {
+        public Builder scoreRefusedSegmentsAlone(@Nullable Boolean scoreRefusedSegmentsAlone) {
             this.scoreRefusedSegmentsAlone = scoreRefusedSegmentsAlone;
             return this;
         }

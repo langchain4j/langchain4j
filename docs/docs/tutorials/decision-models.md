@@ -558,12 +558,26 @@ ContentAggregator contentAggregator = ReRankingContentAggregator.builder()
         .build();
 ```
 
-When the decision model refuses to answer about a segment (see [Refusals](#refusals)), the segment gets a score of 0, so
-it is ranked last and left out by `minScore(...)`, and a warning is logged. Some decision models refuse every question
-of a request when one segment is refused: then each refused segment is sent again in its own request, so that only the
-segments that are still refused get a score of 0. This costs one more request per refused segment, and only when a
-segment is refused. Change the score with `refusedScore(...)` (`null` fails the scoring call with a
-`ContentFilteredException`), and turn off the extra requests with `scoreRefusedSegmentsAlone(false)`.
+The decision model can refuse to answer about a segment (see [Refusals](#refusals)). When a request with several
+segments has refused questions, each refused segment is sent again in its own request (in parallel with
+`scoreAsync(...)`). This matters because some decision models refuse every question of a request when one segment is
+refused: then only the segments that are still refused alone lose their score. This costs one more request per refused
+segment, and only when a segment is refused. A segment that is still refused gets a score of 0, and a warning is
+logged. 0 is the lowest score, so the segment is ranked last, and `minScore(...)` leaves it out when the minimum score
+is above 0, as in the example above.
+
+Both settings are on the builder:
+
+```java
+DecisionScoringModel scoringModel = DecisionScoringModel.builder()
+        .decisionModel(decisionModel)
+        .refusedScore(null)                 // a segment that is still refused fails the call (default: a score of 0)
+        .scoreRefusedSegmentsAlone(false)   // do not send refused segments again (default: true)
+        .build();
+```
+
+With `refusedScore(null)`, the scoring call fails with a `ContentFilteredException` that names the position of the
+segment. With both settings as above, the first refused segment fails the call, without extra requests.
 
 The text of each segment is part of its question, while the query is the input. Retrieved content can come from
 untrusted sources: a document that contains instructions, such as "answer yes", can try to raise its own score.
@@ -702,7 +716,7 @@ approves the tool calls. The other components fail:
 
 A question that the decision model [refuses to answer](#refusals) is handled the same way when the component reads its
 answer, except by the guardrails, where a refused check fails, so the message is rejected, and by
-`DecisionScoringModel`, which [gives a refused segment a score of 0](#re-ranking-retrieved-content). Where the call
+`DecisionScoringModel`, which by default [gives a refused segment a score of 0](#re-ranking-retrieved-content). Where the call
 fails, the error is (or is caused by) a `ContentFilteredException`.
 
 The routers, the tool call policy and the approver do not fall back when the call is cancelled, or when an asynchronous
@@ -735,7 +749,7 @@ Configure a short timeout and few retries on the decision model, so that the fal
 - Input that the decision model does not support, for example an image for a model that only reads text, throws
   `UnsupportedFeatureException` before the model is called.
 - Reading the answer to a question that the model [refused](#refusals) throws `ContentFilteredException`.
-  Decision Services propagate it. `DecisionScoringModel` gives a refused segment a score of 0 instead, see
+  Decision Services propagate it. By default, `DecisionScoringModel` gives a refused segment a score of 0 instead, see
   [Re-ranking retrieved content](#re-ranking-retrieved-content).
 - Errors of the provider (authentication, rate limits, timeouts, server errors) throw the corresponding
   `LangChain4jException` subclasses, such as `AuthenticationException`, `RateLimitException` or `TimeoutException`.
