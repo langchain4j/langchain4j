@@ -689,20 +689,13 @@ public class CrossAgentCompensationTest {
 
     /** Calls the tool each time the agent is invoked, and answers once it gets the result of the tool. */
     static ChatModel modelThatCallsToolAtEachInvocation(String toolName, String toolArgs) {
-        return new ChatModel() {
-            @Override
-            public ChatResponse chat(ChatRequest request) {
-                List<ChatMessage> messages = request.messages();
-                boolean toolExecuted = messages.get(messages.size() - 1) instanceof ToolExecutionResultMessage;
-                return ChatResponse.builder()
-                        .aiMessage(
-                                toolExecuted
-                                        ? AiMessage.from("done")
-                                        : AiMessage.from(toolCall("call-1", toolName, toolArgs)))
-                        .metadata(ChatResponseMetadata.builder().build())
-                        .build();
-            }
-        };
+        return MockChatModel.thatResponds(request -> {
+                    List<ChatMessage> messages = request.messages();
+                    return messages.get(messages.size() - 1) instanceof ToolExecutionResultMessage
+                            ? AiMessage.from("done")
+                            : AiMessage.from(toolCall("call-1", toolName, toolArgs));
+                })
+                .thenRepeats();
     }
 
     static AgentBuilder<CreditAgentService, ?> creditAgentBuilder() {
@@ -794,6 +787,19 @@ public class CrossAgentCompensationTest {
         assertThat(compensationLog).containsExactly("credit:100");
     }
 
+    @Test
+    void should_keep_compensating_an_agent_built_with_the_flag_when_its_builder_is_reused_without_it() {
+        compensationLog.clear();
+        var creditAgentBuilder = creditAgentBuilder().compensateOnError(true);
+        var creditAgent = creditAgentBuilder.build();
+        creditAgentBuilder.compensateOnError(false).build();
+
+        SharingAgent plainAgent = sharingAgent(false, creditAgent, failingAgent());
+
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+    }
+
     public interface CreditAllAgent {
         @Agent(description = "Credits the accounts of the requests", outputKey = "credits")
         List<String> creditAll(@V("requests") List<String> requests);
@@ -823,6 +829,30 @@ public class CrossAgentCompensationTest {
 
         assertThat(compensationLog)
                 .containsExactlyInAnyOrder("credit:100", "credit:100", "uncredit:100", "uncredit:100");
+    }
+
+    @Test
+    void should_not_compensate_the_shared_agent_of_a_parallel_mapper_in_the_workflow_without_the_flag() {
+        compensationLog.clear();
+        var creditAgent = creditAgentBuilder().build();
+        CreditAllAgent creditAllAgent = AgenticServices.parallelMapperBuilder(CreditAllAgent.class)
+                .subAgents(creditAgent)
+                .build();
+
+        interface TestAgent {
+            String run(@V("requests") List<String> requests, @V("request") String request);
+        }
+
+        TestAgent plainAgent = AgenticServices.<TestAgent>sequenceBuilder(TestAgent.class)
+                .subAgents(creditAllAgent, failingAgent())
+                .name("plainAgent")
+                .build();
+        // the last workflow that gets the agent compensates
+        sharingAgent(true, creditAgent);
+
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run(List.of("first", "second"), "test"));
+
+        assertThat(compensationLog).containsExactly("credit:100", "credit:100");
     }
 
     @Test

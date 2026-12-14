@@ -58,6 +58,7 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
     private final AgentBuilder<?, ?> builder;
     private final Object agent;
     private final boolean agenticScopeDependent;
+    private final boolean ownCompensateOnError;
     private final Function<AgenticScope, ChatModel> chatModelProvider;
     private final Function<AgenticScope, StreamingChatModel> streamingChatModelProvider;
     private String agentId;
@@ -72,6 +73,7 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
         this.builder = builder;
         this.agentId = builder.name;
         this.agenticScopeDependent = agenticScopeDependent;
+        this.ownCompensateOnError = builder.compensateOnError;
         this.agentListener = builder.agentListener;
         this.chatModelProvider = builder.chatModelProvider;
         this.streamingChatModelProvider = builder.streamingChatModelProvider;
@@ -247,7 +249,7 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
 
     @Override
     public boolean compensateOnError() {
-        return builder.compensateOnError || (parent != null && parent.compensateOnError());
+        return ownCompensateOnError || (parent != null && parent.compensateOnError());
     }
 
     @Override
@@ -298,7 +300,7 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
      * compensation enabled is not enough, since this agent can also be a subagent of workflows that do not compensate.
      */
     private boolean compensates(Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> managed) {
-        return managed != null && (builder.compensateOnError || managed.containsKey(CrossAgentCompensation.class));
+        return managed != null && (ownCompensateOnError || managed.containsKey(CrossAgentCompensation.class));
     }
 
     @Override
