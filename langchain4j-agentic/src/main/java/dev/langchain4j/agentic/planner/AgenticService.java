@@ -120,6 +120,10 @@ public interface AgenticService<T, A> {
      * or one set on the tool's {@code AiServiceTool}) are compensated in reverse
      * chronological order, making the workflow's side effects atomic.
      * Defaults to {@code false}.
+     * <p>
+     * It covers every agent that an invocation of this agentic system invokes, also through the agentic systems
+     * nested in it, which do not need to enable it themselves. An agent or an agentic system that is also a subagent
+     * of others is compensated only when it is invoked from one that enabled it, or when it enabled it itself.
      *
      * @param compensateOnError whether to enable cross-agent compensation
      * @return this builder for fluent chaining
