@@ -359,6 +359,57 @@ class StreamingChatModelListenerTest {
     }
 
     @Test
+    void should_not_notify_on_empty_string_chunk_only() {
+
+        // given
+        ChatModelListener listener = spy(new ChatModelListener() {});
+        TestStreamingChatModel model =
+                new TestStreamingChatModel(List.of(listener), handler -> handler.onPartialResponse(""));
+
+        // when
+        model.chat(ChatRequest.builder().messages(UserMessage.from("hi")).build(), new StreamingChatResponseHandler() {
+            @Override
+            public void onCompleteResponse(ChatResponse completeResponse) {}
+
+            @Override
+            public void onError(Throwable error) {}
+        });
+
+        // then
+        verify(listener, never()).onFirstPartialResponse(any());
+    }
+
+    @Test
+    void should_not_notify_when_subscription_cancelled_before_first_chunk_delivered() {
+
+        // given
+        ChatModelListener listener = spy(new ChatModelListener() {});
+        MockStreamingChatModel model = MockStreamingChatModel.thatStreams("hi").withListeners(listener);
+        Publisher<ChatModelStreamingEvent> publisher = model.chat(
+                ChatRequest.builder().messages(UserMessage.from("hi")).build());
+
+        // when: subscribe without requesting, so the first chunk stays buffered, then cancel
+        publisher.subscribe(new Subscriber<>() {
+            @Override
+            public void onSubscribe(Subscription subscription) {
+                subscription.cancel();
+            }
+
+            @Override
+            public void onNext(ChatModelStreamingEvent event) {}
+
+            @Override
+            public void onError(Throwable throwable) {}
+
+            @Override
+            public void onComplete() {}
+        });
+
+        // then
+        verify(listener, never()).onFirstPartialResponse(any());
+    }
+
+    @Test
     void should_notify_once_per_subscription_on_publisher() throws Exception {
 
         // given

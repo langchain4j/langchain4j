@@ -246,8 +246,9 @@ public interface StreamingChatModel {
      * <p>
      * If the {@link Subscriber} throws from {@code onNext} (or any other signal method), it violates the
      * Reactive Streams contract (Rule 2.13): the stream is cancelled and no further events are delivered,
-     * and no {@link ChatModelListener} callback fires for it — neither {@code onResponse} nor
-     * {@code onError}. This differs from the handler-based
+     * and no {@code onResponse} or {@code onError} {@link ChatModelListener} callback fires for it
+     * ({@code onFirstPartialResponse} may already have fired for the chunk the subscriber threw on).
+     * This differs from the handler-based
      * {@link #chat(ChatRequest, StreamingChatResponseHandler)} path, which catches exceptions thrown from
      * handler callbacks, reports them to {@code onError}, and keeps streaming.
      * <p>
