@@ -90,8 +90,13 @@ public abstract class AbstractAgentInvoker implements AgentInvoker, InternalAgen
     }
 
     @Override
-    public Object invoke(final DefaultAgenticScope agenticScope, final Object agent, final AgentInvocationArguments args) throws AgentInvocationException {
-        return AgentInvoker.super.invoke(agenticScope, agent, args);
+    public Object invoke(
+            final DefaultAgenticScope agenticScope,
+            final Object agent,
+            final AgentInvocationArguments args,
+            final boolean compensated)
+            throws AgentInvocationException {
+        return AgentInvoker.super.invoke(agenticScope, agent, args, compensated);
     }
 
     @Override
