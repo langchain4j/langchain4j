@@ -1,0 +1,588 @@
+package dev.langchain4j.service.tool.loop;
+
+import static dev.langchain4j.internal.ValidationUtils.ensureNoNullElements;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import static dev.langchain4j.internal.ValidationUtils.ensureTrue;
+
+import dev.langchain4j.Experimental;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.guardrail.GuardrailRequestParams;
+import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.ChatRequestParameters;
+import dev.langchain4j.model.chat.request.DefaultChatRequestParameters;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
+import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
+import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Inputs for a single run. Start with exactly one of a first request, a reprompt response or
+ * an approval response. Supply the invocation context, model invoker and execution profile.
+ * Use a fresh builder for each invocation so memory and cancellation belong to that invocation.
+ *
+ * @since 1.26.0
+ */
+@Experimental
+public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
+
+    /**
+     * Returns the shared service settings.
+     *
+     * @since 1.26.0
+     */
+    ToolLoopConfig config();
+
+    /**
+     * Returns the context of the current invocation.
+     *
+     * @since 1.26.0
+     */
+    InvocationContext invocationContext();
+
+    /**
+     * Returns the invoker for each model request.
+     *
+     * @since 1.26.0
+     */
+    ToolLoopModelInvoker modelInvoker();
+
+    /**
+     * Returns the contracts for policy decisions, memory and tools.
+     *
+     * @since 1.26.0
+     */
+    ToolLoopExecutionProfile executionProfile();
+
+    /**
+     * Returns the configured argument error handler or the default for this profile.
+     *
+     * @since 1.26.0
+     */
+    ToolArgumentsErrorHandler argumentsErrorHandler();
+
+    /**
+     * Returns the configured execution error handler or the default for this profile.
+     *
+     * @since 1.26.0
+     */
+    ToolExecutionErrorHandler executionErrorHandler();
+
+    /**
+     * Returns the initial request, if the runner makes the first model call.
+     *
+     * @since 1.26.0
+     */
+    Optional<ChatRequest> firstRequest();
+
+    /**
+     * Returns the response already received for a reprompt, if supplied.
+     *
+     * @since 1.26.0
+     */
+    Optional<ChatResponse> firstResponse();
+
+    /**
+     * Returns the decisions for a suspended round, if resuming.
+     *
+     * @since 1.26.0
+     */
+    Optional<ToolApprovalResponse> resume();
+
+    /**
+     * Returns the conversation before the run, defaulting to the first request's messages.
+     *
+     * @since 1.26.0
+     */
+    List<ChatMessage> messages();
+
+    /**
+     * Returns the memory that receives AI messages and tool results, if configured.
+     *
+     * @since 1.26.0
+     */
+    Optional<ChatMemory> chatMemory();
+
+    /**
+     * Returns the invocation parameters for follow-up requests.
+     *
+     * @since 1.26.0
+     */
+    ChatRequestParameters parameters();
+
+    /**
+     * Returns the resolver for this run, empty when reusing tools.
+     *
+     * @since 1.26.0
+     */
+    Optional<StaticToolResolver> staticToolResolver();
+
+    /**
+     * Returns the previous result supplying the initial tools of a reprompt.
+     *
+     * @since 1.26.0
+     */
+    Optional<ToolLoopResult> reusingToolsOf();
+
+    /**
+     * Returns the dynamic providers refreshed between rounds.
+     *
+     * @since 1.26.0
+     */
+    List<ToolProvider> dynamicToolProviders();
+
+    /**
+     * Returns the original user message for policy review, when different from the stored message.
+     *
+     * @since 1.26.0
+     */
+    Optional<UserMessage> userMessageForReview();
+
+    /**
+     * Returns the retrieved texts identified separately for policy review.
+     *
+     * @since 1.26.0
+     */
+    List<String> retrievedTextsForReview();
+
+    /**
+     * Returns the defaults applied after tools, below the invocation parameters.
+     *
+     * @since 1.26.0
+     */
+    Optional<ChatRequestParameters> requestParametersAfterTools();
+
+    /**
+     * Returns the invocation parameters supplied to tool guardrails.
+     *
+     * @since 1.26.0
+     */
+    Optional<GuardrailRequestParams> guardrailRequestParams();
+
+    /**
+     * Returns the key identifying the AI Service method for approval.
+     *
+     * @since 1.26.0
+     */
+    Optional<String> methodKey();
+
+    /**
+     * Returns the per-invocation observer, which ignores events by default.
+     *
+     * @since 1.26.0
+     */
+    ToolLoopObserver observer();
+
+    /**
+     * Returns the future the caller cancels to stop this invocation.
+     *
+     * @since 1.26.0
+     */
+    CompletableFuture<?> cancellation();
+
+    /**
+     * Creates a builder for one invocation with the given service configuration.
+     *
+     * @since 1.26.0
+     */
+    static Builder builder(ToolLoopConfig config) {
+        return new Builder(config);
+    }
+
+    /**
+     * Creates an independent builder initialized with these values.
+     *
+     * @since 1.26.0
+     */
+    default Builder toBuilder() {
+        return new Builder(this);
+    }
+
+    /**
+     * Builds a {@link ToolLoopRequest}.
+     *
+     * @since 1.26.0
+     */
+    @Experimental
+    final class Builder {
+
+        private static final StaticToolResolver NO_TOOLS = List::of;
+
+        final ToolLoopConfig config;
+        InvocationContext invocationContext;
+        ToolLoopModelInvoker modelInvoker;
+        ToolLoopExecutionProfile executionProfile;
+        ChatRequest firstRequest;
+        ChatResponse firstResponse;
+        ToolApprovalResponse resume;
+        List<ChatMessage> messages;
+        ChatMemory chatMemory;
+        ChatRequestParameters parameters;
+        StaticToolResolver staticToolResolver;
+        ToolLoopResult reusingToolsOf;
+        List<ToolProvider> dynamicToolProviders = List.of();
+        UserMessage userMessageForReview;
+        List<String> retrievedTextsForReview = List.of();
+        ChatRequestParameters requestParametersAfterTools;
+        GuardrailRequestParams guardrailRequestParams;
+        String methodKey;
+        ToolLoopObserver observer = new ToolLoopObserver() {};
+        CompletableFuture<?> cancellation;
+
+        private Builder(ToolLoopConfig config) {
+            this.config = config;
+        }
+
+        private Builder(ToolLoopRequest source) {
+            this.config = source.config();
+            this.invocationContext = source.invocationContext();
+            this.modelInvoker = source.modelInvoker();
+            this.executionProfile = source.executionProfile();
+            this.firstRequest = source.firstRequest()
+                    .orElse(null);
+            this.firstResponse = source.firstResponse()
+                    .orElse(null);
+            this.resume = source.resume()
+                    .orElse(null);
+            this.messages = source.messages();
+            this.chatMemory = source.chatMemory()
+                    .orElse(null);
+            this.parameters = source.parameters();
+            this.staticToolResolver = source.staticToolResolver()
+                    .filter(resolver -> resolver != NO_TOOLS)
+                    .orElse(null);
+            this.reusingToolsOf = source.reusingToolsOf()
+                    .orElse(null);
+            this.dynamicToolProviders = source.dynamicToolProviders();
+            this.userMessageForReview = source.userMessageForReview()
+                    .orElse(null);
+            this.retrievedTextsForReview = source.retrievedTextsForReview();
+            this.requestParametersAfterTools = source.requestParametersAfterTools()
+                    .orElse(null);
+            this.guardrailRequestParams = source.guardrailRequestParams()
+                    .orElse(null);
+            this.methodKey = source.methodKey()
+                    .orElse(null);
+            this.observer = source.observer();
+            this.cancellation = source.cancellation();
+        }
+
+        /**
+         * Sets the context of the current invocation.
+         *
+         * @since 1.26.0
+         */
+        public Builder invocationContext(InvocationContext invocationContext) {
+            this.invocationContext = invocationContext;
+            return this;
+        }
+
+        /**
+         * Sets the invoker for each model request.
+         *
+         * @since 1.26.0
+         */
+        public Builder modelInvoker(ToolLoopModelInvoker modelInvoker) {
+            this.modelInvoker = modelInvoker;
+            return this;
+        }
+
+        /**
+         * Sets the contracts for policy decisions, memory and tools.
+         *
+         * @since 1.26.0
+         */
+        public Builder executionProfile(ToolLoopExecutionProfile executionProfile) {
+            this.executionProfile = executionProfile;
+            return this;
+        }
+
+        /**
+         * Starts from a request. Leave loop tools to the runner. Explicit tool specifications win
+         * on this first request. The loop's effective tools take precedence on later requests.
+         *
+         * @since 1.26.0
+         */
+        public Builder firstRequest(@Nullable ChatRequest firstRequest) {
+            this.firstRequest = firstRequest;
+            return this;
+        }
+
+        /**
+         * Starts from a response already obtained by a reprompt. Supply the conversation
+         * through {@link #messages} and the invocation parameters through {@link #parameters}.
+         *
+         * @since 1.26.0
+         */
+        public Builder firstResponse(@Nullable ChatResponse firstResponse) {
+            this.firstResponse = firstResponse;
+            return this;
+        }
+
+        /**
+         * Resumes a suspended round using the supplied decisions. Requires chat memory and
+         * explicit parameters. The resumed round counts as round one and skips gatekeepers.
+         *
+         * @since 1.26.0
+         */
+        public Builder resume(@Nullable ToolApprovalResponse resume) {
+            this.resume = resume;
+            return this;
+        }
+
+        /**
+         * Sets the conversation that produced the first response. For an initial request
+         * its messages are the default. A resume reads the conversation from chat memory.
+         *
+         * @since 1.26.0
+         */
+        public Builder messages(List<ChatMessage> messages) {
+            this.messages = messages;
+            return this;
+        }
+
+        /**
+         * Sets the memory that receives AI messages and tool results, if configured.
+         *
+         * @since 1.26.0
+         */
+        public Builder chatMemory(@Nullable ChatMemory chatMemory) {
+            this.chatMemory = chatMemory;
+            return this;
+        }
+
+        /**
+         * Sets the invocation parameters for follow-up requests. Defaults to the first request's
+         * parameters or empty parameters for a reprompt. Required when resuming.
+         *
+         * @since 1.26.0
+         */
+        public Builder parameters(ChatRequestParameters parameters) {
+            this.parameters = parameters;
+            return this;
+        }
+
+        /**
+         * Sets the resolver for static tools. Defaults to no static tools.
+         * Mutually exclusive with {@link #reusingToolsOf}.
+         *
+         * @since 1.26.0
+         */
+        public Builder staticToolResolver(@Nullable StaticToolResolver staticToolResolver) {
+            this.staticToolResolver = staticToolResolver;
+            return this;
+        }
+
+        /**
+         * Reuses the tools available at the start of a previous run, excluding tools later
+         * discovered by search. A result built or copied by a caller has no reusable state.
+         * Mutually exclusive with {@link #staticToolResolver}.
+         *
+         * @since 1.26.0
+         */
+        public Builder reusingToolsOf(@Nullable ToolLoopResult reusingToolsOf) {
+            this.reusingToolsOf = reusingToolsOf;
+            return this;
+        }
+
+        /**
+         * Sets the dynamic providers refreshed between rounds.
+         *
+         * @since 1.26.0
+         */
+        public Builder dynamicToolProviders(List<ToolProvider> dynamicToolProviders) {
+            this.dynamicToolProviders = dynamicToolProviders;
+            return this;
+        }
+
+        /**
+         * Sets the original user message for policy review, when different from the stored message.
+         *
+         * @since 1.26.0
+         */
+        public Builder userMessageForReview(@Nullable UserMessage userMessageForReview) {
+            this.userMessageForReview = userMessageForReview;
+            return this;
+        }
+
+        /**
+         * Sets the retrieved texts identified separately for policy review.
+         *
+         * @since 1.26.0
+         */
+        public Builder retrievedTextsForReview(List<String> retrievedTextsForReview) {
+            this.retrievedTextsForReview = retrievedTextsForReview;
+            return this;
+        }
+
+        /**
+         * Sets the defaults applied after tools, below the invocation parameters.
+         *
+         * @since 1.26.0
+         */
+        public Builder requestParametersAfterTools(@Nullable ChatRequestParameters requestParametersAfterTools) {
+            this.requestParametersAfterTools = requestParametersAfterTools;
+            return this;
+        }
+
+        /**
+         * Sets the invocation parameters supplied to tool guardrails.
+         *
+         * @since 1.26.0
+         */
+        public Builder guardrailRequestParams(@Nullable GuardrailRequestParams guardrailRequestParams) {
+            this.guardrailRequestParams = guardrailRequestParams;
+            return this;
+        }
+
+        /**
+         * Sets the AI Service method key. Required when the service can suspend for approval.
+         *
+         * @since 1.26.0
+         */
+        public Builder methodKey(@Nullable String methodKey) {
+            this.methodKey = methodKey;
+            return this;
+        }
+
+        /**
+         * Sets the per-invocation observer, which ignores events by default.
+         *
+         * @since 1.26.0
+         */
+        public Builder observer(ToolLoopObserver observer) {
+            this.observer = observer;
+            return this;
+        }
+
+        /**
+         * Sets the future the caller cancels to stop this invocation.
+         *
+         * @since 1.26.0
+         */
+        public Builder cancellation(CompletableFuture<?> cancellation) {
+            this.cancellation = cancellation;
+            return this;
+        }
+
+        /**
+         * Validates the start mode and required inputs and applies the defaults.
+         *
+         * @throws IllegalArgumentException if inputs are missing or incompatible
+         *
+         * @since 1.26.0
+         */
+        public ToolLoopRequest build() {
+            ensureNotNull(config, "config");
+            var startModes = Stream.of(firstRequest, firstResponse, resume)
+                    .filter(Objects::nonNull)
+                    .count();
+            ensureTrue(startModes == 1, "Specify exactly one of firstRequest, firstResponse or resume");
+            ensureTrue((staticToolResolver == null) || (reusingToolsOf == null),
+                    "staticToolResolver and reusingToolsOf are mutually exclusive");
+            if (reusingToolsOf != null) {
+                ensureTrue((reusingToolsOf instanceof RunnerResult result) && result.initialTools().isPresent(),
+                        "reusingToolsOf requires a result produced by the runner");
+            }
+            if (resume != null) {
+                ensureNotNull(chatMemory, "chatMemory");
+                ensureNotNull(parameters, "parameters");
+                ensureTrue(reusingToolsOf == null, "A resume must resolve tools again");
+            }
+            if (config.isToolApprovalEnabled() || (methodKey != null)) {
+                ensureNotBlank(methodKey, "methodKey");
+            }
+            ensureNoNullElements(messages, "messages");
+            ensureNoNullElements(dynamicToolProviders, "dynamicToolProviders");
+            ensureNoNullElements(retrievedTextsForReview, "retrievedTextsForReview");
+            ensureNotNull(executionProfile, "executionProfile");
+            return new DefaultToolLoopRequest(this, (ToolLoopOperations) executionProfile);
+        }
+
+        Optional<StaticToolResolver> resolver() {
+            return (reusingToolsOf == null)
+                    ? Optional.of(Objects.requireNonNullElse(staticToolResolver, NO_TOOLS))
+                    : Optional.empty();
+        }
+
+        List<ChatMessage> initialMessages() {
+            return (messages != null)
+                    ? List.copyOf(messages)
+                    : Optional.ofNullable(firstRequest)
+                            .map(ChatRequest::messages)
+                            .orElse(List.of());
+        }
+
+        ChatRequestParameters invocationParameters() {
+            return Optional.ofNullable(parameters)
+                    .orElseGet(() -> (firstRequest == null)
+                            ? DefaultChatRequestParameters.EMPTY
+                            : firstRequest.parameters());
+        }
+    }
+}
+
+record DefaultToolLoopRequest(
+        ToolLoopConfig config,
+        InvocationContext invocationContext,
+        ToolLoopModelInvoker modelInvoker,
+        ToolLoopExecutionProfile executionProfile,
+        ToolArgumentsErrorHandler argumentsErrorHandler,
+        ToolExecutionErrorHandler executionErrorHandler,
+        Optional<ChatRequest> firstRequest,
+        Optional<ChatResponse> firstResponse,
+        Optional<ToolApprovalResponse> resume,
+        List<ChatMessage> messages,
+        Optional<ChatMemory> chatMemory,
+        ChatRequestParameters parameters,
+        Optional<StaticToolResolver> staticToolResolver,
+        Optional<ToolLoopResult> reusingToolsOf,
+        List<ToolProvider> dynamicToolProviders,
+        Optional<UserMessage> userMessageForReview,
+        List<String> retrievedTextsForReview,
+        Optional<ChatRequestParameters> requestParametersAfterTools,
+        Optional<GuardrailRequestParams> guardrailRequestParams,
+        Optional<String> methodKey,
+        ToolLoopObserver observer,
+        CompletableFuture<?> cancellation)
+        implements ToolLoopRequest {
+
+    DefaultToolLoopRequest(ToolLoopRequest.Builder builder, ToolLoopOperations profile) {
+        this(
+                builder.config,
+                ensureNotNull(builder.invocationContext, "invocationContext"),
+                ensureNotNull(builder.modelInvoker, "modelInvoker"),
+                profile,
+                builder.config.argumentsErrorHandler()
+                        .orElseGet(profile::defaultArgumentsErrorHandler),
+                builder.config.executionErrorHandler()
+                        .orElseGet(profile::defaultExecutionErrorHandler),
+                Optional.ofNullable(builder.firstRequest),
+                Optional.ofNullable(builder.firstResponse),
+                Optional.ofNullable(builder.resume),
+                builder.initialMessages(),
+                Optional.ofNullable(builder.chatMemory),
+                builder.invocationParameters(),
+                builder.resolver(),
+                Optional.ofNullable(builder.reusingToolsOf),
+                List.copyOf(ensureNotNull(builder.dynamicToolProviders, "dynamicToolProviders")),
+                Optional.ofNullable(builder.userMessageForReview),
+                List.copyOf(ensureNotNull(builder.retrievedTextsForReview, "retrievedTextsForReview")),
+                Optional.ofNullable(builder.requestParametersAfterTools),
+                Optional.ofNullable(builder.guardrailRequestParams),
+                Optional.ofNullable(builder.methodKey),
+                ensureNotNull(builder.observer, "observer"),
+                Optional.ofNullable(builder.cancellation)
+                        .orElseGet(CompletableFuture::new));
+    }
+}

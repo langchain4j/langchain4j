@@ -1,0 +1,117 @@
+package dev.langchain4j.service.tool.loop;
+
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNegative;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+
+import dev.langchain4j.Experimental;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.model.chat.request.ChatRequest;
+
+/**
+ * The prepared model request and the channel for announcing calls as they arrive.
+ *
+ * @since 1.26.0
+ */
+@Experimental
+public sealed interface ToolLoopModelRequest permits DefaultToolLoopModelRequest {
+
+    /**
+     * Returns the request to send to the model after tool selection and transformation.
+     *
+     * @since 1.26.0
+     */
+    ChatRequest chatRequest();
+
+    /**
+     * Reports a complete call at its zero-based position in the response. The runner decides
+     * whether to start it eagerly and starts each position at most once. The adapter still
+     * delivers the announcement to its users regardless of that decision.
+     *
+     * @throws IllegalStateException if the invoker's response future has already completed
+     *
+     * @since 1.26.0
+     */
+    void announce(int position, ToolExecutionRequest call);
+
+    /**
+     * Creates a builder for a new {@link ToolLoopModelRequest}.
+     *
+     * @since 1.26.0
+     */
+    static Builder builder() {
+        return new Builder();
+    }
+
+    /**
+     * Creates an independent builder initialized with these values.
+     *
+     * @since 1.26.0
+     */
+    default Builder toBuilder() {
+        return new Builder(this);
+    }
+
+    /**
+     * Builds a {@link ToolLoopModelRequest}.
+     *
+     * @since 1.26.0
+     */
+    @Experimental
+    final class Builder {
+
+        ChatRequest chatRequest;
+        ToolCallAnnouncer onAnnouncement = (position, call) -> {};
+
+        private Builder() {}
+
+        private Builder(ToolLoopModelRequest source) {
+            this.chatRequest = source.chatRequest();
+            this.onAnnouncement = ((DefaultToolLoopModelRequest) source).onAnnouncement();
+        }
+
+        /**
+         * Sets the request to send to the model after tool selection and transformation.
+         *
+         * @since 1.26.0
+         */
+        public Builder chatRequest(ChatRequest chatRequest) {
+            this.chatRequest = chatRequest;
+            return this;
+        }
+
+        /**
+         * Sets the announcer for complete tool calls. The default ignores announcements.
+         * Use {@link ToolCallAnnouncer#from} to adapt an existing callback.
+         *
+         * @since 1.26.0
+         */
+        public Builder onAnnouncement(ToolCallAnnouncer onAnnouncement) {
+            this.onAnnouncement = onAnnouncement;
+            return this;
+        }
+
+        /**
+         * Validates the inputs and builds the value.
+         *
+         * @since 1.26.0
+         */
+        public ToolLoopModelRequest build() {
+            return new DefaultToolLoopModelRequest(this);
+        }
+    }
+}
+
+record DefaultToolLoopModelRequest(ChatRequest chatRequest, ToolCallAnnouncer onAnnouncement)
+        implements ToolLoopModelRequest {
+
+    DefaultToolLoopModelRequest(ToolLoopModelRequest.Builder builder) {
+        this(
+                ensureNotNull(builder.chatRequest, "chatRequest"),
+                ensureNotNull(builder.onAnnouncement, "onAnnouncement"));
+    }
+
+    @Override
+    public void announce(int position, ToolExecutionRequest call) {
+        onAnnouncement.announce(ensureNotNegative(position, "position"), ensureNotNull(call, "call"));
+    }
+}
