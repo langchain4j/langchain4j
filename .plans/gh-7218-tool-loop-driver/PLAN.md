@@ -6,17 +6,29 @@ Consolidate the blocking, `CompletableFuture`, `TokenStream`, and `Flow.Publishe
 
 Quarkus LangChain4j is an intended consumer. Its generated AI Services should be able to delegate the entire tool loop to this same driver, keeping build-time metadata, CDI wiring, and generated tool invokers in the extension. The downstream guardrail migration is related work. [Quarkus LangChain4j #3162](https://github.com/quarkiverse/quarkus-langchain4j/issues/3162)
 
-## Before each task
+## Before each task and step
 
-Before starting any task below, rebase the feature branch onto the latest `main` from `langchain4j/langchain4j`. Begin the task once the rebase completes.
-
-After the rebase, check the version in `langchain4j/pom.xml`. If 1.26.0 has been released without this work, update every `@since 1.26.0` added by this branch and both deprecation `since` values to the next version, together.
+Before starting any task below, and each step of Task 03 (03a to 03g), sync the branch with the latest `main` of `langchain4j/langchain4j` (decided 2026-12-14). This branch rebases; it does not merge. Run, in order:
 
 ```sh
 git switch gh-7218-tool-loop-driver
-git fetch upstream main
-git rebase upstream/main
+git fetch upstream
+# fast-forward the fork's main, no force
+git push origin upstream/main:refs/heads/main
+# uncommitted step work is carried over
+git rebase --autostash upstream/main
+# pin the lease to the fork's current tip (git rev-parse origin/gh-7218-tool-loop-driver)
+git push --force-with-lease=gh-7218-tool-loop-driver:<current origin tip> origin gh-7218-tool-loop-driver
 ```
+
+Only committed work is pushed; uncommitted step work stays local. If the lease fails, someone else pushed: stop and ask. Then report the ahead/behind counts against `upstream/main` for both the local branch and `origin/gh-7218-tool-loop-driver`, and check that local and the fork's branch are 0/0.
+
+After the rebase:
+
+- Check the version in `langchain4j/pom.xml`. If 1.26.0 has been released without this work, update every `@since 1.26.0` added by this branch and both deprecation `since` values to the next version, together.
+- Check whether the new upstream commits change the old loops (`ToolService`, `AiServiceStreamingResponseHandler`, `AiServiceStreamingEventPublisher`). Until Task 05 deletes them, mirror any such fix into the runner (Build strategy row).
+
+Begin the task or step once these checks are done.
 
 ## Task plan
 
