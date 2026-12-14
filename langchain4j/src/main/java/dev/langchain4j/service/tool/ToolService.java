@@ -1984,23 +1984,23 @@ public class ToolService {
                                                     CompletableFuture.failedFuture(new CancellationException()));
                                 }
                                 return suspension.isPresent()
-                                    ? CompletableFuture.completedFuture(suspendedToolServiceResult(
-                                            chatResponse,
-                                            intermediateResponses,
-                                            toolExecutions,
-                                            aggregateTokenUsage,
-                                            suspension.get(),
-                                            chatMemory == null ? accumulator : List.of(),
-                                            lastChatRequest,
-                                            toolServiceContext))
-                                    : executeCalls(
-                                            chatResponse,
-                                            round,
-                                            parameters,
-                                            toolServiceContext,
-                                            aggregateTokenUsage,
-                                            roundTripsLeft,
-                                            accumulator);
+                                        ? CompletableFuture.completedFuture(suspendedToolServiceResult(
+                                                chatResponse,
+                                                intermediateResponses,
+                                                toolExecutions,
+                                                aggregateTokenUsage,
+                                                suspension.get(),
+                                                chatMemory == null ? accumulator : List.of(),
+                                                lastChatRequest,
+                                                toolServiceContext))
+                                        : executeCalls(
+                                                chatResponse,
+                                                round,
+                                                parameters,
+                                                toolServiceContext,
+                                                aggregateTokenUsage,
+                                                roundTripsLeft,
+                                                accumulator);
                             });
                         });
             }
