@@ -2,7 +2,7 @@ package dev.langchain4j.model.anthropic;
 
 import static dev.langchain4j.internal.Utils.randomString;
 import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_HAIKU_4_5_20251001;
-import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_SONNET_4_5_20250929;
+import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_SONNET_4_6;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.data.message.UserMessage;
@@ -47,7 +47,7 @@ class AnthropicCacheDiagnosticsIT {
         ChatResponse response2 = model.chat(ChatRequest.builder()
                 .messages(UserMessage.from(prompt))
                 .parameters(AnthropicChatRequestParameters.builder()
-                        .modelName(CLAUDE_SONNET_4_5_20250929)
+                        .modelName(CLAUDE_SONNET_4_6)
                         // returnCacheDiagnostics is already enabled on the model, so only previousMessageId
                         // needs to be supplied per request (see AnthropicChatRequestParameters#previousMessageId()).
                         .previousMessageId(metadata1.id())

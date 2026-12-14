@@ -10,9 +10,14 @@ import static org.assertj.core.api.Assertions.offset;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.data.image.Image;
+import dev.langchain4j.data.video.Video;
+import dev.langchain4j.data.pdf.PdfFile;
+import dev.langchain4j.data.message.VideoContent;
+import dev.langchain4j.data.message.AudioContent;
+import dev.langchain4j.data.audio.Audio;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.PdfFileContent;
-import dev.langchain4j.model.decision.mock.DecisionModelMock;
+import dev.langchain4j.test.mock.MockDecisionModel;
 import dev.langchain4j.exception.InvalidDecisionResponseException;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.response.ScaleAnswer;
@@ -133,11 +138,19 @@ class DecisionServicesTest {
 
         @Decide("Is the invoice for a damaged item?")
         boolean isInvoiceForDamagedItem(@V("invoice") PdfFileContent invoice);
+
+        @Decide("Is the item visibly damaged?")
+        boolean isDamagedAccordingToMedia(
+                @V("call") Audio call, @V("video") Video video, @V("receipt") PdfFile receipt);
+
+        @Decide("Is any of the invoices for a damaged item?")
+        boolean anyInvoiceForDamagedItem(@V("invoices") List<PdfFile> invoices);
     }
 
     static final ImageContent PHOTO = ImageContent.from("iVBORw0KGgo=", "image/png");
 
-    DecisionModelMock damaged = DecisionModelMock.thatAnswersYesNoQuestions(question -> 0.9);
+    MockDecisionModel damaged =
+            MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9).thenRepeats();
 
     DamageInspector inspector = DecisionServices.builder(DamageInspector.class)
             .decisionModel(damaged)
@@ -203,6 +216,31 @@ class DecisionServicesTest {
     }
 
     @Test
+    void should_send_audio_video_and_pdf_files_as_contents() throws Exception {
+
+        Audio call = Audio.builder().base64Data("SUQz").mimeType("audio/mp3").build();
+        Video video = Video.builder().url("https://example.com/unboxing.mp4").build();
+        PdfFile receipt = PdfFile.builder().base64Data("JVBERi0=").build();
+        PdfFile second = PdfFile.builder().url("https://example.com/invoice.pdf").build();
+
+        inspector.isDamagedAccordingToMedia(call, video, receipt);
+        inspector.anyInvoiceForDamagedItem(List.of(receipt, second));
+
+        assertThat(damaged.requests())
+                .extracting(request -> ((FieldsInput) request.input()).fields())
+                .containsExactly(
+                        Map.of(
+                                "call", AudioContent.from(call),
+                                "video", VideoContent.from(video),
+                                "receipt", PdfFileContent.from(receipt)),
+                        Map.of("invoices", List.of(PdfFileContent.from(receipt), PdfFileContent.from(second))));
+        assertThat(DecisionMethod.from(DamageInspector.class.getMethod(
+                                "isDamagedAccordingToMedia", Audio.class, Video.class, PdfFile.class))
+                        .inputTypes())
+                .isEmpty();
+    }
+
+    @Test
     void should_fail_when_all_contents_are_missing() {
 
         assertThatThrownBy(() -> inspector.anyDamaged(List.of()))
@@ -213,7 +251,7 @@ class DecisionServicesTest {
     @Test
     void should_not_register_content_parameters_as_json_input_types() throws Exception {
 
-        DecisionMethod method = DecisionMethod.of(
+        DecisionMethod method = DecisionMethod.from(
                 DamageInspector.class.getMethod("isDamaged", ImageContent.class, String.class));
 
         assertThat(method.inputTypes()).containsExactly(String.class);
@@ -835,7 +873,7 @@ class DecisionServicesTest {
     void decision_method_should_expose_its_analysis() throws Exception {
 
         // given
-        DecisionMethod method = DecisionMethod.of(SupportDesk.class.getMethod("triageRecord", String.class));
+        DecisionMethod method = DecisionMethod.from(SupportDesk.class.getMethod("triageRecord", String.class));
 
         // then
         assertThat(method.questions()).containsOnlyKeys("team", "urgent", "refund");
@@ -923,7 +961,7 @@ class DecisionServicesTest {
     @Test
     void decision_method_should_expose_reflective_and_input_types() throws Exception {
 
-        DecisionMethod method = DecisionMethod.of(
+        DecisionMethod method = DecisionMethod.from(
                 ExtendedDesk.class.getMethod("triage", String.class, DecisionRequestParameters.class));
 
         assertThat(method.questions()).containsOnlyKeys("team", "urgent");
@@ -941,7 +979,7 @@ class DecisionServicesTest {
     void frameworks_should_be_able_to_invoke_methods_with_their_own_async_types() throws Exception {
 
         // given: a return type unknown to LangChain4j, analyzed as if it returned its type argument
-        DecisionMethod method = DecisionMethod.of(LazyRouter.class.getMethod("route", String.class), Team.class);
+        DecisionMethod method = DecisionMethod.from(LazyRouter.class.getMethod("route", String.class), Team.class);
         FakeDecisionModel model = new FakeDecisionModel(Map.of("route", BILLING_ANSWER));
 
         // when

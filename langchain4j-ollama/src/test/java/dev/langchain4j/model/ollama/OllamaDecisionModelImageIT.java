@@ -16,6 +16,7 @@ import dev.langchain4j.model.decision.response.DecisionResponse;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 
 class OllamaDecisionModelImageIT {
@@ -38,6 +39,13 @@ class OllamaDecisionModelImageIT {
         }
     }
 
+    @AfterAll
+    static void stopOllama() {
+        if (ollama != null) {
+            ollama.stop();
+        }
+    }
+
     DecisionModel model = OllamaDecisionModel.builder()
             .baseUrl(ollamaBaseUrl(ollama))
             .modelName(CLEF_FLASH)
@@ -51,8 +59,8 @@ class OllamaDecisionModelImageIT {
         DecisionRequest request = DecisionRequest.builder()
                 .inputContents(List.of(
                         TextContent.from("A photo sent by the customer."), ImageContent.from(RED_SQUARE_PNG, "image/png")))
-                .question("red", YesNoQuestion.of("Is the image mostly red?"))
-                .question("blue", YesNoQuestion.of("Is the image mostly blue?"))
+                .question("red", YesNoQuestion.from("Is the image mostly red?"))
+                .question("blue", YesNoQuestion.from("Is the image mostly blue?"))
                 .build();
 
         // when
@@ -72,8 +80,8 @@ class OllamaDecisionModelImageIT {
         input.put("after", ImageContent.from(BLUE_SQUARE_PNG, "image/png"));
         DecisionRequest request = DecisionRequest.builder()
                 .inputFields(input)
-                .question("after_blue", YesNoQuestion.of("Is the 'after' image mostly blue?"))
-                .question("after_red", YesNoQuestion.of("Is the 'after' image mostly red?"))
+                .question("after_blue", YesNoQuestion.from("Is the 'after' image mostly blue?"))
+                .question("after_red", YesNoQuestion.from("Is the 'after' image mostly red?"))
                 .build();
 
         // when
@@ -93,8 +101,8 @@ class OllamaDecisionModelImageIT {
                         TextContent.from("Two photos:"),
                         ImageContent.from(RED_SQUARE_PNG, "image/png"),
                         ImageContent.from(BLUE_SQUARE_PNG, "image/png")))
-                .question("second_blue", YesNoQuestion.of("Is [image 2] mostly blue?"))
-                .question("second_red", YesNoQuestion.of("Is [image 2] mostly red?"))
+                .question("second_blue", YesNoQuestion.from("Is [image 2] mostly blue?"))
+                .question("second_red", YesNoQuestion.from("Is [image 2] mostly red?"))
                 .build();
 
         // when

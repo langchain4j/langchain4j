@@ -15,9 +15,15 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.IllegalConfigurationException.illegalConfiguration;
 
 import dev.langchain4j.Internal;
+import dev.langchain4j.data.audio.Audio;
 import dev.langchain4j.data.image.Image;
+import dev.langchain4j.data.message.AudioContent;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.ImageContent;
+import dev.langchain4j.data.message.PdfFileContent;
+import dev.langchain4j.data.message.VideoContent;
+import dev.langchain4j.data.pdf.PdfFile;
+import dev.langchain4j.data.video.Video;
 import dev.langchain4j.exception.InvalidDecisionResponseException;
 import dev.langchain4j.model.decision.request.ChoiceQuestion;
 import dev.langchain4j.model.decision.request.DecisionRequest;
@@ -61,7 +67,7 @@ import java.util.function.Function;
  * The analysis of one decision service method: the questions it asks, how its parameters become the input, and how
  * the answers are mapped back to its return type.
  * <p>
- * All validation happens in {@link #of(Method)}, so frameworks can detect errors at build time. At runtime, they
+ * All validation happens in {@link #from(Method)}, so frameworks can detect errors at build time. At runtime, they
  * can call {@link #invoke} or {@link #invokeAsync} to implement the method without the proxy created by
  * {@link DecisionServices}.
  */
@@ -141,7 +147,7 @@ public final class DecisionMethod {
      *
      * @throws dev.langchain4j.service.IllegalConfigurationException if the method cannot be implemented.
      */
-    public static DecisionMethod of(Method method) {
+    public static DecisionMethod from(Method method) {
         ensureNotNull(method, "method");
         return new DecisionMethod(method, method.getGenericReturnType());
     }
@@ -153,7 +159,7 @@ public final class DecisionMethod {
      *
      * @throws dev.langchain4j.service.IllegalConfigurationException if the method cannot be implemented.
      */
-    public static DecisionMethod of(Method method, Type returnType) {
+    public static DecisionMethod from(Method method, Type returnType) {
         return new DecisionMethod(ensureNotNull(method, "method"), ensureNotNull(returnType, "returnType"));
     }
 
@@ -166,6 +172,13 @@ public final class DecisionMethod {
      */
     public Map<String, Question> questions() {
         return questions;
+    }
+
+    /**
+     * Whether any question is answered as a {@code boolean}, the only kind of answer a threshold applies to.
+     */
+    public boolean hasBooleanAnswer() {
+        return mappings.values().stream().anyMatch(mapping -> mapping.kind() == Kind.BOOLEAN);
     }
 
     /**
@@ -186,7 +199,7 @@ public final class DecisionMethod {
      * The classes accessed by reflection when mapping the answers, so that frameworks can register them for native
      * images: the returned object types and their superclasses (their declared fields and constructors are used, and
      * for records their components), and the enums whose constants are the options (their constant fields are read
-     * for {@code @Description}). When {@link #of(Method)} itself runs in a native image, the service interface (its
+     * for {@code @Description}). When {@link #from(Method)} itself runs in a native image, the service interface (its
      * methods, with their parameters and annotations) must be registered as well.
      */
     public Set<Class<?>> reflectiveTypes() {
@@ -196,8 +209,8 @@ public final class DecisionMethod {
     /**
      * The types of the parameters that are sent to the model as structured values. Objects among them are converted to
      * maps with the JSON codec, so frameworks may need to register them, and the types they contain, for native images.
-     * Parameters of {@link Content} types (such as {@link ImageContent}) and {@link Image}, which are sent as contents,
-     * are left out.
+     * Parameters of {@link Content} types (such as {@link ImageContent}) and of type {@link Image}, {@link Audio},
+     * {@link Video} or {@link PdfFile}, which are sent as contents, are left out.
      */
     public List<Type> inputTypes() {
         return inputTypes;
@@ -231,28 +244,47 @@ public final class DecisionMethod {
     }
 
     /**
-     * Whether the argument is a {@link Content} or an {@link Image}, or a collection or array of them, also when the
-     * declared type of the parameter does not say so (for example {@code Object}).
+     * Whether the argument is a {@link Content}, an {@link Image}, an {@link Audio}, a {@link Video} or a
+     * {@link PdfFile}, or a collection or array of them, also when the declared type of the parameter does not say so
+     * (for example {@code Object}).
      */
     private static boolean isContents(Object value) {
         List<?> items = items(value);
         if (items == null) {
-            return value instanceof Content || value instanceof Image;
+            return isContent(value);
         }
         List<?> nonNull = items.stream().filter(Objects::nonNull).toList();
-        return !nonNull.isEmpty() && nonNull.stream().allMatch(item -> item instanceof Content || item instanceof Image);
+        return !nonNull.isEmpty() && nonNull.stream().allMatch(DecisionMethod::isContent);
+    }
+
+    private static boolean isContent(Object value) {
+        return value instanceof Content
+                || value instanceof Image
+                || value instanceof Audio
+                || value instanceof Video
+                || value instanceof PdfFile;
     }
 
     /**
      * Converts a content argument into a {@link Content}, or a list of them for a collection or an array, with
      * {@link Image}s converted to {@link ImageContent}s with the {@link ImageContent.DetailLevel#AUTO} detail level,
-     * so that the model provider chooses the detail, and {@code null}s left out. Returns {@code null} if there is
-     * no content, so that the parameter is left out like a {@code null} argument.
+     * so that the model provider chooses the detail, {@link Audio}, {@link Video} and {@link PdfFile} converted to
+     * {@link AudioContent}, {@link VideoContent} and {@link PdfFileContent}, and {@code null}s left out. Returns
+     * {@code null} if there is no content, so that the parameter is left out like a {@code null} argument.
      */
     private static Object toContents(Object value) {
         List<?> items = items(value);
         if (items == null) {
-            return value instanceof Image image ? ImageContent.from(image, ImageContent.DetailLevel.AUTO) : value;
+            if (value instanceof Image image) {
+                return ImageContent.from(image, ImageContent.DetailLevel.AUTO);
+            } else if (value instanceof Audio audio) {
+                return AudioContent.from(audio);
+            } else if (value instanceof Video video) {
+                return VideoContent.from(video);
+            } else if (value instanceof PdfFile pdfFile) {
+                return PdfFileContent.from(pdfFile);
+            }
+            return value;
         }
         List<Object> contents = new ArrayList<>();
         items.forEach(item -> {
@@ -319,9 +351,21 @@ public final class DecisionMethod {
         if (async) {
             return invokeAsync(config, args);
         }
-        DecisionRequest request = toRequest(args);
+        return invokeWithResponse(config, toRequest(args)).content();
+    }
+
+    /**
+     * Invokes this method synchronously with the given request, typically created with {@link #toRequest(Object[])},
+     * and returns both its result and the response of the decision model, for frameworks that need the raw answers
+     * (for example their probabilities or the token usage) whatever the declared return type of the method.
+     *
+     * @return the result of the method as {@link DecisionResult#content() content} (itself a {@link DecisionResult}
+     * when the method declares one) and the response of the model as {@link DecisionResult#response() response}.
+     */
+    public DecisionResult<Object> invokeWithResponse(DecisionServiceConfig config, DecisionRequest request) {
         DecisionResponse response = config.decisionModel().decide(request);
-        return toResult(response, thresholds(config, request, response));
+        Object result = toResult(response, thresholds(config, request, response));
+        return DecisionResult.builder().content(result).response(response).build();
     }
 
     /**
@@ -598,7 +642,7 @@ public final class DecisionMethod {
             }
             Question question;
             if (enumType == null) {
-                question = YesNoQuestion.of(questionText);
+                question = YesNoQuestion.from(questionText);
             } else if (kind == Kind.SCALE) {
                 ScaleQuestion.Builder scale = ScaleQuestion.builder().text(questionText);
                 descriptions(name, enumType).forEach((constantName, description) -> {
@@ -664,13 +708,16 @@ public final class DecisionMethod {
     }
 
     /**
-     * Whether the type is a {@link Content} type (such as {@link ImageContent}) or {@link Image}, or a collection or
-     * array of them.
+     * Whether the type is a {@link Content} type (such as {@link ImageContent}), {@link Image}, {@link Audio},
+     * {@link Video} or {@link PdfFile}, or a collection or array of them.
      */
     private static boolean isContentType(Type type) {
         if (type instanceof Class<?> c) {
             return Content.class.isAssignableFrom(c)
                     || Image.class.isAssignableFrom(c)
+                    || Audio.class.isAssignableFrom(c)
+                    || Video.class.isAssignableFrom(c)
+                    || PdfFile.class.isAssignableFrom(c)
                     || (c.isArray() && isContentType(c.getComponentType()));
         }
         if (type instanceof ParameterizedType parameterized) {

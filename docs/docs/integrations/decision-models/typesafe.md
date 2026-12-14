@@ -25,7 +25,7 @@ This integration is experimental and may change in future releases.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-typesafe</artifactId>
-    <version>1.22.0-beta32</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -44,7 +44,7 @@ DecisionRequest request = DecisionRequest.builder()
                 .option("billing", "Payments, payouts, invoices, refunds")
                 .option("support", "Problems using the product")
                 .build())
-        .question("urgent", YesNoQuestion.of("Does this need attention today?"))
+        .question("urgent", YesNoQuestion.from("Does this need attention today?"))
         .build();
 
 DecisionResponse response = decisionModel.decide(request);
@@ -103,7 +103,7 @@ DecisionRequest request = DecisionRequest.builder()
         .inputFields(Map.of(
                 "comment", "Arrived like this",
                 "photo", ImageContent.from(base64Image, "image/jpeg")))
-        .question("damaged", YesNoQuestion.of("Is the item in `photo` damaged?"))
+        .question("damaged", YesNoQuestion.from("Is the item in `photo` damaged?"))
         .build();
 ```
 
@@ -128,7 +128,7 @@ of the smallest box around the target, as fractions of the image's width (`left`
 ```java
 DecisionRequest request = DecisionRequest.builder()
         .inputFields(Map.of("photo", ImageContent.from(base64Image, "image/jpeg")))
-        .question("mug_visible", YesNoQuestion.of("Is there a coffee mug in `photo`?"))
+        .question("mug_visible", YesNoQuestion.from("Is there a coffee mug in `photo`?"))
         .question("mug", TypeSafeBoxQuestion.of("the coffee mug in `photo`"))
         .build();
 

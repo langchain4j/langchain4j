@@ -12,7 +12,7 @@ import java.util.Objects;
  * <pre>{@code
  * DecisionRequest request = DecisionRequest.builder()
  *         .inputFields(Map.of("photo", ImageContent.from(base64Image, "image/jpeg")))
- *         .question("mug_visible", YesNoQuestion.of("Is there a coffee mug in `photo`?"))
+ *         .question("mug_visible", YesNoQuestion.from("Is there a coffee mug in `photo`?"))
  *         .question("mug", TypeSafeBoxQuestion.of("the coffee mug in `photo`"))
  *         .build();
  *

@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ResponseFormat;
@@ -49,9 +50,16 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
 
         class Person {
 
+            @JsonProperty(required = true)
             String name;
+
+            @JsonProperty(required = true)
             int age;
+
+            @JsonProperty(required = true)
             Double height;
+
+            @JsonProperty(required = true)
             boolean married;
         }
 
@@ -91,6 +99,7 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
                                                 .addIntegerProperty("age")
                                                 .addNumberProperty("height")
                                                 .addBooleanProperty("married")
+                                                .required("name", "age", "height", "married")
                                                 .build())
                                         .build())
                                 .build())
@@ -424,7 +433,10 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
 
         class Person {
 
+            @JsonProperty(required = true)
             String name;
+
+            @JsonProperty(required = true)
             Set<String> favouriteColors;
         }
 
@@ -463,6 +475,7 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
                                                         JsonArraySchema.builder()
                                                                 .items(new JsonStringSchema())
                                                                 .build())
+                                                .required("name", "favouriteColors")
                                                 .build())
                                         .build())
                                 .build())
@@ -641,7 +654,10 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
 
         class Person {
 
+            @JsonProperty(required = true)
             String name;
+
+            @JsonProperty(required = true)
             Group[] groups;
         }
 
@@ -692,6 +708,7 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
                                                                         .build());
                                                     }
                                                 })
+                                                .required("name", "groups")
                                                 .build())
                                         .build())
                                 .build())
@@ -1879,9 +1896,10 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
 
         EnumListExtractor enumListExtractor = AiServices.create(EnumListExtractor.class, model);
 
-        String text =
-                "Klaus is 37 years old, 1.78m height and single. " + "Franny is 35 years old, 1.65m height and married."
-                        + "Staniel is 33 years old, 1.70m height and married.";
+        String text = "List the marital status of each person, in the order they appear: "
+                + "Klaus is 37 years old, 1.78m height and single. "
+                + "Franny is 35 years old, 1.65m height and married. "
+                + "Staniel is 33 years old, 1.70m height and married.";
 
         // when
         List<MaritalStatus> maritalStatuses = enumListExtractor.extractListOfEnumsFrom(text);
@@ -1933,8 +1951,8 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
 
         EnumSetExtractor enumSetExtractor = AiServices.create(EnumSetExtractor.class, model);
 
-        String text = "The weather in Berlin was sunny and windy." + " Paris experienced rainy and cloudy weather."
-                + " New York had cloudy and windy weather.";
+        String text = "In Berlin the morning was sunny and windy, the afternoon was rainy and cloudy,"
+                + " and the evening was cloudy and windy again.";
 
         // when
         Set<Weather> weatherCharacteristics = enumSetExtractor.extractSetOfEnumsFrom(text);

@@ -1,6 +1,7 @@
 package dev.langchain4j.store.embedding.pinecone;
 
 import io.pinecone.clients.Pinecone;
+import org.openapitools.db_control.client.model.PodSpecMetadataConfig;
 
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
@@ -26,7 +27,7 @@ public class PineconePodIndexConfig implements PineconeIndexConfig {
     public void createIndex(Pinecone pinecone, String index) {
         ensureNotNull(index, "index");
         ensureNotNull(pinecone, "pinecone");
-        pinecone.createPodsIndex(index, dimension, environment, podType, "cosine");
+        pinecone.createPodsIndex(index, dimension, environment, podType, "cosine", (PodSpecMetadataConfig) null);
     }
 
     public static Builder builder() {

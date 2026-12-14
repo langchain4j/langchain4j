@@ -8,7 +8,7 @@ import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.exception.ToolExecutionException;
 import dev.langchain4j.invocation.InvocationContext;
-import dev.langchain4j.model.decision.mock.DecisionModelMock;
+import dev.langchain4j.test.mock.MockDecisionModel;
 import dev.langchain4j.model.decision.request.TextInput;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
@@ -27,11 +27,12 @@ class DecisionModelToolSearchStrategyTest {
             "create_invoice", 0.3);
 
     // answers each tool question with the relevance of the tool whose name is in the question
-    final DecisionModelMock decisionModel = DecisionModelMock.thatAnswersYesNoQuestions(question -> RELEVANCE.entrySet().stream()
+    final MockDecisionModel decisionModel = MockDecisionModel.thatAnswersYesNoQuestions(question -> RELEVANCE.entrySet().stream()
             .filter(entry -> question.text().contains(entry.getKey()))
             .mapToDouble(Map.Entry::getValue)
             .findFirst()
-            .orElseThrow());
+            .orElseThrow())
+            .thenRepeats();
 
     static final List<ToolSpecification> TOOLS = List.of(
             tool("send_email", "Sends an email"),
@@ -70,12 +71,12 @@ class DecisionModelToolSearchStrategyTest {
             assertThat(request.questions())
                     .containsEntry(
                             "tool1",
-                            YesNoQuestion.of("Would this tool help to handle the request?\n"
+                            YesNoQuestion.from("Would this tool help to handle the request?\n"
                                     + "Tool: get_weather\n"
                                     + "Description: Returns the current weather"))
                     .containsEntry(
                             "tool3",
-                            YesNoQuestion.of(
+                            YesNoQuestion.from(
                                     "Would this tool help to handle the request?\nTool: get_forecast\nDescription:"));
         });
     }
@@ -108,7 +109,7 @@ class DecisionModelToolSearchStrategyTest {
         strategy.search(searchRequest("{\"query\": \"weather\"}"));
 
         assertThat(decisionModel.request().questions())
-                .containsEntry("tool0", YesNoQuestion.of("Is send_email (Sends an email) useful here?"));
+                .containsEntry("tool0", YesNoQuestion.from("Is send_email (Sends an email) useful here?"));
     }
 
     @Test
@@ -137,7 +138,7 @@ class DecisionModelToolSearchStrategyTest {
     void should_propagate_decision_model_errors() {
 
         DecisionModelToolSearchStrategy strategy = new DecisionModelToolSearchStrategy(
-                DecisionModelMock.thatAlwaysThrowsExceptionWithMessage("down"));
+                MockDecisionModel.thatFails(new RuntimeException("down")));
 
         assertThatThrownBy(() -> strategy.search(searchRequest("{\"query\": \"weather\"}")))
                 .hasMessage("down");
