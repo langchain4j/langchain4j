@@ -5,7 +5,6 @@ import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellat
 import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
-
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -43,9 +42,7 @@ class RequestExecutor<Response> implements SyncOrAsyncOrStreaming<Response> {
      * Used for endpoints that return a non-JSON body (e.g. binary audio).
      */
     RequestExecutor(
-            HttpClient httpClient,
-            HttpRequest httpRequest,
-            Function<SuccessfulHttpResponse, Response> responseMapper) {
+            HttpClient httpClient, HttpRequest httpRequest, Function<SuccessfulHttpResponse, Response> responseMapper) {
         this.httpClient = httpClient;
         this.httpRequest = httpRequest;
         this.streamingHttpRequest = null;
@@ -70,7 +67,7 @@ class RequestExecutor<Response> implements SyncOrAsyncOrStreaming<Response> {
         CompletableFuture<SuccessfulHttpResponse> httpFuture = httpClient.executeAsync(httpRequest);
 
         CompletableFuture<ParsedAndRawResponse<Response>> result = httpFuture.thenApply(rawHttpResponse -> {
-            Response parsedResponse = Json.fromJson(rawHttpResponse.body(), responseClass);
+            Response parsedResponse = Json.fromJson(rawHttpResponse, httpRequest, responseClass);
             return new ParsedAndRawResponse<>(parsedResponse, rawHttpResponse);
         });
 
