@@ -710,7 +710,8 @@ approves the tool calls. The other components fail:
 | `DecisionScoringModel` | the scoring fails | no |
 | [`DecisionModelToolCallPolicy`](/tutorials/tool-approval#which-calls-need-a-person-decisionmodeltoolcallpolicy) | every tool call of the LLM response needs approval (a configured approver still judges it first), a warning is logged | `fallbackStrategy` |
 | [`DecisionModelToolCallApprover`](/tutorials/tool-approval#approving-on-behalf-of-a-person-decisionmodeltoolcallapprover) | the calls it judges are escalated to a person, a warning is logged | `fallbackStrategy` |
-| [`DecisionRouterPlanner`](/tutorials/agents#decision-router-agentic-pattern), [`ConfidenceCascadePlanner`](/tutorials/agents#confidence-cascade-agentic-pattern), [`DecisionSchedulerPlanner`](/tutorials/agents#decision-scheduler-agentic-pattern) | the invocation of the agentic pattern fails | no |
+| [`ConfidenceCascadePlanner`](/tutorials/agents#confidence-cascade-agentic-pattern) | the cascade fails | `fallbackStrategy` |
+| [`DecisionRouterPlanner`](/tutorials/agents#decision-router-agentic-pattern), [`DecisionSchedulerPlanner`](/tutorials/agents#decision-scheduler-agentic-pattern) | the invocation of the agentic pattern fails | no |
 | [Decision agents](/tutorials/agents#decision-agents) | the agent fails, and the error handler of the agentic system decides what happens next | the error handler |
 | [Decision Services](/tutorials/decision-services) | the call fails | no |
 
@@ -718,6 +719,10 @@ A question that the decision model [refuses to answer](#refusals) is handled the
 answer, except by the guardrails, where a refused check fails, so the message is rejected, and by
 `DecisionScoringModel`, which by default [gives a refused segment a score of 0](#re-ranking-retrieved-content). Where the call
 fails, the error is (or is caused by) a `ContentFilteredException`.
+
+The fallback strategy of `ConfidenceCascadePlanner` does not apply to errors that would happen again for every
+request, such as an invalid API key, an unknown model or an input that the decision model does not support: they
+fail the cascade whatever the strategy (see the [confidence cascade](/tutorials/agents#confidence-cascade-agentic-pattern)).
 
 The routers, the tool call policy and the approver do not fall back when the call is cancelled, or when an asynchronous
 call meets a decision model without asynchronous support (`AsyncNotSupportedException`): the call fails.
