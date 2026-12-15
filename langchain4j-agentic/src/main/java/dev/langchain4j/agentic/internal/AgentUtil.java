@@ -545,28 +545,31 @@ public class AgentUtil {
                 case "java.lang.String", "java.lang.Object" -> s;
                 case "int", "java.lang.Integer" -> Integer.parseInt(s);
                 case "long", "java.lang.Long" -> Long.parseLong(s);
+                case "short", "java.lang.Short" -> Short.parseShort(s);
+                case "byte", "java.lang.Byte" -> Byte.parseByte(s);
                 case "double", "java.lang.Double" -> Double.parseDouble(s);
                 case "float", "java.lang.Float" -> Float.parseFloat(s);
                 case "boolean", "java.lang.Boolean" -> Boolean.parseBoolean(s);
                 default ->
-                    type.isEnum()
-                            ? enumConstant(s, type, argumentName)
-                            : readArgument(s, declaredType, argumentName);
+                    type.isEnum() ? enumConstant(s, type, argumentName) : readArgument(s, declaredType, argumentName);
             };
         }
         if (value instanceof Number n) {
+            // The integral types are converted exactly, through the decimal string of the number, like the text of a
+            // number is: a fraction like 3.7, or a value out of the range of the type like 3000000000 for an int,
+            // fails instead of being truncated or wrapped around silently. A whole number like 5.0 is still accepted.
             return switch (type.getName()) {
                 case "java.lang.String" -> "" + n;
-                case "int", "java.lang.Integer" -> n.intValue();
-                case "long", "java.lang.Long" -> n.longValue();
+                case "int", "java.lang.Integer" -> new BigDecimal(n.toString()).intValueExact();
+                case "long", "java.lang.Long" -> new BigDecimal(n.toString()).longValueExact();
                 case "double", "java.lang.Double" -> n.doubleValue();
                 case "float", "java.lang.Float" -> n.floatValue();
-                case "short", "java.lang.Short" -> n.shortValue();
-                case "byte", "java.lang.Byte" -> n.byteValue();
+                case "short", "java.lang.Short" -> new BigDecimal(n.toString()).shortValueExact();
+                case "byte", "java.lang.Byte" -> new BigDecimal(n.toString()).byteValueExact();
                 // through the decimal string of the number, so that a double like 0.1 becomes 0.1 and not its
                 // binary approximation, and a BigInteger or BigDecimal keeps all its digits
                 case "java.math.BigDecimal" -> new BigDecimal(n.toString());
-                case "java.math.BigInteger" -> new BigDecimal(n.toString()).toBigInteger();
+                case "java.math.BigInteger" -> new BigDecimal(n.toString()).toBigIntegerExact();
                 default -> value;
             };
         }

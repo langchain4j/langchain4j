@@ -132,6 +132,21 @@ class AgentArgumentConversionTest {
         String check(@V("doc") int age);
     }
 
+    interface IdAgent {
+        @Agent("looks something up")
+        String lookUp(@V("doc") long id);
+    }
+
+    interface QuantityAgent {
+        @Agent("orders something")
+        String order(@V("doc") short quantity);
+    }
+
+    interface LevelAgent {
+        @Agent("sets a level")
+        String set(@V("doc") Byte level);
+    }
+
     @Test
     void a_list_from_the_planner_is_converted_to_an_array_argument() {
         assertThat(arguments(TaggingAgent.class, List.of("urgent", "legal")))
@@ -276,7 +291,8 @@ class AgentArgumentConversionTest {
         UntypedAgent agent = AgenticServices.sequenceBuilder()
                 .subAgents(new Tagger())
                 .errorHandler(errorContext -> {
-                    if (errorContext.agentName().equals("tag") && failure.compareAndSet(null, errorContext.exception())) {
+                    if (errorContext.agentName().equals("tag")
+                            && failure.compareAndSet(null, errorContext.exception())) {
                         errorContext.agenticScope().writeState("tags", List.of("urgent", "legal"));
                         return ErrorRecoveryResult.retry();
                     }
@@ -298,7 +314,8 @@ class AgentArgumentConversionTest {
                 .outputKey("tagged")
                 .build();
 
-        assertThat(agent.invoke(Map.of("tags", List.of(Map.of("name", "urgent"))))).isEqualTo("not tagged");
+        assertThat(agent.invoke(Map.of("tags", List.of(Map.of("name", "urgent")))))
+                .isEqualTo("not tagged");
     }
 
     @Test
@@ -334,6 +351,105 @@ class AgentArgumentConversionTest {
     void a_string_from_the_planner_is_converted_to_a_big_number_argument() {
         assertThat(arguments(PaymentAgent.class, "12.5")).isEqualTo(new BigDecimal("12.5"));
         assertThat(arguments(CountingAgent.class, "12")).isEqualTo(BigInteger.valueOf(12));
+    }
+
+    @Test
+    void a_whole_number_from_the_planner_is_converted_to_an_integral_argument() {
+        assertThat(arguments(AgeAgent.class, 42L)).isEqualTo(42);
+        assertThat(arguments(AgeAgent.class, 42.0)).isEqualTo(42);
+        assertThat(arguments(AgeAgent.class, new BigDecimal("42.00"))).isEqualTo(42);
+        assertThat(arguments(IdAgent.class, 42)).isEqualTo(42L);
+        assertThat(arguments(IdAgent.class, Long.MAX_VALUE)).isEqualTo(Long.MAX_VALUE);
+        assertThat(arguments(QuantityAgent.class, 42)).isEqualTo((short) 42);
+        assertThat(arguments(LevelAgent.class, 42)).isEqualTo((byte) 42);
+        assertThat(arguments(CountingAgent.class, 12.0)).isEqualTo(BigInteger.valueOf(12));
+    }
+
+    @Test
+    void a_fraction_from_the_planner_is_not_truncated_to_an_integral_argument() {
+        assertThatThrownBy(() -> arguments(AgeAgent.class, 3.7))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc' as int")
+                .hasCauseInstanceOf(ArithmeticException.class);
+        assertThatThrownBy(() -> arguments(IdAgent.class, 0.5))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc' as long");
+        assertThatThrownBy(() -> arguments(CountingAgent.class, 3.7))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc' as java.math.BigInteger");
+    }
+
+    @Test
+    void a_number_out_of_range_from_the_planner_does_not_wrap_around() {
+        assertThatThrownBy(() -> arguments(AgeAgent.class, 3_000_000_000L))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc' as int")
+                .hasCauseInstanceOf(ArithmeticException.class);
+        assertThatThrownBy(() -> arguments(IdAgent.class, 1e19))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc' as long");
+        assertThatThrownBy(() -> arguments(QuantityAgent.class, 70_000))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc' as short");
+        assertThatThrownBy(() -> arguments(LevelAgent.class, 300))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc' as java.lang.Byte");
+    }
+
+    @Test
+    void a_number_that_is_not_finite_is_not_converted_to_an_integral_argument() {
+        assertThatThrownBy(() -> arguments(AgeAgent.class, Double.NaN))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc' as int");
+        assertThatThrownBy(() -> arguments(IdAgent.class, Double.POSITIVE_INFINITY))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc' as long");
+    }
+
+    @Test
+    void a_text_from_the_planner_is_converted_to_a_short_or_byte_argument() {
+        assertThat(arguments(QuantityAgent.class, "42")).isEqualTo((short) 42);
+        assertThat(arguments(LevelAgent.class, "42")).isEqualTo((byte) 42);
+
+        assertThatThrownBy(() -> arguments(QuantityAgent.class, "70000"))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc' as short")
+                .hasMessageNotContaining("@JsonCreator")
+                .hasCauseInstanceOf(NumberFormatException.class);
+    }
+
+    public static class Counter {
+        @Agent(description = "counts something", outputKey = "counted")
+        public String count(@V("count") int count) {
+            return "counted " + count;
+        }
+    }
+
+    @Test
+    void an_agent_with_an_int_argument_fails_instead_of_receiving_a_truncated_number() {
+        UntypedAgent agent = AgenticServices.sequenceBuilder()
+                .subAgents(new Counter())
+                .outputKey("counted")
+                .build();
+
+        assertThat(agent.invoke(Map.of("count", 5.0))).isEqualTo("counted 5");
+        assertThatThrownBy(() -> agent.invoke(Map.of("count", 2.5)))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'count' as int");
+    }
+
+    @Test
+    void the_error_handler_can_fix_a_number_out_of_range_and_retry() {
+        UntypedAgent agent = AgenticServices.sequenceBuilder()
+                .subAgents(new Counter())
+                .errorHandler(errorContext -> {
+                    errorContext.agenticScope().writeState("count", Integer.MAX_VALUE);
+                    return ErrorRecoveryResult.retry();
+                })
+                .outputKey("counted")
+                .build();
+
+        assertThat(agent.invoke(Map.of("count", 3_000_000_000L))).isEqualTo("counted " + Integer.MAX_VALUE);
     }
 
     public static class Payer {
