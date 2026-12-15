@@ -287,7 +287,9 @@ public interface AgenticScope extends LangChain4jManaged {
      * It waits for the asynchronous agents of the last call that are still running, and cannot be asked for while a
      * call of the root agent is running on this scope, so not by an agent of that call either. A rollback and a
      * call of the root agent that starts at the same time are not excluded from each other, as an eviction and a
-     * call are not: the caller has to start the next call once the rollback has returned.
+     * call are not: the caller has to start the next call once the rollback has returned. It does not wait for a
+     * {@code TokenStream} that the last call returned and that is still open, whose agent adds its answer to the
+     * restored chat memory when it completes: consume it first.
      *
      * @param checkpointId the {@link AgenticScopeCheckpoint#id() id} of the checkpoint to roll back to
      * @throws IllegalArgumentException if the store of this scope holds no checkpoint with that id
@@ -318,7 +320,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * A fork that fails does not exist. It is saved before its chat memories are written, so one that its store
      * cannot save leaves no chat memory under the new memory id, and one whose chat memories cannot all be written
      * is taken out of the store again, with the chat memories already written for it cleared as far as they can
-     * still be reached, before the failure is thrown.
+     * still be reached, before the failure is thrown. Until this method returns, whoever uses the new memory id can find
+     * the scope without its chat memories.
      *
      * @param checkpointId the {@link AgenticScopeCheckpoint#id() id} of the checkpoint to fork
      * @param newMemoryId the memory id of the new scope

@@ -35,6 +35,7 @@ import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.PendingAsyncInvocation;
+import dev.langchain4j.agentic.scope.RecordedChatMemory;
 import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
 import dev.langchain4j.agentic.scope.PersistedDecisionAnswers;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
@@ -53,6 +54,7 @@ import java.lang.reflect.Parameter;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -165,7 +167,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         }
         return (AgenticScopeOwner) Proxy.newProxyInstance(
                 type.getClassLoader(),
-                new Class<?>[] {type, InternalAgent.class, AgenticScopeOwner.class, ChatMemoryRestorer.class},
+                new Class<?>[] {type, InternalAgent.class, AgenticScopeOwner.class},
                 newHandler);
     }
 
@@ -191,11 +193,6 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                     throw new UnsupportedOperationException(
                             "Unknown method on AgenticScopeAccess class : " + method.getName());
             };
-        }
-
-        if (method.getDeclaringClass() == ChatMemoryRestorer.class) {
-            restoreChatMemories((DefaultAgenticScope) args[0]);
-            return null;
         }
 
         if (method.getDeclaringClass() == AgentInstance.class || method.getDeclaringClass() == InternalAgent.class) {
@@ -247,9 +244,19 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             return agentListener;
         }
 
+        /**
+         * Agents given the same chat memory store share one conversation there, under the memory id of the scope. So
+         * the chat memories that the scope has no record of are cleared first, and the others are written in the
+         * order they were recorded: the last one has the messages of all of them.
+         */
         @Override
         public void restoreChatMemories(DefaultAgenticScope agenticScope) {
-            PlannerBasedInvocationHandler.this.restoreChatMemories(agenticScope);
+            chatMemoryRestorers(agenticScope).stream()
+                    .sorted(Comparator.comparingLong(restorer -> {
+                        RecordedChatMemory recorded = agenticScope.recordedChatMemory(restorer.agentId());
+                        return recorded == null ? 0 : recorded.order();
+                    }))
+                    .forEach(restorer -> restorer.restoreChatMemory(agenticScope));
         }
 
         @Override
@@ -267,14 +274,15 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
     }
 
     /**
-     * Makes the chat memories that this agentic system keeps for the given scope the ones recorded in it: the one
-     * of the agent of its planner, like the planner agent of a supervisor, and the ones of its agents, each in the
-     * instance that works on that scope. An agentic system among them does the same for its own.
+     * The chat memories that this agentic system keeps for the given scope: the one of the agent of its planner, like
+     * the planner agent of a supervisor, and the ones of its agents, each in the instance that works on that scope.
      */
-    private void restoreChatMemories(DefaultAgenticScope agenticScope) {
+    @Override
+    public List<ChatMemoryRestorer> chatMemoryRestorers(DefaultAgenticScope agenticScope) {
+        List<ChatMemoryRestorer> restorers = new ArrayList<>();
         if (defaultPlannerInstance instanceof ChatMemoryAccessProvider chatMemoryAccessProvider
                 && chatMemoryAccessProvider.chatMemoryAccess(agenticScope) instanceof ChatMemoryRestorer restorer) {
-            restorer.restoreChatMemory(agenticScope);
+            restorers.add(restorer);
         }
         for (AgentInstance subagent : subagents) {
             if (!(subagent instanceof AgentExecutor executor)) {
@@ -285,10 +293,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 // an AI agent that is built for each scope keeps its chat memory in the instance of that scope
                 agent = scopeOwner.withAgenticScope(agenticScope);
             }
-            if (agent instanceof ChatMemoryRestorer restorer) {
-                restorer.restoreChatMemory(agenticScope);
+            if (agent instanceof InternalAgent internalAgent) {
+                restorers.addAll(internalAgent.chatMemoryRestorers(agenticScope));
             }
         }
+        return restorers;
     }
 
     /**
@@ -389,8 +398,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         boolean interruptedCall = currentScope.hasState(EXECUTION_STATE_PREFIX + agentId());
         if (isRootCall()) {
             // before writing the inputs of this call to the scope, which the asynchronous agents of the previous
-            // call still running could read
+            // call could read: the ones still running, and the ones that were lost and are invoked again
             currentScope.rootCallStarted(registry);
+            if (!interruptedCall) {
+                invokeAgainAsyncAgentsOfThePreviousCall(currentScope);
+            }
         }
         writeAgenticScope(currentScope, method, args);
         beforeCall.accept(currentScope);
@@ -403,8 +415,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         boolean compensated = compensatesThisInvocation();
         Object result;
         try {
-            if (isRootCall()) {
-                invokeAgainLostAsyncAgents(currentScope, interruptedCall);
+            if (isRootCall() && interruptedCall) {
+                // they go on while this call does, as they did while the interrupted one was running
+                currentScope
+                        .lostAsyncInvocations()
+                        .forEach(invocation -> invokeAgainLostAsyncAgent(currentScope, invocation));
             }
             Planner planner = plannerSupplier.get();
             planner.init(new InitPlanningContext(currentScope, this, subagents));
@@ -467,35 +482,60 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
     }
 
     /**
-     * Invokes again the asynchronous agents whose invocations the scope recorded and whose responses it lost, which
-     * is the case of a scope loaded from its store while they were running: wherever they are in this agentic
-     * system, and whether the call that submitted them is the one being resumed or one that had ended. A call
-     * resuming an interrupted one goes on while they run, as that call did. A new call waits for them before it
-     * starts, as it waits for the asynchronous agents of the previous call still running when nothing was lost.
+     * Invokes again the asynchronous agents of the previous call that the scope lost, for a new call, which waits for
+     * them before it starts, as it waits for the ones of the previous call still running when nothing was lost.
+     * They are invoked one at a time: this call did not start yet, so an {@link AgentMonitor} has nothing to nest
+     * them under, and records each of them as an execution of its own.
      */
-    private void invokeAgainLostAsyncAgents(DefaultAgenticScope agenticScope, boolean interruptedCall) {
-        List<PendingAsyncInvocation> lostInvocations = agenticScope.lostAsyncInvocations();
-        if (lostInvocations.isEmpty()) {
-            return;
-        }
-        for (PendingAsyncInvocation invocation : lostInvocations) {
-            AgentExecutor agent = findAgent(subagents, invocation.targetAgentId());
-            if (agent == null) {
-                LOG.warn(
-                        "The asynchronous agent '{}' (id '{}'), which was running when the AgenticScope '{}' was"
-                                + " saved, is not an agent of '{}' anymore: it is not invoked again",
-                        invocation.agentName(),
-                        invocation.targetAgentId(),
-                        agenticScope.memoryId(),
-                        name);
-                agenticScope.dropAsyncInvocation(invocation);
-            } else {
-                agent.invokeAgain(agenticScope, invocation);
-            }
-        }
-        if (!interruptedCall) {
+    private void invokeAgainAsyncAgentsOfThePreviousCall(DefaultAgenticScope agenticScope) {
+        for (PendingAsyncInvocation invocation : agenticScope.lostAsyncInvocations()) {
+            invokeAgainLostAsyncAgent(agenticScope, invocation);
             agenticScope.awaitAsyncAgentsInvokedAgain();
         }
+    }
+
+    /**
+     * Invokes again an asynchronous agent whose invocation the scope recorded and whose response it lost, which is
+     * the case of a scope loaded from its store while the agent was running: wherever the agent is in this agentic
+     * system, and whether the call that submitted it is the one being resumed or one that had ended. An agent that
+     * is not submitted again, because it is not in the system anymore, is skipped, or fails before it starts, is not
+     * pending anymore: its record is dropped, or every later call would try again, and could fail for it.
+     */
+    private void invokeAgainLostAsyncAgent(DefaultAgenticScope agenticScope, PendingAsyncInvocation invocation) {
+        AgentExecutor agent = findAgent(subagents, invocation.targetAgentId());
+        if (agent == null) {
+            LOG.warn(
+                    "The asynchronous agent '{}' (id '{}'), which was running when the AgenticScope '{}' was"
+                            + " saved, is not an agent of '{}' anymore: it is not invoked again",
+                    invocation.agentName(),
+                    invocation.targetAgentId(),
+                    agenticScope.memoryId(),
+                    name);
+            agenticScope.dropAsyncInvocation(invocation);
+            return;
+        }
+        try {
+            if (agent.invokeAgain(agenticScope, invocation)) {
+                return;
+            }
+            LOG.warn(
+                    "The asynchronous agent '{}' (id '{}'), which was running when the AgenticScope '{}' was"
+                            + " saved, was invoked again and was not submitted, because it was skipped or because the"
+                            + " error handler provided its result: it is not pending anymore",
+                    invocation.agentName(),
+                    invocation.agentId(),
+                    agenticScope.memoryId());
+        } catch (RuntimeException e) {
+            LOG.warn(
+                    "The asynchronous agent '{}' (id '{}'), which was running when the AgenticScope '{}' was"
+                            + " saved, failed before it could be submitted again: it is not pending anymore, and the"
+                            + " call goes on without its result",
+                    invocation.agentName(),
+                    invocation.agentId(),
+                    agenticScope.memoryId(),
+                    e);
+        }
+        agenticScope.dropAsyncInvocation(invocation);
     }
 
     private static AgentExecutor findAgent(List<AgentInstance> agents, String agentId) {
@@ -652,7 +692,9 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
 
     @Override
     public <T extends AgentInstance> T as(Class<T> agentInstanceClass) {
-        return defaultPlannerInstance.as(agentInstanceClass, this);
+        return agentInstanceClass == InternalAgent.class
+                ? agentInstanceClass.cast(this)
+                : defaultPlannerInstance.as(agentInstanceClass, this);
     }
 
     @Override
@@ -664,6 +706,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         private static final String COMPLETED_AGENTS_KEY = "__completedAgents";
         private static final String DONE_KEY = "__done";
         private static final String RESULT_KEY = "__result";
+        private static final String CALL_STARTED_KEY = "__callStarted";
 
         private final Planner planner;
         private final DefaultAgenticScope agenticScope;
@@ -689,6 +732,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         @SuppressWarnings("unchecked")
         public Object loop() {
             Map<String, Object> savedState = agenticScope.readState(executionStateId(), Map.of());
+            if (savedState.containsKey(CALL_STARTED_KEY)) {
+                // it only tells that the call had started, which the caller of this loop needs to know: there is
+                // nothing to restore
+                savedState = Map.of();
+            }
             if (Boolean.TRUE.equals(savedState.get(DONE_KEY))) {
                 // the planner had completed when this state was saved: its result is returned without asking it again
                 nextAction = savedState.containsKey(RESULT_KEY)
@@ -759,10 +807,20 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
          * writes the state again.
          */
         private void writeFirstExecutionState() {
-            Map<String, Object> firstState = planner.executionState();
-            if (!firstState.isEmpty()) {
-                agenticScope.writeState(executionStateId(), new HashMap<>(firstState));
+            writeExecutionState(new HashMap<>(planner.executionState()));
+        }
+
+        /**
+         * Writes the given state to the scope. When it is empty, like the one of a parallel planner none of whose
+         * agents completed, the root agent writes that its call started instead: a copy of the scope saved in the
+         * meantime by a system nested in it would otherwise look like the one of a scope between two calls, and the
+         * call resuming from it would take itself for a new one.
+         */
+        private void writeExecutionState(Map<String, Object> execState) {
+            if (execState.isEmpty() && isRootCall()) {
+                execState.put(CALL_STARTED_KEY, true);
             }
+            agenticScope.writeState(executionStateId(), execState.isEmpty() ? null : execState);
         }
 
         private Action filterCompletedAgents(Action action) {
@@ -845,7 +903,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
 
             if (outputKey != null) {
                 if (result != null) {
-                    agenticScope.writeState(outputKey, result);
+                    agenticScope.settleState(outputKey, result);
                     return result;
                 } else {
                     return agenticScope.readState(outputKey);
@@ -896,7 +954,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                     execState.put(COMPLETED_AGENTS_KEY, new ArrayList<>(completedAgentIds));
                 }
             }
-            agenticScope.writeState(executionStateId(), execState.isEmpty() ? null : execState);
+            writeExecutionState(execState);
         }
 
         /**
@@ -934,7 +992,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             try {
                 this.nextAction = planner.suspend();
                 saveExecutionState();
-                agenticScope.save(Event.SUSPENDED, subagent.name(), subagent.agentId());
+                saveStep(Event.SUSPENDED, subagent.name(), subagent.agentId());
             } finally {
                 lock.unlock();
             }
@@ -975,13 +1033,25 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                     });
                     tracked = true;
                 }
-                agenticScope.save(savedFor(agentInvocation), agentInvocation.agentName(), agentInvocation.agentId());
+                saveStep(savedFor(agentInvocation), agentInvocation.agentName(), agentInvocation.agentId());
             } finally {
                 lock.unlock();
                 if (!tracked) {
                     // the planner failed: the response of the agent is in the scope, and has to be tracked anyway
                     trackInvocation.run();
                 }
+            }
+        }
+
+        /**
+         * Saves the scope after a step of this agentic system. The steps of a nested one are saved only when the
+         * scope has a history, which is what its checkpoints are for: a store that keeps only the latest copy is
+         * given one after each agent of the root system, and so once a nested system completes, instead of one more
+         * write for each agent at every depth.
+         */
+        private void saveStep(Event event, String agentName, String agentId) {
+            if (isRootCall() || agenticScope.hasHistory()) {
+                agenticScope.save(event, agentName, agentId);
             }
         }
 
@@ -1041,21 +1111,39 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         return this.agenticScope == null;
     }
 
-    private static void writeAgenticScope(DefaultAgenticScope agenticScope, Method method, Object[] args) {
+    /**
+     * Writes the input of this invocation to the scope. The one of the root agent comes from its caller, so its
+     * values are new ones for every planner of the agentic system, also when the caller gives back a value that one
+     * of them had computed. The one of a nested system was read from the scope: the arguments that its method
+     * declares are values for its own planner to start from, while an untyped one is given the whole state, which
+     * says nothing about any of them.
+     */
+    private void writeAgenticScope(DefaultAgenticScope agenticScope, Method method, Object[] args) {
         if (method.getDeclaringClass() == UntypedAgent.class) {
-            agenticScope.writeStates((Map<String, Object>) args[0]);
-        } else {
-            Parameter[] parameters = method.getParameters();
-            for (int i = 0; i < parameters.length; i++) {
-                int index = i;
-                if (InvocationParameters.class.isAssignableFrom(parameters[i].getType())) {
-                    if (args[index] != null) {
-                        agenticScope.writeExecutionContext(InvocationParameters.class, args[index]);
-                    }
-                } else {
-                    AgentInvoker.optionalParameterName(parameters[i])
-                            .ifPresent(argName -> agenticScope.writeState(argName, args[index]));
+            Map<String, Object> input = (Map<String, Object>) args[0];
+            if (isRootCall()) {
+                agenticScope.writeStates(input);
+            } else {
+                agenticScope.settleStates(input);
+            }
+            return;
+        }
+        Parameter[] parameters = method.getParameters();
+        for (int i = 0; i < parameters.length; i++) {
+            int index = i;
+            if (InvocationParameters.class.isAssignableFrom(parameters[i].getType())) {
+                if (args[index] != null) {
+                    agenticScope.writeExecutionContext(InvocationParameters.class, args[index]);
                 }
+            } else {
+                AgentInvoker.optionalParameterName(parameters[i]).ifPresent(argName -> {
+                    if (isRootCall()) {
+                        agenticScope.writeState(argName, args[index]);
+                    } else {
+                        agenticScope.forgetWhoComputed(argName, plannerAgentId -> !plannerAgentId.equals(agentId()));
+                        agenticScope.settleState(argName, args[index]);
+                    }
+                });
             }
         }
     }

@@ -4,6 +4,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 
 import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -21,7 +22,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * It keeps at most a given number of checkpoints for each scope, {@value #DEFAULT_MAX_CHECKPOINTS_PER_SCOPE} by
  * default. When a scope has more, it discards the oldest one saved for an agent, then the oldest one saved for a
  * call of the root agent or for the scope itself (when it was created, suspended, rolled back or forked), and a
- * {@link Event#NAMED named} one only when no other is left.
+ * {@link Event#NAMED named} one only when no other is left. The checkpoint that a scope is being rolled back to is
+ * discarded last of all.
+ * <p>
+ * The number of scopes is not limited: a scope is kept, with its checkpoints, until it is evicted.
  */
 public class InMemoryAgenticScopeStore implements AgenticScopeCheckpointStore {
 
@@ -29,6 +33,7 @@ public class InMemoryAgenticScopeStore implements AgenticScopeCheckpointStore {
     public static final int DEFAULT_MAX_CHECKPOINTS_PER_SCOPE = 100;
 
     private final int maxCheckpointsPerScope;
+    private final boolean recordsChatMemories;
     private final Map<AgenticScopeKey, SavedScope> scopes = new ConcurrentHashMap<>();
 
     /** Creates a store keeping {@value #DEFAULT_MAX_CHECKPOINTS_PER_SCOPE} checkpoints for each scope. */
@@ -40,7 +45,22 @@ public class InMemoryAgenticScopeStore implements AgenticScopeCheckpointStore {
      * @param maxCheckpointsPerScope how many checkpoints are kept for each scope, at least one
      */
     public InMemoryAgenticScopeStore(int maxCheckpointsPerScope) {
+        this(maxCheckpointsPerScope, true);
+    }
+
+    /**
+     * @param maxCheckpointsPerScope how many checkpoints are kept for each scope, at least one
+     * @param recordsChatMemories whether the chat memories of the agents are saved with the checkpoints, see
+     *        {@link #recordsChatMemories()}
+     */
+    public InMemoryAgenticScopeStore(int maxCheckpointsPerScope, boolean recordsChatMemories) {
         this.maxCheckpointsPerScope = ensureGreaterThanZero(maxCheckpointsPerScope, "maxCheckpointsPerScope");
+        this.recordsChatMemories = recordsChatMemories;
+    }
+
+    @Override
+    public boolean recordsChatMemories() {
+        return recordsChatMemories;
     }
 
     @Override
@@ -121,16 +141,21 @@ public class InMemoryAgenticScopeStore implements AgenticScopeCheckpointStore {
 
         /**
          * The oldest checkpoint of the kind that is discarded first, among the kinds that the list has. The last
-         * one, which was just saved, is not a candidate: it is the state of the scope.
+         * one, which was just saved, is not a candidate: it is the state of the scope. When it records a rollback,
+         * the checkpoint that the scope was rolled back to is kept as long as there is another one to discard.
          */
         private static SavedCheckpoint firstToDiscard(List<SavedCheckpoint> checkpoints) {
-            SavedCheckpoint first = checkpoints.get(0);
-            for (SavedCheckpoint checkpoint : checkpoints.subList(0, checkpoints.size() - 1)) {
-                if (retention(checkpoint) < retention(first)) {
-                    first = checkpoint;
-                }
-            }
-            return first;
+            AgenticScopeCheckpoint saved = checkpoints.get(checkpoints.size() - 1).checkpoint();
+            return checkpoints.subList(0, checkpoints.size() - 1).stream()
+                    .min(Comparator.comparing((SavedCheckpoint checkpoint) -> isSourceOf(saved, checkpoint.checkpoint()))
+                            .thenComparingInt(SavedScope::retention))
+                    .orElseThrow();
+        }
+
+        private static boolean isSourceOf(AgenticScopeCheckpoint rollback, AgenticScopeCheckpoint checkpoint) {
+            return rollback.event() == Event.ROLLED_BACK
+                    && rollback.source() != null
+                    && rollback.source().checkpointId() == checkpoint.id();
         }
 
         /**

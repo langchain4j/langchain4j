@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
@@ -722,6 +723,67 @@ class SoundResumeTest {
                                 .build())
                 .outputKey("story")
                 .build();
+    }
+
+    public interface PublishingWriter {
+
+        @UserMessage("Write a story about {{topic}}")
+        @Agent(outputKey = "story")
+        Flow.Publisher<String> write(@V("topic") String topic);
+    }
+
+    public interface PublishingWorkflow {
+
+        @Agent
+        Flow.Publisher<String> run(@MemoryId String memoryId, @V("topic") String topic);
+    }
+
+    private static String collect(Flow.Publisher<String> publisher) throws Exception {
+        CompletableFuture<String> answer = new CompletableFuture<>();
+        StringBuilder text = new StringBuilder();
+        publisher.subscribe(new Flow.Subscriber<>() {
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                subscription.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(String token) {
+                text.append(token);
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                answer.completeExceptionally(error);
+            }
+
+            @Override
+            public void onComplete() {
+                answer.complete(text.toString());
+            }
+        });
+        return answer.get(10, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void reactive_stream_returned_by_an_agent_is_left_out_of_the_saved_scope() throws Exception {
+        MockStreamingChatModel model =
+                MockStreamingChatModel.thatStreams("Once ", "upon ", "a time").thenRepeats();
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        PublishingWorkflow workflow = AgenticServices.sequenceBuilder(PublishingWorkflow.class)
+                .subAgents(AgenticServices.agentBuilder(PublishingWriter.class)
+                        .streamingChatModel(model)
+                        .build())
+                .outputKey("story")
+                .agenticScopeStore(store)
+                .build();
+
+        assertThat(collect(workflow.run(MEMORY_ID, "dragons"))).isEqualTo("Once upon a time");
+
+        DefaultAgenticScope saved =
+                store.load(store.getAllKeys().iterator().next()).orElseThrow();
+        assertThat(saved.readState("topic")).isEqualTo("dragons");
+        assertThat(saved.hasState("story")).isFalse();
     }
 
     /** Never has an agent to call and never completes. */

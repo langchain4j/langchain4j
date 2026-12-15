@@ -102,7 +102,7 @@ class TimeTravelIT {
                 .filter(checkpoint -> checkpoint.event() == Event.ROLLED_BACK)
                 .findFirst()
                 .orElseThrow();
-        assertThat(rollback.source()).isEqualTo(new AgenticScopeCheckpoint.Source("story-1", afterTheDraft.id()));
+        assertThat(rollback.source()).isEqualTo(AgenticScopeCheckpoint.Source.from("story-1", afterTheDraft.id()));
         List<AgenticScopeCheckpoint> afterTheRollback = history.subList(history.indexOf(rollback) + 1, history.size());
         assertThat(afterTheRollback).extracting(AgenticScopeCheckpoint::agentName).contains("scorer").doesNotContain("writer");
         assertThat(afterTheRollback).last().extracting(AgenticScopeCheckpoint::event).isEqualTo(Event.CALL_ENDED);

@@ -37,6 +37,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -44,6 +45,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Flow;
 import java.util.concurrent.Future;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
@@ -66,6 +68,12 @@ public class DefaultAgenticScope implements AgenticScope {
             @JsonProperty("agentName") String agentName,
             @JsonProperty("agentId") String agentId,
             @JsonProperty("message") ChatMessage message) {}
+
+    /**
+     * The prefix of the keys of the state, followed by the id of a planner agent, under which the scope keeps the
+     * keys whose values the agents of that planner computed: see {@link #recordComputedKey(String, String)}.
+     */
+    public static final String COMPUTED_KEYS_PREFIX = "__computed_";
 
     private final Object memoryId;
     private final Map<String, Object> state = new ConcurrentHashMap<>();
@@ -97,6 +105,13 @@ public class DefaultAgenticScope implements AgenticScope {
      */
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     private final Map<String, RecordedChatMemory> chatMemories = new ConcurrentHashMap<>();
+
+    /**
+     * Whether the chat memories were recorded ever since this scope was created, so that an agent without a record is
+     * one that had no conversation: see {@link #hasAllItsChatMemories()}. Absent from the saved scope when false.
+     */
+    @JsonInclude(NON_DEFAULT)
+    private boolean chatMemoriesRecorded;
 
     private final transient Map<String, Object> agents = new ConcurrentHashMap<>();
     private final transient Map<String, Object> executionContexts = new ConcurrentHashMap<>();
@@ -149,7 +164,7 @@ public class DefaultAgenticScope implements AgenticScope {
     private transient volatile AgenticScopeRegistry registry;
 
     private static Predicate<Object> serializableStateFilter = Predicate.not(DefaultAgenticScope::isProxy)
-            .and(Predicate.not(DefaultAgenticScope::isTokenStream))
+            .and(Predicate.not(DefaultAgenticScope::isStream))
             .and(Predicate.not(DefaultAgenticScope::isFuture))
             // the raw response of a decision model, written by decision agents returning a DecisionResult, and the
             // records answering several questions with Choice, Scale or YesNoAnswer fields, which cannot be converted
@@ -160,8 +175,8 @@ public class DefaultAgenticScope implements AgenticScope {
         return Proxy.isProxyClass(obj.getClass());
     }
 
-    private static boolean isTokenStream(Object obj) {
-        return obj instanceof TokenStream;
+    private static boolean isStream(Object obj) {
+        return obj instanceof TokenStream || obj instanceof Flow.Publisher<?>;
     }
 
     private static boolean isFuture(Object obj) {
@@ -212,6 +227,7 @@ public class DefaultAgenticScope implements AgenticScope {
                 (key, invocation) -> copy.pendingAsyncInvocations.put(key, invocation.persistable()));
         copy.lastCheckpointId = lastCheckpointId;
         copy.chatMemories.putAll(chatMemories);
+        copy.chatMemoriesRecorded = chatMemoriesRecorded;
         return copy;
     }
 
@@ -265,19 +281,101 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public void writeState(String key, Object value) {
         withReadLock(() -> {
-            Object old;
-            if (value == null) {
-                old = state.remove(key);
-            } else {
-                old = state.put(key, value);
-            }
-            if (old instanceof DeferredResponse<?> pending && !pending.isDone()) {
-                ((DeferredResponse<Object>) pending).complete(value);
+            forgetWhoComputed(key, plannerAgentId -> false);
+            putState(key, value);
+        });
+    }
+
+    /**
+     * Writes a value that comes from the one that the state already holds under the given key, and not from somebody
+     * else: the result of a pending response, the value converted to the type that an agent reads, or the result of
+     * an agentic system whose agents computed it. Unlike {@link #writeState(String, Object)}, it leaves the value
+     * the one of the planner that computed it, see {@link #recordComputedKey(String, String)}.
+     */
+    public void settleState(String key, Object value) {
+        withReadLock(() -> putState(key, value));
+    }
+
+    /**
+     * Does {@link #settleState(String, Object)} on a scope of this type, and writes the value to another one.
+     */
+    public static void settleState(AgenticScope agenticScope, String key, Object value) {
+        if (agenticScope instanceof DefaultAgenticScope scope) {
+            scope.settleState(key, value);
+        } else {
+            agenticScope.writeState(key, value);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void putState(String key, Object value) {
+        Object old;
+        if (value == null) {
+            old = state.remove(key);
+        } else {
+            old = state.put(key, value);
+        }
+        if (old instanceof DeferredResponse<?> pending && !pending.isDone()) {
+            ((DeferredResponse<Object>) pending).complete(value);
+        }
+    }
+
+    /**
+     * Records that the value under the given key was computed by an agent of the given planner agent, for the planners
+     * that decide what is left to do from what the scope holds. On the next invocation of such a planner on this
+     * scope that value would make its work look already done, so it removes it first, with
+     * {@link #forgetComputedKeys(String)}.
+     * <p>
+     * The record is about the value, and not only about its key. It is dropped when anything else writes to that key,
+     * like the input of a call, a {@code beforeCall} function, another agent or the caller editing the scope, since
+     * the value is then a new one for the planner to start from. It is part of the state, so it is saved with it.
+     */
+    public void recordComputedKey(String plannerAgentId, String key) {
+        if (key == null || key.isBlank()) {
+            return;
+        }
+        withReadLock(() -> state.compute(COMPUTED_KEYS_PREFIX + plannerAgentId, (k, recorded) -> {
+            Set<Object> keys = new LinkedHashSet<>(recorded instanceof Collection<?> previous ? previous : List.of());
+            keys.add(key);
+            return new ArrayList<>(keys);
+        }));
+    }
+
+    /**
+     * Removes from the state the values that the agents of the given planner agent computed in its previous
+     * invocations, except the ones that something else has written since: see
+     * {@link #recordComputedKey(String, String)}.
+     */
+    public void forgetComputedKeys(String plannerAgentId) {
+        withReadLock(() -> {
+            if (state.remove(COMPUTED_KEYS_PREFIX + plannerAgentId) instanceof Collection<?> computedKeys) {
+                computedKeys.forEach(key -> putState(String.valueOf(key), null));
             }
         });
+    }
+
+    /**
+     * Drops the records saying which planner computed the value under the given key, because another value is being
+     * written there.
+     *
+     * @param kept tells, from the id of a planner agent, whether its record is left as it is
+     */
+    public void forgetWhoComputed(String key, Predicate<String> kept) {
+        for (String recordKey : state.keySet()) {
+            if (recordKey.startsWith(COMPUTED_KEYS_PREFIX)
+                    && !kept.test(recordKey.substring(COMPUTED_KEYS_PREFIX.length()))) {
+                state.computeIfPresent(recordKey, (k, recorded) -> {
+                    if (!(recorded instanceof Collection<?> computedKeys) || !computedKeys.contains(key)) {
+                        return recorded;
+                    }
+                    List<Object> left = new ArrayList<>(computedKeys);
+                    left.remove(key);
+                    return left.isEmpty() ? null : left;
+                });
+            }
+        }
     }
 
     @Override
@@ -288,7 +386,12 @@ public class DefaultAgenticScope implements AgenticScope {
     @Override
     public void writeStateIfAbsent(String key, Object value) {
         if (value != null) {
-            withReadLock(() -> state.compute(key, (k, v) -> hasState(k) ? v : value));
+            withReadLock(() -> {
+                if (!hasState(key)) {
+                    forgetWhoComputed(key, plannerAgentId -> false);
+                }
+                state.compute(key, (k, v) -> hasState(k) ? v : value);
+            });
         }
     }
 
@@ -299,7 +402,17 @@ public class DefaultAgenticScope implements AgenticScope {
 
     @Override
     public void writeStates(Map<String, Object> newState) {
-        withReadLock(() -> state.putAll(newState));
+        withReadLock(() -> {
+            newState.keySet().forEach(key -> forgetWhoComputed(key, plannerAgentId -> false));
+            state.putAll(newState);
+        });
+    }
+
+    /**
+     * Writes back to the state the values of it that a nested agentic system was given as its input.
+     */
+    public void settleStates(Map<String, Object> sameState) {
+        withReadLock(() -> state.putAll(sameState));
     }
 
     @Override
@@ -334,7 +447,7 @@ public class DefaultAgenticScope implements AgenticScope {
     private Object readStateBlocking(String key, Object state) {
         if (state instanceof DelayedResponse asyncResponse) {
             state = asyncResponse.blockingGet();
-            writeState(key, state);
+            settleState(key, state);
         }
         return state;
     }
@@ -382,12 +495,19 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     private void addToContext(String agentName, String agentId, UserMessage userMessage, AiMessage aiMessage) {
-        AgentMessage agentAiMessage = new AgentMessage(agentName, agentId, aiMessage);
+        AgentMessage agentAiMessage = new AgentMessage(agentName, agentId, persistable(aiMessage));
         // added together, so that the messages of concurrent invocations do not interleave in the context
         context.addAll(
                 userMessage == null
                         ? List.of(agentAiMessage)
-                        : List.of(new AgentMessage(agentName, agentId, userMessage), agentAiMessage));
+                        : List.of(new AgentMessage(agentName, agentId, persistable(userMessage)), agentAiMessage));
+    }
+
+    /**
+     * The given message as this scope can keep it: one that is saved has to be read back.
+     */
+    private ChatMessage persistable(ChatMessage message) {
+        return kind == Kind.PERSISTENT ? PersistableMessages.persistable(message) : message;
     }
 
     /**
@@ -448,7 +568,8 @@ public class DefaultAgenticScope implements AgenticScope {
      * Waits for the asynchronous agents of a previous root call that the starting one invoked again because their
      * responses were lost, as {@link #rootCallStarted(AgenticScopeRegistry)} waits for the ones still running when
      * nothing was lost. One that fails is logged and its response dropped, as the failed response of an agent of a
-     * previous call is, and the starting call goes on.
+     * previous call is, and the starting call goes on. The tool executions of those agents are dropped too, so that a
+     * failure of the starting call does not compensate them.
      */
     public void awaitAsyncAgentsInvokedAgain() {
         awaitRunningAsyncAgents();
@@ -466,6 +587,7 @@ public class DefaultAgenticScope implements AgenticScope {
                 }
             }
         });
+        compensableExecutions.clear();
         dropFailedAsyncResponses();
     }
 
@@ -543,7 +665,7 @@ public class DefaultAgenticScope implements AgenticScope {
                 }
                 unread.onComplete(completed -> reportUnreadFailure(key, completed, agentListener, failed));
             } else if (value instanceof DelayedResponse<?> pending && !suspendsTheSystem(pending)) {
-                writeState(key, pending.blockingGet());
+                settleState(key, pending.blockingGet());
             }
         });
         if (!stillRunning.isEmpty()) {
@@ -621,6 +743,26 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
+     * Puts the result of an asynchronous agent that completed already in the place of its response. A planner notified
+     * of the submission of the agent then finds what a synchronous one would have left, and no key when the result is
+     * {@code null}. The response of an agent still running, or that failed, is left in place.
+     */
+    public void settleIfCompleted(String outputKey, AsyncResponse<?> response) {
+        if (response.isDone() && !response.isFailed()) {
+            withReadLock(() -> replaceWithItsResult(outputKey, response));
+        }
+    }
+
+    private void replaceWithItsResult(String outputKey, AsyncResponse<?> response) {
+        Object result = response.blockingGet();
+        if (result == null) {
+            state.remove(outputKey, response);
+        } else {
+            state.replace(outputKey, response, result);
+        }
+    }
+
+    /**
      * Completes an asynchronous agent, on the thread of its executor. Its result replaces the response under its
      * output key, if the key still holds that response, as reading it would have done, while a failure is left in
      * place, so that reading it still fails, until the next root call on this scope drops it. Its invocation is no
@@ -634,12 +776,7 @@ public class DefaultAgenticScope implements AgenticScope {
     void asyncEnded(PendingAsyncInvocation invocation, AsyncResponse<?> response) {
         withReadLock(() -> {
             if (invocation.hasOutputKey() && !response.isFailed()) {
-                Object result = response.blockingGet();
-                if (result == null) {
-                    state.remove(invocation.outputKey(), response);
-                } else {
-                    state.replace(invocation.outputKey(), response, result);
-                }
+                replaceWithItsResult(invocation.outputKey(), response);
             }
             // unless the agent was submitted again in the meantime, under the same key
             pendingAsyncInvocations.computeIfPresent(
@@ -761,24 +898,18 @@ public class DefaultAgenticScope implements AgenticScope {
 
     /**
      * Replaces the content of this scope with the one of the given copy of it, loaded from one of its checkpoints,
-     * saves the scope as rolled back, and then has the chat memories of its agents made the ones recorded in that
-     * copy. All of it happens while the scope cannot be saved by anything else. The checkpoint counter goes on, and
-     * what this instance knew of the asynchronous agents it submitted is forgotten: the ones that were running at
+     * and saves the scope as rolled back, while it cannot be saved by anything else. The checkpoint counter goes on,
+     * and what this instance knew of the asynchronous agents it submitted is forgotten: the ones that were running at
      * the checkpoint are invoked again by the next root call, as on a scope loaded from the store.
      * <p>
-     * The scope is saved before any chat memory is written. When that save fails, also because the store refuses it
-     * to an instance that no longer has the latest copy, the scope gets back the content it had and no chat memory
-     * was touched, so nothing changed. When a chat memory cannot be written afterwards, the scope is rolled back, in
-     * memory and in the store, and the failure is thrown: rolling back to the same checkpoint again writes the chat
-     * memories again.
+     * When the save fails, also because the store refuses it to an instance that no longer has the latest copy, the
+     * scope gets back the content it had, so nothing changed. The chat memories of the agents are not touched here:
+     * they are written once the scope is saved.
      *
      * @return the checkpoint recording the rollback
      */
     AgenticScopeCheckpoint rolledBackTo(
-            DefaultAgenticScope content,
-            long checkpointId,
-            AgenticScopeRegistry registry,
-            Consumer<DefaultAgenticScope> chatMemoriesRestorer) {
+            DefaultAgenticScope content, long checkpointId, AgenticScopeRegistry registry) {
         awaitRunningAsyncAgents();
         lock.writeLock().lock();
         try {
@@ -805,7 +936,7 @@ public class DefaultAgenticScope implements AgenticScope {
                         null,
                         null,
                         null,
-                        new AgenticScopeCheckpoint.Source(memoryId, checkpointId));
+                        AgenticScopeCheckpoint.Source.from(memoryId, checkpointId));
                 saved = true;
             } finally {
                 if (!saved) {
@@ -814,7 +945,6 @@ public class DefaultAgenticScope implements AgenticScope {
                     compensableExecutions.addAll(previousCompensations);
                 }
             }
-            chatMemoriesRestorer.accept(this);
             return checkpoint;
         } finally {
             lock.writeLock().unlock();
@@ -836,12 +966,14 @@ public class DefaultAgenticScope implements AgenticScope {
         pendingAsyncInvocations.putAll(other.pendingAsyncInvocations);
         chatMemories.clear();
         chatMemories.putAll(other.chatMemories);
+        chatMemoriesRecorded = other.chatMemoriesRecorded;
     }
 
     /**
      * A new scope with the content of the given one, loaded from a checkpoint, under another memory id: the memory
-     * id that the state holds becomes the new one, and all the recorded chat memories become the ones that the
-     * agents keep under it. It has no checkpoint yet, so its history starts from one.
+     * id that the state holds becomes the new one, and the recorded chat memories are the ones that the agents keep
+     * under it. One recorded under an id of its own is left out: its agent would not look for it under the new memory
+     * id, where it could replace the one of another agent. It has no checkpoint yet, so its history starts from one.
      *
      * @param memoryIdKeys the keys under which a call of the root agent writes the memory id it is given
      */
@@ -849,7 +981,7 @@ public class DefaultAgenticScope implements AgenticScope {
         DefaultAgenticScope fork = new DefaultAgenticScope(newMemoryId, Kind.PERSISTENT);
         fork.takeContentOf(content);
         memoryIdKeys.forEach(key -> fork.state.computeIfPresent(key, (name, memoryId) -> newMemoryId));
-        fork.chatMemories.replaceAll((agentId, recorded) -> RecordedChatMemory.ofTheScope(recorded.messages()));
+        fork.chatMemories.values().removeIf(recorded -> recorded.chatMemoryId() != null);
         return fork;
     }
 
@@ -866,15 +998,32 @@ public class DefaultAgenticScope implements AgenticScope {
      */
     void forgetRecordedChatMemories() {
         chatMemories.clear();
+        chatMemoriesRecorded = true;
+    }
+
+    /**
+     * @return whether this scope has a history: it is persistent, and its store keeps the copies of it as checkpoints
+     */
+    public boolean hasHistory() {
+        AgenticScopeRegistry registry = this.registry;
+        return kind == Kind.PERSISTENT && registry != null && registry.keepsCheckpoints();
     }
 
     /**
      * @return whether the chat memories of the agents are recorded in this scope, which they are when it has a
-     *         history
+     *         history, unless its store does not want them
      */
     public boolean recordsChatMemories() {
-        AgenticScopeRegistry registry = this.registry;
-        return kind == Kind.PERSISTENT && registry != null && registry.keepsCheckpoints();
+        return hasHistory() && registry.recordsChatMemories();
+    }
+
+    /**
+     * @return whether this scope has a record of the chat memory of every agent that had one, so that an agent
+     *         without a record had none. A scope that was created when its store did not record them says nothing
+     *         about the agents it has no record of
+     */
+    public boolean hasAllItsChatMemories() {
+        return chatMemoriesRecorded;
     }
 
     /**
@@ -889,10 +1038,19 @@ public class DefaultAgenticScope implements AgenticScope {
         if (!recordsChatMemories()) {
             return;
         }
-        RecordedChatMemory recorded = memoryId.equals(chatMemoryId)
-                ? RecordedChatMemory.ofTheScope(new ArrayList<>(messages))
-                : new RecordedChatMemory(chatMemoryId, new ArrayList<>(messages));
-        withReadLock(() -> chatMemories.put(agentId, recorded));
+        List<ChatMessage> persistableMessages = new ArrayList<>(PersistableMessages.persistable(messages));
+        withReadLock(() -> {
+            synchronized (chatMemories) {
+                long last = chatMemories.values().stream()
+                        .mapToLong(RecordedChatMemory::order)
+                        .max()
+                        .orElse(0);
+                chatMemories.put(
+                        agentId,
+                        new RecordedChatMemory(
+                                memoryId.equals(chatMemoryId) ? null : chatMemoryId, persistableMessages, last + 1));
+            }
+        });
         AgenticScopeRegistry registry = registryAfterRootCall;
         boolean savedByItsCompletion = pendingAsyncInvocations.values().stream()
                 .anyMatch(invocation -> agentId.equals(invocation.agentId()));
@@ -1089,10 +1247,22 @@ public class DefaultAgenticScope implements AgenticScope {
 
     /**
      * Binds this scope to the registry it is registered in, which is the one of the root agent of its agentic
-     * system.
+     * system. What an earlier instance recorded of the chat memories is dropped when they are not recorded anymore.
      */
     void attach(AgenticScopeRegistry registry) {
         this.registry = registry;
+        if (!recordsChatMemories()) {
+            chatMemories.clear();
+            chatMemoriesRecorded = false;
+        }
+    }
+
+    /**
+     * Binds this scope, which was just created, to its registry.
+     */
+    void attachNew(AgenticScopeRegistry registry) {
+        this.registry = registry;
+        this.chatMemoriesRecorded = recordsChatMemories();
     }
 
     /**
@@ -1120,7 +1290,7 @@ public class DefaultAgenticScope implements AgenticScope {
                     && deferred.responseId().equals(responseId)) {
                 boolean completed = ((DeferredResponse<Object>) deferred).complete(value);
                 if (completed) {
-                    writeState(entry.getKey(), value);
+                    settleState(entry.getKey(), value);
                 }
                 return completed;
             }

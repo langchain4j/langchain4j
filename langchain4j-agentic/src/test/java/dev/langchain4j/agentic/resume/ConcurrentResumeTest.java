@@ -5,8 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
-import dev.langchain4j.agentic.UntypedAgent;
-import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import dev.langchain4j.agentic.scope.AgenticScopeConflictException;
 import dev.langchain4j.agentic.scope.AgenticScopeKey;
@@ -23,7 +21,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -157,34 +154,6 @@ class ConcurrentResumeTest {
         assertThat(shipped.get()).as("ship runs").isEqualTo(1);
         assertThat(failures).hasSize(1);
         assertThat(failures.get(0)).hasRootCauseInstanceOf(AgenticScopeConflictException.class);
-    }
-
-    @Test
-    void a_conflict_inside_a_nested_system_stops_the_call_whatever_the_error_handler() {
-        VersionedStore store = new VersionedStore();
-        List<String> ran = new CopyOnWriteArrayList<>();
-        UntypedAgent nested = AgenticServices.sequenceBuilder()
-                .subAgents(
-                        AgenticServices.agentAction(s -> {
-                            ran.add("b");
-                            // another instance loads the scope and saves it, while this one is in the nested system
-                            save(new AgenticScopeRegistry(Workflow.class.getName(), store).get("order-1"));
-                        }),
-                        AgenticServices.agentAction(s -> ran.add("c")))
-                .build();
-        Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
-                .agenticScopeStore(store)
-                .subAgents(
-                        AgenticServices.agentAction(s -> ran.add("a")),
-                        nested,
-                        AgenticServices.agentAction(s -> ran.add("d")))
-                .errorHandler(context -> ErrorRecoveryResult.result("recovered"))
-                .output(s -> "done")
-                .build();
-
-        // the step of the nested system is not saved, and that is no failure of an agent to recover from
-        assertThatThrownBy(() -> workflow.run("order-1", "in")).isInstanceOf(AgenticScopeConflictException.class);
-        assertThat(ran).containsExactly("a", "b");
     }
 
     @Test

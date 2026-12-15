@@ -500,7 +500,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         AgenticScope agenticScope = planningContext.agenticScope();
         Object result = result(planningContext, request, lastResponse, done);
         if (outputKey != null) {
-            agenticScope.writeState(outputKey, result);
+            DefaultAgenticScope.settleState(agenticScope, outputKey, result);
         }
         return done(output != null ? output.apply(agenticScope) : result);
     }
@@ -699,6 +699,15 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         @Override
         public void restoreChatMemory(DefaultAgenticScope agenticScope) {
             RecordedChatMemory recorded = agenticScope.recordedChatMemory(agentId);
+            if (recorded == null && !agenticScope.hasAllItsChatMemories()) {
+                LOG.warn(
+                        "The chat memory of the planner agent '{}' for the AgenticScope '{}' is left as it is: the scope"
+                                + " was created when its store did not record the chat memories, so nothing tells"
+                                + " which messages it had at that checkpoint.",
+                        agentId,
+                        agenticScope.memoryId());
+                return;
+            }
             List<ChatMessage> messages = recorded == null ? List.of() : recorded.messages();
             Object chatMemoryId = agenticScope.memoryId();
             ChatMemory created = agent.getChatMemory(chatMemoryId);

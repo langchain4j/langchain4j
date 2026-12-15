@@ -106,7 +106,9 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
             }
             if (cause instanceof AgenticScopeConflictException conflict) {
                 // a nested agentic system could not save the scope, which another instance saved in the meantime:
-                // the call stops, and this is no failure of the agent for an error handler to recover from
+                // the call stops, and this is no failure of the agent for an error handler to recover from. The
+                // listeners are told, since they were told that the agent was invoked
+                agentError(listener, agenticScope, this, args.namedArgs(), conflict);
                 throw conflict;
             }
             AgentInvocationException invocationException =

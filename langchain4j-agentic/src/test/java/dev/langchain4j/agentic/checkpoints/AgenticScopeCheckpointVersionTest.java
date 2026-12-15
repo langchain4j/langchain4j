@@ -1,10 +1,14 @@
 package dev.langchain4j.agentic.checkpoints;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.UntypedAgent;
+import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
+import dev.langchain4j.agentic.observability.AgentMonitor;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
@@ -17,7 +21,11 @@ import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -265,5 +273,69 @@ class AgenticScopeCheckpointVersionTest {
         assertThat(version(fork)).isEqualTo(3);
         assertThat(version(scope)).isEqualTo(4);
         assertThat(store.unchecked).isEmpty();
+    }
+
+    @Test
+    void a_conflict_inside_a_nested_system_stops_the_call_whatever_the_error_handler_and_the_listeners_are_told() {
+        AtomicBoolean anotherInstanceSaves = new AtomicBoolean(true);
+        UntypedAgent nested = AgenticServices.sequenceBuilder()
+                .name("nested")
+                .subAgents(
+                        AgenticServices.agentAction(scope -> {
+                            runs.add("b");
+                            if (anotherInstanceSaves.getAndSet(false)) {
+                                // another instance loads the scope and saves it, while this one is in the nested system
+                                new AgenticScopeRegistry(Workflow.class.getName(), store)
+                                        .get("id")
+                                        .save(Event.AGENT_COMPLETED, null, null);
+                            }
+                        }),
+                        AgenticServices.agentAction(scope -> runs.add("c")))
+                .build();
+        AgentMonitor monitor = new AgentMonitor();
+        Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
+                .agenticScopeStore(store)
+                .subAgents(
+                        AgenticServices.agentAction(scope -> runs.add("a")),
+                        nested,
+                        AgenticServices.agentAction(scope -> runs.add("d")))
+                .errorHandler(context -> ErrorRecoveryResult.result("recovered"))
+                .listener(monitor)
+                .output(scope -> "done")
+                .build();
+
+        // the step of the nested system is not saved, and that is no failure of an agent to recover from
+        assertThatThrownBy(() -> workflow.run("id", "in")).isInstanceOf(AgenticScopeConflictException.class);
+        assertThat(runs).containsExactly("a", "b");
+
+        // the execution is over for the monitor too, so the next call is another one
+        assertThat(monitor.ongoingExecutionFor("id")).isNull();
+        assertThat(monitor.failedExecutionsFor("id")).hasSize(1);
+        assertThat(workflow.run("id", "in")).isEqualTo("done");
+        assertThat(monitor.successfulExecutionsFor("id")).hasSize(1);
+        assertThat(monitor.ongoingExecutionFor("id")).isNull();
+    }
+
+    @Test
+    void two_calls_loading_the_same_scope_at_once_get_the_same_instance() throws Exception {
+        new AgenticScopeRegistry("agent", store).create("id");
+        CyclicBarrier bothLoading = new CyclicBarrier(2);
+        AgenticScopeRegistry registry = new AgenticScopeRegistry("agent", new InMemoryAgenticScopeStore() {
+            @Override
+            public Optional<DefaultAgenticScope> load(AgenticScopeKey key) {
+                Optional<DefaultAgenticScope> loaded = store.load(key);
+                try {
+                    bothLoading.await(10, SECONDS);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                return loaded;
+            }
+        });
+
+        CompletableFuture<DefaultAgenticScope> first = CompletableFuture.supplyAsync(() -> registry.get("id"));
+        CompletableFuture<DefaultAgenticScope> second = CompletableFuture.supplyAsync(() -> registry.get("id"));
+
+        assertThat(first.get(10, SECONDS)).isSameAs(second.get(10, SECONDS));
     }
 }

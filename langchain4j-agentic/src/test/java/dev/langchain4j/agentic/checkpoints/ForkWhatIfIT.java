@@ -116,7 +116,7 @@ class ForkWhatIfIT {
             List<AgenticScopeCheckpoint> history = fork.checkpoints();
             assertThat(history.get(0).event()).isEqualTo(Event.FORKED);
             assertThat(history.get(0).source())
-                    .isEqualTo(new AgenticScopeCheckpoint.Source("comedy", afterTheDraft.id()));
+                    .isEqualTo(AgenticScopeCheckpoint.Source.from("comedy", afterTheDraft.id()));
             assertThat(described(history))
                     .containsExactly(
                             "1 FORKED", "2 AGENT_COMPLETED audienceEditor", "3 AGENT_COMPLETED styleEditor", "4 CALL_ENDED");

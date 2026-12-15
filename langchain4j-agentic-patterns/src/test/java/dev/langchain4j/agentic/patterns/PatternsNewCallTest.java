@@ -4,14 +4,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.UntypedAgent;
+import dev.langchain4j.agentic.internal.AbstractServiceBuilder;
 import dev.langchain4j.agentic.patterns.bdi.BDIPlanner;
 import dev.langchain4j.agentic.patterns.bdi.Desire;
 import dev.langchain4j.agentic.patterns.blackboard.BlackboardPlanner;
 import dev.langchain4j.agentic.planner.AgentArgument;
+import dev.langchain4j.agentic.planner.PlannerBasedService;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
+import dev.langchain4j.agentic.scope.AgenticScopeKey;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
+import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
+import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -85,6 +95,204 @@ class PatternsNewCallTest {
         invoked.clear();
         assertThat(workflow.run(MEMORY_ID, "second", "given")).isEqualTo("goal(given)");
         assertThat(invoked).containsExactly("a", "c");
+    }
+
+    /** An untyped agent called on the same scope each time, with the memory id that an integration gives it. */
+    private static UntypedAgent withAMemoryId(PlannerBasedService<UntypedAgent> builder) {
+        ((AbstractServiceBuilder<?, ?>) builder).defaultMemoryIdSupplier(() -> MEMORY_ID);
+        return builder.build();
+    }
+
+    @Test
+    void untyped_blackboard_keeps_a_value_of_the_previous_call_that_is_in_its_input() {
+        UntypedAgent blackboard = withAMemoryId(AgenticServices.plannerBuilder()
+                .subAgents(agent("a", "input", "x"), agent("c", "y", "goal"), agent("b", "x", "y"))
+                .outputKey("goal")
+                .planner(BlackboardPlanner::new));
+        assertThat(blackboard.invoke(Map.of("input", "first"))).isEqualTo("goal(y(x(first)))");
+
+        invoked.clear();
+        assertThat(blackboard.invoke(Map.of("input", "second", "y", "given"))).isEqualTo("goal(given)");
+        assertThat(invoked).containsExactly("a", "c");
+
+        // what its agents computed is computed again by the next call, while the value that the caller passed stays in
+        // the scope, as every input does until it is written again
+        invoked.clear();
+        assertThat(blackboard.invoke(Map.of("input", "third"))).isEqualTo("goal(given)");
+        assertThat(invoked).containsExactly("a", "c");
+    }
+
+    @Test
+    void untyped_blackboard_keeps_the_very_value_it_computed_when_it_is_given_back() {
+        UntypedAgent blackboard = withAMemoryId(AgenticServices.plannerBuilder()
+                .subAgents(agent("a", "input", "x"), agent("c", "y", "goal"), agent("b", "x", "y"))
+                .outputKey("goal")
+                .planner(BlackboardPlanner::new));
+        ResultWithAgenticScope<String> first = blackboard.invokeWithAgenticScope(Map.of("input", "first"));
+        Object computed = first.agenticScope().readState("y");
+
+        invoked.clear();
+        assertThat(blackboard.invoke(Map.of("input", "second", "y", computed))).isEqualTo("goal(y(x(first)))");
+        assertThat(invoked).containsExactly("a", "c");
+    }
+
+    @Test
+    void blackboard_keeps_a_value_of_the_previous_call_that_is_written_before_this_one() {
+        AtomicReference<String> prepared = new AtomicReference<>();
+        Workflow workflow = AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(agent("a", "input", "x"), agent("c", "y", "goal"), agent("b", "x", "y"))
+                .outputKey("goal")
+                .beforeCall(scope -> {
+                    if (prepared.get() != null) {
+                        scope.writeState("y", prepared.get());
+                    }
+                })
+                .planner(BlackboardPlanner::new)
+                .build();
+        assertThat(workflow.run(MEMORY_ID, "first")).isEqualTo("goal(y(x(first)))");
+
+        prepared.set("prepared");
+        assertThat(workflow.run(MEMORY_ID, "second")).isEqualTo("goal(prepared)");
+    }
+
+    @Test
+    void untyped_nested_blackboard_keeps_a_value_of_the_previous_call_that_is_passed_to_the_root() {
+        WorkflowGivenAnIntermediateValue workflow = AgenticServices.sequenceBuilder(
+                        WorkflowGivenAnIntermediateValue.class)
+                .subAgents(AgenticServices.plannerBuilder()
+                        .subAgents(agent("a", "input", "x"), agent("c", "y", "goal"), agent("b", "x", "y"))
+                        .outputKey("goal")
+                        .planner(BlackboardPlanner::new)
+                        .build())
+                .outputKey("goal")
+                .build();
+        assertThat(workflow.run(MEMORY_ID, "first", null)).isEqualTo("goal(y(x(first)))");
+
+        invoked.clear();
+        assertThat(workflow.run(MEMORY_ID, "second", "given")).isEqualTo("goal(given)");
+        assertThat(invoked).containsExactly("a", "c");
+    }
+
+    /** Revises the draft it finds until it is approved: the draft is both read and computed by its agents. */
+    private Object revisingBlackboard() {
+        return AgenticServices.plannerBuilder()
+                .subAgents(agent("critic", "draft", "critique"), agent("reviser", "critique", "draft"))
+                .planner(() -> new BlackboardPlanner(
+                        scope -> String.valueOf(scope.readState("draft")).startsWith("draft(")))
+                .build();
+    }
+
+    /** An agent writing under the key that the blackboard computes has to produce something to revise. */
+    private Object writer() {
+        return AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                    invoked.add("writer");
+                    return "written(" + scope.readState("input") + ")";
+                })
+                .name("writer")
+                .outputKey("draft")
+                .build();
+    }
+
+    private Workflow writerThenRevisingBlackboard(AgenticScopeStore store) {
+        return AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(writer(), revisingBlackboard())
+                .output(scope -> scope.readState("draft"))
+                .agenticScopeStore(store)
+                .build();
+    }
+
+    @Test
+    void nested_blackboard_keeps_what_an_agent_of_the_same_call_wrote_under_a_key_it_computes() {
+        Workflow workflow = writerThenRevisingBlackboard(new InMemoryAgenticScopeStore());
+        assertThat(workflow.run(MEMORY_ID, "first")).isEqualTo("draft(critique(written(first)))");
+        assertThat(invoked).containsExactly("writer", "critic", "reviser");
+
+        // the draft in the scope is not the one of the previous call anymore: the writer wrote another one
+        invoked.clear();
+        assertThat(workflow.run(MEMORY_ID, "second")).isEqualTo("draft(critique(written(second)))");
+        assertThat(invoked).containsExactly("writer", "critic", "reviser");
+    }
+
+    @Test
+    void nested_blackboard_keeps_it_also_when_the_call_is_resumed_before_it_starts() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+        Workflow workflow = writerThenRevisingBlackboard(store);
+        workflow.run(MEMORY_ID, "first");
+        workflow.run(MEMORY_ID, "second");
+        AgenticScopeKey key = store.getAllKeys().iterator().next();
+        AgenticScopeCheckpoint secondDraft = store.checkpoints(key).stream()
+                .filter(checkpoint -> "writer".equals(checkpoint.agentName()))
+                .reduce((first, second) -> second)
+                .orElseThrow();
+        InMemoryAgenticScopeStore afterTheCrash = new InMemoryAgenticScopeStore();
+        afterTheCrash.saveCheckpoint(
+                key, secondDraft, store.loadCheckpoint(key, secondDraft.id()).orElseThrow());
+
+        invoked.clear();
+        assertThat(writerThenRevisingBlackboard(afterTheCrash).run(MEMORY_ID, "second"))
+                .isEqualTo("draft(critique(written(second)))");
+        assertThat(invoked).containsExactly("critic", "reviser");
+    }
+
+    @Test
+    void nested_blackboard_computes_its_goal_again_at_each_iteration_of_a_loop() {
+        Object blackboard = AgenticServices.plannerBuilder()
+                .subAgents(agent("a", "input", "x"), agent("c", "x", "goal"))
+                .outputKey("goal")
+                .output(scope -> "formatted " + scope.readState("goal"))
+                .planner(BlackboardPlanner::new)
+                .build();
+        Workflow workflow = AgenticServices.loopBuilder(Workflow.class)
+                .subAgents(blackboard)
+                .maxIterations(2)
+                .outputKey("goal")
+                .build();
+
+        assertThat(workflow.run(MEMORY_ID, "first")).isEqualTo("formatted goal(x(first))");
+        assertThat(invoked).containsExactly("a", "c", "a", "c");
+    }
+
+    @Test
+    void nested_blackboard_computes_its_goal_again_when_the_outer_system_writes_its_result_under_the_same_key() {
+        Object blackboard = AgenticServices.plannerBuilder()
+                .subAgents(agent("a", "input", "x"), agent("c", "x", "goal"))
+                .outputKey("goal")
+                .planner(BlackboardPlanner::new)
+                .build();
+        Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(blackboard)
+                .outputKey("goal")
+                .output(scope -> "formatted " + scope.readState("goal"))
+                .build();
+
+        assertThat(workflow.run(MEMORY_ID, "first")).isEqualTo("formatted goal(x(first))");
+        invoked.clear();
+        assertThat(workflow.run(MEMORY_ID, "second")).isEqualTo("formatted goal(x(second))");
+        assertThat(invoked).containsExactly("a", "c");
+    }
+
+    @Test
+    void blackboard_with_an_asynchronous_agent_computes_its_result_again() {
+        Object async = AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                    invoked.add("async");
+                    return "y(" + scope.readState("x") + ")";
+                })
+                .name("async")
+                .inputs(new AgentArgument(String.class, "x"))
+                .outputKey("y")
+                .async(true)
+                .build();
+        Workflow workflow = AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(agent("a", "input", "x"), async, agent("c", "y", "goal"))
+                .outputKey("goal")
+                .planner(BlackboardPlanner::new)
+                .build();
+
+        assertThat(workflow.run(MEMORY_ID, "first")).isEqualTo("goal(y(x(first)))");
+        // the result of the asynchronous agent took the place of its response when it was read: it is still its own
+        invoked.clear();
+        assertThat(workflow.run(MEMORY_ID, "second")).isEqualTo("goal(y(x(second)))");
+        assertThat(invoked).containsExactly("a", "async", "c");
     }
 
     // ── BDI ──
@@ -178,6 +386,19 @@ class PatternsNewCallTest {
         // the analysis was computed by the first call, and this call passes its own: that desire is satisfied
         invoked.clear();
         assertThat(workflow.run(MEMORY_ID, "second", "given")).isEqualTo("report(given)");
+        assertThat(invoked).containsExactly("reporter");
+    }
+
+    @Test
+    void untyped_bdi_keeps_a_value_of_the_previous_call_that_is_in_its_input() {
+        UntypedAgent bdi = withAMemoryId(AgenticServices.plannerBuilder()
+                .subAgents(new Collector(invoked), new Analyst(invoked), new Reporter(invoked))
+                .outputKey("report")
+                .planner(this::understandThenReport));
+        assertThat(bdi.invoke(Map.of("input", "first"))).isEqualTo("report(analysis(collected(first)))");
+
+        invoked.clear();
+        assertThat(bdi.invoke(Map.of("input", "second", "analysis", "given"))).isEqualTo("report(given)");
         assertThat(invoked).containsExactly("reporter");
     }
 }

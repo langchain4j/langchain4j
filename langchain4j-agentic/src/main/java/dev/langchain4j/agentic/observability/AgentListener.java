@@ -31,8 +31,10 @@ public interface AgentListener {
     /**
      * Invoked after an {@link AgenticScope} was rolled back to one of its checkpoints with
      * {@link AgenticScope#rollback(long)}: its content is the one of that checkpoint, and the next call of the root
-     * agent with its memory id goes on from there. A scope created by {@link AgenticScope#fork(long, Object)} is
-     * notified with {@link #afterAgenticScopeCreated(AgenticScope)} instead.
+     * agent with its memory id goes on from there. It is invoked once the rolled back scope is saved, and before the
+     * chat memories of the agents are written back, so also when one of them then cannot be written and the rollback
+     * throws. A scope created by {@link AgenticScope#fork(long, Object)} is notified with
+     * {@link #afterAgenticScopeCreated(AgenticScope)} instead.
      *
      * @param agenticScope the scope that was rolled back
      * @param checkpoint the {@link AgenticScopeCheckpoint.Event#ROLLED_BACK} checkpoint recording the rollback, whose

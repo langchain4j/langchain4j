@@ -135,7 +135,7 @@ class AgenticScopeForkTest {
             assertThat(checkpoint.id()).isEqualTo(1);
             assertThat(checkpoint.event()).isEqualTo(Event.FORKED);
             assertThat(checkpoint.source())
-                    .isEqualTo(new AgenticScopeCheckpoint.Source(MEMORY_ID, checkpointAfter(origin, "draft")));
+                    .isEqualTo(AgenticScopeCheckpoint.Source.from(MEMORY_ID, checkpointAfter(origin, "draft")));
         });
 
         assertThat(workflow.run("fork", "in", "tragedy")).isEqualTo("edit(draft(in), tragedy)");
@@ -161,7 +161,7 @@ class AgenticScopeForkTest {
         assertThat(workflow.run("fork", "in", "satire")).isEqualTo("edit(draft(in), satire)");
         assertThat(workflow.run("fork of the fork", "in", "epic")).isEqualTo("edit(draft(in), epic)");
         assertThat(forkOfTheFork.checkpoints().get(0).source())
-                .isEqualTo(new AgenticScopeCheckpoint.Source("fork", 1));
+                .isEqualTo(AgenticScopeCheckpoint.Source.from("fork", 1));
         assertThat(runs).filteredOn(run -> run.startsWith("draft")).containsExactly("draft@" + MEMORY_ID);
     }
 

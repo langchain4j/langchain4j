@@ -175,12 +175,12 @@ public interface AgenticService<T, A> {
      * system it works on the scope of that system, persisted in the store of the root one, and the store set here
      * is not used.
      * <p>
-     * The scope is saved after each agent of the system, at any depth, so the store is called once for each of
-     * them, with the whole scope. A store that keeps those copies, which is an
-     * {@link AgenticScopeCheckpointStore} like the {@link InMemoryAgenticScopeStore}, gives the scopes a history:
-     * {@link AgenticScope#checkpoints()} lists it, and a scope can be rolled back to one of its checkpoints or
-     * forked from one. The scopes of such a store also record the chat memories of the agents, so that these follow
-     * a rollback or a fork.
+     * The scope is saved after each agent of the system, so the store is called once for each of them, with the whole
+     * scope. A store that keeps those copies, which is an {@link AgenticScopeCheckpointStore} like the
+     * {@link InMemoryAgenticScopeStore}, gives the scopes a history: {@link AgenticScope#checkpoints()} lists it, and a
+     * scope can be rolled back to one of its checkpoints or forked from one. Such a store is also called once for each
+     * agent of the agentic systems nested in this one, at any depth, and its scopes also record the chat memories of
+     * the agents, so that these follow a rollback or a fork.
      *
      * @param agenticScopeStore the store of the scopes of this agentic system
      * @return this builder for fluent chaining

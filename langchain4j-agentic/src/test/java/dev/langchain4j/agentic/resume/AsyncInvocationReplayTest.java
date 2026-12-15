@@ -2,27 +2,37 @@ package dev.langchain4j.agentic.resume;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
 import dev.langchain4j.agentic.internal.CrossAgentCompensation;
+import dev.langchain4j.agentic.observability.AgentMonitor;
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import dev.langchain4j.agentic.scope.AgenticScopeKey;
 import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
 import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
+import org.awaitility.core.ConditionTimeoutException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -305,6 +315,210 @@ class AsyncInvocationReplayTest {
         assertThat(invoked).containsExactly("replacement", "b");
         assertThat(storeAfterCrash.getJson(storeAfterCrash.getAllKeys().iterator().next()))
                 .doesNotContain(RECORD);
+    }
+
+    private static final AgenticScopeKey KEY = new AgenticScopeKey(Workflow.class.getName(), MEMORY_ID);
+
+    private Workflow parallelWithANestedAsyncAgent(
+            Runnable beforeTheAgentCompletes, Runnable beforeTheStep, AgenticScopeStore store) {
+        return AgenticServices.parallelBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.sequenceBuilder()
+                                .subAgents(new AsyncAgent(invoked, beforeTheAgentCompletes))
+                                .build(),
+                        AgenticServices.agentAction(scope -> {
+                            beforeTheStep.run();
+                            invoked.add("b");
+                        }))
+                .output(scope -> "done")
+                .agenticScopeStore(store)
+                .build();
+    }
+
+    /**
+     * The planner of a parallel system has no state, so nothing of the root call is in a copy saved before one of
+     * its own agents completed, like the one of an asynchronous agent submitted by a system nested in it.
+     */
+    @Test
+    void call_resumed_before_its_first_step_completed_does_not_wait_for_the_asynchronous_agent_it_invokes_again() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+        Predicate<AgenticScopeCheckpoint> submission = checkpoint -> "a".equals(checkpoint.agentName());
+        parallelWithANestedAsyncAgent(
+                        this::awaitRelease,
+                        () -> await().atMost(10, SECONDS)
+                                .until(() -> store.checkpoints(KEY).stream().anyMatch(submission)),
+                        store)
+                .run(MEMORY_ID, "one");
+        AgenticScopeCheckpoint submitted =
+                store.checkpoints(KEY).stream().filter(submission).findFirst().orElseThrow();
+        InMemoryAgenticScopeStore afterTheCrash = new InMemoryAgenticScopeStore();
+        afterTheCrash.saveCheckpoint(
+                KEY, submitted, store.loadCheckpoint(KEY, submitted.id()).orElseThrow());
+
+        // the agent that is invoked again completes only after the other one ran, as it could in the first run
+        invoked.clear();
+        Runnable untilTheOtherAgentRan = () -> {
+            try {
+                await().atMost(5, SECONDS).until(() -> invoked.contains("b"));
+            } catch (ConditionTimeoutException e) {
+                invoked.add("b did not run while a was running");
+            }
+        };
+        assertThat(parallelWithANestedAsyncAgent(untilTheOtherAgentRan, () -> {}, afterTheCrash)
+                        .run(MEMORY_ID, "one"))
+                .isEqualTo("done");
+        await().atMost(10, SECONDS).until(() -> invoked.contains("a(one)"));
+        assertThat(invoked).containsExactly("b", "a(one)");
+    }
+
+    /** An asynchronous agent that reads the scope itself, so that its record has no arguments. */
+    private Object readingTheScope(String name, Runnable beforeCompleting) {
+        return AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                    beforeCompleting.run();
+                    invoked.add(name + "(" + scope.readState("input") + ")");
+                    return name;
+                })
+                .name(name)
+                .outputKey(name + "Out")
+                .async(true)
+                .build();
+    }
+
+    private Workflow readingTheScopeThenAStep(Runnable beforeCompleting, JsonInMemoryAgenticScopeStore store) {
+        return AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(readingTheScope("r", beforeCompleting), step("b"))
+                .beforeCall(scope -> scope.writeState("prepared", "for " + scope.readState("input")))
+                .output(scope -> "done")
+                .agenticScopeStore(store)
+                .build();
+    }
+
+    @Test
+    void asynchronous_agent_reading_the_scope_is_invoked_again_before_a_new_call_writes_its_inputs() {
+        RecordingStore store = new RecordingStore();
+        assertThat(readingTheScopeThenAStep(this::awaitRelease, store).run(MEMORY_ID, "one"))
+                .isEqualTo("done");
+        String savedWhenTheCallEnded = store.lastSavedScope();
+        assertThat(savedWhenTheCallEnded).contains(RECORD);
+
+        invoked.clear();
+        assertThat(readingTheScopeThenAStep(() -> {}, store.holdingOnly(savedWhenTheCallEnded))
+                        .run(MEMORY_ID, "two"))
+                .isEqualTo("done");
+
+        // the first one is the agent of the previous call, on the input of that call
+        await().atMost(10, SECONDS).until(() -> invoked.size() == 3);
+        assertThat(invoked.get(0)).isEqualTo("r(one)");
+        assertThat(invoked).containsExactlyInAnyOrder("r(one)", "r(two)", "b");
+    }
+
+    @Test
+    void asynchronous_agents_of_the_previous_call_are_executions_of_their_own_for_a_monitor() {
+        RecordingStore store = new RecordingStore();
+        AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(readingTheScope("r", this::awaitRelease), readingTheScope("s", this::awaitRelease))
+                .output(scope -> "done")
+                .agenticScopeStore(store)
+                .build()
+                .run(MEMORY_ID, "one");
+
+        AgentMonitor monitor = new AgentMonitor();
+        List<String> compensated = new CopyOnWriteArrayList<>();
+        AtomicBoolean failing = new AtomicBoolean(true);
+        Workflow restarted = AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(
+                        readingTheScope("r", () -> {}),
+                        AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                                    String input = String.valueOf(scope.readState("input"));
+                                    ((DefaultAgenticScope) scope)
+                                            .registerCompensableExecution(
+                                                    null, execution -> compensated.add("s(" + input + ")"));
+                                    return "s";
+                                })
+                                .name("s")
+                                .outputKey("sOut")
+                                .async(true)
+                                .build(),
+                        AgenticServices.agentAction(scope -> {
+                            scope.readState("sOut");
+                            if (failing.get()) {
+                                throw new IllegalStateException("the new call fails");
+                            }
+                        }))
+                .output(scope -> "done")
+                .compensateOnError(true)
+                .agenticScopeStore(store.holdingOnly(store.lastSavedScope()))
+                .listener(monitor)
+                .build();
+
+        assertThatThrownBy(() -> restarted.run(MEMORY_ID, "two")).hasRootCauseMessage("the new call fails");
+
+        // one for each of the two agents, and the new call, which failed and compensates what its own agents did only
+        assertThat(monitor.successfulExecutionsFor(MEMORY_ID))
+                .extracting(execution -> execution.topLevelInvocations().agent().name())
+                .containsExactlyInAnyOrder("r", "s");
+        assertThat(compensated).containsExactly("s(two)");
+        failing.set(false);
+        assertThat(restarted.run(MEMORY_ID, "three")).isEqualTo("done");
+    }
+
+    private Workflow conditionedAsyncAgentThenAStep(
+            Predicate<AgenticScope> condition, Runnable beforeCompleting, JsonInMemoryAgenticScopeStore store) {
+        Object conditioned = AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                    beforeCompleting.run();
+                    invoked.add("r");
+                    return "r";
+                })
+                .name("r")
+                .outputKey("rOut")
+                .async(true)
+                .activationCondition("active", condition)
+                .build();
+        return AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(conditioned, step("b"))
+                .output(scope -> "done")
+                .agenticScopeStore(store)
+                .build();
+    }
+
+    @Test
+    void asynchronous_agent_skipped_when_it_is_invoked_again_is_not_pending_anymore() {
+        RecordingStore store = new RecordingStore();
+        conditionedAsyncAgentThenAStep(scope -> true, this::awaitRelease, store).run(MEMORY_ID, "one");
+        JsonInMemoryAgenticScopeStore afterTheCrash = store.holdingOnly(store.lastSavedScope());
+        assertThat(afterTheCrash.getJson(KEY)).contains(RECORD);
+
+        invoked.clear();
+        Workflow restarted = conditionedAsyncAgentThenAStep(scope -> false, () -> {}, afterTheCrash);
+        assertThat(restarted.run(MEMORY_ID, "two")).isEqualTo("done");
+
+        assertThat(invoked).containsExactly("b");
+        assertThat(afterTheCrash.getJson(KEY)).doesNotContain(RECORD);
+    }
+
+    @Test
+    void asynchronous_agent_that_cannot_be_submitted_again_is_dropped_and_does_not_fail_the_call() {
+        RecordingStore store = new RecordingStore();
+        conditionedAsyncAgentThenAStep(scope -> true, this::awaitRelease, store).run(MEMORY_ID, "one");
+        JsonInMemoryAgenticScopeStore afterTheCrash = store.holdingOnly(store.lastSavedScope());
+
+        // the condition fails for the agent of the previous call only, which is the first one to be invoked
+        AtomicInteger evaluations = new AtomicInteger();
+        Workflow restarted = conditionedAsyncAgentThenAStep(
+                scope -> {
+                    if (evaluations.getAndIncrement() == 0) {
+                        throw new IllegalStateException("the condition cannot be tested");
+                    }
+                    return true;
+                },
+                () -> {},
+                afterTheCrash);
+        invoked.clear();
+        assertThat(restarted.run(MEMORY_ID, "two")).isEqualTo("done");
+
+        await().atMost(10, SECONDS).until(() -> invoked.size() == 2);
+        assertThat(invoked).containsExactlyInAnyOrder("r", "b");
+        assertThat(evaluations).hasValue(2);
     }
 
     /**

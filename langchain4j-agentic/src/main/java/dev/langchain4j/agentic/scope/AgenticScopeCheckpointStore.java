@@ -17,7 +17,14 @@ import java.util.Optional;
  * {@link #checkpoints}, and cannot be loaded. A store that has to discard should keep the checkpoints that are most
  * useful to go back to for the longest: the ones saved for an agent go first, then the ones saved for a call of the
  * root agent or for the scope itself (when it was created, suspended, rolled back or forked), and the
- * {@link AgenticScopeCheckpoint.Event#NAMED named} ones last.
+ * {@link AgenticScopeCheckpoint.Event#NAMED named} ones last. When it saves a
+ * {@link AgenticScopeCheckpoint.Event#ROLLED_BACK} checkpoint it should not discard the one that its
+ * {@link AgenticScopeCheckpoint#source() source} names: the scope is rolled back to that one again when a chat memory
+ * could not be written the first time.
+ * <p>
+ * The ids of the checkpoints are counted by each instance of a scope. Two instances of an application working on the
+ * same scope at once can give the same id to different checkpoints, unless the store
+ * {@link #checksVersion() checks versions}, which stops the second one.
  * <p>
  * Like any store it must be thread-safe, see {@link AgenticScopeStore}.
  */
@@ -71,6 +78,22 @@ public interface AgenticScopeCheckpointStore extends AgenticScopeStore {
                     + "' would be saved without checking that the store still holds its version " + expectedVersion);
         }
         saveCheckpoint(key, checkpoint, agenticScope);
+        return true;
+    }
+
+    /**
+     * Tells whether the scopes saved in this store record the chat memories of their agents, so that a rollback and a
+     * fork give each agent the conversation it had at the checkpoint. True by default. Every checkpoint then keeps a
+     * copy of those conversations, also after the {@code ChatMemoryStore} of an agent deleted them, which the rules on
+     * personal data of an application may not allow. When this is false, a rollback leaves the chat memories as they
+     * are, with the messages of the discarded steps, and the agents of a fork start without a conversation.
+     * <p>
+     * It is only about the chat memories. The state, the agent invocations and the context of a scope are always
+     * saved, and they hold what the agents were given and what they answered.
+     *
+     * @return true if the chat memories of the agents are saved with the checkpoints
+     */
+    default boolean recordsChatMemories() {
         return true;
     }
 

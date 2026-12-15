@@ -189,7 +189,12 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
         String outputKey = agentInvoker.outputKey();
         if (outputKey != null && !outputKey.isBlank()) {
             Object stateValue = response instanceof ResultWithAgenticScope<?> r ? r.result() : response;
-            agenticScope.writeState(outputKey, stateValue);
+            if (planner != null) {
+                // a new value for the planners that computed the previous one, unless this agent is an agentic
+                // system whose own agents computed it. The planner of this agent records it again as its own
+                agenticScope.forgetWhoComputed(outputKey, this::isOrContains);
+            }
+            agenticScope.settleState(outputKey, stateValue);
         }
         Map<String, Object> namedArgs = args != null ? args.namedArgs() : Map.of();
         AgentInvocation agentInvocation = new AgentInvocation(
@@ -206,6 +211,9 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
                     outputKey,
                     recordedArguments(args),
                     compensated);
+            if (pending.hasOutputKey()) {
+                agenticScope.settleIfCompleted(outputKey, asyncResponse);
+            }
             Runnable trackInvocation = () -> agenticScope.asyncPending(pending, asyncResponse);
             if (planner != null) {
                 planner.onAsyncSubagentSubmitted(agentInvocation, trackInvocation);
@@ -216,6 +224,15 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             planner.onSubagentInvoked(agentInvocation);
         }
         return response;
+    }
+
+    private boolean isOrContains(String agentId) {
+        return isOrContains(this, agentId);
+    }
+
+    private static boolean isOrContains(AgentInstance agent, String agentId) {
+        return agentId.equals(agent.agentId())
+                || agent.subagents().stream().anyMatch(subagent -> isOrContains(subagent, agentId));
     }
 
     /**
@@ -232,10 +249,14 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
      * past the agent when the invocation was recorded. Its tools take part in the cross-agent compensation if they
      * did in the invocation that was lost, which the record tells: the root agent invoking it again is not the
      * agentic system that decided it, when the agent is in a system nested in it.
+     *
+     * @return whether the agent was submitted: it was not when it was skipped, or when it failed before that and the
+     *         error handler provided its result
      */
-    public void invokeAgain(DefaultAgenticScope agenticScope, PendingAsyncInvocation invocation) {
-        new AgentExecutor(new ReplayedAgentInvoker(agentInvoker, invocation), agent)
-                .execute(agenticScope, null, invocation.compensated());
+    public boolean invokeAgain(DefaultAgenticScope agenticScope, PendingAsyncInvocation invocation) {
+        return new AgentExecutor(new ReplayedAgentInvoker(agentInvoker, invocation), agent)
+                        .execute(agenticScope, null, invocation.compensated())
+                instanceof AsyncResponse<?>;
     }
 
     private Object agentResponse(

@@ -27,6 +27,7 @@ import dev.langchain4j.agentic.planner.AgentCondition;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.data.image.Image;
@@ -428,6 +429,7 @@ public class AgentUtil {
         Map<String, Object> args = new HashMap<>();
         for (var entry : agenticScope.state().entrySet()) {
             if (!entry.getKey().startsWith(PlannerBasedInvocationHandler.EXECUTION_STATE_PREFIX)
+                    && !entry.getKey().startsWith(DefaultAgenticScope.COMPUTED_KEYS_PREFIX)
                     && isSerializable(entry.getValue())) {
                 args.put(entry.getKey(), entry.getValue());
             }
@@ -510,7 +512,7 @@ public class AgentUtil {
         }
         Object parsedArgument = adaptValueToType(argValue, arg.type(), arg.name());
         if (writeConvertedValue && argValue != parsedArgument) {
-            agenticScope.writeState(arg.name(), parsedArgument);
+            DefaultAgenticScope.settleState(agenticScope, arg.name(), parsedArgument);
         }
         return parsedArgument;
     }
@@ -723,8 +725,7 @@ public class AgentUtil {
                     agentServiceClass,
                     InternalAgent.class,
                     AgenticScopeOwner.class,
-                    AgenticScopeAccess.class,
-                    ChatMemoryRestorer.class
+                    AgenticScopeAccess.class
                 },
                 invocationHandler);
     }

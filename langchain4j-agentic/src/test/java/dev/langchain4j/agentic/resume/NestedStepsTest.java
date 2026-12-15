@@ -5,9 +5,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import dev.langchain4j.agentic.scope.AgenticScopeKey;
 import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
 import java.util.List;
@@ -15,7 +18,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
 
 /**
- * An agentic system nested in another one saves the scope at each of its own steps, in the store of the root.
+ * An agentic system nested in another one saves the scope at each of its own steps, in the store of the root, when
+ * that store keeps checkpoints. A store that keeps only the latest copy is given one after each agent of the root.
  */
 class NestedStepsTest {
 
@@ -34,8 +38,8 @@ class NestedStepsTest {
         String run(@V("input") String input);
     }
 
-    /** A store keeping every copy of the scope that it is given. */
-    private static class RecordingStore extends JsonInMemoryAgenticScopeStore {
+    /** A store keeping checkpoints, and every copy of the scope that it is given. */
+    private static class RecordingStore extends InMemoryAgenticScopeStore {
 
         private final List<String> savedScopes = new CopyOnWriteArrayList<>();
 
@@ -45,11 +49,30 @@ class NestedStepsTest {
             return super.save(key, agenticScope);
         }
 
+        @Override
+        public void saveCheckpoint(
+                AgenticScopeKey key, AgenticScopeCheckpoint checkpoint, DefaultAgenticScope agenticScope) {
+            savedScopes.add(AgenticScopeSerializer.toJson(agenticScope));
+            super.saveCheckpoint(key, checkpoint, agenticScope);
+        }
+
         /** A store holding only the given copy, as after a crash that followed its save. */
-        JsonInMemoryAgenticScopeStore holdingOnly(String savedScope) {
-            JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        InMemoryAgenticScopeStore holdingOnly(String savedScope) {
+            InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
             store.save(getAllKeys().iterator().next(), AgenticScopeSerializer.fromJson(savedScope));
             return store;
+        }
+    }
+
+    /** A store keeping the latest copy only, and recording for the test every one that it is given. */
+    private static class RecordingLatestOnlyStore extends JsonInMemoryAgenticScopeStore {
+
+        private final List<String> savedScopes = new CopyOnWriteArrayList<>();
+
+        @Override
+        public boolean save(AgenticScopeKey key, DefaultAgenticScope agenticScope) {
+            savedScopes.add(AgenticScopeSerializer.toJson(agenticScope));
+            return super.save(key, agenticScope);
         }
     }
 
@@ -64,7 +87,7 @@ class NestedStepsTest {
         });
     }
 
-    private Workflow sequenceWithANestedLoop(JsonInMemoryAgenticScopeStore store) {
+    private Workflow sequenceWithANestedLoop(AgenticScopeStore store) {
         return AgenticServices.sequenceBuilder(Workflow.class)
                 .subAgents(
                         step("a"),
@@ -103,6 +126,25 @@ class NestedStepsTest {
                         .run(MEMORY_ID, "in"))
                 .isEqualTo("a=1 b=2 c=2");
         assertThat(invoked).containsExactly("c");
+    }
+
+    @Test
+    void store_keeping_only_the_latest_copy_is_given_one_after_each_agent_of_the_root_system() {
+        RecordingLatestOnlyStore store = new RecordingLatestOnlyStore();
+        assertThat(sequenceWithANestedLoop(store).run(MEMORY_ID, "in")).isEqualTo("a=1 b=2 c=2");
+
+        // when the scope was created, after the first agent, after the whole loop, and when the call ended
+        assertThat(store.savedScopes).hasSize(4);
+        assertThat(store.savedScopes).noneMatch(scope -> plannerStates(scope) == 2);
+
+        // resumed from the copy saved after the first agent, it runs the loop from its start
+        JsonInMemoryAgenticScopeStore afterTheFirstAgent = new JsonInMemoryAgenticScopeStore();
+        afterTheFirstAgent.save(
+                store.getAllKeys().iterator().next(), AgenticScopeSerializer.fromJson(store.savedScopes.get(1)));
+        invoked.clear();
+        assertThat(sequenceWithANestedLoop(afterTheFirstAgent).run(MEMORY_ID, "in"))
+                .isEqualTo("a=1 b=2 c=2");
+        assertThat(invoked).containsExactly("b", "c", "b", "c");
     }
 
     @Test

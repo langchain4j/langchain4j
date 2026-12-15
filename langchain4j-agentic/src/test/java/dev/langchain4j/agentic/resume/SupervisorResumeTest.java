@@ -8,10 +8,13 @@ import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
 import dev.langchain4j.agentic.resume.ResumeConformance.AgentRuns;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import dev.langchain4j.agentic.scope.AgenticScopeKey;
 import dev.langchain4j.agentic.scope.AgenticScopePersister;
 import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
 import dev.langchain4j.agentic.supervisor.SupervisorContextStrategy;
 import dev.langchain4j.agentic.supervisor.SupervisorResponseStrategy;
 import dev.langchain4j.data.message.AiMessage;
@@ -440,7 +443,7 @@ class SupervisorResumeTest {
     }
 
     private static Supervisor supervisorWithANestedSequence(
-            MockChatModel model, AgentRuns runs, JsonInMemoryAgenticScopeStore store) {
+            MockChatModel model, AgentRuns runs, AgenticScopeStore store) {
         return AgenticServices.supervisorBuilder(Supervisor.class)
                 .chatModel(model)
                 .responseStrategy(SupervisorResponseStrategy.LAST)
@@ -482,7 +485,7 @@ class SupervisorResumeTest {
 
     @Test
     void supervisor_resumed_inside_its_first_nested_agent_does_not_ask_its_model_again() {
-        RecordingStore store = new RecordingStore(null);
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
         MockChatModel model = plannerModel();
         assertThat(supervisorWithANestedSequence(model, null, store).invoke(MEMORY_ID, "do the work"))
                 .isEqualTo("second-done");
@@ -490,17 +493,17 @@ class SupervisorResumeTest {
 
         // the copy saved by the nested sequence after its first step, when no agent of the supervisor completed yet:
         // it holds what the supervisor chose, and not only the position of the nested sequence
-        String insideTheNestedAgent = store.savedScopes.stream()
-                .filter(scope -> scope.contains("firstStep-done") && !scope.contains("first-done"))
-                .findFirst()
-                .orElseThrow();
-        assertThat(AgenticScopeSerializer.fromJson(insideTheNestedAgent).state().keySet())
-                .filteredOn(key -> key.startsWith("__planner_state_"))
+        AgenticScopeKey key = store.getAllKeys().iterator().next();
+        AgenticScopeCheckpoint insideTheNestedAgent = store.checkpoints(key).get(1);
+        DefaultAgenticScope savedInside =
+                store.loadCheckpoint(key, insideTheNestedAgent.id()).orElseThrow();
+        assertThat(savedInside.state()).containsValue("firstStep-done").doesNotContainValue("first-done");
+        assertThat(savedInside.state().keySet())
+                .filteredOn(stateKey -> stateKey.startsWith("__planner_state_"))
                 .hasSize(2);
 
-        JsonInMemoryAgenticScopeStore storeAfterCrash = new JsonInMemoryAgenticScopeStore();
-        storeAfterCrash.save(
-                store.getAllKeys().iterator().next(), AgenticScopeSerializer.fromJson(insideTheNestedAgent));
+        InMemoryAgenticScopeStore storeAfterCrash = new InMemoryAgenticScopeStore();
+        storeAfterCrash.saveCheckpoint(key, insideTheNestedAgent, savedInside);
         MockChatModel modelAfterCrash = plannerModel();
         assertThat(supervisorWithANestedSequence(modelAfterCrash, null, storeAfterCrash)
                         .invoke(MEMORY_ID, "do the work"))

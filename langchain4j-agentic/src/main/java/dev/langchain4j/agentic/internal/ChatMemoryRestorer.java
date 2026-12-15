@@ -4,17 +4,21 @@ import dev.langchain4j.Internal;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 
 /**
- * Implemented by the agents that keep a chat memory for an {@link DefaultAgenticScope}, and by the agentic systems
- * having such agents, so that a scope rolled back to one of its checkpoints, or forked from one, gets the chat
- * memories that were recorded in it.
+ * Gives an agent the chat memory recorded for it in a scope that was rolled back to one of its checkpoints, or forked
+ * from one. The ones of the agents of an agentic system are in {@link InternalAgent#chatMemoryRestorers}.
  */
 @Internal
 public interface ChatMemoryRestorer {
 
     /**
+     * @return the id that the chat memory of the agent is recorded under in the scope
+     */
+    String agentId();
+
+    /**
      * Makes the chat memory that this agent keeps for the given scope the one recorded in that scope: its messages
      * become the recorded ones, under the memory id of the scope, or under the id recorded for an invocation that used
-     * another one, and a chat memory that the scope has no record of is removed. An agentic system does it for its own planner and for each of its agents.
+     * another one, and a chat memory that the scope has no record of is removed.
      */
     void restoreChatMemory(DefaultAgenticScope agenticScope);
 }

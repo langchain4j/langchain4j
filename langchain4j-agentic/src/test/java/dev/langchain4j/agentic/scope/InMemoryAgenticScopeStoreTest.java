@@ -27,7 +27,12 @@ class InMemoryAgenticScopeStoreTest {
     }
 
     private static AgenticScopeCheckpoint checkpoint(long id, Event event) {
-        return new AgenticScopeCheckpoint(id, event, event == Event.NAMED ? "name" : null, null, null, null, Instant.now());
+        return AgenticScopeCheckpoint.builder()
+                .id(id)
+                .event(event)
+                .name(event == Event.NAMED ? "name" : null)
+                .createdAt(Instant.now())
+                .build();
     }
 
     private static List<String> described(List<AgenticScopeCheckpoint> checkpoints) {
@@ -137,6 +142,55 @@ class InMemoryAgenticScopeStoreTest {
         store.saveCheckpoint(KEY, checkpoint(3, Event.NAMED), scopeHolding("3"));
 
         assertThat(described(store.checkpoints(KEY))).containsExactly("2 NAMED", "3 NAMED");
+    }
+
+    private static AgenticScopeCheckpoint rollback(long id, long to) {
+        return AgenticScopeCheckpoint.builder()
+                .id(id)
+                .event(Event.ROLLED_BACK)
+                .source(AgenticScopeCheckpoint.Source.from("memory", to))
+                .createdAt(Instant.now())
+                .build();
+    }
+
+    @Test
+    void checkpoint_that_a_scope_is_rolled_back_to_is_not_the_one_discarded_to_save_the_rollback() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore(4);
+        store.saveCheckpoint(KEY, checkpoint(1, Event.CREATED), scopeHolding("1"));
+        store.saveCheckpoint(KEY, checkpoint(2, Event.AGENT_COMPLETED), scopeHolding("2"));
+        store.saveCheckpoint(KEY, checkpoint(3, Event.AGENT_COMPLETED), scopeHolding("3"));
+        store.saveCheckpoint(KEY, checkpoint(4, Event.CALL_ENDED), scopeHolding("4"));
+
+        store.saveCheckpoint(KEY, rollback(5, 2), scopeHolding("2"));
+        assertThat(described(store.checkpoints(KEY)))
+                .containsExactly("1 CREATED", "2 AGENT_COMPLETED", "4 CALL_ENDED", "5 ROLLED_BACK");
+
+        // again, as when a chat memory could not be written the first time: still there, before a checkpoint of a call
+        store.saveCheckpoint(KEY, rollback(6, 2), scopeHolding("2"));
+        assertThat(described(store.checkpoints(KEY)))
+                .containsExactly("2 AGENT_COMPLETED", "4 CALL_ENDED", "5 ROLLED_BACK", "6 ROLLED_BACK");
+
+        // the next step discards it as any other one of an agent
+        store.saveCheckpoint(KEY, checkpoint(7, Event.AGENT_COMPLETED), scopeHolding("7"));
+        assertThat(described(store.checkpoints(KEY)))
+                .containsExactly("4 CALL_ENDED", "5 ROLLED_BACK", "6 ROLLED_BACK", "7 AGENT_COMPLETED");
+    }
+
+    @Test
+    void maximum_is_respected_also_when_only_the_source_of_a_rollback_can_be_discarded() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore(1);
+        store.saveCheckpoint(KEY, checkpoint(1, Event.AGENT_COMPLETED), scopeHolding("1"));
+
+        store.saveCheckpoint(KEY, rollback(2, 1), scopeHolding("1"));
+
+        assertThat(described(store.checkpoints(KEY))).containsExactly("2 ROLLED_BACK");
+    }
+
+    @Test
+    void chat_memories_are_recorded_unless_the_store_is_told_not_to() {
+        assertThat(new InMemoryAgenticScopeStore().recordsChatMemories()).isTrue();
+        assertThat(new InMemoryAgenticScopeStore(10).recordsChatMemories()).isTrue();
+        assertThat(new InMemoryAgenticScopeStore(10, false).recordsChatMemories()).isFalse();
     }
 
     @Test

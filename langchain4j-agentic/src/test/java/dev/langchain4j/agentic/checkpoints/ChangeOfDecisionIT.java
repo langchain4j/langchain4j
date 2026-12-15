@@ -143,7 +143,7 @@ class ChangeOfDecisionIT {
         List<AgenticScopeCheckpoint> history = scope.checkpoints();
         System.out.println("History: " + described(history));
         AgenticScopeCheckpoint rollback = first(scope, Event.ROLLED_BACK);
-        assertThat(rollback.source()).isEqualTo(new AgenticScopeCheckpoint.Source("order-42", suspension.id()));
+        assertThat(rollback.source()).isEqualTo(AgenticScopeCheckpoint.Source.from("order-42", suspension.id()));
         int rolledBackAt = history.indexOf(rollback);
         assertThat(history.subList(0, rolledBackAt))
                 .extracting(AgenticScopeCheckpoint::agentName)

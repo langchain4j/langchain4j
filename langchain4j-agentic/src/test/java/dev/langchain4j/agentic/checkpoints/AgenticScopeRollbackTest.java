@@ -371,7 +371,7 @@ class AgenticScopeRollbackTest {
                         "5 CALL_ENDED",
                         "6 ROLLED_BACK");
         assertThat(scope.checkpoints().get(5).source())
-                .isEqualTo(new AgenticScopeCheckpoint.Source(MEMORY_ID, 2));
+                .isEqualTo(AgenticScopeCheckpoint.Source.from(MEMORY_ID, 2));
         assertThat(scope.hasState("c")).isFalse();
 
         // the checkpoint taken before the rollback is still there to go back to
@@ -381,7 +381,7 @@ class AgenticScopeRollbackTest {
         assertThat(scope.checkpoints()).last().satisfies(checkpoint -> {
             assertThat(checkpoint.id()).isEqualTo(7);
             assertThat(checkpoint.event()).isEqualTo(Event.ROLLED_BACK);
-            assertThat(checkpoint.source()).isEqualTo(new AgenticScopeCheckpoint.Source(MEMORY_ID, 5));
+            assertThat(checkpoint.source()).isEqualTo(AgenticScopeCheckpoint.Source.from(MEMORY_ID, 5));
         });
     }
 
