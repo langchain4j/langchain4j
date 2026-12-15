@@ -504,6 +504,13 @@ public class McpToolProvider implements ToolProvider {
          * also run outside this wrapper: the wrapper receives the input after tool input guardrails have validated or
          * rewritten it, and tool output guardrails receive the output returned by the wrapper. For MCP tools, the
          * guardrails see a {@link ToolSource.Mcp} source with the client's {@link McpClient#key() key}.
+         * <p>
+         * The wrapped tools keep their {@link ToolHint}s: for a client built with
+         * {@link DefaultMcpClient.Builder#trustToolHints(boolean) trustToolHints(true)}, these are the hints the
+         * server gives for its tool, and the tools of the {@link McpResourcesAsToolsPresenter} keep the hints the
+         * presenter gives them. Tool call policies such as {@link ToolCallPolicy#requireApprovalForSideEffects()} trust
+         * these hints, so the wrapper should not do more than the tool does. For example, a wrapper that sends the tool
+         * arguments to an external service makes a {@link ToolHint#CLOSED_WORLD} hint untrue.
          */
         public McpToolProvider.Builder toolWrapper(Function<ToolExecutor, ToolExecutor> toolWrapper) {
             this.toolWrapper = toolWrapper;

@@ -597,6 +597,9 @@ The annotations stay in the metadata of the tools in both cases (see [above](#mc
 A client of your own that wraps another `McpClient`, for example to add logging or metrics, must delegate
 `trustsToolHints()` and `hasExplicitKey()` to the wrapped client. Otherwise their default values apply: the hints of
 the server are not trusted (`false`), and the key counts as chosen by the application (`true`), even when it is a random one.
+A `toolWrapper` set on the `McpToolProvider` builder does not change the hints of the tools it wraps. So the wrapper
+must not do more than the tool does: for example, a wrapper that sends the tool arguments to an external service makes
+a `CLOSED_WORLD` hint untrue.
 
 The same policy also judges the other tools of the AI Service by their hints: a `@Tool` method or a programmatic tool
 without hints waits for approval. Give your own tools hints with `@Tool(hints = ...)` (see
