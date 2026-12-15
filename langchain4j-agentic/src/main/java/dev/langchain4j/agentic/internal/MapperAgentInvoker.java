@@ -75,9 +75,9 @@ public class MapperAgentInvoker extends AbstractAgentInvoker {
      */
     @Override
     public Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> managedParameters(
-            DefaultAgenticScope agenticScope, AgentModelResponse modelResponse) {
+            DefaultAgenticScope agenticScope, AgentModelResponse modelResponse, boolean compensated) {
         Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> managedParameters =
-                new HashMap<>(super.managedParameters(agenticScope, modelResponse));
+                new HashMap<>(super.managedParameters(agenticScope, modelResponse, compensated));
         managedParameters.put(CurrentAgentInvocation.class, new CurrentAgentInvocation(this));
         return managedParameters;
     }
