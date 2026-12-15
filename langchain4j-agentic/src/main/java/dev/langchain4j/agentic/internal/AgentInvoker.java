@@ -39,20 +39,34 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
      *                    {@link CrossAgentCompensation}). The agent cannot tell it: it can be a subagent of several
      *                    workflows, and it only knows the last one that got it.
      */
-    default Object invoke(DefaultAgenticScope agenticScope, Object agent, AgentInvocationArguments args, boolean compensated)
+    default Object invoke(
+            DefaultAgenticScope agenticScope, Object agent, AgentInvocationArguments args, boolean compensated)
             throws AgentInvocationException {
         AgentListener listener = listener();
         beforeAgentInvocation(listener, agenticScope, this, args.namedArgs());
         AgentModelResponse modelResponse = new AgentModelResponse();
         Object result = internalInvoke(agenticScope, listener, agent, args, modelResponse, compensated);
-        afterAgentInvocation(listener, new AgentResponse(agenticScope, this, args.namedArgs(), result,
-                modelResponse.chatRequest(), modelResponse.chatResponse(), modelResponse.decisionResponse()));
+        afterAgentInvocation(
+                listener,
+                new AgentResponse(
+                        agenticScope,
+                        this,
+                        args.namedArgs(),
+                        result,
+                        modelResponse.chatRequest(),
+                        modelResponse.chatResponse(),
+                        modelResponse.decisionResponse()));
         agenticScope.registerContext(this, agent, modelResponse.lastUserMessage(), result);
         return result;
     }
 
-    private Object internalInvoke(DefaultAgenticScope agenticScope, AgentListener listener, Object agent, AgentInvocationArguments args,
-                                  AgentModelResponse modelResponse, boolean compensated) {
+    private Object internalInvoke(
+            DefaultAgenticScope agenticScope,
+            AgentListener listener,
+            Object agent,
+            AgentInvocationArguments args,
+            AgentModelResponse modelResponse,
+            boolean compensated) {
         Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> callerParameters = LangChain4jManaged.current();
         LangChain4jManaged.setCurrent(managedParameters(agenticScope, modelResponse, compensated));
         try {
@@ -79,8 +93,13 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
     default Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> managedParameters(
             DefaultAgenticScope agenticScope, AgentModelResponse modelResponse, boolean compensated) {
         return compensated
-                ? Map.of(AgenticScope.class, agenticScope, AgentModelResponse.class, modelResponse,
-                        CrossAgentCompensation.class, CrossAgentCompensation.ENABLED)
+                ? Map.of(
+                        AgenticScope.class,
+                        agenticScope,
+                        AgentModelResponse.class,
+                        modelResponse,
+                        CrossAgentCompensation.class,
+                        CrossAgentCompensation.ENABLED)
                 : Map.of(AgenticScope.class, agenticScope, AgentModelResponse.class, modelResponse);
     }
 
