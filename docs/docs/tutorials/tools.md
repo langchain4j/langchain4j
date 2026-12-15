@@ -1241,11 +1241,17 @@ AiServiceTool tool = AiServiceTool.builder()
         .toolExecutor(toolExecutor)
         .build();
 
+List<AiServiceTool> aiServiceTools = List.of(tool);
+
 Assistant assistant = AiServices.builder(Assistant.class)
     .chatModel(chatModel)
-    .tools(List.of(tool))
+    .tools(aiServiceTools)
     .build();
 ```
+
+Declare the list as a `List<AiServiceTool>` before you pass it, as above. Written directly in the call,
+`.tools(List.of(tool))` does not compile: the call is ambiguous, because `tools(...)` also accepts a collection of
+objects with `@Tool` methods.
 
 To guard a programmatic tool, set its [tool guardrails](/tutorials/tool-guardrails#aiservicetool) on the
 `AiServiceTool` builder:
@@ -1308,9 +1314,11 @@ AiServiceTool weatherTool = AiServiceTool.builder()
         // ReturnBehavior.TO_LLM by default
         .build();
 
+List<AiServiceTool> aiServiceTools = List.of(bookingTool, closeTool, weatherTool);
+
 Assistant assistant = AiServices.builder(Assistant.class)
     .chatModel(chatModel)
-    .tools(List.of(bookingTool, closeTool, weatherTool))
+    .tools(aiServiceTools)
     .build();
 ```
 
