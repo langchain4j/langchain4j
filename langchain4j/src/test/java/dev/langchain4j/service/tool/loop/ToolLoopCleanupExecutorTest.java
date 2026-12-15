@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool.loop;
 
 import static dev.langchain4j.service.tool.loop.ScriptedModel.USER;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.createMemoryWithUserMessage;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.responseWithToolCalls;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.scriptedTool;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.toolCall;
@@ -53,7 +54,7 @@ class ToolLoopCleanupExecutorTest {
     private final CompletableFuture<Void> rejected = new CompletableFuture<>();
     private final CompletableFuture<CompensatedToolExecution> reported = new CompletableFuture<>();
 
-    private final MessageWindowChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+    private final MessageWindowChatMemory memory = createMemoryWithUserMessage();
     private final ToolExecutionRequest first = toolCall("1", "credit");
     private final ToolExecutionRequest second = toolCall("2", "credit");
     private final ChatResponse calls = responseWithToolCalls(first, second);
@@ -105,7 +106,6 @@ class ToolLoopCleanupExecutorTest {
     }
 
     private CompletableFuture<ToolLoopResult> startEagerCredit(ToolLoopExecutionProfile profile) {
-        memory.add(USER);
         var streaming = new CompletableFuture<ToolLoopModelRequest>();
         var config = ToolLoopConfig.builder().compensateOnToolErrors(true);
         var accepted = new AtomicBoolean();

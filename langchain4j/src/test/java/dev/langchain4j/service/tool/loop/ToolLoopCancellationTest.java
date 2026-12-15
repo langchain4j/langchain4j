@@ -1,7 +1,9 @@
 package dev.langchain4j.service.tool.loop;
 
 import static dev.langchain4j.service.tool.loop.ScriptedModel.ANSWER;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.NOT_COMPLETED;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.USER;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.createMemoryWithUserMessage;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.responseWithToolCalls;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.scriptedTool;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.toolCall;
@@ -64,7 +66,7 @@ class ToolLoopCancellationTest {
     @Parameter
     ToolLoopExecutionProfile profile;
 
-    private final MessageWindowChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+    private final MessageWindowChatMemory memory = createMemoryWithUserMessage();
     private final ToolLoopRunner runner = ToolLoopRunner.instance();
     private final ToolLoopConfig.Builder config = ToolLoopConfig.builder().compensateOnToolErrors(true);
     private final ScriptedModel model = new ScriptedModel(ANSWER);
@@ -122,7 +124,6 @@ class ToolLoopCancellationTest {
 
     @Test
     void cancellation_matches_eager_results_to_the_stored_calls_even_when_the_provider_changes_ids() {
-        memory.add(USER);
         config.toolExecutor(Runnable::run);
         var credit = scriptedTool("credit", (call, id) -> "credited").toBuilder()
                 .compensatingAction(ToolCompensatingAction.from(
@@ -248,7 +249,6 @@ class ToolLoopCancellationTest {
     }
 
     private void cancelWithRunningAndQueuedCalls(Runnable beforeCancellation) {
-        memory.add(USER);
         var queue = new ArrayList<Runnable>();
         config.toolExecutor(queue::add);
         var started = new CompletableFuture<Void>();
@@ -361,7 +361,6 @@ class ToolLoopCancellationTest {
     }
 
     private CompletableFuture<List<ChatMessage>> cancelDuringFirstCredit() {
-        memory.add(USER);
         config.toolExecutor(Runnable::run);
         var beforeRollback = new CompletableFuture<List<ChatMessage>>();
         var credit = scriptedTool("credit", (call, id) -> {
@@ -407,7 +406,6 @@ class ToolLoopCancellationTest {
     @ParameterizedTest
     @EnumSource
     void cancellation_during_an_allowed_call_preserves_the_previous_result(RecordedResult recorded) {
-        memory.add(USER);
         config.toolExecutor(Runnable::run).compensateOnToolErrors(false);
         var reason = "original %s result".formatted(recorded);
         var creditBuilder = scriptedTool("credit", (call, id) -> {
@@ -500,9 +498,8 @@ class ToolLoopCancellationTest {
         assertThat(memory.messages())
                 .filteredOn(ToolExecutionResultMessage.class::isInstance)
                 .map(ToolExecutionResultMessage.class::cast)
-                .allSatisfy(message -> assertThat(message.text()).contains("not completed"))
-                .extracting(ToolExecutionResultMessage::id)
-                .containsExactly("1", "2");
+                .extracting(ToolExecutionResultMessage::id, ToolExecutionResultMessage::text)
+                .containsExactly(tuple("1", NOT_COMPLETED), tuple("2", NOT_COMPLETED));
     }
 
     @Test
@@ -520,7 +517,6 @@ class ToolLoopCancellationTest {
     }
 
     private ToolLoopRequest.Builder createSuspendingCreditRequestBuilder() {
-        memory.add(USER);
         config.compensateOnToolErrors(false)
                 .toolCallPolicy(ToolCallPolicy.requireApprovalFor("credit"))
                 .toolCallApprover((ScriptedApprover) input -> ToolCallApproverResult.from(
@@ -615,7 +611,6 @@ class ToolLoopCancellationTest {
 
     @Test
     void virtual_machine_errors_during_cancellation_do_not_prevent_rollback_or_later_reports() {
-        memory.add(USER);
         config.toolExecutor(Runnable::run);
         var attempted = new CompletableFuture<String>();
         // A failed write future reaches the same store.exceptionally handler as this synchronous throw.
@@ -654,7 +649,6 @@ class ToolLoopCancellationTest {
 
     @Test
     void a_failed_suspension_result_write_still_rolls_back_the_previous_round() {
-        memory.add(USER);
         var attempted = new CompletableFuture<String>();
         var first = responseWithToolCalls(toolCall("1", "credit"));
         var pending = responseWithToolCalls(toolCall("2", "publish"));
@@ -699,7 +693,6 @@ class ToolLoopCancellationTest {
 
     @Test
     void a_failed_result_write_does_not_prevent_cancellation_compensation() {
-        memory.add(USER);
         var attempted = new CompletableFuture<String>();
         var request = cancelableRequestBuilder((call, id) -> {
                     cancellation.cancel(false);
@@ -720,7 +713,6 @@ class ToolLoopCancellationTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void cancellation_in_the_first_before_callback_stores_two_canceled_results(boolean configuredExecutor) {
-        memory.add(USER);
         if (configuredExecutor) {
             config.toolExecutor(Runnable::run);
         }
@@ -778,7 +770,6 @@ class ToolLoopCancellationTest {
     @ParameterizedTest
     @EnumSource
     void a_tool_that_throws_cancellation_exception_keeps_its_error_result(CancellationExceptionHandling handling) {
-        memory.add(USER);
         config.executionErrorHandler(handling.handler);
         var request = cancelableRequestBuilder((call, id) -> {
                     events.add(call.id());

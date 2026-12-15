@@ -3,6 +3,7 @@ package dev.langchain4j.service.tool.loop;
 import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.ANSWER;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.USER;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.createMemoryWithUserMessage;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.responseWithToolCalls;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.scriptedTool;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.toolCall;
@@ -35,6 +36,7 @@ import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
@@ -50,14 +52,14 @@ class ToolLoopPolicyTest {
     ToolLoopExecutionProfile profile;
 
     private final ToolLoopRunner runner = ToolLoopRunner.instance();
-    private final MessageWindowChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+    private final MessageWindowChatMemory memory = createMemoryWithUserMessage();
     private final List<String> events = new ArrayList<>();
     private final AiServiceListenerRegistrar registrar = AiServiceListenerRegistrar.newInstance();
     private final ToolLoopConfig.Builder config = ToolLoopConfig.builder().eventListenerRegistrar(registrar);
     private final ChatResponse first = responseWithToolCalls(toolCall("1", "weather"));
 
-    ToolLoopPolicyTest() {
-        memory.add(USER);
+    @BeforeEach
+    void registerToolPolicyListeners() {
         registrar.register((ToolCallDecidedListener) event -> events.add("decided"));
         registrar.register((ToolCallEscalatedListener) event -> events.add("escalated"));
     }

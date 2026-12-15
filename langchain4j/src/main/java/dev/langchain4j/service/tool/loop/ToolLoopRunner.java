@@ -1,6 +1,9 @@
 package dev.langchain4j.service.tool.loop;
 
 import dev.langchain4j.Experimental;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -22,8 +25,14 @@ public interface ToolLoopRunner {
 
     /**
      * Runs one invocation until completion, immediate return, suspension or failure.
-     * The first model call starts on the calling thread. With a blocking invoker and the synchronous
-     * profile the returned future is already complete. Blocking callers should unwrap failures on join.
+     * With {@link ToolLoopRequest.Builder#firstRequest(ChatRequest) firstRequest}, the first model call
+     * starts on the calling thread. With {@link ToolLoopRequest.Builder#firstResponse(ChatResponse) firstResponse},
+     * the round of the supplied response runs first.
+     * With a {@link ToolLoopRequest.Builder#resume(ToolApprovalResponse) resume}, the resumed round runs first.
+     * Either way, with {@link ToolLoopExecutionProfile#async()}
+     * the first model call starts on the thread that completes that round's last step.
+     * With a blocking invoker and the synchronous profile the returned future is already complete.
+     * Blocking callers should unwrap failures on join.
      * <p>
      * Canceling the returned future alone does not stop the run. To stop it, cancel
      * {@link ToolLoopRequest#cancellation()}. The returned future is then canceled
@@ -36,6 +45,11 @@ public interface ToolLoopRunner {
      * Only the compensating action receives the original output. A tool that threw its own
      * {@link java.util.concurrent.CancellationException} keeps its error result.
      * Cancellation ends a stored suspension only if the future never delivered it.
+     * Canceling a resume while it waits for an asynchronous memory read releases the claim
+     * immediately and leaves the suspension available for another attempt.
+     * Once the runner starts removing the mark, it holds the claim until the write finishes.
+     * If cancellation wins after removal but before execution, the runner fills in missing results
+     * as it does for an undelivered suspension.
      * Cleanup may continue after the returned future completes. Failures during cancellation cleanup
      * are logged at ERROR for a {@link VirtualMachineError} and WARN otherwise. The run stays canceled.
      * A failed memory write does not prevent rollback, and a failed compensation notification does

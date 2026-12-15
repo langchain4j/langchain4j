@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool.loop;
 
 import static dev.langchain4j.service.tool.loop.ScriptedModel.USER;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.createMemoryWithUserMessage;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.responseWithToolCalls;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.scriptedTool;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.toolCall;
@@ -41,7 +42,7 @@ class ToolLoopOutputValidationCancellationTest {
 
     private final ToolExecutionRequest call = toolCall("1", "credit");
     private final ChatResponse calls = responseWithToolCalls(call);
-    private final MessageWindowChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+    private final MessageWindowChatMemory memory = createMemoryWithUserMessage();
     private final ToolLoopConfig.Builder config = ToolLoopConfig.builder().toolExecutor(Runnable::run);
     private final CompletableFuture<ChatResponse> response = new CompletableFuture<>();
     private final CompletableFuture<Void> cancellation = new CompletableFuture<>();
@@ -151,7 +152,6 @@ class ToolLoopOutputValidationCancellationTest {
     }
 
     private CompletableFuture<ToolLoopResult> startValidationRun(ToolLoopExecutionProfile profile) {
-        memory.add(USER);
         var guardrail = new ToolOutputGuardrail() {
             @Override
             public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
