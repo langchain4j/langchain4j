@@ -207,3 +207,53 @@ served as decision models are usually less accurate and less decisive than dedic
 Check the documentation of the server you use, and evaluate the answers on your own data.
 
 Whatever the base URL, the model reports `ModelProvider.TYPESAFE` as its provider, for example in listeners and metrics.
+
+## Spring Boot
+
+Add the starter:
+
+```xml
+<dependency>
+    <groupId>dev.langchain4j</groupId>
+    <artifactId>langchain4j-typesafe-spring-boot4-starter</artifactId>
+    <version>1.26.0-beta36</version>
+</dependency>
+```
+
+On Spring Boot 3, use `langchain4j-typesafe-spring-boot-starter` instead
+(see [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions)).
+The starters are available since version `1.26.0-beta36`.
+
+A `TypeSafeDecisionModel` bean is created when its API key, base URL or model name is set in
+`application.properties`:
+
+```properties
+# Mandatory properties:
+langchain4j.typesafe.decision-model.api-key=${TYPESAFE_API_KEY}
+langchain4j.typesafe.decision-model.model-name=jev-1.13.0
+
+# Optional properties:
+langchain4j.typesafe.decision-model.base-url=...
+langchain4j.typesafe.decision-model.api-path=...
+langchain4j.typesafe.decision-model.timeout=...
+langchain4j.typesafe.decision-model.max-retries=...
+langchain4j.typesafe.decision-model.log-requests=...
+langchain4j.typesafe.decision-model.log-responses=...
+langchain4j.typesafe.decision-model.custom-headers...=...
+langchain4j.typesafe.decision-model.custom-parameters...=...
+```
+
+The API key is required only for `https://api.typesafe.ai`. To use another server, set its base URL and, if needed,
+its API path (see [Other servers](#other-servers)).
+
+Custom parameters set in properties (see [Custom parameters](#custom-parameters)) are always sent as JSON strings.
+A dot in the key creates a nested JSON object: `custom-parameters.parameter_name.key=value` is sent as
+`"parameter_name": {"key": "value"}`. To send a number or a boolean, do not set the `decision-model` properties:
+create the decision model bean yourself and set `customParameters(...)` on its builder.
+
+`DecisionModelListener` beans are registered on the decision model automatically.
+
+The starter sends blocking calls with Spring's `RestClient` and non-blocking calls, such as `decideAsync(...)`, with
+Spring's `WebClient`, which needs `spring-webflux` on the classpath: see
+[Spring Boot Integration](/tutorials/spring-boot-integration#http-client). Without it, `decideAsync(...)` fails with
+an `AsyncNotSupportedException`.

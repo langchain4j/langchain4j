@@ -87,7 +87,8 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import dev.langchain4j.agent.tool.ToolSource;
-import dev.langchain4j.mcp.McpToolCallPolicy;
+import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.mcp.McpToolProvider;
 
 public class DefaultMcpClient implements McpClient {
@@ -2140,9 +2141,10 @@ public class DefaultMcpClient implements McpClient {
          * consider tool annotations to be untrusted unless they come from trusted servers". Set it to {@code true}
          * only for a server you control or trust.
          * <p>
-         * {@link McpToolCallPolicy#requireApprovalForSideEffects()} relaxes approval only for the tools of a client
-         * that trusts the hints of its server; the hints are in the {@link ToolSpecification#metadata() metadata} of
-         * each tool in both cases. The default is {@code false}.
+         * {@link McpToolProvider} turns the hints into the {@link AiServiceTool#hints() hints} of the tools only for a
+         * client that trusts the hints of its server, so {@link ToolCallPolicy#requireApprovalForSideEffects()}
+         * relaxes approval only for the tools of such a client. The hints are in the
+         * {@link ToolSpecification#metadata() metadata} of each tool in both cases. The default is {@code false}.
          *
          * @param trustToolHints whether the hints of the MCP server can be trusted
          * @return this builder
