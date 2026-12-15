@@ -13,8 +13,8 @@ public interface ChatMemoryRestorer {
 
     /**
      * Makes the chat memory that this agent keeps for the given scope the one recorded in that scope: its messages
-     * become the recorded ones, under the recorded chat memory id, and a chat memory that the scope has no record of
-     * is removed. An agentic system does it for its own planner and for each of its agents.
+     * become the recorded ones, under the memory id of the scope, or under the id recorded for an invocation that used
+     * another one, and a chat memory that the scope has no record of is removed. An agentic system does it for its own planner and for each of its agents.
      */
     void restoreChatMemory(DefaultAgenticScope agenticScope);
 }
