@@ -765,6 +765,13 @@ The `@Tool` annotation has these fields:
 - `requiresApproval`: when `true`, each call of the tool must be approved, for example by the user, before it runs;
 see [Tool Approval](/tutorials/tool-approval). It is enforced by AI Services built with `AiServices`; the Quarkus
 extension does not support it yet and runs such tools without approval.
+- `hints`: safe claims about what the tool does, such as `ToolHint.READ_ONLY` (the tool only reads),
+`ToolHint.NON_DESTRUCTIVE` (it only adds data) and `ToolHint.CLOSED_WORLD` (it does not reach the outside world).
+A [tool call policy](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) such as
+`ToolCallPolicy.requireApprovalForSideEffects()` uses them to decide which calls run without approval. A tool without
+hints is treated as the worst case. This is the other way round from `requiresApproval`: `requiresApproval` marks
+the tools that must be approved, and hints mark the tools that are safe. Without such a policy, the hints change
+nothing. The hints are not sent to the LLM.
 - `metadata`: a valid JSON string that contains LLM-provider-specific tool metadata entries.
 By default, it is not sent to the LLM provider, you must explicitly specify which metadata keys should be sent
 when creating a `ChatModel`.
@@ -1234,11 +1241,17 @@ AiServiceTool tool = AiServiceTool.builder()
         .toolExecutor(toolExecutor)
         .build();
 
+List<AiServiceTool> aiServiceTools = List.of(tool);
+
 Assistant assistant = AiServices.builder(Assistant.class)
     .chatModel(chatModel)
-    .tools(List.of(tool))
+    .tools(aiServiceTools)
     .build();
 ```
+
+Declare the list as a `List<AiServiceTool>` before you pass it, as above. Written directly in the call,
+`.tools(List.of(tool))` does not compile: the call is ambiguous, because `tools(...)` also accepts a collection of
+objects with `@Tool` methods.
 
 To guard a programmatic tool, set its [tool guardrails](/tutorials/tool-guardrails#aiservicetool) on the
 `AiServiceTool` builder:
@@ -1262,6 +1275,9 @@ AiServiceTool tool = AiServiceTool.builder()
         .requiresApproval(true)
         .build();
 ```
+
+The [hints](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) of a programmatic tool, the same as
+`@Tool(hints = ...)`, are set with `hints(...)` on the builder, for example `hints(ToolHint.READ_ONLY)`.
 
 When no source is set, the [`ToolSource`](/tutorials/tool-guardrails#telling-the-tools-apart-toolsource) of a
 programmatic tool depends on its executor. A tool whose executor is a `DefaultToolExecutor` gets
@@ -1298,9 +1314,11 @@ AiServiceTool weatherTool = AiServiceTool.builder()
         // ReturnBehavior.TO_LLM by default
         .build();
 
+List<AiServiceTool> aiServiceTools = List.of(bookingTool, closeTool, weatherTool);
+
 Assistant assistant = AiServices.builder(Assistant.class)
     .chatModel(chatModel)
-    .tools(List.of(bookingTool, closeTool, weatherTool))
+    .tools(aiServiceTools)
     .build();
 ```
 

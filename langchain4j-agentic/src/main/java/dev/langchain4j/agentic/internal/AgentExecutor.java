@@ -31,20 +31,30 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
 
     private static final Logger LOG = LoggerFactory.getLogger(AgentExecutor.class);
 
-    public Object execute(DefaultAgenticScope agenticScope, PlannerExecutor planner) {
-        return execute(agenticScope, planner, agentInvoker.async());
+    /**
+     * @param compensated whether the tools the agent executes during this invocation take part in the cross-agent
+     *                    compensation. The invocation of the workflow that invokes the agent decides it, and gives it
+     *                    to each invocation of its subagents, on whatever thread they run (see
+     *                    {@link CrossAgentCompensation}).
+     */
+    public Object execute(DefaultAgenticScope agenticScope, PlannerExecutor planner, boolean compensated) {
+        return execute(agenticScope, planner, agentInvoker.async(), compensated);
     }
 
-    public Object syncExecute(DefaultAgenticScope agenticScope, PlannerExecutor planner) {
+    /**
+     * @param compensated see {@link #execute(DefaultAgenticScope, PlannerExecutor, boolean)}
+     */
+    public Object syncExecute(DefaultAgenticScope agenticScope, PlannerExecutor planner, boolean compensated) {
         if (agentInvoker.async()) {
             LOG.info("Executing '{}' agent in a sync way even if declared as async", agentInvoker.name());
         }
-        return execute(agenticScope, planner, false);
+        return execute(agenticScope, planner, false, compensated);
     }
 
-    private Object execute(DefaultAgenticScope agenticScope, PlannerExecutor planner, boolean async) {
+    private Object execute(
+            DefaultAgenticScope agenticScope, PlannerExecutor planner, boolean async, boolean compensated) {
         Object invokedAgent = (agent instanceof AgenticScopeOwner co ? co.withAgenticScope(agenticScope) : agent);
-        return internalExecute(agenticScope, invokedAgent, planner, async);
+        return internalExecute(agenticScope, invokedAgent, planner, async, compensated);
     }
 
     private Object handleAgentFailure(
@@ -53,14 +63,17 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             Object invokedAgent,
             PlannerExecutor planner,
             AgentInvocationArguments args,
-            boolean plannerAlreadyNotified) {
+            boolean plannerAlreadyNotified,
+            boolean compensated) {
         ErrorRecoveryResult recoveryResult = agenticScope.handleError(agentInvoker.name(), e);
         return switch (recoveryResult.type()) {
             case THROW_EXCEPTION -> {
                 ActivationConditions.clearActivation(this, agenticScope);
                 throw e;
             }
-            case RETRY -> internalExecute(agenticScope, invokedAgent, plannerAlreadyNotified ? null : planner, false);
+            case RETRY ->
+                internalExecute(
+                        agenticScope, invokedAgent, plannerAlreadyNotified ? null : planner, false, compensated);
             case RETURN_RESULT -> {
                 if (plannerAlreadyNotified) {
                     yield recoveryResult.result();
@@ -81,13 +94,14 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             Object invokedAgent,
             PlannerExecutor planner,
             AgentInvocationArguments args,
-            AgentMonitor monitor) {
+            AgentMonitor monitor,
+            boolean compensated) {
         boolean failed = false;
         try {
-            return agentInvoker.invoke(agenticScope, invokedAgent, args);
+            return agentInvoker.invoke(agenticScope, invokedAgent, args, compensated);
         } catch (AgentInvocationException e) {
             try {
-                return handleAgentFailure(e, agenticScope, invokedAgent, planner, args, true);
+                return handleAgentFailure(e, agenticScope, invokedAgent, planner, args, true, compensated);
             } catch (RuntimeException unrecovered) {
                 failed = true;
                 throw unrecovered;
@@ -100,7 +114,11 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
     }
 
     private Object internalExecute(
-            DefaultAgenticScope agenticScope, Object invokedAgent, PlannerExecutor planner, boolean async) {
+            DefaultAgenticScope agenticScope,
+            Object invokedAgent,
+            PlannerExecutor planner,
+            boolean async,
+            boolean compensated) {
         AgentInvocationArguments args = null;
         try {
             AgentCondition condition = agentInvoker.activationCondition();
@@ -120,7 +138,7 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
                 throw e;
             }
 
-            Object response = agentResponse(agenticScope, invokedAgent, planner, args, async);
+            Object response = agentResponse(agenticScope, invokedAgent, planner, args, async, compensated);
             return completeAgentInvocation(response, agenticScope, planner, args);
         } catch (AgenticSystemSuspendedException e) {
             if (planner != null) {
@@ -128,7 +146,7 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             }
             return null;
         } catch (AgentInvocationException e) {
-            return handleAgentFailure(e, agenticScope, invokedAgent, planner, args, false);
+            return handleAgentFailure(e, agenticScope, invokedAgent, planner, args, false, compensated);
         }
     }
 
@@ -188,7 +206,8 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             Object invokedAgent,
             PlannerExecutor planner,
             AgentInvocationArguments args,
-            boolean async) {
+            boolean async,
+            boolean compensated) {
         if (async) {
             // a monitor learns about the submission on this thread, so that it nests the agent under its still
             // ongoing parent also when the executor starts it after that parent completed, while the listeners are
@@ -197,10 +216,11 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             if (monitor != null) {
                 monitor.asyncAgentSubmitted(new AgentRequest(agenticScope, agentInvoker, args.namedArgs()));
             }
-            return new AsyncResponse<>(() -> invokeAsync(agenticScope, invokedAgent, planner, args, monitor));
+            return new AsyncResponse<>(
+                    () -> invokeAsync(agenticScope, invokedAgent, planner, args, monitor, compensated));
         }
 
-        Object response = agentInvoker.invoke(agenticScope, invokedAgent, args);
+        Object response = agentInvoker.invoke(agenticScope, invokedAgent, args, compensated);
         if (planner != null && response instanceof TokenStream tokenStream) {
             if (planner.propagateStreaming()) {
                 return tokenStream;

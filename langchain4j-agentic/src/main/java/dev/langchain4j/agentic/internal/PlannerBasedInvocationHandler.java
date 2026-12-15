@@ -39,6 +39,7 @@ import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.agentic.workflow.impl.ParallelMapperServiceImpl;
 import dev.langchain4j.internal.DefaultExecutorProvider;
 import dev.langchain4j.invocation.InvocationParameters;
+import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.ParameterNameResolver;
@@ -313,13 +314,18 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             beforeAgentInvocation(agentListener, currentScope, this, namedArgs);
         }
 
+        boolean compensated = compensatesThisInvocation();
         Object result;
         try {
             Planner planner = plannerSupplier.get();
             planner.init(new InitPlanningContext(currentScope, this, subagents));
-            result = new PlannerLoop(planner, currentScope, registry).loop();
+            result = new PlannerLoop(planner, currentScope, registry, compensated).loop();
         } catch (Exception e) {
-            currentScope.compensateAll();
+            if (compensated) {
+                // like a failing tool, a failing agent rolls back only when its invocation compensates: a workflow
+                // that does not leaves what a nested workflow that does has done, once that one completed
+                currentScope.compensateAll();
+            }
             // a failed call is over, and what its agents did was just compensated: its position is not kept, so that
             // the next call on this scope is a new one, whatever its arguments, instead of a resume of this one
             currentScope.writeState(EXECUTION_STATE_PREFIX + agentId(), null);
@@ -353,6 +359,22 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         return method.getReturnType().equals(ResultWithAgenticScope.class)
                 ? new ResultWithAgenticScope<>(currentScope, output)
                 : output;
+    }
+
+    /**
+     * Whether this invocation compensates on error: the tools that its agents execute take part in the cross-agent
+     * compensation, and its failure rolls back the tools that did. It does when this workflow compensates on error,
+     * or when the invocation that called it does, which the invoker of this workflow tells with the
+     * {@link CrossAgentCompensation} marker in the managed parameters of the calling thread.
+     * <p>
+     * It is decided for each invocation, on the thread that invokes this workflow, and then given to the invocations
+     * of its subagents, on whatever thread they run. The parent of this workflow cannot tell it: a workflow can be a
+     * subagent of several workflows, and its parent is only the last one that got it. A workflow invoked on its own
+     * has no caller, so it only compensates when it is configured to.
+     */
+    private boolean compensatesThisInvocation() {
+        return service.compensateOnError
+                || (!isRootCall() && LangChain4jManaged.current(CrossAgentCompensation.class) != null);
     }
 
     private static Map<String, Object> argToMap(Method method, Object[] args) {
@@ -523,11 +545,15 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         private boolean resumingAction;
 
         private volatile Action nextAction = null;
+        // whether this invocation compensates on error, which every invocation of its subagents is told
+        private final boolean compensated;
 
-        private PlannerLoop(Planner planner, DefaultAgenticScope agenticScope, AgenticScopeRegistry registry) {
+        private PlannerLoop(
+                Planner planner, DefaultAgenticScope agenticScope, AgenticScopeRegistry registry, boolean compensated) {
             this.planner = planner;
             this.agenticScope = agenticScope;
             this.registry = registry;
+            this.compensated = compensated;
         }
 
         @SuppressWarnings("unchecked")
@@ -571,7 +597,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 startAction(agents.size());
                 nextAction = null;
                 if (agents.size() == 1) {
-                    agents.get(0).execute(agenticScope, this);
+                    agents.get(0).execute(agenticScope, this, compensated);
                 } else {
                     parallelExecution(agents);
                 }
@@ -629,7 +655,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 for (AgentInstance subagent : subagents) {
                     if (pendingAgentIds.contains(subagent.agentId())
                             && agenticScope.asyncResponseLost(subagent.outputKey())) {
-                        ((AgentExecutor) subagent).execute(agenticScope, null);
+                        ((AgentExecutor) subagent).execute(agenticScope, null, compensated);
                     }
                 }
             }
@@ -668,7 +694,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             Executor exec = executor != null ? executor : DefaultExecutorProvider.getDefaultExecutor();
             var tasks = agents.stream()
                     .map(agentExecutor ->
-                            CompletableFuture.supplyAsync(() -> agentExecutor.execute(agenticScope, this), exec))
+                            CompletableFuture.supplyAsync(
+                                    () -> agentExecutor.execute(agenticScope, this, compensated), exec))
                     .toArray(CompletableFuture[]::new);
             try {
                 CompletableFuture.allOf(tasks).get();

@@ -141,7 +141,7 @@ A small margin means that the model hesitated between two options, which is a go
 
 ```java
 Choice<Team> choice = supportDesk.routeWithProbabilities(ticket);
-if (choice.margin() < 0.2) {
+if (choice.probabilities().isEmpty() || choice.margin() < 0.2) {   // some models report no probabilities
     humanQueue.add(ticket);
 } else {
     assign(ticket, choice.value());
@@ -190,8 +190,8 @@ if (severity.probabilityAtLeast(Severity.HIGH) > 0.5) {
 }
 ```
 
-A plain enum return type is always a [choice question](#choice-questions), where the order of the constants does
-not matter.
+A plain enum return type is always a [choice question](#choice-questions): its constants are options without an order,
+unlike the levels of a `Scale<E>`.
 
 ### Several questions in one call
 
@@ -232,6 +232,36 @@ class Triage {
     boolean urgent;
 }
 ```
+
+### Several labels
+
+An enum gives exactly one answer. When an input can have several labels at once, or none of them, ask one yes/no
+question per label:
+
+```java
+record Topics(
+        @Decide("Is the ticket about a payment, a payout or an invoice?") boolean billing,
+        @Decide("Is the ticket about a bug or an outage?") boolean technical,
+        @Decide("Does the customer want to cancel their account?") boolean cancellation) {}
+
+interface TicketClassifier {
+
+    Topics topics(String ticket);
+}
+
+TicketClassifier classifier = DecisionServices.create(TicketClassifier.class, decisionModel);
+
+Topics topics = classifier.topics("The app crashes when I open my invoices. Please cancel my account.");
+topics.billing();        // true (example values)
+topics.technical();      // true
+topics.cancellation();   // true
+```
+
+Each label gets its own yes/no question, so the labels do not compete for one answer, and each one can have its own
+[threshold](#thresholds) (the question name is the name of the field). When no probability reaches its threshold,
+every field is `false`. This also tends to work better than one choice question with many options, because the model
+judges each label instead of comparing a long list of options (see
+[Choice questions](/tutorials/decision-models#choice-questions)).
 
 ## Parameters
 
@@ -303,7 +333,7 @@ Team team = supportDesk.route(ticket, DecisionRequestParameters.builder()
 
 Often the answer depends on rules: what counts as spam, what a community allows, when a ticket is urgent.
 The model uses such rules wherever they appear, in the question or in the input,
-so Decision Services have no separate attributes for them. Use whichever is simpler:
+so `@Decide` has no separate attributes for them. Use whichever is simpler:
 
 - **Rules that never change** belong in the question.
   Java text blocks keep longer questions readable:
@@ -315,6 +345,21 @@ so Decision Services have no separate attributes for them. Use whichever is simp
         No: a genuine opinion, question or complaint, even if it is rude.""")
 boolean isSpam(String comment);
 ```
+
+- **Rules that apply to all questions of the service**, such as definitions of terms or what to ignore in the input,
+  are set once with `instructions(...)` on the builder (since 1.26.0), and are sent with every request
+  (see [Instructions for all questions](/tutorials/decision-models#instructions-for-all-questions)):
+
+```java
+SupportDesk supportDesk = DecisionServices.builder(SupportDesk.class)
+        .decisionModel(decisionModel)
+        .instructions("The tickets come from users of an invoicing app. "
+                + "An 'export' is a PDF export of an invoice. Ignore greetings and signatures.")
+        .build();
+```
+
+  Only put text you trust in the instructions: text written by users, or taken from documents or tool results,
+  belongs in the arguments of the methods.
 
 - **Rules that differ per call** (per customer, per tenant, loaded from a database or from configuration)
   are passed as a parameter, and are sent as part of the input:
@@ -363,6 +408,32 @@ a missing key silently falls back to 0.5, which is rarely what a gate needs.
 
 To decide on the threshold in the calling code instead, return `YesNoAnswer` and use `isYes(threshold)`.
 
+### Yes, no, or ask a human
+
+A `boolean` result is always `true` or `false`, even when the model hesitates. When a wrong answer is costly, use two
+thresholds instead of one: act on the answer only when the model is clearly sure, and send everything in between to a
+human:
+
+```java
+double rejectFrom = 0.95;   // tuned on your own data, see below
+double publishUpTo = 0.05;
+
+YesNoAnswer spam = moderation.spamProbability(message);
+if (spam.isYes(rejectFrom)) {
+    reject(message);
+} else if (spam.probability() <= publishUpTo) {
+    publish(message);
+} else {
+    reviewQueue.add(message);
+}
+```
+
+Tune both thresholds on your own data, as described below. The wider the band between them, the fewer mistakes the
+application makes on its own, and the more inputs a human has to look at. If the decision model fails or refuses to
+answer, the call throws an exception (see
+[When the decision model fails](/tutorials/decision-models#when-the-decision-model-fails)): catch it and send the
+input to a human too. For choice questions, use the [margin](#choice-questions) the same way.
+
 ### Evaluating thresholds
 
 To find a good threshold, run the model once per example of a labelled dataset and evaluate all thresholds on the
@@ -391,8 +462,73 @@ for (double threshold = 0.5; threshold < 1; threshold += 0.05) {
 }
 ```
 
-Pick the lowest threshold whose precision is acceptable for your use case:
-a higher threshold flags fewer messages by mistake, but also misses more spam.
+A higher threshold flags fewer messages by mistake, but also misses more spam.
+
+Precision measured on a dataset is only an estimate, and it is less reliable when few messages are flagged. If you
+simply pick the lowest threshold whose measured precision meets your target, the real precision can be lower.
+To choose a threshold you can rely on:
+- for each threshold, test whether the flagged messages show that the real precision reaches the target, and skip
+  thresholds that flag too few messages to show it;
+- go from the highest threshold down, and stop at the first threshold that fails the test, instead of picking the
+  best-looking one among all thresholds.
+
+With `dataset` and `answers` from the example above:
+
+```java
+double targetPrecision = 0.95;   // at most 5% of the flagged messages may be wrong
+double maxRisk = 0.05;           // accept a 5% risk that the chosen threshold misses the target
+
+double chosenThreshold = Double.NaN;
+for (int percent = 100; percent >= 50; percent--) {
+    double threshold = percent / 100.0;
+    int flagged = 0, correct = 0;
+    for (int i = 0; i < dataset.size(); i++) {
+        if (answers.get(i).isYes(threshold)) {
+            flagged++;
+            if (dataset.get(i).spam()) correct++;
+        }
+    }
+    if (chanceOfAtLeast(flagged, flagged, targetPrecision) > maxRisk) {
+        continue;   // too few messages: even if all were correct, they would not show it, try a lower threshold
+    }
+    if (chanceOfAtLeast(correct, flagged, targetPrecision) > maxRisk) {
+        break;      // the first threshold that fails the test: keep the previous one
+    }
+    chosenThreshold = threshold;
+}
+```
+
+The test is a one-sided exact binomial test. Add this method to the same class:
+
+```java
+// the chance of at least `correct` correct messages out of `flagged`, if the real precision were only `precision`
+static double chanceOfAtLeast(int correct, int flagged, double precision) {
+    double logChance = flagged * Math.log(precision);   // the chance that all flagged messages are correct
+    double sum = Math.exp(logChance);
+    for (int k = flagged; k > correct; k--) {             // one more wrong message at each step
+        logChance += Math.log(k / (flagged - k + 1.0) * (1 - precision) / precision);
+        sum += Math.exp(logChance);
+    }
+    return Math.min(1, sum);
+}
+```
+
+The chosen threshold reaches the target precision with a confidence of 95%, if the dataset is representative of the
+messages the application gets. The scan stops at the first threshold that fails, even if a lower threshold would pass:
+this is what keeps the confidence at 95% when many thresholds are tested.
+
+The dataset needs enough flagged messages: for a target of 0.95, at least 59, even if all of them are correct. If the
+real precision is 0.98, about 120 flagged messages are needed, and about 300 if it is 0.97. If `chosenThreshold` is
+still `NaN`, the scan approved no threshold: do not pass it to `isYes(...)`, which fails on it. Label more data,
+improve the question, or accept a lower precision.
+
+To tune the lower threshold of [Yes, no, or ask a human](#yes-no-or-ask-a-human), run the same scan for messages that
+are not spam: a message is flagged when `answers.get(i).probability() <= 1 - threshold`, and correct when it is not
+spam.
+
+Evaluate on messages that were not used to write and refine the question. Evaluate again when you change the model,
+its version or the question, and separately for each language your users write in (see
+[Probabilities and confidence](/tutorials/decision-models#probabilities-and-confidence)).
 
 ## Response metadata
 

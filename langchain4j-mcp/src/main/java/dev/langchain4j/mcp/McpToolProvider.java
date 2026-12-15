@@ -6,10 +6,12 @@ import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.merge;
 import static java.util.Arrays.asList;
 
+import dev.langchain4j.agent.tool.ToolHint;
 import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.internal.Utils;
 import dev.langchain4j.mcp.client.McpClient;
+import dev.langchain4j.mcp.client.McpToolMetadataKeys;
 import dev.langchain4j.mcp.resourcesastools.McpResourcesAsToolsPresenter;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.tool.AiServiceTool;
@@ -17,9 +19,11 @@ import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.ToolProviderRequest;
 import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -63,15 +67,30 @@ import dev.langchain4j.mcp.client.DefaultMcpClient;
  * explicit key via {@link DefaultMcpClient.Builder#key(String)} if tool guardrails
  * inspect {@link ToolSource.Mcp#serverKeys()} or {@link ToolSource.Mcp#involves(String)}.
  * <p>
+ * When the client of a tool {@link McpClient#trustsToolHints() trusts the hints} of its server, the provider turns
+ * the tool annotations of the server into the {@link AiServiceTool#hints() hints} of the tool, which
+ * {@link ToolCallPolicy#requireApprovalForSideEffects()} reads:
+ * <ul>
+ *     <li>{@code readOnlyHint: true} becomes {@link ToolHint#READ_ONLY};</li>
+ *     <li>{@code destructiveHint: false} becomes {@link ToolHint#NON_DESTRUCTIVE};</li>
+ *     <li>{@code openWorldHint: false} becomes {@link ToolHint#CLOSED_WORLD}.</li>
+ * </ul>
+ * An annotation that the server does not send, or sends with a value that is not a boolean, gives no hint, as with the
+ * default of the MCP specification (the worst case). An annotation that the tool annotations do not have, but that the
+ * tool's {@code _meta} has with a boolean value, is used in the same way. The tools of a client that does not trust
+ * the hints of its server have no hints, so every call of them must be approved under that policy.
+ * <p>
  * The provider also records, in the {@link ToolSpecification#metadata() metadata} of each tool, whether its client
- * {@link McpClient#trustsToolHints() trusts the hints} of its server, so that
- * {@link McpToolCallPolicy#requireApprovalForSideEffects()} relies only on the hints of trusted servers. A server cannot
- * set this entry itself: the provider overwrites it for every tool. The hints of the synthetic resource tools are
- * always trusted, because the {@link McpResourcesAsToolsPresenter} of the application gives them, not a server.
+ * trusts the hints of its server, for the deprecated {@link McpToolCallPolicy}. A server cannot set this entry itself:
+ * the provider overwrites it for every tool. The hints of the synthetic resource tools are always trusted, because the
+ * {@link McpResourcesAsToolsPresenter} of the application gives them, not a server.
  */
 public class McpToolProvider implements ToolProvider {
 
     private static final Logger log = LoggerFactory.getLogger(McpToolProvider.class);
+
+    // set on the tools of a client that trusts the hints of its server; read by the deprecated McpToolCallPolicy
+    static final String TRUSTED_TOOL_HINTS = "langchain4j.mcp.trustedToolHints";
 
     private final Set<McpClient> keylessClientsReported =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
@@ -255,6 +274,7 @@ public class McpToolProvider implements ToolProvider {
                                 .toolSpecification(newSpec)
                                 .toolExecutor(toolWrapper.apply(defaultToolExecutor))
                                 .toolSource(clientToolSource)
+                                .hints(trustsToolHints ? toolHints(newSpec) : Set.of())
                                 .build());
                     }
                 }
@@ -283,6 +303,7 @@ public class McpToolProvider implements ToolProvider {
                     .toolExecutor(
                             toolWrapper.apply(resourcesAsToolsPresenter.createListResourcesExecutor(clientsSnapshot)))
                     .toolSource(resourcesToolSource)
+                    .hints(toolHints(listResourcesToolSpec))
                     .build());
             ToolSpecification getResourceToolSpec = resourcesAsToolsPresenter.createGetResourceSpecification();
             if (alwaysVisibleToolNames.contains(getResourceToolSpec.name())) {
@@ -294,6 +315,7 @@ public class McpToolProvider implements ToolProvider {
                     .toolExecutor(
                             toolWrapper.apply(resourcesAsToolsPresenter.createGetResourceExecutor(clientsSnapshot)))
                     .toolSource(resourcesToolSource)
+                    .hints(toolHints(getResourceToolSpec))
                     .build());
         }
         return builder.build();
@@ -366,16 +388,32 @@ public class McpToolProvider implements ToolProvider {
         }
     }
 
+    // the tool annotations, and the _meta entries that the annotations do not have, are in the metadata
+    private static Set<ToolHint> toolHints(ToolSpecification toolSpecification) {
+        Map<String, Object> metadata = toolSpecification.metadata();
+        Set<ToolHint> hints = EnumSet.noneOf(ToolHint.class);
+        if (Boolean.TRUE.equals(metadata.get(McpToolMetadataKeys.READ_ONLY_HINT))) {
+            hints.add(ToolHint.READ_ONLY);
+        }
+        if (Boolean.FALSE.equals(metadata.get(McpToolMetadataKeys.DESTRUCTIVE_HINT))) {
+            hints.add(ToolHint.NON_DESTRUCTIVE);
+        }
+        if (Boolean.FALSE.equals(metadata.get(McpToolMetadataKeys.OPEN_WORLD_HINT))) {
+            hints.add(ToolHint.CLOSED_WORLD);
+        }
+        return hints;
+    }
+
     // set on every tool, so that a server cannot mark its own tools as trusted through their _meta
     private static ToolSpecification markToolHintsTrust(ToolSpecification toolSpecification, boolean trusted) {
-        if (!trusted && !toolSpecification.metadata().containsKey(McpToolCallPolicy.TRUSTED_TOOL_HINTS)) {
+        if (!trusted && !toolSpecification.metadata().containsKey(TRUSTED_TOOL_HINTS)) {
             return toolSpecification;
         }
         Map<String, Object> metadata = new LinkedHashMap<>(toolSpecification.metadata());
         if (trusted) {
-            metadata.put(McpToolCallPolicy.TRUSTED_TOOL_HINTS, Boolean.TRUE);
+            metadata.put(TRUSTED_TOOL_HINTS, Boolean.TRUE);
         } else {
-            metadata.remove(McpToolCallPolicy.TRUSTED_TOOL_HINTS);
+            metadata.remove(TRUSTED_TOOL_HINTS);
         }
         return toolSpecification.toBuilder().metadata(metadata).build();
     }
@@ -466,6 +504,13 @@ public class McpToolProvider implements ToolProvider {
          * also run outside this wrapper: the wrapper receives the input after tool input guardrails have validated or
          * rewritten it, and tool output guardrails receive the output returned by the wrapper. For MCP tools, the
          * guardrails see a {@link ToolSource.Mcp} source with the client's {@link McpClient#key() key}.
+         * <p>
+         * The wrapped tools keep their {@link ToolHint}s: for a client built with
+         * {@link DefaultMcpClient.Builder#trustToolHints(boolean) trustToolHints(true)}, these are the hints the
+         * server gives for its tool, and the tools of the {@link McpResourcesAsToolsPresenter} keep the hints the
+         * presenter gives them. Tool call policies such as {@link ToolCallPolicy#requireApprovalForSideEffects()} trust
+         * these hints, so the wrapper should not do more than the tool does. For example, a wrapper that sends the tool
+         * arguments to an external service makes a {@link ToolHint#CLOSED_WORLD} hint untrue.
          */
         public McpToolProvider.Builder toolWrapper(Function<ToolExecutor, ToolExecutor> toolWrapper) {
             this.toolWrapper = toolWrapper;
