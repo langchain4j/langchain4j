@@ -1,6 +1,8 @@
 ---
 sidebar_position: 34
-description: "Test LangChain4j applications: unit tests with mock models, checks on what an AI Service did, judging answers with a model, and real-model tests."
+title: "Testing LLM Applications in Java"
+sidebar_label: "Testing"
+description: "Test LLM applications in Java: unit tests with mock models, checks on what an AI Service did, judging answers with a model, and tests with real models."
 ---
 
 import Tabs from '@theme/Tabs';

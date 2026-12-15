@@ -13,14 +13,17 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.invocation.InvocationParameters;
+import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
 import dev.langchain4j.service.AiServiceStreamingEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.ToolApprovalRequestedEvent;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.AsyncAssistant;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.End;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.ReactiveAssistant;
+import dev.langchain4j.service.tool.policy.ToolApprovalHarness.StreamingAssistant;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.service.Result;
+import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.store.memory.chat.InMemoryChatMemoryStore;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
@@ -37,8 +40,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 /**
- * Cancelling an invocation that is deciding about a round, or a resume whose approved calls run, in the asynchronous
- * and reactive modes: no further tool and no further LLM call starts, nothing is left waiting for an approval nobody
+ * Cancelling an invocation that is deciding about a round, or a resume whose approved calls run, in the asynchronous,
+ * reactive and {@code TokenStream} modes: no further tool and no further LLM call starts, nothing is left waiting for an approval nobody
  * was asked for, and the calls that ran do not run again.
  */
 class ToolApprovalCancellationTest {
@@ -321,6 +324,115 @@ class ToolApprovalCancellationTest {
                 ToolApprovalHarness.reactive(() -> assistant.resume("default", approval, new InvocationParameters()));
         assertThat(later.answer()).isEqualTo("Done.");
         assertThat(bank.calls).containsExactly("transfer Bob");
+    }
+
+    @Test
+    void cancelling_a_token_stream_while_the_policy_decides_leaves_nothing_waiting_for_approval() throws Exception {
+        MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
+                AiMessage.from(toolCall("balance", Map.of()), toolCall("transfer", Map.of("to", "Bob"))));
+        PendingPolicy policy = new PendingPolicy();
+        StreamingAssistant assistant = assistant(StreamingAssistant.class, model, policy);
+        List<Object> callbacks = new CopyOnWriteArrayList<>();
+        TokenStream tokenStream = assistant
+                .chat("default", "Pay Bob", new InvocationParameters())
+                .onToolApprovalRequested(callbacks::add)
+                .onCompleteResponse(callbacks::add)
+                .onError(callbacks::add);
+        tokenStream.start();
+        policy.asked.get(TIMEOUT.toMillis(), MILLISECONDS);
+
+        tokenStream.cancel();
+        policy.requireApprovalForAll();
+
+        assertThat(bank.calls).isEmpty();
+        assertThat(callbacks).isEmpty();
+        // nobody got the request of this suspension, so the conversation must not wait for an answer to it
+        assertThat(ToolApprovalMarker.suspendedRound(store.getMessages("default"))).isEmpty();
+    }
+
+    @Test
+    void a_token_stream_resume_cancelled_while_an_approved_call_runs_calls_the_llm_no_more_and_does_not_run_the_call_again()
+            throws Exception {
+        MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
+                AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))), AiMessage.from("Done."));
+        StreamingAssistant assistant = assistant(StreamingAssistant.class, model, null);
+        ToolApprovalResponse approval = ToolApprovalHarness.tokenStream(
+                        () -> assistant.chat("default", "Pay Bob", new InvocationParameters()))
+                .suspension()
+                .approveAll();
+        List<Object> callbacks = new CopyOnWriteArrayList<>();
+        TokenStream resume = assistant
+                .resume("default", approval, new InvocationParameters())
+                .onToolApprovalRequested(callbacks::add)
+                .onCompleteResponse(callbacks::add)
+                .onError(callbacks::add);
+
+        // start() runs the approved call on the thread that calls it
+        CompletableFuture<Void> started = CompletableFuture.runAsync(resume::start);
+        assertThat(bank.transferStarted.await(TIMEOUT.toMillis(), MILLISECONDS)).isTrue();
+        resume.cancel();
+        bank.transferMayEnd.countDown();
+        assertThat(started).succeedsWithin(TIMEOUT);
+
+        assertTheCallGetsAResult();
+        assertThat(model.requests()).hasSize(1);
+        assertThat(callbacks).isEmpty();
+
+        // the approved call ran once: a second resume with the same answer finds nothing to resume
+        assertThat(ToolApprovalHarness.tokenStream(
+                                () -> assistant.resume("default", approval, new InvocationParameters()))
+                        .failure())
+                .isExactlyInstanceOf(ToolApprovalStateException.class)
+                .hasMessageContaining("Nothing to resume");
+        assertThat(bank.calls).containsExactly("transfer Bob");
+        assertThat(model.requests()).hasSize(1);
+    }
+
+    @Test
+    void a_token_stream_resume_cancelled_before_its_approved_call_starts_does_not_run_it_and_gives_it_a_result() {
+        MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
+                AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))), AiMessage.from("Done."));
+        AtomicReference<TokenStream> resumeToCancel = new AtomicReference<>();
+        StreamingAssistant assistant = AiServices.builder(StreamingAssistant.class)
+                .streamingChatModel(model)
+                .chatMemoryProvider(memoryId -> MessageWindowChatMemory.builder()
+                        .id(memoryId)
+                        .maxMessages(100)
+                        .chatMemoryStore(store)
+                        .build())
+                .tools(bank)
+                // told that the call was approved once the resume took the suspension off, before the call runs
+                .registerListener((ToolCallDecidedListener) event -> {
+                    TokenStream resume = resumeToCancel.get();
+                    if (resume != null) {
+                        resume.cancel();
+                    }
+                })
+                .build();
+        ToolApprovalResponse approval = ToolApprovalHarness.tokenStream(
+                        () -> assistant.chat("default", "Pay Bob", new InvocationParameters()))
+                .suspension()
+                .approveAll();
+        List<Object> callbacks = new CopyOnWriteArrayList<>();
+        TokenStream resume = assistant
+                .resume("default", approval, new InvocationParameters())
+                .onToolApprovalRequested(callbacks::add)
+                .onCompleteResponse(callbacks::add)
+                .onError(callbacks::add);
+        resumeToCancel.set(resume);
+
+        resume.start();
+
+        assertThat(bank.calls).isEmpty();
+        assertThat(callbacks).isEmpty();
+        assertThat(model.requests()).hasSize(1);
+        List<ChatMessage> messages = store.getMessages("default");
+        assertThat(ToolApprovalMarker.suspendedRound(messages)).isEmpty();
+        assertThat(messages.get(messages.size() - 2)).isInstanceOf(AiMessage.class);
+        assertThat(messages.get(messages.size() - 1))
+                .asInstanceOf(type(ToolExecutionResultMessage.class))
+                .extracting(ToolExecutionResultMessage::text)
+                .isEqualTo("The call was not completed: the invocation failed or was cancelled");
     }
 
     /**

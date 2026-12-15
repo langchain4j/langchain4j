@@ -33,35 +33,31 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
      * Invokes the agent, reports the invocation to its listeners with the response of the model it called, and
      * registers the messages it exchanged in the context of the scope. Everything happens on the calling thread,
      * which for an asynchronous agent is the thread of its executor.
+     *
+     * @param compensated whether the tools the agent executes during this invocation take part in the cross-agent
+     *                    compensation, which the invocation of the workflow invoking the agent decided (see
+     *                    {@link CrossAgentCompensation}). The agent cannot tell it: it can be a subagent of several
+     *                    workflows, and it only knows the last one that got it.
      */
-    default Object invoke(DefaultAgenticScope agenticScope, Object agent, AgentInvocationArguments args)
+    default Object invoke(DefaultAgenticScope agenticScope, Object agent, AgentInvocationArguments args, boolean compensated)
             throws AgentInvocationException {
         AgentListener listener = listener();
         beforeAgentInvocation(listener, agenticScope, this, args.namedArgs());
         AgentModelResponse modelResponse = new AgentModelResponse();
-        Object result = internalInvoke(agenticScope, listener, agent, args, modelResponse);
-        afterAgentInvocation(
-                listener,
-                new AgentResponse(
-                        agenticScope,
-                        this,
-                        args.namedArgs(),
-                        result,
-                        modelResponse.chatRequest(),
-                        modelResponse.chatResponse(),
-                        modelResponse.decisionResponse()));
+        Object result = internalInvoke(agenticScope, listener, agent, args, modelResponse, compensated);
+        afterAgentInvocation(listener, new AgentResponse(agenticScope, this, args.namedArgs(), result,
+                modelResponse.chatRequest(), modelResponse.chatResponse(), modelResponse.decisionResponse()));
         agenticScope.registerContext(this, agent, modelResponse.lastUserMessage(), result);
         return result;
     }
 
-    private Object internalInvoke(
-            DefaultAgenticScope agenticScope,
-            AgentListener listener,
-            Object agent,
-            AgentInvocationArguments args,
-            AgentModelResponse modelResponse) {
+    private Object internalInvoke(DefaultAgenticScope agenticScope, AgentListener listener, Object agent, AgentInvocationArguments args,
+                                  AgentModelResponse modelResponse, boolean compensated) {
         Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> callerParameters = LangChain4jManaged.current();
-        LangChain4jManaged.setCurrent(managedParameters(agenticScope, modelResponse));
+        LangChain4jManaged.setCurrent(compensated
+                ? Map.of(AgenticScope.class, agenticScope, AgentModelResponse.class, modelResponse,
+                        CrossAgentCompensation.class, CrossAgentCompensation.ENABLED)
+                : Map.of(AgenticScope.class, agenticScope, AgentModelResponse.class, modelResponse));
         try {
             return method().invoke(agent, args.positionalArgs());
         } catch (Exception e) {

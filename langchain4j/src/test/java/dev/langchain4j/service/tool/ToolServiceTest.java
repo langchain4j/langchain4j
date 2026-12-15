@@ -18,7 +18,12 @@ import dev.langchain4j.exception.ToolExecutionException;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.ChatRequestParameters;
+import dev.langchain4j.model.chat.request.ToolChoice;
+import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
+import dev.langchain4j.observability.api.listener.AiServiceRequestIssuedListener;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
 import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.tool.ToolService.CompensableToolExecution;
@@ -37,6 +42,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ToolServiceTest {
@@ -320,6 +326,60 @@ class ToolServiceTest {
                 .returnBehaviors(new HashMap<>())
                 .dynamicToolProviders(List.of(dynamicProvider))
                 .build();
+    }
+
+    @ParameterizedTest
+    @CsvSource({",AUTO", "REQUIRED,REQUIRED"})
+    void requests_after_a_round_of_tools_default_to_the_parameters_of_the_tool_context(
+            ToolChoice toolChoiceOfTheInvocation, ToolChoice expectedToolChoice) {
+        ToolSpecification lookup = ToolSpecification.builder().name("lookup").build();
+        ToolServiceContext toolServiceContext = ToolServiceContext.builder()
+                .effectiveTools(List.of(lookup))
+                .availableTools(List.of(lookup))
+                .toolExecutors(Map.of("lookup", (request, memoryId) -> "found"))
+                .requestParametersAfterTools(ChatRequestParameters.builder()
+                        .toolChoice(ToolChoice.AUTO)
+                        .build())
+                .build();
+        AiServiceContext context = AiServiceContext.create(Object.class);
+        List<ChatRequest> issued = new ArrayList<>();
+        context.eventListenerRegistrar.register((AiServiceRequestIssuedListener) event -> issued.add(event.request()));
+        UserMessage userMessage = UserMessage.from("Look it up");
+        ChatResponse responseCallingTheTool = ChatResponse.builder()
+                .aiMessage(AiMessage.from(ToolExecutionRequest.builder()
+                        .id("1")
+                        .name("lookup")
+                        .arguments("{}")
+                        .build()))
+                .build();
+        List<ChatRequest> sent = new ArrayList<>();
+
+        ToolServiceResult result = context.toolService.executeInferenceAndToolsLoop(
+                context,
+                "default",
+                responseCallingTheTool,
+                // the parameters of the invocation win over the ones of the context
+                ChatRequestParameters.builder()
+                        .toolSpecifications(lookup)
+                        .toolChoice(toolChoiceOfTheInvocation)
+                        .build(),
+                new ArrayList<>(List.of(userMessage)),
+                null,
+                InvocationContext.builder().userMessage(userMessage).build(),
+                toolServiceContext,
+                request -> {
+                    sent.add(request);
+                    return ChatResponse.builder().aiMessage(AiMessage.from("Found")).build();
+                });
+
+        assertThat(result.finalResponse().aiMessage().text()).isEqualTo("Found");
+        assertThat(sent)
+                .singleElement()
+                .extracting(request -> request.parameters().toolChoice())
+                .isEqualTo(expectedToolChoice);
+        assertThat(sent.get(0).parameters().toolSpecifications()).containsExactly(lookup);
+        // the event carries the request that is sent
+        assertThat(issued).containsExactlyElementsOf(sent);
     }
 
     @Test

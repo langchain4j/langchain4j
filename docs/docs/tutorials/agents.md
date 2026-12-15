@@ -1,12 +1,14 @@
 ---
 sidebar_position: 7
-description: "Build agentic AI applications in Java with the langchain4j-agentic module: workflows, supervisor agents, custom patterns, A2A and MCP."
+title: "Agents and Agentic AI in Java"
+sidebar_label: "Agents and Agentic AI"
+description: "Build AI agents in Java with the langchain4j-agentic module: sequential, parallel and loop workflows, supervisor agents, human-in-the-loop, A2A and MCP."
 ---
 
 # Agents and Agentic AI
 
 :::note
-This section describes how to build agentic AI applications using the `langchain4j-agentic` module. Please note that the whole module has to be considered experimental and is subject to change in future releases.
+This section describes how to build agentic AI applications using the `langchain4j-agentic` module. Like most LangChain4j integration modules, the agentic modules have a `-beta` version: their API can still change in a future release.
 :::
 
 ## Agentic systems
@@ -949,6 +951,14 @@ UntypedAgent transferWorkflow = AgenticServices.sequenceBuilder()
 ```
 
 If `notificationAgent` throws an exception, the tools invoked by `creditAgent` and `debitAgent` that have compensating actions will be compensated in reverse chronological order (last executed first).
+
+The flag covers everything that the workflow invokes, also through the workflows nested in it, which do not need the flag themselves. A workflow that is invoked on its own compensates only if it has the flag itself.
+
+An agent can be a subagent of several workflows. Its tools are compensated only when it runs inside a workflow built with `compensateOnError(true)`, directly or through an enclosing workflow, or when the agent itself is built with it. This is decided each time the agent is invoked: the same agent is compensated in the workflows that have the flag, and not in the others. The same holds for a workflow that is a subagent of several workflows.
+
+An agent built with `compensateOnError(true)`, or declared with `@Agent(compensateOnError = true)`, compensates wherever it runs: when one of its own tools fails, the tool calls with a compensating action that it made before are rolled back, also in a workflow without the flag.
+
+A failure starts the compensation only where it is enabled: when the agent or the tool that fails was invoked by a workflow that compensates, or when the tool that fails belongs to an agent built with the flag. So when a workflow without the flag contains a nested workflow with it, a failure inside the nested workflow is compensated, while a failure of another agent of the outer workflow, after the nested one completed, rolls nothing back.
 
 A failing tool also starts the compensation, as soon as it fails: whether its error is sent to the LLM, or it fails the agent (for example with `ToolExecutionErrorHandler.failInvocation()`). This happens before the [error handler](#error-handling) of the agentic system decides how to go on, so the tools stay rolled back even if the error handler recovers with `ErrorRecoveryResult.retry()` or `ErrorRecoveryResult.result(...)`. When the error is sent to the LLM, no error handler runs: the agent and the agentic system go on, also to a successful end, with those tools rolled back. For example, if a tool of an agent fails, its error is sent to the LLM, and the LLM then calls that tool again with success, the tool calls with a compensating action that all agents (including this one) made before the failure are undone right away, and the workflow goes on. A retried agent runs again, but the agents that ran before it are not run again, so their tools are not called again.
 
@@ -3911,6 +3921,8 @@ A planner asked again in this way can find that all its subagents had completed.
 All of this is kept in the state of the `AgenticScope`, under keys reserved to the framework that start with `__planner_state_`, from the first step of a call until it ends. An agent reading the state of the scope can see them, but they are not part of the input map that an untyped agent receives, so they are not recorded with its invocation either.
 
 Resuming is at-least-once: a subagent that was running when the scope was last saved runs again, so a subagent with side effects should be idempotent. The [compensating actions](#cross-agent-compensation) do not cover this case: the tool calls to compensate are kept in memory only, so after a restart the ones made before it are not compensated. The subagents that completed are not invoked again. What each pattern does when it is resumed in the middle of a run is the following:
+
+When several instances of an application share the store, two of them can resume the same call at once, for example after a redelivered message. A store can prevent this by returning `true` from `AgenticScopeStore.checksVersion()` and implementing `save(key, scope, expectedVersion)`, saving the scope only when the copy it holds still has `expectedVersion` and returning `false` otherwise. The registry then saves each scope with a version, and the first instance to save goes on while the call of the other one fails with an `AgenticScopeConflictException`. By default stores don't check versions: the last save wins, as before, and the saved scopes have no version.
 
 | Pattern | When resumed |
 |---|---|

@@ -17,7 +17,7 @@ You can use Valkey with LangChain4j in plain Java or Spring Boot applications.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-valkey</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -27,7 +27,7 @@ You can use Valkey with LangChain4j in plain Java or Spring Boot applications.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-valkey-spring-boot-starter</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -35,13 +35,15 @@ Or, you can use BOM to manage dependencies consistently:
 
 ```xml
 <dependencyManagement>
-    <dependency>
-        <groupId>dev.langchain4j</groupId>
-        <artifactId>langchain4j-community-bom</artifactId>
-        <version>${latest version here}</version>
-        <type>pom</type>
-        <scope>import</scope>
-    </dependency>
+    <dependencies>
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-community-bom</artifactId>
+            <version>1.25.0-beta35</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+    </dependencies>
 </dependencyManagement>
 ```
 

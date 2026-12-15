@@ -1,5 +1,6 @@
 ---
 sidebar_position: 19
+description: "Use PostgreSQL with pgvector as an embedding store in Java: Maven and Gradle setup, all builder parameters, a complete RAG example, and hybrid (vector + keyword) search."
 ---
 
 # PGVector
