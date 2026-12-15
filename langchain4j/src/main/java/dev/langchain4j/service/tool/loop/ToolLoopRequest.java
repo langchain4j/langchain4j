@@ -5,11 +5,6 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.internal.ValidationUtils.ensureTrue;
 
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
-import java.util.stream.Stream;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
@@ -24,6 +19,11 @@ import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -192,7 +192,8 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
     ToolLoopObserver observer();
 
     /**
-     * Returns the future the caller cancels to stop this invocation.
+     * Returns the future the caller cancels to stop this invocation. Canceling it also cancels
+     * the future returned by {@link ToolLoopRunner#run}. Completing it normally does not stop the run.
      *
      * @since 1.26.0
      */
@@ -532,7 +533,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
             return new DefaultToolLoopRequest(this, ToolLoopOperations.from(executionProfile));
         }
 
-        Optional<StaticToolResolver> resolver() {
+        Optional<StaticToolResolver> effectiveStaticToolResolver() {
             return (reusingToolsOf == null)
                     ? Optional.of(Objects.requireNonNullElse(staticToolResolver, NO_TOOLS))
                     : Optional.empty();
@@ -595,7 +596,7 @@ record DefaultToolLoopRequest(
                 Optional.ofNullable(builder.chatMemory),
                 Optional.ofNullable(builder.userMessageForModel),
                 builder.invocationParameters(),
-                builder.resolver(),
+                builder.effectiveStaticToolResolver(),
                 Optional.ofNullable(builder.reusingToolsOf),
                 List.copyOf(ensureNotNull(builder.dynamicToolProviders, "dynamicToolProviders")),
                 Optional.ofNullable(builder.userMessageForReview),

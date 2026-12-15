@@ -80,12 +80,12 @@ class FrameworkWholeLoopDelegationTest {
     };
 
     @AfterEach
-    void shutdownExecutor() {
+    void shutDownFrameworkExecutor() {
         frameworkExecutor.shutdownNow();
     }
 
     /** The tools of one invocation, as a framework builds them. */
-    private ToolServiceContext frameworkToolServiceContext() {
+    private ToolServiceContext buildFrameworkToolContext() {
         return ToolServiceContext.builder()
                 .effectiveTools(List.of(LOOKUP))
                 .availableTools(List.of(LOOKUP))
@@ -93,7 +93,7 @@ class FrameworkWholeLoopDelegationTest {
                 .build();
     }
 
-    private static ChatMemory memoryWithUserMessage() {
+    private static ChatMemory createMemoryWithUserMessage() {
         ChatMemory memory =
                 MessageWindowChatMemory.builder().id(MEMORY_ID).maxMessages(10).build();
         memory.add(USER_MESSAGE);
@@ -103,7 +103,7 @@ class FrameworkWholeLoopDelegationTest {
     @Test
     void a_blocking_invocation_runs_the_tools_and_calls_the_model_of_the_framework_until_the_final_answer() {
         AiServiceContext context = AiServiceContext.create(Assistant.class);
-        ChatMemory memory = memoryWithUserMessage();
+        ChatMemory memory = createMemoryWithUserMessage();
         MockChatModel frameworkModel = MockChatModel.thatResponds("It was found");
         List<ChatRequest> frameworkRequests = new CopyOnWriteArrayList<>();
 
@@ -115,7 +115,7 @@ class FrameworkWholeLoopDelegationTest {
                 new ArrayList<>(memory.messages()),
                 memory,
                 INVOCATION,
-                frameworkToolServiceContext(),
+                buildFrameworkToolContext(),
                 request -> {
                     frameworkRequests.add(request);
                     return frameworkModel.chat(request);
@@ -148,7 +148,7 @@ class FrameworkWholeLoopDelegationTest {
     void a_token_stream_runs_the_tools_and_calls_the_model_again_on_the_thread_the_framework_delivers_the_response_on()
             throws Exception {
         AiServiceContext context = AiServiceContext.create(Assistant.class);
-        ChatMemory memory = memoryWithUserMessage();
+        ChatMemory memory = createMemoryWithUserMessage();
         context.initChatMemories(memory);
         MockStreamingChatModel model =
                 MockStreamingChatModel.thatResponds(AiMessage.from(LOOKUP_CALL), AiMessage.from("It was found"));
@@ -156,7 +156,7 @@ class FrameworkWholeLoopDelegationTest {
 
         AiServiceTokenStream tokenStream = new AiServiceTokenStream(AiServiceTokenStreamParameters.builder()
                 .messages(new ArrayList<>(memory.messages()))
-                .toolServiceContext(frameworkToolServiceContext())
+                .toolServiceContext(buildFrameworkToolContext())
                 .context(context)
                 .invocationContext(INVOCATION)
                 .streamingChatModel(frameworkModel)

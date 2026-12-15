@@ -2513,17 +2513,9 @@ public class ToolService {
                 continue;
             }
 
-            ToolExecution toolExecution = ToolExecution.builder()
-                    .request(request)
-                    .result(result)
-                    .invocationContext(invocationContext)
-                    .resultReplaced(call.isResultReplaced())
-                    .build();
-            toolExecutions.add(toolExecution);
-
-            fireToolExecutedEvent(invocationContext, request, toolExecution, registrar);
-
-            reportCompensableToolExecution(call, invocationContext);
+            var execution = buildToolExecution(call, invocationContext);
+            toolExecutions.add(execution);
+            reportExecutedCall(call, execution, invocationContext, registrar);
 
             anyToolErrored = anyToolErrored || result.isError();
             returnBehaviors.add(toolServiceContext.returnBehavior(request.name()));
@@ -2534,6 +2526,44 @@ public class ToolService {
         }
 
         return new ToolResultsOutcome(anyToolErrored, returnBehaviors, resultMessages);
+    }
+
+    /**
+     * Records eager calls after a model or gatekeeper failure. Each tool still reports its own outcome
+     * and successful calls still register their compensating actions. The failure that ended the run
+     * does not signal a tool error to the workflow, even when a tool also failed.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public void recordEagerToolResultsWithoutErrorSignal(
+            ToolExecutionRound.Outcome outcome,
+            InvocationContext invocationContext,
+            AiServiceListenerRegistrar registrar) {
+        for (var call : ToolExecutionRound.callsOf(outcome)) {
+            if (!call.notRun()) {
+                var execution = buildToolExecution(call, invocationContext);
+                reportExecutedCall(call, execution, invocationContext, registrar);
+            }
+        }
+    }
+
+    private static ToolExecution buildToolExecution(ToolExecutionRoundCall call, InvocationContext invocationContext) {
+        return ToolExecution.builder()
+                .request(call.request())
+                .result(call.result())
+                .invocationContext(invocationContext)
+                .resultReplaced(call.isResultReplaced())
+                .build();
+    }
+
+    private void reportExecutedCall(
+            ToolExecutionRoundCall call,
+            ToolExecution execution,
+            InvocationContext invocationContext,
+            AiServiceListenerRegistrar registrar) {
+        fireToolExecutedEvent(invocationContext, call.request(), execution, registrar);
+        reportCompensableToolExecution(call, invocationContext);
     }
 
     /**
@@ -3513,7 +3543,7 @@ public class ToolService {
                 .orElse("the request was stopped");
         for (ToolExecutionRoundCall call : calls) {
             if (call.result() == null) {
-                results.add(notExecutedToolResultMessage(call.request(), cause));
+                results.add(buildSkippedToolResultMessage(call.request(), cause));
             } else {
                 ToolExecutionResultMessage endedResult = endedResults.next();
                 results.add(call.failed() ? failedToolResultMessage(call.request(), toolExecutors) : endedResult);
@@ -3541,7 +3571,8 @@ public class ToolService {
                 + ", so the request was stopped";
     }
 
-    private static ToolExecutionResultMessage notExecutedToolResultMessage(ToolExecutionRequest request, String cause) {
+    private static ToolExecutionResultMessage buildSkippedToolResultMessage(
+            ToolExecutionRequest request, String cause) {
         return ToolExecutionResultMessage.builder()
                 .id(request.id())
                 .toolName(request.name())
@@ -4276,7 +4307,8 @@ public class ToolService {
         var round = (decidedRound != null)
                 ? decidedRound
                 : startRound(toolServiceContext, invocationContext, listenerRegistrar);
-        return executeTools(round, aiMessage.toolExecutionRequests(), compensableExecutions, chatMemory, messages);
+        return executeToolsOrThrow(
+                round, aiMessage.toolExecutionRequests(), compensableExecutions, chatMemory, messages);
     }
 
     /**
@@ -4286,7 +4318,7 @@ public class ToolService {
      * @since 1.26.0
      */
     @Internal
-    public ToolExecutionRound.Outcome executeTools(
+    public ToolExecutionRound.Outcome executeToolsOrThrow(
             ToolExecutionRound round,
             List<ToolExecutionRequest> toolRequests,
             @Nullable List<CompensableToolExecution> compensableExecutions,
@@ -4301,6 +4333,37 @@ public class ToolService {
             throwUnchecked(error);
         });
         return round.complete();
+    }
+
+    /**
+     * Runs the calls synchronously and leaves failure handling and compensation to the runner.
+     * The caller checks cancellation before processing the outcome, including its first error.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public ToolExecutionRound.Outcome executeToolsAndCollectOutcome(
+            ToolExecutionRound round, List<ToolExecutionRequest> calls) {
+        if ((executor != null) && (calls.size() > 1)) {
+            var worker = CapturedContextSupport.restoringIn(executor, round.invocationContext());
+            var dispatched = IntStream.range(0, calls.size())
+                    .mapToObj(i -> round.executeToolAsync(i, calls.get(i), null, null, worker))
+                    .toList();
+            // Joining each call keeps an earlier ordinary failure from hiding a later fatal error.
+            for (var execution : dispatched) {
+                try {
+                    execution.join();
+                } catch (CompletionException | CancellationException failure) {
+                    if (unwrapCompletionException(failure) instanceof VirtualMachineError fatal) {
+                        throw fatal;
+                    }
+                    // The round recorded this failure. Still wait for the other calls before cleanup.
+                }
+            }
+        } else {
+            executeSequentially(calls, round);
+        }
+        return round.buildSettledOutcome();
     }
 
     private static void throwUnchecked(Throwable error) {
@@ -4515,7 +4578,7 @@ public class ToolService {
         }
     }
 
-    private CompletableFuture<ToolExecutionResult> executeToolAsync(
+    CompletableFuture<ToolExecutionResult> executeToolAsync(
             InvocationContext invocationContext,
             Map<String, ToolExecutor> toolExecutors,
             ToolExecutionRound round,
@@ -4713,7 +4776,8 @@ public class ToolService {
     private static Optional<Throwable> executeSequentially(
             List<ToolExecutionRequest> toolRequests, ToolExecutionRound round) {
         Throwable error = null;
-        for (int i = 0; (i < toolRequests.size()) && (error == null); i++) {
+        // Only the runner supplies a cancellation signal. Legacy blocking and resume rounds have none.
+        for (int i = 0; (i < toolRequests.size()) && (error == null) && !round.isCancelled(); i++) {
             try {
                 round.executeTool(i, toolRequests.get(i), null, null);
             } catch (VirtualMachineError e) {
@@ -4997,6 +5061,26 @@ public class ToolService {
                 .isError(true)
                 .resultText(errorHandlerResult.text())
                 .build();
+    }
+
+    /**
+     * Builds one result per stored call after cancellation, including the calls that never started.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public List<ToolExecutionResultMessage> buildResultMessagesAfterCancellation(ToolExecutionRound.Outcome outcome) {
+        return ToolExecutionRound.callsOf(outcome).stream()
+                .map(call -> {
+                    if (call.result() != null) {
+                        return toResultMessage(call);
+                    } else if (call.failed()) {
+                        return failedToolResultMessage(call.request(), true);
+                    } else {
+                        return cancelledResultMessage(call.request());
+                    }
+                })
+                .toList();
     }
 
     /**

@@ -10,7 +10,7 @@ import dev.langchain4j.Experimental;
  * @since 1.26.0
  */
 @Experimental
-public sealed interface ToolCallResponseVerdict permits Proceed, Failure {
+public sealed interface ToolCallResponseVerdict permits ProceedVerdict, FailVerdict {
 
     /**
      * Allows the next check or tool call policy decision.
@@ -18,7 +18,7 @@ public sealed interface ToolCallResponseVerdict permits Proceed, Failure {
      * @since 1.26.0
      */
     static ToolCallResponseVerdict proceed() {
-        return Proceed.INSTANCE;
+        return ProceedVerdict.INSTANCE;
     }
 
     /**
@@ -27,16 +27,16 @@ public sealed interface ToolCallResponseVerdict permits Proceed, Failure {
      * @since 1.26.0
      */
     static ToolCallResponseVerdict fail(RuntimeException error) {
-        return new Failure(error);
+        return new FailVerdict(error);
     }
 }
 
-record Proceed() implements ToolCallResponseVerdict {
-    static final Proceed INSTANCE = new Proceed();
+record ProceedVerdict() implements ToolCallResponseVerdict {
+    static final ProceedVerdict INSTANCE = new ProceedVerdict();
 }
 
-record Failure(RuntimeException error) implements ToolCallResponseVerdict {
-    Failure {
+record FailVerdict(RuntimeException error) implements ToolCallResponseVerdict {
+    FailVerdict {
         ensureNotNull(error, "error");
     }
 }

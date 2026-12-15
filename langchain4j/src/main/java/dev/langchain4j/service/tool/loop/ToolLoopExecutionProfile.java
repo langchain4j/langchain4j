@@ -3,8 +3,6 @@ package dev.langchain4j.service.tool.loop;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static java.util.concurrent.CompletableFuture.completedFuture;
 
-import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
@@ -16,8 +14,11 @@ import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionRound;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
+import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -37,7 +38,7 @@ public sealed interface ToolLoopExecutionProfile permits ToolLoopOperations {
      * @since 1.26.0
      */
     static ToolLoopExecutionProfile sync() {
-        return Sync.INSTANCE;
+        return SyncProfile.INSTANCE;
     }
 
     /**
@@ -49,7 +50,7 @@ public sealed interface ToolLoopExecutionProfile permits ToolLoopOperations {
      * @since 1.26.0
      */
     static ToolLoopExecutionProfile async() {
-        return Async.INSTANCE;
+        return AsyncProfile.INSTANCE;
     }
 
     /**
@@ -61,11 +62,12 @@ public sealed interface ToolLoopExecutionProfile permits ToolLoopOperations {
      * @since 1.26.0
      */
     static ToolLoopExecutionProfile asyncDecisionsOnly() {
-        return AsyncDecisionsOnly.INSTANCE;
+        return AsyncDecisionsOnlyProfile.INSTANCE;
     }
 }
 
-sealed interface ToolLoopOperations extends ToolLoopExecutionProfile permits Sync, Async, AsyncDecisionsOnly {
+sealed interface ToolLoopOperations extends ToolLoopExecutionProfile
+        permits SyncProfile, AsyncProfile, AsyncDecisionsOnlyProfile {
 
     static ToolLoopOperations from(ToolLoopExecutionProfile profile) {
         // The sealed ToolLoopExecutionProfile permits only ToolLoopOperations as a direct subtype.
@@ -73,16 +75,16 @@ sealed interface ToolLoopOperations extends ToolLoopExecutionProfile permits Syn
     }
 
     // All defaults use the synchronous contracts.
-    default CompletableFuture<List<ChatMessage>> messages(ChatMemory memory) {
+    default CompletableFuture<List<ChatMessage>> readMessages(ChatMemory memory) {
         return completedFuture(memory.messages());
     }
 
-    default CompletableFuture<Void> add(ChatMemory memory, List<ChatMessage> messages) {
+    default CompletableFuture<Void> addMessages(ChatMemory memory, List<ChatMessage> messages) {
         messages.forEach(memory::add);
         return completedFuture(null);
     }
 
-    default CompletableFuture<List<ToolCallWithStatus>> decide(
+    default CompletableFuture<List<ToolCallWithStatus>> decideRound(
             RoundContext context, ToolCallPolicy policy, AiMessage message, List<ChatMessage> messages) {
         return completedFuture(context.service()
                 .decideRound(
@@ -95,18 +97,41 @@ sealed interface ToolLoopOperations extends ToolLoopExecutionProfile permits Syn
                         context.request().config().eventListenerRegistrar()));
     }
 
-    default CompletableFuture<ToolExecutionRound.Outcome> execute(
-            RoundContext context, List<ToolExecutionRequest> calls) {
-        return completedFuture(context.service()
-                .executeTools(
-                        context.round(),
-                        calls,
-                        context.compensableExecutions(),
-                        context.request().chatMemory().orElse(null),
-                        context.history()));
+    default boolean canProfileStartEagerly(RoundContext context) {
+        return context.request().config().toolExecutor().isPresent();
     }
 
-    default CompletableFuture<Void> compensate(
+    default CompletableFuture<?> startTool(RoundContext context, int position, ToolExecutionRequest call) {
+        // Only rounds with an eager start reach this method, and eager starts require a configured executor here.
+        var executor = CapturedContextSupport.restoringIn(
+                context.request().config().toolExecutor().orElseThrow(),
+                context.request().invocationContext());
+        return context.round().executeToolAsync(position, call, null, null, executor);
+    }
+
+    default CompletableFuture<Void> storeMissingSuspensionResults(ChatMemory memory, AiMessage message) {
+        return ToolApprovalMarker.storeMissingResultsForCanceledSuspension(memory, message);
+    }
+
+    default CompletableFuture<Void> compensateOnCancellation(
+            RoundContext context, ToolExecutionRound.@Nullable Outcome uncollected) {
+        context.service()
+                .compensateOnCancellation(
+                        uncollected,
+                        List.of(),
+                        context.compensableExecutions(),
+                        context.request().chatMemory().orElse(null),
+                        context.request().invocationContext(),
+                        context.request().config().eventListenerRegistrar());
+        return completedFuture(null);
+    }
+
+    default CompletableFuture<ToolExecutionRound.Outcome> executeTools(
+            RoundContext context, List<ToolExecutionRequest> calls) {
+        return completedFuture(context.service().executeToolsAndCollectOutcome(context.round(), calls));
+    }
+
+    default CompletableFuture<Void> compensateIfNeeded(
             RoundContext context, ToolExecutionRound.Outcome outcome, ToolService.ToolResultsOutcome results) {
         context.service()
                 .compensateIfNeeded(
@@ -121,7 +146,8 @@ sealed interface ToolLoopOperations extends ToolLoopExecutionProfile permits Syn
         return completedFuture(null);
     }
 
-    default CompletableFuture<Void> fail(RoundContext context, List<ToolExecutionRequest> stored, Throwable error) {
+    default CompletableFuture<Void> failRound(
+            RoundContext context, List<ToolExecutionRequest> stored, Throwable error) {
         context.round()
                 .failBeforeRethrow(
                         stored,
@@ -146,28 +172,33 @@ sealed interface ToolLoopOperations extends ToolLoopExecutionProfile permits Syn
             ToolServiceContext tools,
             ToolExecutionRound round,
             @Nullable List<ToolService.CompensableToolExecution> compensableExecutions,
-            List<ChatMessage> history) {}
-}
+            List<ChatMessage> history) {
 
-enum Sync implements ToolLoopOperations {
-    INSTANCE
-}
-
-enum AsyncDecisionsOnly implements ToolLoopOperations {
-    INSTANCE;
-
-    @Override
-    public CompletableFuture<List<ToolCallWithStatus>> decide(
-            RoundContext context, ToolCallPolicy policy, AiMessage message, List<ChatMessage> messages) {
-        return Async.INSTANCE.decide(context, policy, message, messages);
+        boolean isCanceled() {
+            return request.cancellation().isCancelled();
+        }
     }
 }
 
-enum Async implements ToolLoopOperations {
+enum SyncProfile implements ToolLoopOperations {
+    INSTANCE
+}
+
+enum AsyncDecisionsOnlyProfile implements ToolLoopOperations {
     INSTANCE;
 
     @Override
-    public CompletableFuture<List<ToolCallWithStatus>> decide(
+    public CompletableFuture<List<ToolCallWithStatus>> decideRound(
+            RoundContext context, ToolCallPolicy policy, AiMessage message, List<ChatMessage> messages) {
+        return AsyncProfile.INSTANCE.decideRound(context, policy, message, messages);
+    }
+}
+
+enum AsyncProfile implements ToolLoopOperations {
+    INSTANCE;
+
+    @Override
+    public CompletableFuture<List<ToolCallWithStatus>> decideRound(
             RoundContext context, ToolCallPolicy policy, AiMessage message, List<ChatMessage> messages) {
         return context.service()
                 .decideRoundAsync(
@@ -181,29 +212,57 @@ enum Async implements ToolLoopOperations {
     }
 
     @Override
-    public CompletableFuture<List<ChatMessage>> messages(ChatMemory memory) {
+    public CompletableFuture<List<ChatMessage>> readMessages(ChatMemory memory) {
         return failOnThrow(memory, "messagesAsync()", memory::messagesAsync);
     }
 
     @Override
-    public CompletableFuture<Void> add(ChatMemory memory, List<ChatMessage> messages) {
+    public CompletableFuture<Void> addMessages(ChatMemory memory, List<ChatMessage> messages) {
         return failOnThrow(memory, "addAsync(List)", () -> memory.addAsync(messages));
     }
 
     @Override
-    public CompletableFuture<ToolExecutionRound.Outcome> execute(
-            RoundContext context, List<ToolExecutionRequest> calls) {
+    public boolean canProfileStartEagerly(RoundContext context) {
+        return true;
+    }
+
+    @Override
+    public CompletableFuture<?> startTool(RoundContext context, int position, ToolExecutionRequest call) {
         var executor = CapturedContextSupport.restoringIn(
                 context.service().effectiveToolExecutor(), context.request().invocationContext());
-        for (int i = 0; i < calls.size(); i++) {
-            context.round().startTool(i, calls.get(i), null, null, executor);
-        }
+        return context.round().startToolWithCancelableDispatch(position, call, executor);
+    }
 
+    @Override
+    public CompletableFuture<ToolExecutionRound.Outcome> executeTools(
+            RoundContext context, List<ToolExecutionRequest> calls) {
+        for (int i = 0; (i < calls.size()) && !context.isCanceled(); i++) {
+            startTool(context, i, calls.get(i));
+        }
         return context.round().completeAsync();
     }
 
     @Override
-    public CompletableFuture<Void> compensate(
+    public CompletableFuture<Void> storeMissingSuspensionResults(ChatMemory memory, AiMessage message) {
+        return ToolApprovalMarker.storeMissingResultsAsync(memory, message);
+    }
+
+    @Override
+    public CompletableFuture<Void> compensateOnCancellation(
+            RoundContext context, ToolExecutionRound.@Nullable Outcome uncollected) {
+        return context.service()
+                .compensateOnCancellationAsync(
+                        uncollected,
+                        List.of(),
+                        context.compensableExecutions(),
+                        context.request().chatMemory().orElse(null),
+                        null,
+                        context.request().invocationContext(),
+                        context.request().config().eventListenerRegistrar());
+    }
+
+    @Override
+    public CompletableFuture<Void> compensateIfNeeded(
             RoundContext context, ToolExecutionRound.Outcome outcome, ToolService.ToolResultsOutcome results) {
         return context.service()
                 .compensateIfNeededAsync(
@@ -217,7 +276,7 @@ enum Async implements ToolLoopOperations {
     }
 
     @Override
-    public CompletableFuture<Void> fail(RoundContext context, List<ToolExecutionRequest> stored, Throwable error) {
+    public CompletableFuture<Void> failRound(RoundContext context, List<ToolExecutionRequest> stored, Throwable error) {
         return context.round()
                 .failBeforeRethrowAsync(
                         stored,

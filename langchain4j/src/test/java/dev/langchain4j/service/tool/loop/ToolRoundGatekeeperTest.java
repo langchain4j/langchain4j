@@ -2,8 +2,8 @@ package dev.langchain4j.service.tool.loop;
 
 import static dev.langchain4j.service.tool.loop.ScriptedModel.ANSWER;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.USER;
-import static dev.langchain4j.service.tool.loop.ScriptedModel.call;
-import static dev.langchain4j.service.tool.loop.ScriptedModel.calls;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.responseWithToolCalls;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.toolCall;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
@@ -19,7 +19,7 @@ import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.provider.MethodSource;
 
 @ParameterizedClass
-@MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#profiles")
+@MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#executionProfiles")
 class ToolRoundGatekeeperTest {
 
     @Parameter
@@ -27,7 +27,8 @@ class ToolRoundGatekeeperTest {
 
     private final ToolLoopRunner runner = ToolLoopRunner.instance();
 
-    private static ToolRoundGatekeeper check(Function<ToolCallResponse, ToolCallResponseVerdict> decision) {
+    private static ToolRoundGatekeeper responseGatekeeper(
+            Function<ToolCallResponse, ToolCallResponseVerdict> decision) {
         return new ToolRoundGatekeeper() {
             @Override
             public ToolCallResponseVerdict decideOnResponse(ToolCallResponse response) {
@@ -40,13 +41,13 @@ class ToolRoundGatekeeperTest {
     void text_needs_no_budget_and_skips_every_gatekeeper() {
         var config = ToolLoopConfig.builder()
                 .maxToolCallingRoundTrips(0)
-                .gatekeepers(List.of(check(input -> {
+                .gatekeepers(List.of(responseGatekeeper(input -> {
                     throw new AssertionError("Unexpected check");
                 })))
                 .build();
         var model = new ScriptedModel(ANSWER);
 
-        var result = runner.run(model.request(config, profile).build()).join();
+        var result = runner.run(model.requestBuilder(config, profile).build()).join();
 
         assertThat(result)
                 .isInstanceOf(ToolLoopResult.Completed.class)
@@ -56,19 +57,19 @@ class ToolRoundGatekeeperTest {
 
     @Test
     void two_calls_consume_one_round_and_the_final_answer_is_free() {
-        var first = calls(call("1", "weather"), call("2", "weather"));
-        var second = calls(call("3", "weather"));
+        var first = responseWithToolCalls(toolCall("1", "weather"), toolCall("2", "weather"));
+        var second = responseWithToolCalls(toolCall("3", "weather"));
         var model = new ScriptedModel(first, second, ANSWER);
         var checked = new ArrayList<ToolCallResponse>();
         var config = ToolLoopConfig.builder()
                 .maxToolCallingRoundTrips(2)
-                .gatekeepers(List.of(check(input -> {
+                .gatekeepers(List.of(responseGatekeeper(input -> {
                     checked.add(input);
                     return ToolCallResponseVerdict.proceed();
                 })))
                 .build();
 
-        var result = runner.run(model.request(config, profile).build()).join();
+        var result = runner.run(model.requestBuilder(config, profile).build()).join();
 
         assertThat(result.toolExecutions()).hasSize(3);
         assertThat(checked)
@@ -79,8 +80,8 @@ class ToolRoundGatekeeperTest {
 
     @Test
     void the_limit_precedes_custom_checks_and_keeps_the_rejected_round_out_of_memory() {
-        var allowed = calls(call("1", "weather"));
-        var rejected = calls(call("2", "weather"));
+        var allowed = responseWithToolCalls(toolCall("1", "weather"));
+        var rejected = responseWithToolCalls(toolCall("2", "weather"));
         var model = new ScriptedModel(allowed, rejected);
         var memory = MessageWindowChatMemory.withMaxMessages(10);
         memory.add(USER);
@@ -88,14 +89,14 @@ class ToolRoundGatekeeperTest {
         var executed = new ArrayList<String>();
         var config = ToolLoopConfig.builder()
                 .maxToolCallingRoundTrips(1)
-                .gatekeepers(List.of(check(input -> {
+                .gatekeepers(List.of(responseGatekeeper(input -> {
                     checked.add(input.round());
                     return ToolCallResponseVerdict.proceed();
                 })))
                 .build();
-        var request = model.request(config, profile)
+        var request = model.requestBuilder(config, profile)
                 .chatMemory(memory)
-                .staticToolResolver(() -> List.of(ScriptedModel.tool("weather", (call, id) -> {
+                .staticToolResolver(() -> List.of(ScriptedModel.scriptedTool("weather", (call, id) -> {
                     executed.add(call.id());
                     return "rain";
                 })))
@@ -115,8 +116,8 @@ class ToolRoundGatekeeperTest {
 
     @Test
     void a_zero_limit_cannot_be_removed_with_an_empty_gatekeeper_list() {
-        var model = new ScriptedModel(calls(call("1", "weather")));
-        var request = model.request(
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "weather")));
+        var request = model.requestBuilder(
                         ToolLoopConfig.builder()
                                 .maxToolCallingRoundTrips(0)
                                 .gatekeepers(List.of())
@@ -135,21 +136,21 @@ class ToolRoundGatekeeperTest {
         var order = new ArrayList<String>();
         var config = ToolLoopConfig.builder()
                 .gatekeepers(List.of(
-                        check(input -> {
+                        responseGatekeeper(input -> {
                             order.add("first");
                             return ToolCallResponseVerdict.proceed();
                         }),
-                        check(input -> {
+                        responseGatekeeper(input -> {
                             order.add("second");
                             return ToolCallResponseVerdict.fail(failure);
                         }),
-                        check(input -> {
+                        responseGatekeeper(input -> {
                             throw new AssertionError("Unexpected check");
                         })))
                 .build();
         var memory = MessageWindowChatMemory.withMaxMessages(10);
-        var model = new ScriptedModel(calls(call("1", "weather")));
-        var request = model.request(config, profile).chatMemory(memory).build();
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "weather")));
+        var request = model.requestBuilder(config, profile).chatMemory(memory).build();
 
         assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
         assertThat(order).containsExactly("first", "second");
@@ -158,12 +159,13 @@ class ToolRoundGatekeeperTest {
 
     @Test
     void a_null_verdict_identifies_the_gatekeeper_and_decision_point() {
-        var gatekeeper = check(input -> null);
-        var model = new ScriptedModel(calls(call("1", "weather")));
+        var gatekeeper = responseGatekeeper(input -> null);
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "weather")));
         var config = ToolLoopConfig.builder().gatekeepers(List.of(gatekeeper)).build();
 
         assertThatThrownBy(
-                        () -> runner.run(model.request(config, profile).build()).join())
+                        () -> runner.run(model.requestBuilder(config, profile).build())
+                                .join())
                 .cause()
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage(

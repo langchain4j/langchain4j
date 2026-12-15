@@ -80,7 +80,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
     /**
      * Returns whether to attempt compensation on tool errors or cancellation.
      * Tool errors include failed policy or approver decisions and tool guardrail failures.
-     * A gatekeeper rejection or a failed model call does not roll back earlier rounds.
+     * A gatekeeper rejection or a failed model call leaves earlier rounds and eager calls in place.
      *
      * @since 1.26.0
      */

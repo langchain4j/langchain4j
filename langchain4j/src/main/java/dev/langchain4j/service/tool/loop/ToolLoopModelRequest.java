@@ -26,6 +26,9 @@ public sealed interface ToolLoopModelRequest permits DefaultToolLoopModelRequest
      * Reports a complete call at its zero-based position in the response. The runner decides
      * whether to start it eagerly and starts each position at most once. The adapter still
      * delivers the announcement to its users regardless of that decision.
+     * The execution profile must support eager starts and every gatekeeper must allow the call.
+     * A policy decision defers all calls of the round. If an announced call is missing from the
+     * complete response, the run fails with an {@link IllegalStateException}.
      *
      * @throws IllegalStateException if the invoker's response future has already completed
      *

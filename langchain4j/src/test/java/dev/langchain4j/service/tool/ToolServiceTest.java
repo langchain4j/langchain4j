@@ -79,6 +79,31 @@ class ToolServiceTest {
     private static final ToolExecutionErrorHandler DEFAULT_EXEC_HANDLER =
             (error, ctx) -> ToolErrorHandlerResult.text(error.getMessage());
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void concurrent_runner_tools_rethrow_the_original_virtual_machine_error(boolean earlierFailure) {
+        var service = new ToolService();
+        service.executeToolsConcurrently(Runnable::run);
+        service.executionErrorHandler(ToolExecutionErrorHandler.failInvocation());
+        var fatal = new StackOverflowError("tool");
+        ToolExecutor tool = (request, memoryId) -> {
+            if (earlierFailure && "first".equals(request.id())) {
+                throw new IllegalArgumentException("ordinary tool failure");
+            }
+            throw fatal;
+        };
+        var context = ToolServiceContext.builder()
+                .toolExecutors(Map.of("test", tool))
+                .build();
+        var round = service.startRound(context, DUMMY_CONTEXT, AiServiceListenerRegistrar.newInstance());
+        var calls = List.of(
+                DUMMY_REQUEST.toBuilder().id("first").build(),
+                DUMMY_REQUEST.toBuilder().id("second").build());
+
+        assertThatThrownBy(() -> service.executeToolsAndCollectOutcome(round, calls))
+                .isSameAs(fatal);
+    }
+
     @Test
     void startTool_should_return_a_failed_future_when_the_executor_rejects_the_tool() {
         ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -433,6 +458,44 @@ class ToolServiceTest {
 
         assertThat(refreshed).isSameAs(context);
         assertThat(refreshed.toolExecutors()).doesNotContainKey("dynamic_tool");
+    }
+
+    @Test
+    void legacy_result_processing_adds_the_execution_before_reporting_it_even_when_the_observer_throws() {
+        var service = new ToolService();
+        var context = AiServiceContext.create(ToolServiceTest.class);
+        var executions = new ArrayList<ToolExecution>();
+        var notifications = new ArrayList<String>();
+        var failure = new IllegalStateException("registration failed");
+        var credit = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("credit").build())
+                .toolExecutor((request, id) -> "credited")
+                .compensatingAction(execution -> CompletableFuture.completedFuture(null))
+                .build();
+        service.tools(List.<AiServiceTool>of(credit));
+        context.eventListenerRegistrar.register((ToolExecutedEventListener) event ->
+                notifications.add("event after %s".formatted(executions.size())));
+        service.onCompensableToolExecution((execution, action) -> {
+            notifications.add("registration after %s".formatted(executions.size()));
+            throw failure;
+        });
+        var user = UserMessage.from("transfer");
+        var tools = service.createContext(DUMMY_CONTEXT, user, List.of(user));
+        var round = service.startRound(tools, DUMMY_CONTEXT, context.eventListenerRegistrar);
+        var call = ToolExecutionRequest.builder()
+                .id("1")
+                .name("credit")
+                .arguments("{}")
+                .build();
+        round.executeTool(0, call, null, null);
+
+        assertThatThrownBy(() ->
+                        service.processToolResults(context, round.complete(), executions, DUMMY_CONTEXT, tools))
+                .isSameAs(failure);
+        assertThat(executions).singleElement()
+                .returns(call, ToolExecution::request)
+                .returns("credited", ToolExecution::result);
+        assertThat(notifications).containsExactly("event after 1", "registration after 1");
     }
 
     @Test

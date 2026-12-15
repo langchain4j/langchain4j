@@ -8,7 +8,7 @@ import dev.langchain4j.Experimental;
  * @since 1.26.0
  */
 @Experimental
-public sealed interface AnnouncedToolCallVerdict permits Start, WaitForResponse {
+public sealed interface AnnouncedToolCallVerdict permits StartVerdict, WaitForResponseVerdict {
 
     /**
      * Allows an eager start if the other gatekeepers and the execution profile allow it.
@@ -16,7 +16,7 @@ public sealed interface AnnouncedToolCallVerdict permits Start, WaitForResponse 
      * @since 1.26.0
      */
     static AnnouncedToolCallVerdict start() {
-        return Start.INSTANCE;
+        return StartVerdict.INSTANCE;
     }
 
     /**
@@ -25,14 +25,14 @@ public sealed interface AnnouncedToolCallVerdict permits Start, WaitForResponse 
      * @since 1.26.0
      */
     static AnnouncedToolCallVerdict waitForResponse() {
-        return WaitForResponse.INSTANCE;
+        return WaitForResponseVerdict.INSTANCE;
     }
 }
 
-record Start() implements AnnouncedToolCallVerdict {
-    static final Start INSTANCE = new Start();
+record StartVerdict() implements AnnouncedToolCallVerdict {
+    static final StartVerdict INSTANCE = new StartVerdict();
 }
 
-record WaitForResponse() implements AnnouncedToolCallVerdict {
-    static final WaitForResponse INSTANCE = new WaitForResponse();
+record WaitForResponseVerdict() implements AnnouncedToolCallVerdict {
+    static final WaitForResponseVerdict INSTANCE = new WaitForResponseVerdict();
 }

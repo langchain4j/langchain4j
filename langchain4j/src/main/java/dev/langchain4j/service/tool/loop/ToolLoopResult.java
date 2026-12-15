@@ -69,7 +69,7 @@ public interface ToolLoopResult {
      */
     ReturnBehavior returnBehavior(String toolName);
 
-    private static ChatResponse aggregate(ChatResponse response, Optional<TokenUsage> usage) {
+    private static ChatResponse withAggregateTokenUsage(ChatResponse response, Optional<TokenUsage> usage) {
         var metadata =
                 response.metadata().toBuilder().tokenUsage(usage.orElse(null)).build();
         return response.toBuilder().metadata(metadata).build();
@@ -103,7 +103,7 @@ public interface ToolLoopResult {
          * @since 1.26.0
          */
         default ChatResponse aggregateResponse() {
-            return aggregate(finalResponse(), aggregateTokenUsage());
+            return withAggregateTokenUsage(finalResponse(), aggregateTokenUsage());
         }
 
         /**
@@ -265,7 +265,7 @@ public interface ToolLoopResult {
          * @since 1.26.0
          */
         default ChatResponse aggregateResponse() {
-            return aggregate(finalResponse(), aggregateTokenUsage());
+            return withAggregateTokenUsage(finalResponse(), aggregateTokenUsage());
         }
 
         /**
@@ -579,7 +579,7 @@ sealed interface RunnerResult extends ToolLoopResult
 
     Optional<InitialTools> initialTools();
 
-    static Optional<TokenUsage> usage(List<ChatResponse> intermediate, ChatResponse last) {
+    static Optional<TokenUsage> sumTokenUsage(List<ChatResponse> intermediate, ChatResponse last) {
         return Stream.concat(intermediate.stream(), Stream.of(last))
                 .filter(Objects::nonNull)
                 .map(ChatResponse::tokenUsage)
@@ -611,7 +611,7 @@ record DefaultCompleted(
                 List.copyOf(ensureNotNull(builder.intermediateResponses, "intermediateResponses")),
                 List.copyOf(ensureNotNull(builder.toolExecutions, "toolExecutions")),
                 Optional.ofNullable(builder.aggregateTokenUsage)
-                        .or(() -> RunnerResult.usage(builder.intermediateResponses, builder.finalResponse)),
+                        .or(() -> RunnerResult.sumTokenUsage(builder.intermediateResponses, builder.finalResponse)),
                 Optional.ofNullable(builder.lastChatRequest),
                 Map.copyOf(ensureNotNull(builder.returnBehaviors, "returnBehaviors")),
                 ensureNotNull(builder.finalResponse, "finalResponse"),
@@ -637,7 +637,7 @@ record DefaultReturnedImmediately(
                 List.copyOf(ensureNotNull(builder.intermediateResponses, "intermediateResponses")),
                 List.copyOf(ensureNotNull(builder.toolExecutions, "toolExecutions")),
                 Optional.ofNullable(builder.aggregateTokenUsage)
-                        .or(() -> RunnerResult.usage(builder.intermediateResponses, builder.finalResponse)),
+                        .or(() -> RunnerResult.sumTokenUsage(builder.intermediateResponses, builder.finalResponse)),
                 Optional.ofNullable(builder.lastChatRequest),
                 Map.copyOf(ensureNotNull(builder.returnBehaviors, "returnBehaviors")),
                 ensureNotNull(builder.finalResponse, "finalResponse"),
@@ -663,7 +663,7 @@ record DefaultSuspended(
                 List.copyOf(ensureNotNull(builder.intermediateResponses, "intermediateResponses")),
                 List.copyOf(ensureNotNull(builder.toolExecutions, "toolExecutions")),
                 Optional.ofNullable(builder.aggregateTokenUsage)
-                        .or(() -> RunnerResult.usage(builder.intermediateResponses, builder.suspendedResponse)),
+                        .or(() -> RunnerResult.sumTokenUsage(builder.intermediateResponses, builder.suspendedResponse)),
                 Optional.ofNullable(builder.lastChatRequest),
                 Map.copyOf(ensureNotNull(builder.returnBehaviors, "returnBehaviors")),
                 ensureNotNull(builder.suspendedResponse, "suspendedResponse"),

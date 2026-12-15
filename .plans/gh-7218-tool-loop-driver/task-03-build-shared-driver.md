@@ -16,7 +16,7 @@ Implement in order; each step leaves the module compiling and its tests passing,
 - [x] [03b · The loop on the sync() profile](task-03b-sync-loop.md)
 - [x] [03c · Policy, suspension, compensation, and reuse](task-03c-policy-suspension-compensation.md)
 - [x] [03d · The async() and asyncDecisionsOnly() profiles](task-03d-async-profiles.md)
-- [ ] [03e · Eager starts and cancellation](task-03e-eager-starts-and-cancellation.md)
+- [x] [03e · Eager starts and cancellation](task-03e-eager-starts-and-cancellation.md)
 - [ ] [03f · Resume](task-03f-resume.md)
 - [ ] [03g · Framework proof and wrap-up](task-03g-framework-proof-and-wrap-up.md)
 
@@ -30,8 +30,8 @@ The new package `dev.langchain4j.service.tool.loop`, `CompensatedToolExecution` 
 
 - [ ] A caller outside the LangChain4j service packages can use `ToolLoopRunner` with framework-supplied invokers. The runner owns the next-round decision, guardrail execution, and cancellation.
 - [ ] One loop decides when to continue, suspend, return immediately, complete, or fail.
-- [ ] An adapter can request an eager start without managing round state or cleanup.
-- [ ] The runner uses one eligibility rule for eager starts and complete responses.
+- [x] An adapter can request an eager start without managing round state or cleanup.
+- [x] The runner uses one eligibility rule for eager starts and complete responses.
 - [ ] All seven steps are done and their evidence is recorded under Outcomes in PLAN.md.
 
 [Return to the task plan](PLAN.md)

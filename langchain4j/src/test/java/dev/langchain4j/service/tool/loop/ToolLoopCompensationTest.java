@@ -5,9 +5,9 @@ import static dev.langchain4j.observability.api.event.CompensationReason.TOOL_IN
 import static dev.langchain4j.observability.api.event.CompensationReason.TOOL_OUTPUT_GUARDRAIL_FAILED;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.ANSWER;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.USER;
-import static dev.langchain4j.service.tool.loop.ScriptedModel.call;
-import static dev.langchain4j.service.tool.loop.ScriptedModel.calls;
-import static dev.langchain4j.service.tool.loop.ScriptedModel.tool;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.responseWithToolCalls;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.scriptedTool;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.toolCall;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -23,6 +23,7 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
+import dev.langchain4j.observability.api.event.CompensationReason;
 import dev.langchain4j.observability.api.event.ToolCompensatedEvent;
 import dev.langchain4j.observability.api.listener.ToolCompensatedEventListener;
 import dev.langchain4j.service.guardrail.ToolGuardrailService;
@@ -40,9 +41,11 @@ import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
 import dev.langchain4j.service.tool.policy.ToolCallApproverResult;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -53,8 +56,10 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 @ParameterizedClass
-@MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#profiles")
+@MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#executionProfiles")
 class ToolLoopCompensationTest {
+
+    private static final Duration TIMEOUT = Duration.ofSeconds(5);
 
     @Parameter
     ToolLoopExecutionProfile profile;
@@ -71,7 +76,7 @@ class ToolLoopCompensationTest {
             .toolGuardrailService(
                     ToolGuardrailService.builder(ToolLoopCompensationTest.class).build());
     private final IllegalStateException failure = new IllegalStateException("unavailable");
-    private final AiServiceTool failing = tool("fail", (call, id) -> {
+    private final AiServiceTool failing = scriptedTool("fail", (call, id) -> {
                 throw failure;
             })
             .toBuilder()
@@ -85,7 +90,7 @@ class ToolLoopCompensationTest {
         config.eventListenerRegistrar(registrar);
     }
 
-    private ToolLoopRequest.Builder request(ScriptedModel model, AiServiceTool... tools) {
+    private ToolLoopRequest.Builder compensationRequestBuilder(ScriptedModel model, AiServiceTool... tools) {
         config.toolExecutionObserver(new ToolExecutionObserver() {
             @Override
             public void onCompensableToolExecution(ToolExecution execution, ToolCompensatingAction action) {
@@ -99,7 +104,7 @@ class ToolLoopCompensationTest {
                 events.add("error");
             }
         });
-        return model.request(config.build(), profile)
+        return model.requestBuilder(config.build(), profile)
                 .staticToolResolver(() -> List.of(tools))
                 .observer(new ToolLoopObserver() {
                     @Override
@@ -109,8 +114,8 @@ class ToolLoopCompensationTest {
                 });
     }
 
-    private AiServiceTool credit() {
-        return tool("credit", (call, id) -> "raw %s".formatted(call.id())).toBuilder()
+    private AiServiceTool compensableCreditTool() {
+        return scriptedTool("credit", (call, id) -> "raw %s".formatted(call.id())).toBuilder()
                 .toolOutputGuardrails((ScriptedOutput) output -> ToolOutputGuardrailResult.successWith("redacted"))
                 .compensatingAction(ToolCompensatingAction.from(execution -> {
                     assertThat(CurrentInvocation.invocationId())
@@ -120,7 +125,7 @@ class ToolLoopCompensationTest {
                 .build();
     }
 
-    private static List<String> resultTexts(List<ChatMessage> messages) {
+    private static List<String> toolResultTexts(List<ChatMessage> messages) {
         return messages.stream()
                 .filter(ToolExecutionResultMessage.class::isInstance)
                 .map(ToolExecutionResultMessage.class::cast)
@@ -129,14 +134,78 @@ class ToolLoopCompensationTest {
     }
 
     @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cancellation_reports_every_rollback_even_when_the_first_report_throws(boolean delayed) {
+        var response = new CompletableFuture<ChatResponse>();
+        var pending = new CompletableFuture<Void>();
+        var rollback = new CompletableFuture<Void>().orTimeout(5, TimeUnit.SECONDS);
+        var started = new CompletableFuture<Void>();
+        var finished = new CompletableFuture<Void>();
+        var reportFailure = new IllegalStateException("first cancellation report");
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "credit"), toolCall("2", "credit")));
+        var credit = compensableCreditTool().toBuilder()
+                .compensatingAction(execution -> {
+                    events.add("undo %s".formatted(execution.result()));
+                    started.complete(null);
+                    return delayed ? rollback : CompletableFuture.completedFuture(null);
+                })
+                .build();
+        var request = compensationRequestBuilder(model, credit)
+                .chatMemory(memory)
+                .modelInvoker(input -> {
+                    if (model.requests.isEmpty()) {
+                        return model.invoke(input);
+                    }
+                    pending.complete(null);
+                    return response;
+                })
+                .observer(new ToolLoopObserver() {
+                    @Override
+                    public void onToolCompensated(CompensatedToolExecution execution) {
+                        compensated.add(execution);
+                        if (compensated.size() == 1) {
+                            throw reportFailure;
+                        }
+                        finished.complete(null);
+                    }
+                })
+                .build();
+
+        var result = runner.run(request);
+        assertThat(pending).succeedsWithin(TIMEOUT);
+        request.cancellation().cancel(false);
+        assertThat(result).isCancelled();
+        assertThat(started).succeedsWithin(TIMEOUT);
+        if (delayed) {
+            assertThat(finished).isNotDone();
+            rollback.complete(null);
+        }
+
+        assertThat(finished).succeedsWithin(TIMEOUT);
+        assertThatThrownBy(result::join)
+                .isInstanceOf(CancellationException.class)
+                .hasNoSuppressedExceptions();
+        assertThat(events).containsExactly("register raw 1", "register raw 2", "undo raw 2", "undo raw 1");
+        assertThat(compensated)
+                .allSatisfy(event -> assertThat(event.reason()).isEqualTo(CompensationReason.INVOCATION_CANCELLED))
+                .extracting(event -> event.toolExecution().request().id())
+                .containsExactly("1", "2");
+        assertThat(reported).extracting(event -> event.request().id()).containsExactly("1", "2");
+        assertThat(response).isNotDone();
+        assertThat(toolResultTexts(memory.messages()))
+                .hasSize(2)
+                .allSatisfy(text -> assertThat(text).contains("rolled back"));
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void a_handled_error_undoes_current_and_earlier_successes_once_before_the_next_request(boolean withMemory) {
         var model = new ScriptedModel(
-                calls(call("1", "credit")),
-                calls(call("2", "fail"), call("3", "credit")),
-                calls(call("4", "fail")),
+                responseWithToolCalls(toolCall("1", "credit")),
+                responseWithToolCalls(toolCall("2", "fail"), toolCall("3", "credit")),
+                responseWithToolCalls(toolCall("4", "fail")),
                 ANSWER);
-        var request = request(model, credit(), failing)
+        var request = compensationRequestBuilder(model, compensableCreditTool(), failing)
                 .chatMemory(withMemory ? memory : null)
                 .build();
 
@@ -161,8 +230,9 @@ class ToolLoopCompensationTest {
                 .extracting(event -> event.request().id())
                 .containsExactly("1", "3");
         var rewritten = "Tool 'credit' was executed successfully but was rolled back because tool 'fail' failed";
-        assertThat(resultTexts(model.requests.get(2).messages())).containsExactly(rewritten, "unavailable", rewritten);
-        assertThat(resultTexts(withMemory ? memory.messages() : result.messages()))
+        assertThat(toolResultTexts(model.requests.get(2).messages()))
+                .containsExactly(rewritten, "unavailable", rewritten);
+        assertThat(toolResultTexts(withMemory ? memory.messages() : result.messages()))
                 .containsExactly(rewritten, "unavailable", rewritten, "unavailable");
     }
 
@@ -173,15 +243,15 @@ class ToolLoopCompensationTest {
         if (rethrow) {
             config.executionErrorHandler(ToolExecutionErrorHandler.failInvocation());
         }
-        var model = new ScriptedModel(calls(call("1", "credit"), call("2", "fail")), ANSWER);
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "credit"), toolCall("2", "fail")), ANSWER);
         var pending = new CompletableFuture<Void>().orTimeout(5, TimeUnit.SECONDS);
-        var credit = credit().toBuilder()
+        var credit = compensableCreditTool().toBuilder()
                 .compensatingAction(execution -> {
                     events.add("undo %s".formatted(execution.result()));
                     return pending;
                 })
                 .build();
-        var request = request(model, credit, failing).build();
+        var request = compensationRequestBuilder(model, credit, failing).build();
 
         var result = runner.run(request);
 
@@ -212,16 +282,19 @@ class ToolLoopCompensationTest {
     @Test
     void a_rethrown_error_preserves_the_cause_and_reports_a_failed_undo_without_stopping_rollback() {
         var undoError = new IllegalArgumentException("private details");
-        var debit = tool("debit", (call, id) -> "debited").toBuilder()
+        var debit = scriptedTool("debit", (call, id) -> "debited").toBuilder()
                 .compensatingAction(execution -> {
                     events.add("undo debit");
                     return CompletableFuture.failedFuture(undoError);
                 })
                 .build();
         config.executionErrorHandler(ToolExecutionErrorHandler.failInvocation());
-        var model = new ScriptedModel(calls(call("1", "credit")), calls(call("2", "debit"), call("3", "fail")));
-        var request =
-                request(model, credit(), debit, failing).chatMemory(memory).build();
+        var model = new ScriptedModel(
+                responseWithToolCalls(toolCall("1", "credit")),
+                responseWithToolCalls(toolCall("2", "debit"), toolCall("3", "fail")));
+        var request = compensationRequestBuilder(model, compensableCreditTool(), debit, failing)
+                .chatMemory(memory)
+                .build();
 
         assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
         assertThat(failure.getSuppressed()).containsExactly(undoError);
@@ -230,7 +303,7 @@ class ToolLoopCompensationTest {
                 .extracting(CompensatedToolExecution::compensationError)
                 .containsExactly(Optional.empty(), Optional.of(undoError));
         assertThat(reported).extracting(ToolCompensatedEvent::compensationError).containsExactly(null, undoError);
-        assertThat(resultTexts(memory.messages()))
+        assertThat(toolResultTexts(memory.messages()))
                 .hasSize(3)
                 .satisfiesExactly(
                         text -> assertThat(text).contains("was rolled back"),
@@ -242,23 +315,23 @@ class ToolLoopCompensationTest {
     @ValueSource(booleans = {true, false})
     void a_rethrown_tool_error_respects_the_compensation_flag_without_observers(boolean enabled) {
         config.compensateOnToolErrors(enabled).executionErrorHandler(ToolExecutionErrorHandler.failInvocation());
-        var model = new ScriptedModel(calls(call("1", "credit"), call("2", "fail")));
-        var request = model.request(config.build(), profile)
-                .staticToolResolver(() -> List.of(credit(), failing))
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "credit"), toolCall("2", "fail")));
+        var request = model.requestBuilder(config.build(), profile)
+                .staticToolResolver(() -> List.of(compensableCreditTool(), failing))
                 .chatMemory(memory)
                 .build();
 
         assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
 
-        assertThat(resultTexts(memory.messages())).hasSize(2);
+        assertThat(toolResultTexts(memory.messages())).hasSize(2);
         if (enabled) {
             assertThat(events).containsExactly("undo raw 1");
             assertThat(reported).singleElement().returns(TOOL_EXECUTION_FAILED, ToolCompensatedEvent::reason);
-            assertThat(resultTexts(memory.messages())).first().asString().contains("was rolled back");
+            assertThat(toolResultTexts(memory.messages())).first().asString().contains("was rolled back");
         } else {
             assertThat(events).isEmpty();
             assertThat(reported).isEmpty();
-            assertThat(resultTexts(memory.messages())).first().isEqualTo("redacted");
+            assertThat(toolResultTexts(memory.messages())).first().isEqualTo("redacted");
         }
     }
 
@@ -272,8 +345,11 @@ class ToolLoopCompensationTest {
                         : ToolCallResponseVerdict.proceed();
             }
         }));
-        var model = new ScriptedModel(calls(call("1", "credit")), calls(call("2", "credit")));
-        var request = request(model, credit()).chatMemory(memory).build();
+        var model = new ScriptedModel(
+                responseWithToolCalls(toolCall("1", "credit")), responseWithToolCalls(toolCall("2", "credit")));
+        var request = compensationRequestBuilder(model, compensableCreditTool())
+                .chatMemory(memory)
+                .build();
 
         assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
 
@@ -283,8 +359,11 @@ class ToolLoopCompensationTest {
     @Test
     void the_round_limit_leaves_earlier_tools_in_place_without_reporting_a_tool_error() {
         config.maxToolCallingRoundTrips(1);
-        var model = new ScriptedModel(calls(call("1", "credit")), calls(call("2", "credit")));
-        var request = request(model, credit()).chatMemory(memory).build();
+        var model = new ScriptedModel(
+                responseWithToolCalls(toolCall("1", "credit")), responseWithToolCalls(toolCall("2", "credit")));
+        var request = compensationRequestBuilder(model, compensableCreditTool())
+                .chatMemory(memory)
+                .build();
 
         assertThatThrownBy(() -> runner.run(request).join()).cause().hasMessageContaining("maxToolCallingRoundTrips");
 
@@ -293,8 +372,8 @@ class ToolLoopCompensationTest {
 
     @Test
     void a_failed_follow_up_model_call_leaves_earlier_tools_in_place_without_reporting_a_tool_error() {
-        var model = new ScriptedModel(calls(call("1", "credit")));
-        var request = request(model, credit())
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "credit")));
+        var request = compensationRequestBuilder(model, compensableCreditTool())
                 .chatMemory(memory)
                 .modelInvoker(input ->
                         model.requests.isEmpty() ? model.invoke(input) : CompletableFuture.failedFuture(failure))
@@ -310,14 +389,14 @@ class ToolLoopCompensationTest {
         assertThat(reported).isEmpty();
         assertThat(compensated).isEmpty();
         assertThat(memory.messages()).hasSize(3);
-        assertThat(resultTexts(memory.messages())).containsExactly("redacted");
+        assertThat(toolResultTexts(memory.messages())).containsExactly("redacted");
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void a_throwing_intermediate_observer_fails_the_stored_round_and_clears_any_suspension(boolean suspend) {
-        var first = calls(call("1", "credit"));
-        var second = calls(call("2", "credit"), call("3", "credit"));
+        var first = responseWithToolCalls(toolCall("1", "credit"));
+        var second = responseWithToolCalls(toolCall("2", "credit"), toolCall("3", "credit"));
         var model = new ScriptedModel(first, second);
         var decision = suspend ? ToolCallApproverDecision.escalate() : ToolCallApproverDecision.approve();
         config.toolCallPolicy((ScriptedPolicy) input -> (input.aiMessage() == first.aiMessage())
@@ -325,7 +404,7 @@ class ToolLoopCompensationTest {
                         : ToolCallPolicyResult.from(
                                 ToolCallPolicyDecision.requireApproval(), ToolCallPolicyDecision.deny("denied")))
                 .toolCallApprover((ScriptedApprover) input -> ToolCallApproverResult.from(decision));
-        var request = request(model, credit())
+        var request = compensationRequestBuilder(model, compensableCreditTool())
                 .methodKey("transfer")
                 .chatMemory(memory)
                 .observer(new ToolLoopObserver() {
@@ -353,7 +432,7 @@ class ToolLoopCompensationTest {
                 .map(ToolExecutionResultMessage.class::cast)
                 .extracting(ToolExecutionResultMessage::id)
                 .containsExactly("1", "2", "3");
-        assertThat(resultTexts(memory.messages()))
+        assertThat(toolResultTexts(memory.messages()))
                 .satisfiesExactly(
                         text -> assertThat(text).contains("was rolled back"),
                         text -> assertThat(text).contains("not executed").doesNotContain(failure.getMessage()),
@@ -363,13 +442,14 @@ class ToolLoopCompensationTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void compensation_observer_failures_preserve_the_primary_error_and_allow_every_report_and_result(boolean rethrow) {
-        var model = new ScriptedModel(calls(call("1", "credit"), call("2", "credit"), call("3", "fail")));
+        var model = new ScriptedModel(
+                responseWithToolCalls(toolCall("1", "credit"), toolCall("2", "credit"), toolCall("3", "fail")));
         var firstError = new IllegalArgumentException("first report");
         var secondError = new IllegalStateException("second report");
         if (rethrow) {
             config.executionErrorHandler(ToolExecutionErrorHandler.failInvocation());
         }
-        var request = request(model, credit(), failing)
+        var request = compensationRequestBuilder(model, compensableCreditTool(), failing)
                 .chatMemory(memory)
                 .observer(new ToolLoopObserver() {
                     @Override
@@ -393,7 +473,7 @@ class ToolLoopCompensationTest {
                 .containsExactly("1", "2");
         assertThat(reported).extracting(event -> event.request().id()).containsExactly("1", "2");
         assertThat(model.requests).hasSize(1);
-        assertThat(resultTexts(memory.messages()))
+        assertThat(toolResultTexts(memory.messages()))
                 .satisfiesExactly(
                         text -> assertThat(text).contains("was rolled back"),
                         text -> assertThat(text).contains("was rolled back"),
@@ -401,18 +481,63 @@ class ToolLoopCompensationTest {
                                 .isEqualTo(rethrow ? "Tool 'fail' failed, so the request was stopped" : "unavailable"));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void cancellation_during_a_tool_error_rollback_never_collects_the_round_twice(boolean rethrow) {
+        var cancellation = new CompletableFuture<Void>();
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "credit"), toolCall("2", "fail")));
+        if (rethrow) {
+            config.executionErrorHandler(ToolExecutionErrorHandler.failInvocation());
+        }
+        config.toolExecutor(Runnable::run);
+        var request = compensationRequestBuilder(model, compensableCreditTool(), failing)
+                .cancellation(cancellation)
+                .observer(new ToolLoopObserver() {
+                    @Override
+                    public void onToolCompensated(CompensatedToolExecution execution) {
+                        compensated.add(execution);
+                        cancellation.cancel(false);
+                    }
+                })
+                .build();
+
+        var result = runner.run(request);
+        assertThat(result).isCancelled();
+        assertThatThrownBy(result::join).isInstanceOf(CancellationException.class);
+        assertThat(compensated).singleElement().returns(TOOL_EXECUTION_FAILED, CompensatedToolExecution::reason);
+        assertThat(events).containsExactly("register raw 1", "error", "undo raw 1");
+        assertThat(model.requests).hasSize(1);
+    }
+
+    @Test
+    void a_virtual_machine_error_reporting_a_tool_error_rollback_fails_the_run() {
+        var fatal = new StackOverflowError("tool error report");
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "credit"), toolCall("2", "fail")));
+        var request = compensationRequestBuilder(model, compensableCreditTool(), failing)
+                .observer(new ToolLoopObserver() {
+                    @Override
+                    public void onToolCompensated(CompensatedToolExecution execution) {
+                        throw fatal;
+                    }
+                })
+                .build();
+
+        assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(fatal);
+        assertThat(events).containsExactly("register raw 1", "error", "undo raw 1");
+    }
+
     @Test
     void a_virtual_machine_error_during_a_decision_skips_round_failure_handling() {
         var fatal = new StackOverflowError("decision failed");
-        var first = calls(call("1", "credit"));
-        var model = new ScriptedModel(first, calls(call("2", "credit")));
+        var first = responseWithToolCalls(toolCall("1", "credit"));
+        var model = new ScriptedModel(first, responseWithToolCalls(toolCall("2", "credit")));
         config.toolCallPolicy((ScriptedPolicy) input -> {
             if (input.aiMessage() != first.aiMessage()) {
                 throw fatal;
             }
             return ToolCallPolicyResult.from(ToolCallPolicyDecision.allow());
         });
-        var request = request(model, credit())
+        var request = compensationRequestBuilder(model, compensableCreditTool())
                 .methodKey("transfer")
                 .chatMemory(memory)
                 .build();
@@ -424,15 +549,15 @@ class ToolLoopCompensationTest {
 
     @Test
     void a_policy_failure_rolls_back_the_previous_round_without_storing_the_undecided_response() {
-        var first = calls(call("1", "credit"));
-        var model = new ScriptedModel(first, calls(call("2", "credit")));
+        var first = responseWithToolCalls(toolCall("1", "credit"));
+        var model = new ScriptedModel(first, responseWithToolCalls(toolCall("2", "credit")));
         config.toolCallPolicy((ScriptedPolicy) input -> {
             if (input.aiMessage() != first.aiMessage()) {
                 throw failure;
             }
             return ToolCallPolicyResult.from(ToolCallPolicyDecision.allow());
         });
-        var request = request(model, credit())
+        var request = compensationRequestBuilder(model, compensableCreditTool())
                 .methodKey("transfer")
                 .chatMemory(memory)
                 .build();
@@ -440,28 +565,34 @@ class ToolLoopCompensationTest {
         assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
         assertThat(events).containsExactly("register raw 1", "error", "undo raw 1");
         assertThat(memory.messages()).hasSize(3).startsWith(USER, first.aiMessage());
-        assertThat(resultTexts(memory.messages())).singleElement().asString().contains("was rolled back");
+        assertThat(toolResultTexts(memory.messages()))
+                .singleElement()
+                .asString()
+                .contains("was rolled back");
         assertThat(compensated).singleElement().returns(TOOL_EXECUTION_FAILED, CompensatedToolExecution::reason);
     }
 
     @Test
     void input_rejection_compensates_only_the_earlier_execution() {
         ToolInputGuardrail guardrail = input -> ToolInputGuardrailResult.success();
-        var blocked = credit().toBuilder()
+        var blocked = compensableCreditTool().toBuilder()
                 .toolInputGuardrails((ScriptedInput) input -> guardrail.failure("denied"))
                 .build();
-        var payment = tool("payment", (call, id) -> "paid").toBuilder()
+        var payment = scriptedTool("payment", (call, id) -> "paid").toBuilder()
                 .compensatingAction(ToolCompensatingAction.from(execution -> events.add("undo payment")))
                 .build();
-        var model = new ScriptedModel(calls(call("1", "payment")), calls(call("2", "credit")), ANSWER);
-        var request = request(model, payment, blocked).build();
+        var model = new ScriptedModel(
+                responseWithToolCalls(toolCall("1", "payment")),
+                responseWithToolCalls(toolCall("2", "credit")),
+                ANSWER);
+        var request = compensationRequestBuilder(model, payment, blocked).build();
 
         var result = (ToolLoopResult.Completed) runner.run(request).join();
 
         assertThat(events).containsExactly("register paid", "error", "undo payment");
         assertThat(compensated).singleElement().returns(TOOL_INPUT_GUARDRAIL_FAILED, CompensatedToolExecution::reason);
         assertThat(reported).singleElement().returns(TOOL_INPUT_GUARDRAIL_FAILED, ToolCompensatedEvent::reason);
-        assertThat(resultTexts(result.messages()))
+        assertThat(toolResultTexts(result.messages()))
                 .satisfiesExactly(
                         text -> assertThat(text).contains("was rolled back"),
                         text -> assertThat(text).isEqualTo("denied"));
@@ -471,12 +602,13 @@ class ToolLoopCompensationTest {
     @ValueSource(booleans = {true, false})
     void output_rejection_rolls_back_the_original_execution_and_reports_only_the_guarded_result(boolean fatal) {
         ToolOutputGuardrail guardrail = output -> ToolOutputGuardrailResult.success();
-        var credit = credit().toBuilder()
+        var credit = compensableCreditTool().toBuilder()
                 .toolOutputGuardrails(
                         (ScriptedOutput) output -> fatal ? guardrail.fatal("blocked") : guardrail.failure("blocked"))
                 .build();
-        var model = new ScriptedModel(calls(call("1", "credit")), ANSWER);
-        var request = request(model, credit).chatMemory(memory).build();
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "credit")), ANSWER);
+        var request =
+                compensationRequestBuilder(model, credit).chatMemory(memory).build();
 
         var result = runner.run(request);
 
@@ -485,7 +617,7 @@ class ToolLoopCompensationTest {
             assertThat(model.requests).hasSize(1);
         } else {
             assertThat(result.join()).isInstanceOf(ToolLoopResult.Completed.class);
-            assertThat(resultTexts(model.requests.get(1).messages())).containsExactly("blocked");
+            assertThat(toolResultTexts(model.requests.get(1).messages())).containsExactly("blocked");
         }
         assertThat(events).containsExactly("register raw 1", "error", "undo raw 1");
         assertThat(compensated)
@@ -501,7 +633,10 @@ class ToolLoopCompensationTest {
                 .extracting(ToolCompensatedEvent::resultText)
                 .asString()
                 .doesNotContain("raw 1");
-        assertThat(resultTexts(memory.messages())).singleElement().asString().doesNotContain("raw 1");
+        assertThat(toolResultTexts(memory.messages()))
+                .singleElement()
+                .asString()
+                .doesNotContain("raw 1");
     }
 
     private record Registration(ToolExecution execution, ToolCompensatingAction action) {}

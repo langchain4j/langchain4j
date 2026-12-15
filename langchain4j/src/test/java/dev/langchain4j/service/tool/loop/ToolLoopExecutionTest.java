@@ -4,9 +4,9 @@ import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.ANSWER;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.USER;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.WEATHER;
-import static dev.langchain4j.service.tool.loop.ScriptedModel.call;
-import static dev.langchain4j.service.tool.loop.ScriptedModel.calls;
-import static dev.langchain4j.service.tool.loop.ScriptedModel.tool;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.responseWithToolCalls;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.scriptedTool;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.toolCall;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -45,7 +45,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 @ParameterizedClass
-@MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#profiles")
+@MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#executionProfiles")
 class ToolLoopExecutionTest {
 
     @Parameter
@@ -65,7 +65,7 @@ class ToolLoopExecutionTest {
 
     @Test
     void input_and_output_rewrites_reach_the_tool_observers_result_events_and_model() {
-        var response = calls(call("1", "weather"));
+        var response = responseWithToolCalls(toolCall("1", "weather"));
         var model = new ScriptedModel(response, ANSWER);
         var guardrailEvents = new ArrayList<ToolInputGuardrailExecutedEvent>();
         registrar.register((ToolInputGuardrailExecutedListener) guardrailEvents::add);
@@ -74,7 +74,7 @@ class ToolLoopExecutionTest {
                 .userMessageTemplate("forecast")
                 .invocationContext(model.invocation)
                 .build();
-        var guarded = tool("weather", (call, id) -> call.arguments()).toBuilder()
+        var guarded = scriptedTool("weather", (call, id) -> call.arguments()).toBuilder()
                 .toolInputGuardrails((ScriptedInput) input -> {
                     assertThat(input.requestParams().userMessageTemplate()).isEqualTo("forecast");
                     return ToolInputGuardrailResult.successWith("{\"city\":\"Boston\"}");
@@ -85,7 +85,7 @@ class ToolLoopExecutionTest {
                 })
                 .build();
         var reported = new ArrayList<ToolExecution>();
-        var request = model.request(config.build(), profile)
+        var request = model.requestBuilder(config.build(), profile)
                 .staticToolResolver(() -> List.of(guarded))
                 .guardrailRequestParams(params)
                 .observer(new ToolLoopObserver() {
@@ -128,9 +128,9 @@ class ToolLoopExecutionTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void nonfatal_guardrail_errors_go_to_the_model_and_only_output_rejections_replace_results(boolean input) {
-        var model = new ScriptedModel(calls(call("1", "weather")), ANSWER);
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "weather")), ANSWER);
         var executions = new AtomicInteger();
-        var builder = tool("weather", (call, id) -> {
+        var builder = scriptedTool("weather", (call, id) -> {
                     executions.incrementAndGet();
                     return "rain";
                 })
@@ -143,7 +143,7 @@ class ToolLoopExecutionTest {
             ToolOutputGuardrail guardrail = request -> ToolOutputGuardrailResult.success();
             builder.toolOutputGuardrails((ScriptedOutput) request -> guardrail.failure("blocked"));
         }
-        var request = model.request(config.build(), profile)
+        var request = model.requestBuilder(config.build(), profile)
                 .staticToolResolver(() -> List.of(builder.build()))
                 .build();
 
@@ -165,7 +165,7 @@ class ToolLoopExecutionTest {
 
     @Test
     void fatal_guardrail_failure_bypasses_the_error_handler_and_stops_the_model() {
-        var model = new ScriptedModel(calls(call("1", "weather")));
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "weather")));
         ToolOutputGuardrail guardrail = request -> ToolOutputGuardrailResult.success();
         var guarded = WEATHER.toBuilder()
                 .toolOutputGuardrails((ScriptedOutput) output -> guardrail.fatal("stop"))
@@ -173,7 +173,7 @@ class ToolLoopExecutionTest {
         config.executionErrorHandler((error, context) -> {
             throw new AssertionError("Unexpected tool error handler");
         });
-        var request = model.request(config.build(), profile)
+        var request = model.requestBuilder(config.build(), profile)
                 .staticToolResolver(() -> List.of(guarded))
                 .build();
 
@@ -185,27 +185,28 @@ class ToolLoopExecutionTest {
     @Test
     void default_execution_handler_fails_only_async_invocations_for_unexpected_errors() {
         var error = new IllegalStateException("unavailable");
-        assertDefaultHandler(error, profile == ToolLoopExecutionProfile.async(), error);
+        assertDefaultToolErrorHandling(error, profile == ToolLoopExecutionProfile.async(), error);
     }
 
     @Test
     void default_arguments_handler_sends_the_error_to_the_model_only_on_async() {
         var cause = new IllegalArgumentException("missing city");
-        assertDefaultHandler(new ToolArgumentsException(cause), profile != ToolLoopExecutionProfile.async(), cause);
+        assertDefaultToolErrorHandling(
+                new ToolArgumentsException(cause), profile != ToolLoopExecutionProfile.async(), cause);
     }
 
     @Test
     void default_execution_handler_sends_only_the_authored_message_for_visible_errors() {
         var error = new LlmVisibleToolExecutionException("unknown city", new IllegalArgumentException("internal"));
-        assertDefaultHandler(error, false, error);
+        assertDefaultToolErrorHandling(error, false, error);
     }
 
-    private void assertDefaultHandler(RuntimeException error, boolean shouldFail, Throwable expected) {
-        var model = new ScriptedModel(calls(call("1", "weather")), ANSWER);
-        var weather = tool("weather", (call, id) -> {
+    private void assertDefaultToolErrorHandling(RuntimeException error, boolean shouldFail, Throwable expected) {
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "weather")), ANSWER);
+        var weather = scriptedTool("weather", (call, id) -> {
             throw error;
         });
-        var request = model.request(config.build(), profile)
+        var request = model.requestBuilder(config.build(), profile)
                 .staticToolResolver(() -> List.of(weather))
                 .build();
 
@@ -228,11 +229,13 @@ class ToolLoopExecutionTest {
 
     @Test
     void reports_handled_errors_and_unknown_tools_in_call_order_and_continues_after_errors() {
-        var model = new ScriptedModel(calls(call("1", "badArgs"), call("2", "offline"), call("3", "missing")), ANSWER);
-        var badArgs = tool("badArgs", (call, id) -> {
+        var model = new ScriptedModel(
+                responseWithToolCalls(toolCall("1", "badArgs"), toolCall("2", "offline"), toolCall("3", "missing")),
+                ANSWER);
+        var badArgs = scriptedTool("badArgs", (call, id) -> {
             throw new ToolArgumentsException("invalid");
         });
-        var offline = tool("offline", (call, id) -> {
+        var offline = scriptedTool("offline", (call, id) -> {
             throw new IllegalStateException("unavailable");
         });
         var errors = new ArrayList<InvocationContext>();
@@ -245,7 +248,7 @@ class ToolLoopExecutionTest {
                         errors.add(context);
                     }
                 });
-        var request = model.request(config.build(), profile)
+        var request = model.requestBuilder(config.build(), profile)
                 .staticToolResolver(() -> List.of(badArgs, offline))
                 .build();
 
@@ -270,13 +273,13 @@ class ToolLoopExecutionTest {
 
     @Test
     void a_throwing_error_handler_preserves_the_failure_and_reports_it_to_listeners() {
-        var model = new ScriptedModel(calls(call("1", "weather")));
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "weather")));
         var failure = new IllegalStateException("handler failed");
         config.executionErrorHandler((error, context) -> {
             throw failure;
         });
-        var request = model.request(config.build(), profile)
-                .staticToolResolver(() -> List.of(tool("weather", (call, id) -> {
+        var request = model.requestBuilder(config.build(), profile)
+                .staticToolResolver(() -> List.of(scriptedTool("weather", (call, id) -> {
                     throw new IllegalArgumentException("offline");
                 })))
                 .build();
@@ -294,16 +297,16 @@ class ToolLoopExecutionTest {
     @ValueSource(booleans = {true, false})
     void a_throwing_callback_stops_sequential_calls_and_settles_all_dispatched_calls(boolean before) {
         var failure = new IllegalStateException("callback failed");
-        var response = calls(call("1", "weather"), call("2", "weather"));
+        var response = responseWithToolCalls(toolCall("1", "weather"), toolCall("2", "weather"));
         var model = new ScriptedModel(response);
         var memory = MessageWindowChatMemory.withMaxMessages(10);
         memory.add(USER);
         var executed = new CopyOnWriteArrayList<String>();
-        var weather = tool("weather", (call, id) -> {
+        var weather = scriptedTool("weather", (call, id) -> {
             executed.add(call.id());
             return "rain";
         });
-        var request = model.request(config.build(), profile)
+        var request = model.requestBuilder(config.build(), profile)
                 .chatMemory(memory)
                 .staticToolResolver(() -> List.of(weather))
                 .observer(new ToolLoopObserver() {

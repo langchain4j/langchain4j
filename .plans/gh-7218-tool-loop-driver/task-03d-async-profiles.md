@@ -9,7 +9,7 @@ Run the same loop on the two other profiles, each calling only its own contracts
 - Implement the package-private operations behind each profile, so the runner calls the profile polymorphically (Execution profile row): `async()` uses `decideAsync`, `addAsync`, `executeAsync`; `asyncDecisionsOnly()` uses `decideAsync`, `add`, `execute`.
 - Keep `sync()` free of asynchronous hops, so everything runs on the calling thread and its future is complete when `run` returns.
 - Dispatch every `async()` tool through `startTool` on the configured or default tool executor. Implement `executeAsync` on the built-in search executor and verify search runs off the model delivery thread with both executor choices. Task 03e applies the same rule to eager starts.
-- Revisit `compensationObserverFailures` for [decision 4b](PLAN.md#observer-failures). Test rollback reporting on another thread and ensure all writes finish and are visible before `start().whenComplete` attaches failures in report order. Protect the collection if callbacks can overlap.
+- Revisit `compensationObserverFailures` for [decision 4b](PLAN.md#observer-failures). Test rollback reporting on another thread and ensure all writes finish and are visible before `finishRun` attaches failures in report order. Protect the collection if callbacks can overlap.
 
 ## Tests
 

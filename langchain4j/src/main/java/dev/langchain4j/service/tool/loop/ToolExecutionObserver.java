@@ -36,8 +36,9 @@ public interface ToolExecutionObserver {
      * an error or the round fails during a policy decision, approval, guardrail check,
      * {@link ToolLoopObserver#onIntermediateResponse} or tool execution.
      * A workflow can use this notification to roll back earlier executions.
-     * Gatekeeper failures (including the round limit) and model call failures trigger
-     * neither this callback nor compensation of earlier rounds.
+     * If a gatekeeper or model failure ends the run, the runner skips this callback and local
+     * compensation even if an eager tool also failed. Execution events still report each tool's
+     * outcome, and successful compensable tools still register their actions.
      *
      * @since 1.26.0
      */
