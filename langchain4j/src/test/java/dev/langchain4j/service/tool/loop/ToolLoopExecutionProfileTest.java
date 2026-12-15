@@ -2,9 +2,9 @@ package dev.langchain4j.service.tool.loop;
 
 import static dev.langchain4j.service.tool.loop.ScriptedModel.ANSWER;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.USER;
-import static dev.langchain4j.service.tool.loop.ScriptedModel.call;
-import static dev.langchain4j.service.tool.loop.ScriptedModel.calls;
-import static dev.langchain4j.service.tool.loop.ScriptedModel.tool;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.responseWithToolCalls;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.scriptedTool;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.toolCall;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -20,7 +20,9 @@ import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.invocation.CapturedContextSupport;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.guardrail.ToolGuardrailService;
+import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
@@ -39,6 +41,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -51,7 +54,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 @Isolated
 @ParameterizedClass
-@MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#profiles")
+@MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#executionProfiles")
 class ToolLoopExecutionProfileTest {
 
     @Parameter
@@ -66,7 +69,7 @@ class ToolLoopExecutionProfileTest {
         var memory = new ProfileMemory(usesAsyncTools);
         var toolResult = new CompletableFuture<ToolExecutionResult>().orTimeout(5, TimeUnit.SECONDS);
         var started = new CompletableFuture<Thread>();
-        var response = calls(call("1", "weather"));
+        var response = responseWithToolCalls(toolCall("1", "weather"));
         var model = new ScriptedModel(response, ANSWER);
         var config = ToolLoopConfig.builder();
         if (!usesAsyncTools) {
@@ -94,7 +97,7 @@ class ToolLoopExecutionProfileTest {
                 return toolResult;
             }
         };
-        var request = model.request(config.build(), profile)
+        var request = model.requestBuilder(config.build(), profile)
                 .chatMemory(memory)
                 .staticToolResolver(() -> List.of(
                         ScriptedModel.WEATHER.toBuilder().toolExecutor(executor).build()))
@@ -128,12 +131,48 @@ class ToolLoopExecutionProfileTest {
     }
 
     @Test
+    void a_canceled_suspension_write_error_fails_the_future_instead_of_throwing() {
+        var error = new StackOverflowError("Cannot read chat memory");
+        var memory = new ChatMemory() {
+            @Override
+            public Object id() {
+                return "conversation";
+            }
+
+            @Override
+            public List<ChatMessage> messages() {
+                throw error;
+            }
+
+            @Override
+            public CompletableFuture<List<ChatMessage>> messagesAsync() {
+                throw error;
+            }
+
+            @Override
+            public void add(ChatMessage message) {
+                throw new AssertionError("Unexpected add");
+            }
+
+            @Override
+            public void clear() {
+                throw new AssertionError("Unexpected clear");
+            }
+        };
+        var response = responseWithToolCalls(toolCall("1", "weather"));
+
+        var write = ToolLoopOperations.from(profile).storeMissingSuspensionResults(memory, response.aiMessage());
+
+        assertThat(write).failsWithin(TIMEOUT).withThrowableThat().havingCause().isSameAs(error);
+    }
+
+    @Test
     void policy_and_approver_use_only_the_selected_decision_contract() {
         var usesSyncDecisions = profile == ToolLoopExecutionProfile.sync();
         var policyResult = new CompletableFuture<ToolCallPolicyResult>().orTimeout(5, TimeUnit.SECONDS);
         var approval = new CompletableFuture<ToolCallApproverResult>().orTimeout(5, TimeUnit.SECONDS);
         var caller = Thread.currentThread();
-        var model = new ScriptedModel(calls(call("1", "weather")), ANSWER);
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "weather")), ANSWER);
         var decisions = new ArrayList<String>();
         var policy = new ToolCallPolicy() {
             @Override
@@ -179,7 +218,8 @@ class ToolLoopExecutionProfileTest {
                 .toolCallPolicy(policy)
                 .toolCallApprover(approver)
                 .build();
-        var request = model.request(config, profile).methodKey("forecast").build();
+        var request =
+                model.requestBuilder(config, profile).methodKey("forecast").build();
 
         var future = ToolLoopRunner.instance().run(request);
 
@@ -243,7 +283,7 @@ class ToolLoopExecutionProfileTest {
                 return outputResult;
             }
         };
-        var weather = tool("weather", (call, id) -> {
+        var weather = scriptedTool("weather", (call, id) -> {
                     validations.add(call.arguments());
                     return "rain";
                 })
@@ -259,8 +299,8 @@ class ToolLoopExecutionProfileTest {
                 .toolGuardrailService(ToolGuardrailService.builder(ToolLoopExecutionProfileTest.class)
                         .build())
                 .build();
-        var model = new ScriptedModel(calls(call("1", "weather")), ANSWER);
-        var request = model.request(config, profile)
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "weather")), ANSWER);
+        var request = model.requestBuilder(config, profile)
                 .methodKey("forecast")
                 .staticToolResolver(() -> List.of(weather))
                 .build();
@@ -331,13 +371,14 @@ class ToolLoopExecutionProfileTest {
             var config = ToolLoopConfig.builder()
                     .toolExecutor(task -> new Thread(task).start())
                     .build();
-            var model = new ScriptedModel(calls(call("1", "weather"), call("2", "weather")), ANSWER);
-            var weather = tool("weather", (call, id) -> {
+            var model = new ScriptedModel(
+                    responseWithToolCalls(toolCall("1", "weather"), toolCall("2", "weather")), ANSWER);
+            var weather = scriptedTool("weather", (call, id) -> {
                 assertThat(Thread.currentThread()).isNotSameAs(caller);
                 assertThat(CurrentInvocation.invocationId()).isEqualTo(invocation.invocationId());
                 return "%s-%s".formatted(local.get(), call.id());
             });
-            var request = model.request(config, profile)
+            var request = model.requestBuilder(config, profile)
                     .invocationContext(invocation)
                     .staticToolResolver(() -> List.of(weather))
                     .build();
@@ -352,6 +393,82 @@ class ToolLoopExecutionProfileTest {
             }
         } finally {
             local.remove();
+            ExecutorProvider.set(previous);
+        }
+    }
+
+    @Test
+    void cancellation_restores_the_captured_context_on_the_configured_tool_executor() {
+        var caller = Thread.currentThread();
+        var context = new ThreadLocal<String>();
+        var previous = ExecutorProvider.get();
+        ExecutorProvider.set(new ExecutorProvider() {
+            @Override
+            public Executor executor() {
+                throw new AssertionError("Expected the configured tool executor");
+            }
+
+            @Override
+            public CapturedContext captureContext() {
+                var captured = context.get();
+                return action -> () -> {
+                    context.set(captured);
+                    try {
+                        action.run();
+                    } finally {
+                        context.remove();
+                    }
+                };
+            }
+        });
+        try {
+            context.set("captured");
+            var invocation = CapturedContextSupport.captureInto(InvocationContext.builder())
+                    .invocationId(UUID.randomUUID())
+                    .build();
+            context.remove();
+            var workers = new CopyOnWriteArrayList<Thread>();
+            var config = ToolLoopConfig.builder()
+                    .compensateOnToolErrors(true)
+                    .toolExecutor(action -> {
+                        var thread = new Thread(action);
+                        workers.add(thread);
+                        thread.start();
+                    })
+                    .build();
+            var pending = new CompletableFuture<Void>();
+            var rollbackThread = new CompletableFuture<Thread>();
+            var rollbackContext = new CompletableFuture<String>();
+            var credit = scriptedTool("credit", (call, id) -> "credited").toBuilder()
+                    .compensatingAction(ToolCompensatingAction.from(execution -> {
+                        rollbackContext.complete(context.get());
+                        rollbackThread.complete(Thread.currentThread());
+                    }))
+                    .build();
+            var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "credit")));
+            var request = model.requestBuilder(config, profile)
+                    .invocationContext(invocation)
+                    .staticToolResolver(() -> List.of(credit))
+                    .modelInvoker(input -> {
+                        if (model.requests.isEmpty()) {
+                            return model.invoke(input);
+                        } else {
+                            pending.complete(null);
+                            return new CompletableFuture<ChatResponse>();
+                        }
+                    })
+                    .build();
+
+            var result = ToolLoopRunner.instance().run(request);
+            assertThat(pending).succeedsWithin(TIMEOUT);
+            request.cancellation().cancel(false);
+            assertThat(result).isCancelled();
+            assertThat(rollbackThread)
+                    .succeedsWithin(TIMEOUT)
+                    .isNotSameAs(caller)
+                    .isIn(workers);
+            assertThat(rollbackContext).isCompletedWithValue("captured");
+        } finally {
             ExecutorProvider.set(previous);
         }
     }

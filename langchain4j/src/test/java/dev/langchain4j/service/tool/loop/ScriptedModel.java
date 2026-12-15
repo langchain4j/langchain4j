@@ -42,7 +42,7 @@ final class ScriptedModel implements ToolLoopModelInvoker {
             .aiMessage(AiMessage.from("Rain"))
             .tokenUsage(new TokenUsage(4, 5))
             .build();
-    static final AiServiceTool WEATHER = tool("weather", (call, id) -> "rain");
+    static final AiServiceTool WEATHER = scriptedTool("weather", (call, id) -> "rain");
 
     final InvocationContext invocation = InvocationContext.builder()
             .invocationId(UUID.randomUUID())
@@ -63,14 +63,24 @@ final class ScriptedModel implements ToolLoopModelInvoker {
         return CompletableFuture.completedFuture(responses.get(requests.size() - 1));
     }
 
-    static Stream<Named<ToolLoopExecutionProfile>> profiles() {
+    static Stream<Named<ToolLoopExecutionProfile>> executionProfiles() {
         return Stream.of(
                 named("sync", ToolLoopExecutionProfile.sync()),
                 named("async", ToolLoopExecutionProfile.async()),
                 named("asyncDecisionsOnly", ToolLoopExecutionProfile.asyncDecisionsOnly()));
     }
 
-    ToolLoopRequest.Builder request(ToolLoopConfig config, ToolLoopExecutionProfile profile) {
+    static Stream<Named<ToolLoopExecutionProfile>> asynchronousToolProfiles() {
+        return Stream.of(named("async", ToolLoopExecutionProfile.async()));
+    }
+
+    static Stream<Named<ToolLoopExecutionProfile>> synchronousToolProfiles() {
+        return Stream.of(
+                named("sync", ToolLoopExecutionProfile.sync()),
+                named("asyncDecisionsOnly", ToolLoopExecutionProfile.asyncDecisionsOnly()));
+    }
+
+    ToolLoopRequest.Builder requestBuilder(ToolLoopConfig config, ToolLoopExecutionProfile profile) {
         return ToolLoopRequest.builder(config)
                 .executionProfile(profile)
                 .invocationContext(invocation)
@@ -79,7 +89,7 @@ final class ScriptedModel implements ToolLoopModelInvoker {
                 .staticToolResolver(() -> List.of(WEATHER));
     }
 
-    static AiServiceTool tool(String name, ScriptedTool executor) {
+    static AiServiceTool scriptedTool(String name, ScriptedTool executor) {
         return AiServiceTool.builder()
                 .toolSpecification(
                         ToolSpecification.builder().name(name).description(name).build())
@@ -87,11 +97,11 @@ final class ScriptedModel implements ToolLoopModelInvoker {
                 .build();
     }
 
-    static ToolExecutionRequest call(String id, String name) {
+    static ToolExecutionRequest toolCall(String id, String name) {
         return ToolExecutionRequest.builder().id(id).name(name).arguments("{}").build();
     }
 
-    static ChatResponse calls(ToolExecutionRequest... calls) {
+    static ChatResponse responseWithToolCalls(ToolExecutionRequest... calls) {
         return ChatResponse.builder()
                 .aiMessage(AiMessage.from(List.of(calls)))
                 .tokenUsage(new TokenUsage(2, 3))

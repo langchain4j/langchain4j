@@ -9,8 +9,9 @@ import dev.langchain4j.service.tool.ToolExecution;
 /**
  * Receives tool loop events for one invocation after any corresponding {@link ToolExecutionObserver} callbacks.
  * The adapter handles model events directly and receives approval requests through {@link ToolLoopResult.Suspended}.
- * A callback failure fails the invocation. If the invocation is already failing, its original
- * failure remains primary.
+ * A callback failure fails the invocation unless it is already failing or canceled.
+ * An existing failure remains primary. Cancellation remains the outcome even if a rollback
+ * notification fails.
  *
  * @since 1.26.0
  */
@@ -33,9 +34,11 @@ public interface ToolLoopObserver {
 
     /**
      * Called after the response passes the gatekeepers, any policy and approver decisions finish,
-     * and the runner stores the AI message, before executing the calls. If the round suspends,
-     * the stored message already carries its approval marker and this callback receives the original
-     * response. A failed decision stores no message and skips this callback.
+     * and the runner stores the AI message, before it starts any remaining calls.
+     * A call announced while the response streams may start and report its execution events
+     * before this notification. If the round suspends, the stored message already carries its
+     * approval marker and this callback receives the original response. A failed decision stores
+     * no message and skips this callback.
      * <p>
      * If this callback throws, the runner fails the round, compensates earlier successful tools
      * when enabled and stores results for unanswered calls. This also ends a pending suspension
@@ -52,10 +55,16 @@ public interface ToolLoopObserver {
 
     /**
      * Called after a compensating action finishes, including when it fails.
-     * If this callback throws, the runner continues reporting the other rollback attempts.
-     * When the invocation is already failing, the runner adds these callback failures as
-     * suppressed exceptions to the original error. Otherwise it stores the round's results
-     * and fails with the first callback failure, suppressing any others.
+     * If cancellation interrupted output validation, the reported result explains the interruption
+     * without exposing the tool output.
+     * During cancellation, the runner logs a {@link VirtualMachineError} at ERROR and other
+     * callback failures at WARN. It continues reporting rollback attempts and the run stays
+     * canceled. Cleanup can finish after the run future completes.
+     * <p>
+     * For other rollbacks, the runner rethrows a {@link VirtualMachineError}. For other callback
+     * failures it continues reporting the remaining attempts and adds the failures as suppressed exceptions to
+     * the original error if the invocation is already failing. Otherwise it stores the round's
+     * results and fails with the first callback failure, suppressing any others.
      *
      * @since 1.26.0
      */

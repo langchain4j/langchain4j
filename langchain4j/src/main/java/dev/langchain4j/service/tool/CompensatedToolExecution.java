@@ -17,7 +17,9 @@ import org.jspecify.annotations.Nullable;
 public sealed interface CompensatedToolExecution permits DefaultCompensatedToolExecution {
 
     /**
-     * Returns the execution before compensation.
+     * Returns the execution before compensation. If cancellation interrupted output validation,
+     * the result is a message explaining that the tool ran and validation did not finish.
+     * The compensating action still receives the original output.
      *
      * @since 1.26.0
      */

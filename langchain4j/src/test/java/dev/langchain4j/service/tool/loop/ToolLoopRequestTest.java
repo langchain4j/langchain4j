@@ -44,7 +44,7 @@ class ToolLoopRequestTest {
             .build()
             .approveAll();
 
-    private ToolLoopRequest.Builder request() {
+    private ToolLoopRequest.Builder requestBuilder() {
         return ToolLoopRequest.builder(config)
                 .executionProfile(ToolLoopExecutionProfile.sync())
                 .invocationContext(context)
@@ -53,7 +53,7 @@ class ToolLoopRequestTest {
 
     @Test
     void user_message_for_model_is_optional_and_copied_by_to_builder() {
-        var run = request().firstRequest(first).build();
+        var run = requestBuilder().firstRequest(first).build();
         var augmented = UserMessage.from("Weather? [forecast]");
         var withMessage = run.toBuilder().userMessageForModel(augmented).build();
 
@@ -68,16 +68,20 @@ class ToolLoopRequestTest {
                 .isThrownBy(() -> ToolLoopRequest.builder(null).build())
                 .withMessageContaining("config");
         assertThatIllegalArgumentException()
-                .isThrownBy(() ->
-                        request().firstRequest(first).invocationContext(null).build())
+                .isThrownBy(() -> requestBuilder()
+                        .firstRequest(first)
+                        .invocationContext(null)
+                        .build())
                 .withMessageContaining("invocationContext");
         assertThatIllegalArgumentException()
-                .isThrownBy(() ->
-                        request().firstRequest(first).executionProfile(null).build())
+                .isThrownBy(() -> requestBuilder()
+                        .firstRequest(first)
+                        .executionProfile(null)
+                        .build())
                 .withMessageContaining("executionProfile");
         assertThatIllegalArgumentException()
-                .isThrownBy(
-                        () -> request().firstRequest(first).modelInvoker(null).build())
+                .isThrownBy(() ->
+                        requestBuilder().firstRequest(first).modelInvoker(null).build())
                 .withMessageContaining("modelInvoker");
     }
 
@@ -98,11 +102,11 @@ class ToolLoopRequestTest {
     @Test
     void requires_exactly_one_start_mode() {
         for (var invalid : List.of(
-                request(),
-                request().firstRequest(first).firstResponse(answer),
-                request().firstRequest(first).resume(approval),
-                request().firstResponse(answer).resume(approval),
-                request().firstRequest(first).firstResponse(answer).resume(approval))) {
+                requestBuilder(),
+                requestBuilder().firstRequest(first).firstResponse(answer),
+                requestBuilder().firstRequest(first).resume(approval),
+                requestBuilder().firstResponse(answer).resume(approval),
+                requestBuilder().firstRequest(first).firstResponse(answer).resume(approval))) {
             assertThatIllegalArgumentException()
                     .isThrownBy(invalid::build)
                     .withMessageContainingAll("firstRequest", "firstResponse", "resume");
@@ -112,9 +116,9 @@ class ToolLoopRequestTest {
     @Test
     void requires_both_memory_and_parameters_to_resume() {
         var memory = MessageWindowChatMemory.withMaxMessages(10);
-        var builder = request().resume(approval);
+        var builder = requestBuilder().resume(approval);
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> request()
+                .isThrownBy(() -> requestBuilder()
                         .resume(approval)
                         .parameters(first.parameters())
                         .build())
@@ -131,7 +135,7 @@ class ToolLoopRequestTest {
 
     @Test
     void rejects_a_hand_built_result_and_a_copy_of_a_runner_result() {
-        var original = request().firstResponse(answer).build();
+        var original = requestBuilder().firstResponse(answer).build();
         var previous = (ToolLoopResult.Completed)
                 ToolLoopRunner.instance().run(original).join();
         var reprompt = original.toBuilder().reusingToolsOf(previous).build();
@@ -143,7 +147,7 @@ class ToolLoopRequestTest {
                 ToolLoopResult.Completed.builder().finalResponse(answer).build(),
                 previous.toBuilder().build())) {
             assertThatIllegalArgumentException()
-                    .isThrownBy(() -> request()
+                    .isThrownBy(() -> requestBuilder()
                             .firstResponse(answer)
                             .reusingToolsOf(result)
                             .build())
@@ -154,9 +158,9 @@ class ToolLoopRequestTest {
     @Test
     void a_resume_cannot_reuse_tools_even_from_a_runner_result() {
         var previous = ToolLoopRunner.instance()
-                .run(request().firstResponse(answer).build())
+                .run(requestBuilder().firstResponse(answer).build())
                 .join();
-        var builder = request()
+        var builder = requestBuilder()
                 .resume(approval)
                 .parameters(first.parameters())
                 .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
@@ -167,11 +171,11 @@ class ToolLoopRequestTest {
 
     @Test
     void rejects_two_tool_sources() {
-        var builder = request()
+        var builder = requestBuilder()
                 .firstResponse(answer)
                 .staticToolResolver(List::of)
                 .reusingToolsOf(ToolLoopRunner.instance()
-                        .run(request().firstResponse(answer).build())
+                        .run(requestBuilder().firstResponse(answer).build())
                         .join());
 
         assertThatIllegalArgumentException()
@@ -181,7 +185,7 @@ class ToolLoopRequestTest {
 
     @Test
     void resolves_defaults_per_invocation_without_resolving_tools_at_build_time() {
-        var builder = request().firstRequest(first);
+        var builder = requestBuilder().firstRequest(first);
         var run = builder.build();
         assertThat(run.config()).isSameAs(config);
         assertThat(run.firstRequest()).containsSame(first);

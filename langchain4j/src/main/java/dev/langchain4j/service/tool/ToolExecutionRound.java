@@ -85,6 +85,8 @@ import java.util.stream.Stream;
 public final class ToolExecutionRound {
 
     private static final Logger log = LoggerFactory.getLogger(ToolExecutionRound.class);
+    private static final String OUTPUT_VALIDATION_CANCELED =
+            "The invocation was canceled after this tool was executed, before its result was validated";
 
     private final ToolService toolService;
     private final ToolServiceContext toolServiceContext;
@@ -111,8 +113,10 @@ public final class ToolExecutionRound {
         private final ToolExecutionRequest request;
         /** The execution of the call, once it returned. */
         private volatile GuardedToolExecution execution;
-        /** The request the tool was started with, which an input guardrail may have rewritten. */
+        /** The request prepared for the tool, which an input guardrail may have rewritten. */
         private volatile ToolExecutionRequest startedRequest;
+        /** Whether the tool executor ran, even if cancellation raced with dispatch after input validation. */
+        private volatile boolean executorInvoked;
         /** The result of the tool itself, before the output guardrails saw it. */
         private volatile ToolExecutionResult toolResult;
         /** The failure that ended the call, recorded at the entries of the round only. */
@@ -139,6 +143,11 @@ public final class ToolExecutionRound {
 
         ToolExecutionRequest request() {
             return request;
+        }
+
+        private <T> T invokeToolExecutor(ToolExecutionRequest guardedRequest, Function<ToolExecutionRequest, T> tool) {
+            executorInvoked = true;
+            return tool.apply(guardedRequest);
         }
     }
 
@@ -347,6 +356,39 @@ public final class ToolExecutionRound {
     }
 
     /**
+     * Starts an asynchronous runner call. Cancellation releases the queued dispatch even if the executor
+     * never runs it. Once dispatch wins, the runner waits for the tool to finish.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public CompletableFuture<ToolExecutionResult> startToolWithCancelableDispatch(
+            int position, ToolExecutionRequest request, Executor executor) {
+        return failOnThrow(() -> {
+            var call = claim(position, request);
+            var started = failOnThrow(() -> dispatchToolExecution(executor, () -> toolService.executeToolAsync(
+                    invocationContext, toolExecutors(), this, call, null, null, executor)));
+            call.future = started.whenComplete((ignored, failure) -> {
+                if (failure != null) {
+                    call.error = unwrapCompletionException(failure);
+                }
+            });
+            return call.future;
+        });
+    }
+
+    private CompletableFuture<ToolExecutionResult> dispatchToolExecution(
+            Executor executor, Supplier<CompletableFuture<ToolExecutionResult>> action) {
+        var ready = new CompletableFuture<Void>();
+        var execution = ready.thenCompose(ignored -> action.get());
+        propagateCancellation(cancellation, ready);
+        if (!ready.isDone()) {
+            executor.execute(() -> ready.complete(null));
+        }
+        return execution;
+    }
+
+    /**
      * Starts a call of the round on {@code executor}, as
      * {@link #executeTool(int, ToolExecutionRequest, Consumer, Consumer)}
      * does, without blocking. Nothing is thrown: every failure fails the returned future, and the round records it.
@@ -417,7 +459,7 @@ public final class ToolExecutionRound {
             List<ToolService.CompensableToolExecution> compensableExecutions,
             ChatMemory chatMemory,
             List<ChatMessage> messages) {
-        prepareFailedRound(callsInHistory);
+        recordMissingCallsAndReportFailedRound(callsInHistory);
         toolService.failRoundBeforeRethrow(
                 this,
                 settled(calls()),
@@ -443,7 +485,7 @@ public final class ToolExecutionRound {
             @Nullable ChatMemory chatMemory,
             List<ChatMessage> messages) {
         return failOnThrow(() -> {
-            prepareFailedRound(callsInHistory);
+            recordMissingCallsAndReportFailedRound(callsInHistory);
             return toolService.failRoundBeforeRethrowAsync(
                     this,
                     settled(calls()),
@@ -455,7 +497,7 @@ public final class ToolExecutionRound {
         });
     }
 
-    private void prepareFailedRound(List<ToolExecutionRequest> callsInHistory) {
+    private void recordMissingCallsAndReportFailedRound(List<ToolExecutionRequest> callsInHistory) {
         if (callsByIndex.size() < callsInHistory.size()) {
             // An observer or a preceding sequential call may have stopped these calls before they started.
             for (int i = 0; i < callsInHistory.size(); i++) {
@@ -536,7 +578,7 @@ public final class ToolExecutionRound {
         var llmCall = call.request();
         Function<ToolExecutionRequest, ToolExecutionResult> recordingTool = request -> {
             call.startedRequest = request;
-            var toolResult = tool.apply(request);
+            var toolResult = call.invokeToolExecutor(request, tool);
             call.toolResult = toolResult;
             return toolResult;
         };
@@ -631,8 +673,8 @@ public final class ToolExecutionRound {
                 // an input guardrail that completed on another thread must not run the tool on that thread
                 boolean onStartingThread = starting.get() && Thread.currentThread() == startingThread;
                 var toolResult = (onStartingThread || executor == null)
-                        ? failOnThrow(tool, "apply(ToolExecutionRequest)", () -> tool.apply(request))
-                        : startOn(executor, tool, request, toolThread);
+                        ? failOnThrow(tool, "apply(ToolExecutionRequest)", () -> call.invokeToolExecutor(request, tool))
+                        : startOn(executor, guarded -> call.invokeToolExecutor(guarded, tool), request, toolThread);
                 var completed = new CompletableFuture<ToolExecutionResult>();
                 // also when the tool fails, so that its failure stays on the thread of the tool
                 toolResult.whenComplete((result, error) -> onToolThread(toolThread, () -> {
@@ -1079,11 +1121,10 @@ public final class ToolExecutionRound {
     }
 
     /**
-     * Non-blocking counterpart of {@link #complete()}, for calls started with
-     * {@link #startTool(int, ToolExecutionRequest, Consumer, Consumer, Executor)}: waits until every call has ended,
-     * normally or not, and reports them all. A call that failed is reported with an error result carrying the text of
-     * its failure, and the first failure, in the order of the calls, is the {@link Outcome#firstError()} of the round.
-     * Also for a round that is canceled.
+     * Waits for calls dispatched by {@link #startTool} or {@link #startToolWithCancelableDispatch}.
+     * Reports every call, including failures, in call order. Each failure produces an error result
+     * with its failure text. The first failure is available through {@link Outcome#firstError()}.
+     * A caller using {@link #executeToolAsync} waits for those futures separately.
      */
     public CompletableFuture<Outcome> completeAsync() {
         return failOnThrow(() -> {
@@ -1135,6 +1176,63 @@ public final class ToolExecutionRound {
         return Objects.equals(executed.arguments(), started.arguments())
                 ? aiMessageCall
                 : aiMessageCall.toBuilder().arguments(executed.arguments()).build();
+    }
+
+    /**
+     * Matches the settled calls to a stored AI message after cancellation. Positions are in response
+     * order. A recorded result takes precedence, including a denial or rejection. A call stopped
+     * before its executor ran leaves a slot for the cancellation message. A tool that threw
+     * {@link CancellationException} keeps its error. If cancellation interrupted output validation,
+     * only the compensating action receives the original tool output.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public Outcome buildStoredCallsOutcomeAfterCancellation(
+            List<ToolExecutionRequest> requests, List<Integer> positions) {
+        var calls = IntStream.range(0, requests.size())
+                .mapToObj(i -> buildCallAfterCancellation(callsByIndex.get(positions.get(i)), requests.get(i)))
+                .toList();
+        return new DefaultToolExecutionRoundOutcome(calls, null);
+    }
+
+    /**
+     * Returns the settled eager calls when cancellation preceded the complete model response.
+     * Compensation notifications use the same safe results as for a stored response.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public Outcome buildEagerCallsOutcomeAfterCancellation() {
+        var eagerCalls = calls().stream()
+                .map(call -> buildCallAfterCancellation(call, call.request()))
+                .toList();
+        return new DefaultToolExecutionRoundOutcome(eagerCalls, null);
+    }
+
+    private ToolExecutionRoundCall buildCallAfterCancellation(@Nullable Call call, ToolExecutionRequest request) {
+        if ((call == null) || ((call.execution == null) && !call.executorInvoked)) {
+            return ToolExecutionRoundCall.unguarded(request, null);
+        } else {
+            var executed = roundCall(call, findResultAfterCancellation(call).orElse(null));
+            return executed.withRequest(aiMessageCall(executed.request(), call.request(), request));
+        }
+    }
+
+    private static Optional<ToolExecutionResult> findResultAfterCancellation(Call call) {
+        // The raw result remains in toolResult for rollback. Only a completed execution has a validated result.
+        if ((call.execution == null) && (call.toolResult != null)) {
+            return Optional.of(ToolExecutionResult.builder()
+                    .isError(true)
+                    .resultText(OUTPUT_VALIDATION_CANCELED)
+                    .build());
+        } else {
+            return result(call);
+        }
+    }
+
+    Outcome buildSettledOutcome() {
+        return settled(calls());
     }
 
     private DefaultToolExecutionRoundOutcome settled(List<Call> calls) {

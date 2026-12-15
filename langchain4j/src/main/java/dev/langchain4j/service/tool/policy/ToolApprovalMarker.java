@@ -234,6 +234,27 @@ public final class ToolApprovalMarker {
     }
 
     /**
+     * Writes missing results synchronously for an undelivered suspension. Nothing is written unless
+     * the suspended message is still last in memory, apart from any results already stored for it.
+     * This method never throws. Any failure, including an {@link Error}, fails the returned future.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public static CompletableFuture<Void> storeMissingResultsForCanceledSuspension(
+            ChatMemory memory, AiMessage suspendedReply) {
+        // Repeat the write from storeMissingResults(ChatMemory, AiMessage, Throwable) to leave the
+        // legacy method and its suppression of write failures unchanged.
+        return failOnThrow(() -> {
+            var missing = missingResults(memory.messages(), suspendedReply);
+            if (!missing.isEmpty()) {
+                memory.add(missing);
+            }
+            return CompletableFuture.completedFuture(null);
+        });
+    }
+
+    /**
      * Non-blocking counterpart of {@link #storeMissingResults(ChatMemory, AiMessage, Throwable)}: nothing is thrown,
      * a failure fails the returned future.
      */

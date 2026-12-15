@@ -180,7 +180,8 @@ class ToolLoopResultTest {
         assertThat(ToolCallResponseVerdict.fail(error))
                 .isEqualTo(ToolCallResponseVerdict.fail(error))
                 .isInstanceOfSatisfying(
-                        Failure.class, failure -> assertThat(failure.error()).isSameAs(error));
+                        FailVerdict.class,
+                        failure -> assertThat(failure.error()).isSameAs(error));
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> ToolCallResponseVerdict.fail(null))
                 .withMessageContaining("error");

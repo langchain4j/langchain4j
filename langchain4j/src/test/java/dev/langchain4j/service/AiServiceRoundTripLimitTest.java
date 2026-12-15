@@ -106,7 +106,7 @@ class AiServiceRoundTripLimitTest {
         ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
         List<AiMessage> responses = List.of(AiMessage.from(pingCall("call-1")), AiMessage.from("Done."));
 
-        Run run = run(mode, responses, memory, 1);
+        Run run = runWithRoundLimit(mode, responses, memory, 1);
 
         assertThat(run.failure()).isNull();
         assertThat(run.answer()).isEqualTo("Done.");
@@ -119,7 +119,7 @@ class AiServiceRoundTripLimitTest {
     void a_text_answer_consumes_no_round(Mode mode) {
         ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
 
-        Run run = run(mode, List.of(AiMessage.from("Done.")), memory, 0);
+        Run run = runWithRoundLimit(mode, List.of(AiMessage.from("Done.")), memory, 0);
 
         assertThat(run.failure()).isNull();
         assertThat(run.answer()).isEqualTo("Done.");
@@ -133,7 +133,7 @@ class AiServiceRoundTripLimitTest {
         List<AiMessage> responses =
                 List.of(AiMessage.from(pingCall("call-1"), pingCall("call-2")), AiMessage.from("Done."));
 
-        Run run = run(mode, responses, memory, 1);
+        Run run = runWithRoundLimit(mode, responses, memory, 1);
 
         assertThat(run.failure()).isNull();
         assertThat(run.answer()).isEqualTo("Done.");
@@ -147,7 +147,7 @@ class AiServiceRoundTripLimitTest {
         ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
         List<AiMessage> responses = List.of(AiMessage.from(pingCall("call-1")), AiMessage.from(pingCall("call-2")));
 
-        Run run = run(mode, responses, memory, 1);
+        Run run = runWithRoundLimit(mode, responses, memory, 1);
 
         assertThat(run.failure()).isExactlyInstanceOf(RuntimeException.class).hasMessage(LIMIT_EXCEEDED);
         assertThat(run.requests()).hasSize(2);
@@ -172,18 +172,18 @@ class AiServiceRoundTripLimitTest {
         ManualExecutor toolExecutor = new ManualExecutor();
         GatedStreamingChatModel model = new GatedStreamingChatModel(
                 List.of(AiMessage.from(pingCall("call-1")), AiMessage.from(pingCall("call-2"))), 1);
-        Object assistant = streamingAssistant(mode, model, toolExecutor);
+        Object assistant = buildStreamingAssistant(mode, model, toolExecutor);
 
-        CompletableFuture<String> answer = start(mode, assistant);
+        CompletableFuture<String> answer = startAssistantInvocation(mode, assistant);
         // runs call-1, after which the second request is sent and the model announces call-2
-        toolExecutor.runTasksUntil(model.announced());
+        toolExecutor.runTasksUntil(model.toolCallsAnnounced());
         toolExecutor.runPendingTasks();
 
         assertThat(answer).isNotDone();
         assertThat(executedCalls).containsExactly("call-1");
 
-        model.release();
-        Throwable failure = failureOf(answer, toolExecutor);
+        model.releaseResponse();
+        Throwable failure = awaitInvocationFailure(answer, toolExecutor);
 
         assertThat(failure).isExactlyInstanceOf(RuntimeException.class).hasMessage(LIMIT_EXCEEDED);
         assertThat(executedCalls).containsExactly("call-1");
@@ -204,16 +204,16 @@ class AiServiceRoundTripLimitTest {
         ManualExecutor toolExecutor = new ManualExecutor();
         GatedStreamingChatModel model = new GatedStreamingChatModel(
                 List.of(AiMessage.from(pingCall("call-1"), pingCall("call-2")), AiMessage.from("Done.")), 0);
-        Object assistant = streamingAssistant(mode, model, toolExecutor);
+        Object assistant = buildStreamingAssistant(mode, model, toolExecutor);
 
-        CompletableFuture<String> answer = start(mode, assistant);
-        toolExecutor.runTasksUntil(model.announced());
+        CompletableFuture<String> answer = startAssistantInvocation(mode, assistant);
+        toolExecutor.runTasksUntil(model.toolCallsAnnounced());
         toolExecutor.runPendingTasks();
 
         assertThat(answer).isNotDone();
         assertThat(executedCalls).containsExactlyInAnyOrder("call-1", "call-2");
 
-        model.release();
+        model.releaseResponse();
         toolExecutor.runTasksUntil(answer);
 
         assertThat(answer).isCompletedWithValue("Done.");
@@ -223,7 +223,8 @@ class AiServiceRoundTripLimitTest {
 
     private record Run(String answer, Throwable failure, List<ChatRequest> requests) {}
 
-    private Run run(Mode mode, List<AiMessage> responses, ChatMemory memory, int maxToolCallingRoundTrips) {
+    private Run runWithRoundLimit(
+            Mode mode, List<AiMessage> responses, ChatMemory memory, int maxToolCallingRoundTrips) {
         MockChatModel chatModel = MockChatModel.thatResponds(responses);
         MockStreamingChatModel streamingChatModel = MockStreamingChatModel.thatResponds(responses);
         AiServices<?> builder =
@@ -242,7 +243,7 @@ class AiServiceRoundTripLimitTest {
                 .maxToolCallingRoundTrips(maxToolCallingRoundTrips)
                 .build();
 
-        CompletableFuture<String> answer = start(mode, assistant);
+        CompletableFuture<String> answer = startAssistantInvocation(mode, assistant);
         Throwable failure = answer.handle((ignored, error) -> error)
                 .orTimeout(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)
                 .join();
@@ -251,11 +252,11 @@ class AiServiceRoundTripLimitTest {
                     case BLOCKING, COMPLETABLE_FUTURE -> chatModel::requests;
                     case TOKEN_STREAM, PUBLISHER -> streamingChatModel::requests;
                 };
-        return new Run((failure == null) ? answer.join() : null, unwrap(failure), requests.get());
+        return new Run((failure == null) ? answer.join() : null, unwrapCompletionException(failure), requests.get());
     }
 
     /** Starts the announced tool calls on {@code toolExecutor} as soon as the model announces them. */
-    private Object streamingAssistant(Mode mode, StreamingChatModel model, Executor toolExecutor) {
+    private Object buildStreamingAssistant(Mode mode, StreamingChatModel model, Executor toolExecutor) {
         AiServices<?> builder =
                 switch (mode) {
                     case TOKEN_STREAM -> AiServices.builder(TokenStreamAssistant.class);
@@ -271,7 +272,7 @@ class AiServiceRoundTripLimitTest {
                 .build();
     }
 
-    private CompletableFuture<String> start(Mode mode, Object assistant) {
+    private CompletableFuture<String> startAssistantInvocation(Mode mode, Object assistant) {
         var answer = new CompletableFuture<String>();
         switch (mode) {
             case BLOCKING -> {
@@ -305,12 +306,13 @@ class AiServiceRoundTripLimitTest {
         return answer;
     }
 
-    private static Throwable failureOf(CompletableFuture<String> answer, ManualExecutor toolExecutor) {
+    private static Throwable awaitInvocationFailure(CompletableFuture<String> answer, ManualExecutor toolExecutor) {
         toolExecutor.runTasksUntil(answer);
-        return unwrap(answer.handle((ignored, error) -> error).join());
+        return unwrapCompletionException(
+                answer.handle((ignored, error) -> error).join());
     }
 
-    private static Throwable unwrap(Throwable error) {
+    private static Throwable unwrapCompletionException(Throwable error) {
         return ((error instanceof CompletionException) && (error.getCause() != null)) ? error.getCause() : error;
     }
 
@@ -373,7 +375,7 @@ class AiServiceRoundTripLimitTest {
                 if (System.nanoTime() > deadline) {
                     throw new AssertionError("Timed out waiting for the condition");
                 }
-                Runnable task = poll(10);
+                Runnable task = pollNextTask(10);
                 if (task != null) {
                     task.run();
                 }
@@ -387,7 +389,7 @@ class AiServiceRoundTripLimitTest {
             }
         }
 
-        private Runnable poll(long millis) {
+        private Runnable pollNextTask(long millis) {
             try {
                 return tasks.poll(millis, TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
@@ -399,8 +401,8 @@ class AiServiceRoundTripLimitTest {
 
     /**
      * Streams scripted responses, each on a new thread: a {@link CompleteToolCall} per tool call, then the complete
-     * response. For the response at {@code gatedResponse}, it reports {@link #announced()} once its tool calls are
-     * announced, and holds the complete response back until {@link #release()}.
+     * response. For the response at {@code gatedResponse}, it reports {@link #toolCallsAnnounced()} once its tool calls are
+     * announced, and holds the complete response back until {@link #releaseResponse()}.
      */
     private static final class GatedStreamingChatModel implements StreamingChatModel {
 
@@ -415,11 +417,11 @@ class AiServiceRoundTripLimitTest {
             this.gatedResponse = gatedResponse;
         }
 
-        CompletableFuture<Void> announced() {
+        CompletableFuture<Void> toolCallsAnnounced() {
             return announced;
         }
 
-        void release() {
+        void releaseResponse() {
             release.complete(null);
         }
 
@@ -429,9 +431,9 @@ class AiServiceRoundTripLimitTest {
 
         @Override
         public void doChat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
-            int index = register(chatRequest);
-            inNewThread(
-                    () -> stream(index, event -> {
+            int index = recordRequest(chatRequest);
+            runOnModelThread(
+                    () -> streamResponse(index, event -> {
                         if (event instanceof CompleteToolCall completeToolCall) {
                             handler.onCompleteToolCall(completeToolCall);
                         } else if (event instanceof CompleteResponse completeResponse) {
@@ -443,26 +445,26 @@ class AiServiceRoundTripLimitTest {
 
         @Override
         public Flow.Publisher<ChatModelStreamingEvent> doChat(ChatRequest chatRequest) {
-            int index = register(chatRequest);
+            int index = recordRequest(chatRequest);
             return subscriber -> {
                 // delivers each event on the thread that submits it
                 SubmissionPublisher<ChatModelStreamingEvent> publisher = new SubmissionPublisher<>(Runnable::run, 16);
                 publisher.subscribe(subscriber);
-                inNewThread(
+                runOnModelThread(
                         () -> {
-                            stream(index, publisher::submit);
+                            streamResponse(index, publisher::submit);
                             publisher.close();
                         },
                         publisher::closeExceptionally);
             };
         }
 
-        private synchronized int register(ChatRequest chatRequest) {
+        private synchronized int recordRequest(ChatRequest chatRequest) {
             requests.add(chatRequest);
             return requests.size() - 1;
         }
 
-        private void stream(int index, Consumer<ChatModelStreamingEvent> events) {
+        private void streamResponse(int index, Consumer<ChatModelStreamingEvent> events) {
             AiMessage aiMessage = responses.get(index);
             List<ToolExecutionRequest> toolCalls =
                     aiMessage.hasToolExecutionRequests() ? aiMessage.toolExecutionRequests() : List.of();
@@ -471,13 +473,13 @@ class AiServiceRoundTripLimitTest {
             }
             if (index == gatedResponse) {
                 announced.complete(null);
-                awaitRelease();
+                awaitResponseRelease();
             }
             events.accept(new CompleteResponse(
                     ChatResponse.builder().aiMessage(aiMessage).build()));
         }
 
-        private void awaitRelease() {
+        private void awaitResponseRelease() {
             try {
                 release.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
@@ -488,7 +490,7 @@ class AiServiceRoundTripLimitTest {
             }
         }
 
-        private static void inNewThread(Runnable streaming, Consumer<Throwable> onError) {
+        private static void runOnModelThread(Runnable streaming, Consumer<Throwable> onError) {
             Thread thread = new Thread(
                     () -> {
                         try {

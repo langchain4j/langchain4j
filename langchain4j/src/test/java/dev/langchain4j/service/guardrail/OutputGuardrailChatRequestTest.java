@@ -56,9 +56,9 @@ class OutputGuardrailChatRequestTest {
         PUBLISHER
     }
 
-    static final AiMessage TOOL_CALL = toolCall("call-1");
+    static final AiMessage TOOL_CALL = messageWithLookupCall("call-1");
 
-    private static AiMessage toolCall(String id) {
+    private static AiMessage messageWithLookupCall(String id) {
         return AiMessage.from(ToolExecutionRequest.builder()
                 .id(id)
                 .name("lookup")
@@ -114,17 +114,17 @@ class OutputGuardrailChatRequestTest {
         RecordingGuardrail guardrail = new RecordingGuardrail();
 
         // three tool rounds in one invocation with a limit of 2: one in the main loop, one in each of two reprompts
-        List<ChatRequest> modelRequests = chat(
+        List<ChatRequest> modelRequests = chatAndCollectRequests(
                 mode,
                 guardrail,
                 services -> services.maxToolCallingRoundTrips(2)
                         .outputGuardrailsConfig(
                                 OutputGuardrailsConfig.builder().maxRetries(3).build()),
-                toolCall("call-1"),
+                messageWithLookupCall("call-1"),
                 AiMessage.from("BAD answer"),
-                toolCall("call-2"),
+                messageWithLookupCall("call-2"),
                 AiMessage.from("BAD again"),
-                toolCall("call-3"),
+                messageWithLookupCall("call-3"),
                 AiMessage.from("good"));
 
         assertThat(modelRequests).hasSize(6);
@@ -135,10 +135,10 @@ class OutputGuardrailChatRequestTest {
     }
 
     private static List<ChatRequest> chat(Mode mode, OutputGuardrail guardrail, AiMessage... answers) throws Exception {
-        return chat(mode, guardrail, services -> {}, answers);
+        return chatAndCollectRequests(mode, guardrail, services -> {}, answers);
     }
 
-    private static List<ChatRequest> chat(
+    private static List<ChatRequest> chatAndCollectRequests(
             Mode mode, OutputGuardrail guardrail, Consumer<AiServices<?>> configure, AiMessage... answers)
             throws Exception {
         return switch (mode) {
