@@ -54,10 +54,7 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
     private Object internalInvoke(DefaultAgenticScope agenticScope, AgentListener listener, Object agent, AgentInvocationArguments args,
                                   AgentModelResponse modelResponse, boolean compensated) {
         Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> callerParameters = LangChain4jManaged.current();
-        LangChain4jManaged.setCurrent(compensated
-                ? Map.of(AgenticScope.class, agenticScope, AgentModelResponse.class, modelResponse,
-                        CrossAgentCompensation.class, CrossAgentCompensation.ENABLED)
-                : Map.of(AgenticScope.class, agenticScope, AgentModelResponse.class, modelResponse));
+        LangChain4jManaged.setCurrent(managedParameters(agenticScope, modelResponse, compensated));
         try {
             return method().invoke(agent, args.positionalArgs());
         } catch (Exception e) {
@@ -80,8 +77,11 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
      * register itself as the {@link CurrentAgentInvocation}.
      */
     default Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> managedParameters(
-            DefaultAgenticScope agenticScope, AgentModelResponse modelResponse) {
-        return Map.of(AgenticScope.class, agenticScope, AgentModelResponse.class, modelResponse);
+            DefaultAgenticScope agenticScope, AgentModelResponse modelResponse, boolean compensated) {
+        return compensated
+                ? Map.of(AgenticScope.class, agenticScope, AgentModelResponse.class, modelResponse,
+                        CrossAgentCompensation.class, CrossAgentCompensation.ENABLED)
+                : Map.of(AgenticScope.class, agenticScope, AgentModelResponse.class, modelResponse);
     }
 
     static AgentInvoker fromSpec(AgentSpecsProvider spec, Method agenticMethod, String name) {
