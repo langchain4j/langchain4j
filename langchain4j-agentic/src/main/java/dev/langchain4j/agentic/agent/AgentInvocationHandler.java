@@ -14,6 +14,7 @@ import dev.langchain4j.Internal;
 import dev.langchain4j.agentic.internal.AgentModelResponse;
 import dev.langchain4j.agentic.internal.AgenticScopeOwner;
 import dev.langchain4j.agentic.internal.CrossAgentCompensation;
+import dev.langchain4j.agentic.internal.CurrentAgentInvocation;
 import dev.langchain4j.agentic.internal.InternalAgent;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
@@ -309,10 +310,14 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
                 && parentListener.inheritedBySubagents()
                 && isNewListener(agentListener, parentListener)) {
             agentListener = composeWithInherited(agentListener, parentListener);
-            context.toolService.beforeToolExecution(
-                    beforeToolExecution -> beforeAgentToolExecution(agentListener, this, beforeToolExecution));
-            context.toolService.afterToolExecution(
-                    toolExecution -> afterAgentToolExecution(agentListener, this, toolExecution));
+            context.toolService.beforeToolExecution(beforeToolExecution -> beforeAgentToolExecution(
+                    agentListener,
+                    CurrentAgentInvocation.resolve(this, beforeToolExecution.invocationContext()),
+                    beforeToolExecution));
+            context.toolService.afterToolExecution(toolExecution -> afterAgentToolExecution(
+                    agentListener,
+                    CurrentAgentInvocation.resolve(this, toolExecution.invocationContext()),
+                    toolExecution));
         }
     }
 
