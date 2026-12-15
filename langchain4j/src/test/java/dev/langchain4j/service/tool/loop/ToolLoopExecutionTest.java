@@ -4,6 +4,7 @@ import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.ANSWER;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.USER;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.WEATHER;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.createMemoryWithUserMessage;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.responseWithToolCalls;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.scriptedTool;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.toolCall;
@@ -20,7 +21,6 @@ import dev.langchain4j.guardrail.ToolOutputGuardrail;
 import dev.langchain4j.guardrail.ToolOutputGuardrailException;
 import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
-import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.event.ToolExecutedEvent;
 import dev.langchain4j.observability.api.event.ToolInputGuardrailExecutedEvent;
@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
@@ -59,7 +60,8 @@ class ToolLoopExecutionTest {
             .toolGuardrailService(
                     ToolGuardrailService.builder(ToolLoopExecutionTest.class).build());
 
-    ToolLoopExecutionTest() {
+    @BeforeEach
+    void registerToolExecutionListener() {
         registrar.register((ToolExecutedEventListener) events::add);
     }
 
@@ -299,8 +301,7 @@ class ToolLoopExecutionTest {
         var failure = new IllegalStateException("callback failed");
         var response = responseWithToolCalls(toolCall("1", "weather"), toolCall("2", "weather"));
         var model = new ScriptedModel(response);
-        var memory = MessageWindowChatMemory.withMaxMessages(10);
-        memory.add(USER);
+        var memory = createMemoryWithUserMessage();
         var executed = new CopyOnWriteArrayList<String>();
         var weather = scriptedTool("weather", (call, id) -> {
             executed.add(call.id());

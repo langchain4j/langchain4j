@@ -15,6 +15,7 @@ import dev.langchain4j.guardrail.ToolOutputGuardrail;
 import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.TokenUsage;
@@ -43,6 +44,7 @@ final class ScriptedModel implements ToolLoopModelInvoker {
             .tokenUsage(new TokenUsage(4, 5))
             .build();
     static final AiServiceTool WEATHER = scriptedTool("weather", (call, id) -> "rain");
+    static final String NOT_COMPLETED = "The call was not completed: the invocation failed or was cancelled";
 
     final InvocationContext invocation = InvocationContext.builder()
             .invocationId(UUID.randomUUID())
@@ -70,6 +72,12 @@ final class ScriptedModel implements ToolLoopModelInvoker {
                 named("asyncDecisionsOnly", ToolLoopExecutionProfile.asyncDecisionsOnly()));
     }
 
+    static Stream<Named<ToolLoopExecutionProfile>> synchronousMemoryProfiles() {
+        return Stream.of(
+                named("sync", ToolLoopExecutionProfile.sync()),
+                named("asyncDecisionsOnly", ToolLoopExecutionProfile.asyncDecisionsOnly()));
+    }
+
     static Stream<Named<ToolLoopExecutionProfile>> asynchronousToolProfiles() {
         return Stream.of(named("async", ToolLoopExecutionProfile.async()));
     }
@@ -87,6 +95,12 @@ final class ScriptedModel implements ToolLoopModelInvoker {
                 .modelInvoker(this)
                 .firstRequest(FIRST)
                 .staticToolResolver(() -> List.of(WEATHER));
+    }
+
+    static MessageWindowChatMemory createMemoryWithUserMessage() {
+        var memory = MessageWindowChatMemory.withMaxMessages(10);
+        memory.add(USER);
+        return memory;
     }
 
     static AiServiceTool scriptedTool(String name, ScriptedTool executor) {

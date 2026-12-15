@@ -32,7 +32,8 @@ import org.jspecify.annotations.Nullable;
 public sealed interface ToolLoopExecutionProfile permits ToolLoopOperations {
 
     /**
-     * Uses {@code decide}, {@code add}, {@code execute} and {@code validate} for blocking invocations.
+     * Uses {@code decide}, {@code messages}, {@code add}, {@code set} (on a resume),
+     * {@code execute} and {@code validate} for blocking invocations.
      * Eager starts require a configured tool executor.
      *
      * @since 1.26.0
@@ -42,7 +43,8 @@ public sealed interface ToolLoopExecutionProfile permits ToolLoopOperations {
     }
 
     /**
-     * Uses {@code decideAsync}, {@code addAsync} and {@code executeAsync} for futures and publishers.
+     * Uses {@code decideAsync}, {@code messagesAsync}, {@code addAsync}, {@code setAsync}
+     * (on a resume) and {@code executeAsync} for futures and publishers.
      * Both tool guardrails use {@code validateAsync}. All tools, including search tools and eager
      * starts, are dispatched to the configured or default tool executor. Supply an executor that
      * runs tasks off the model response thread.
@@ -54,9 +56,10 @@ public sealed interface ToolLoopExecutionProfile permits ToolLoopOperations {
     }
 
     /**
-     * Uses {@code decideAsync} for policies and approvers with synchronous {@code add} and
-     * {@code execute} for token streams. Input guardrails use {@code validateAsync} when a policy
-     * or a tool requiring approval triggers a decision, and {@code validate} otherwise.
+     * Uses {@code decideAsync} for policies and approvers with synchronous {@code messages},
+     * {@code add}, {@code set} (on a resume) and {@code execute} for token streams.
+     * Input guardrails use {@code validateAsync} when a policy or a tool requiring approval
+     * triggers a decision, and {@code validate} otherwise.
      * Output guardrails always use {@code validate}. Eager starts require a configured tool executor.
      *
      * @since 1.26.0
@@ -77,6 +80,11 @@ sealed interface ToolLoopOperations extends ToolLoopExecutionProfile
     // All defaults use the synchronous contracts.
     default CompletableFuture<List<ChatMessage>> readMessages(ChatMemory memory) {
         return completedFuture(memory.messages());
+    }
+
+    default CompletableFuture<Void> replaceMessages(ChatMemory memory, List<ChatMessage> messages) {
+        memory.set(messages);
+        return completedFuture(null);
     }
 
     default CompletableFuture<Void> addMessages(ChatMemory memory, List<ChatMessage> messages) {
@@ -110,7 +118,7 @@ sealed interface ToolLoopOperations extends ToolLoopExecutionProfile
     }
 
     default CompletableFuture<Void> storeMissingSuspensionResults(ChatMemory memory, AiMessage message) {
-        return ToolApprovalMarker.storeMissingResultsForCanceledSuspension(memory, message);
+        return ToolApprovalMarker.storeMissingResultsWithoutThrowing(memory, message);
     }
 
     default CompletableFuture<Void> compensateOnCancellation(
@@ -214,6 +222,11 @@ enum AsyncProfile implements ToolLoopOperations {
     @Override
     public CompletableFuture<List<ChatMessage>> readMessages(ChatMemory memory) {
         return failOnThrow(memory, "messagesAsync()", memory::messagesAsync);
+    }
+
+    @Override
+    public CompletableFuture<Void> replaceMessages(ChatMemory memory, List<ChatMessage> messages) {
+        return failOnThrow(memory, "setAsync(List)", () -> memory.setAsync(messages));
     }
 
     @Override

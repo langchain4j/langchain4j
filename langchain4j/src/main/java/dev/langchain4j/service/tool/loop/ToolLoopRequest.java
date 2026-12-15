@@ -335,7 +335,15 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
 
         /**
          * Resumes a suspended round using the supplied decisions. Requires chat memory and
-         * explicit parameters. The resumed round counts as round one and skips gatekeepers.
+         * explicit parameters. The runner claims the suspension before resolving static tools
+         * and reading memory. A stale response can therefore trigger resolution. The memory
+         * must reflect the removal of the suspension immediately so another resume cannot
+         * run the same calls. The runner checks tool sources before removing the mark.
+         * The resumed round counts as round one and skips gatekeepers, policy decisions
+         * and input guardrails. Approved calls use the arguments recorded at suspension.
+         * If the resume fails after the mark was removed, the runner stores a "not completed"
+         * result for each call in the resumed response that has no result, including calls
+         * whose tools already ran, before reporting the failure.
          *
          * @since 1.26.0
          */
