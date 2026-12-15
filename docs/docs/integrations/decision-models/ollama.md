@@ -114,14 +114,15 @@ Add the starter:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-ollama-spring-boot4-starter</artifactId>
-    <version>1.23.0-beta33</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
 On Spring Boot 3, use `langchain4j-ollama-spring-boot-starter` instead
 (see [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions)).
 
-An `OllamaDecisionModel` bean is created when its base URL is set in `application.properties`:
+Since version `1.26.0-beta36` of the starters, an `OllamaDecisionModel` bean is created when its base URL is set in
+`application.properties`:
 
 ```properties
 # Mandatory properties:
@@ -138,11 +139,17 @@ langchain4j.ollama.decision-model.custom-headers...=...
 langchain4j.ollama.decision-model.custom-parameters...=...
 ```
 
+Custom parameters set in properties (see [Custom parameters](#custom-parameters)) are always sent as JSON strings.
+A dot in the key creates a nested JSON object: `custom-parameters.parameter_name.key=value` is sent as
+`"parameter_name": {"key": "value"}`. To send a number or a boolean, do not set the `decision-model` properties:
+create the decision model bean yourself and set `customParameters(...)` on its builder.
+
 `DecisionModelListener` beans are registered on the decision model automatically.
 
-`decideAsync(...)` sends the request with Spring's `WebClient`, so it has to be on the classpath (see
-[Spring Boot Integration](/tutorials/spring-boot-integration#flux)); without it, `decideAsync(...)` fails with an
-`AsyncNotSupportedException`.
+The starter sends blocking calls with Spring's `RestClient` and non-blocking calls, such as `decideAsync(...)`, with
+Spring's `WebClient`, which needs `spring-webflux` on the classpath: see
+[Spring Boot Integration](/tutorials/spring-boot-integration#http-client). Without it, `decideAsync(...)` fails with
+an `AsyncNotSupportedException`.
 
 ## Input
 
