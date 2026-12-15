@@ -198,6 +198,11 @@ langchain4j.open-ai-official.decision-model.custom-headers...=...
 langchain4j.open-ai-official.decision-model.custom-parameters...=...
 ```
 
+Custom parameters set in properties (see [Custom parameters](#custom-parameters)) are always sent as JSON strings.
+A dot in the key creates a nested JSON object: `custom-parameters.parameter_name.key=value` is sent as
+`"parameter_name": {"key": "value"}`. To send a number or a boolean, do not set the `decision-model` properties:
+create the decision model bean yourself and set `customParameters(...)` on its builder.
+
 `DecisionModelListener` beans are registered on the decision model automatically.
 
 With `langchain4j-open-ai`, the starter sends blocking calls with Spring's `RestClient` and non-blocking calls, such
