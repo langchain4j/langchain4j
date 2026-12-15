@@ -60,16 +60,22 @@ public class TypeSafeClient {
     }
 
     public TypeSafeResponse decide(TypeSafeRequest request) {
-        SuccessfulHttpResponse response = httpClient.execute(toHttpRequest(request));
-        return CODEC.fromJson(response.body(), TypeSafeResponse.class);
+        return parse(httpClient.execute(toHttpRequest(request)));
     }
 
     public CompletableFuture<TypeSafeResponse> decideAsync(TypeSafeRequest request) {
         CompletableFuture<SuccessfulHttpResponse> httpFuture = httpClient.executeAsync(toHttpRequest(request));
-        CompletableFuture<TypeSafeResponse> result =
-                httpFuture.thenApply(response -> CODEC.fromJson(response.body(), TypeSafeResponse.class));
+        CompletableFuture<TypeSafeResponse> result = httpFuture.thenApply(TypeSafeClient::parse);
         propagateCancellation(result, httpFuture);
         return result;
+    }
+
+    private static TypeSafeResponse parse(SuccessfulHttpResponse httpResponse) {
+        TypeSafeResponse response = CODEC.fromJson(httpResponse.body(), TypeSafeResponse.class);
+        if (response != null) {
+            response.rawHttpResponse = httpResponse;
+        }
+        return response;
     }
 
     private HttpRequest toHttpRequest(TypeSafeRequest request) {
@@ -80,6 +86,11 @@ public class TypeSafeClient {
                 .body(CODEC.toJson(request));
         if (authorizationHeader != null) {
             builder.addHeader("Authorization", authorizationHeader);
+        }
+        if (request.assets != null
+                || request.customParameters != null && request.customParameters.containsKey("assets")) {
+            // images are an experimental feature that the API accepts only with this header
+            builder.addHeader("TypeSafe-Danger-Zone-Images", "true");
         }
         Map<String, String> customHeaders = customHeadersSupplier.get();
         if (customHeaders != null) {

@@ -9,21 +9,30 @@ import com.openai.models.decisions.DecisionChoiceOption;
 import com.openai.models.decisions.DecisionChoiceValue;
 import com.openai.models.decisions.DecisionCreateParams;
 import com.openai.models.decisions.DecisionInputImage;
+import com.openai.models.decisions.DecisionInputItem;
 import com.openai.models.decisions.DecisionInputMessage;
 import com.openai.models.decisions.DecisionInputPart;
 import com.openai.models.decisions.DecisionInputText;
 import com.openai.errors.OpenAIInvalidDataException;
 import dev.langchain4j.data.image.Image;
+import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.exception.InvalidDecisionResponseException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.internal.DecisionModelInputUtils;
+import dev.langchain4j.internal.DecisionModelInputUtils.Transcript;
 import dev.langchain4j.internal.Json;
 import dev.langchain4j.model.decision.request.ChoiceQuestion;
+import dev.langchain4j.model.decision.request.ContentsInput;
+import dev.langchain4j.model.decision.request.DecisionInput;
 import dev.langchain4j.model.decision.request.DecisionRequest;
+import dev.langchain4j.model.decision.request.FieldsInput;
+import dev.langchain4j.model.decision.request.MessagesInput;
 import dev.langchain4j.model.decision.request.Question;
 import dev.langchain4j.model.decision.request.ScaleQuestion;
+import dev.langchain4j.model.decision.request.TextInput;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.decision.response.ChoiceAnswer;
 import dev.langchain4j.model.decision.response.DecisionAnswer;
@@ -36,6 +45,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Converts between the {@link dev.langchain4j.model.decision.DecisionModel} API and the OpenAI Decisions API of the
@@ -53,38 +63,78 @@ class InternalOpenAiOfficialDecisionHelper {
                     + "with modelName(...) or on the request with DecisionRequestParameters.builder().modelName(...)");
         }
         DecisionCreateParams.Builder params = DecisionCreateParams.builder().model(request.modelName());
-        Object input = request.input();
-        if (input instanceof String text) {
-            params.input(text);
-        } else if (input instanceof Map<?, ?> map) {
-            // each value is labeled with its name, contents such as images follow their label
-            List<DecisionInputPart> parts = new ArrayList<>();
-            map.forEach((name, value) -> {
-                if (value instanceof Content content) {
-                    parts.add(textPart(name + ":"));
-                    parts.add(toInputPart(content));
-                } else if (isContents(value)) {
-                    parts.add(textPart(name + ":"));
-                    ((List<?>) value).forEach(content -> parts.add(toInputPart((Content) content)));
-                } else {
-                    parts.add(textPart(name + ": " + Json.toJson(value)));
-                }
-            });
-            params.inputOfDecisionInputMessages(
-                    List.of(DecisionInputMessage.builder().contentOfParts(parts).build()));
-        } else {
-            List<DecisionInputPart> parts = new ArrayList<>();
-            for (Object content : (List<?>) input) {
-                parts.add(toInputPart((Content) content));
-            }
-            params.inputOfDecisionInputMessages(
-                    List.of(DecisionInputMessage.builder().contentOfParts(parts).build()));
-        }
+        addInput(params, request.input(), request.instructions());
         request.questions().forEach((name, question) -> addQuestion(params, name, question));
         if (request.parameters() instanceof OpenAiOfficialDecisionRequestParameters parameters) {
+            if (parameters.promptCacheKey() != null) {
+                params.promptCacheKey(parameters.promptCacheKey());
+            }
+            if (parameters.customParameters().containsKey("input") && request.instructions() != null) {
+                throw new IllegalArgumentException("The instructions of the DecisionRequest cannot be combined with "
+                        + "the custom parameter 'input': they are sent as a developer message inside 'input'. "
+                        + "Either add a developer message with the instructions to the custom 'input', "
+                        + "or remove the custom 'input'");
+            }
             parameters.customParameters().forEach((name, value) -> addCustomParameter(params, name, value));
         }
         return params.build();
+    }
+
+    private static void addInput(
+            DecisionCreateParams.Builder params, DecisionInput input, @Nullable String instructions) {
+        if (instructions == null && input instanceof TextInput text) {
+            params.input(text.text());
+            return;
+        }
+        DecisionInputItem user = DecisionInputItem.ofDecisionInputMessage(DecisionInputMessage.ofUser(
+                DecisionInputMessage.User.builder().contentOfParts(toUserParts(input)).build()));
+        params.inputOfDecisionInputItems(instructions == null ? List.of(user) : List.of(developer(instructions), user));
+    }
+
+    private static DecisionInputItem developer(String instructions) {
+        return DecisionInputItem.ofDecisionInputMessage(DecisionInputMessage.ofDeveloper(DecisionInputMessage.Developer
+                .builder()
+                .contentOfParts(List.of(DecisionInputText.builder().text(instructions).build()))
+                .build()));
+    }
+
+    private static List<DecisionInputPart> toUserParts(DecisionInput input) {
+        if (input instanceof TextInput text) {
+            return List.of(textPart(text.text()));
+        } else if (input instanceof FieldsInput fields) {
+            return toLabeledParts(fields.fields());
+        } else if (input instanceof ContentsInput contents) {
+            return toInputParts(contents.contents());
+        } else if (input instanceof MessagesInput messages) {
+            return toTranscriptParts(messages.messages());
+        }
+        throw new UnsupportedFeatureException(
+                "The OpenAI Decisions API does not support " + input.getClass().getName() + " as input");
+    }
+
+    /**
+     * Each field is labeled with its name, contents such as images follow their label.
+     */
+    private static List<DecisionInputPart> toLabeledParts(Map<String, Object> fields) {
+        List<DecisionInputPart> parts = new ArrayList<>();
+        fields.forEach((name, value) -> {
+            if (value instanceof Content content) {
+                parts.add(textPart(name + ":"));
+                parts.add(toInputPart(content));
+            } else if (isContents(value)) {
+                parts.add(textPart(name + ":"));
+                ((List<?>) value).forEach(content -> parts.add(toInputPart((Content) content)));
+            } else {
+                parts.add(textPart(name + ": " + Json.toJson(value)));
+            }
+        });
+        return parts;
+    }
+
+    private static List<DecisionInputPart> toInputParts(List<Content> contents) {
+        List<DecisionInputPart> parts = new ArrayList<>();
+        contents.forEach(content -> parts.add(toInputPart(content)));
+        return parts;
     }
 
     /**
@@ -96,6 +146,7 @@ class InternalOpenAiOfficialDecisionHelper {
             case "model" -> params.model(jsonField(value));
             case "input" -> params.input(jsonField(value));
             case "questions" -> params.questions(jsonField(value));
+            case "prompt_cache_key" -> params.promptCacheKey(jsonField(value));
             default -> params.putAdditionalBodyProperty(name, JsonValue.from(value));
         }
     }
@@ -104,6 +155,21 @@ class InternalOpenAiOfficialDecisionHelper {
     private static <T> JsonField<T> jsonField(Object value) {
         return (JsonField<T>) (JsonField<?>) JsonValue.from(value);
     }
+
+    /**
+     * The conversation is sent as a JSON transcript, followed by the images it refers to.
+     */
+    private static List<DecisionInputPart> toTranscriptParts(List<ChatMessage> messages) {
+        Transcript transcript = DecisionModelInputUtils.transcript(messages, "The OpenAI Decisions API");
+        List<DecisionInputPart> parts = new ArrayList<>();
+        parts.add(textPart("messages: " + Json.toJson(transcript.messages())));
+        transcript.media().forEach((marker, content) -> {
+            parts.add(textPart(marker + ":"));
+            parts.add(toInputPart(content));
+        });
+        return parts;
+    }
+
 
     private static boolean isContents(Object value) {
         return value instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof Content;
@@ -119,10 +185,12 @@ class InternalOpenAiOfficialDecisionHelper {
                     DecisionInputText.builder().text(text.text()).build());
         }
         if (content instanceof ImageContent image) {
-            return DecisionInputPart.ofInputImage(DecisionInputImage.builder()
-                    .imageUrl(toImageUrl(image.image()))
-                    .detail(toDetail(image.detailLevel()))
-                    .build());
+            DecisionInputImage.Builder inputImage = DecisionInputImage.builder().imageUrl(toImageUrl(image.image()));
+            // without a chosen detail level, OpenAI's default applies
+            if (image.detailLevelSpecified()) {
+                inputImage.detail(toDetail(image.detailLevel()));
+            }
+            return DecisionInputPart.ofInputImage(inputImage.build());
         }
         throw new UnsupportedFeatureException(
                 "The OpenAI Decisions API supports only text and image input, but the input contains "
@@ -244,7 +312,7 @@ class InternalOpenAiOfficialDecisionHelper {
 
     private static DecisionAnswer toAnswer(String name, Decision.Answer answer, Question question) {
         if (answer.isPredicate()) {
-            return YesNoAnswer.of(probability(name, answer.asPredicate().probability(), "probability"));
+            return YesNoAnswer.from(probability(name, answer.asPredicate().probability(), "probability"));
         }
         if (answer.isChoice()) {
             Decision.Answer.Choice choice = answer.asChoice();

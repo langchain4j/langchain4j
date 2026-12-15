@@ -15,9 +15,32 @@ import dev.langchain4j.store.embedding.filter.logical.And;
 import dev.langchain4j.store.embedding.filter.logical.Not;
 import dev.langchain4j.store.embedding.filter.logical.Or;
 import java.util.regex.Pattern;
+import org.bson.Document;
 import org.bson.conversions.Bson;
 
 class MongoDbMetadataFilterMapper {
+
+    static Bson mapVectorSearchFilter(Filter filter) {
+        ensureNoContainsString(filter);
+        return map(filter);
+    }
+
+    private static void ensureNoContainsString(Filter filter) {
+        if (filter instanceof ContainsString containsString) {
+            throw new UnsupportedOperationException("ContainsString (metadata key '" + containsString.key()
+                    + "') is not supported in search filters of MongoDbEmbeddingStore, because MongoDB Atlas "
+                    + "Vector Search does not support it as a pre-filter. "
+                    + "For exact matches, use IsEqualTo or IsIn instead.");
+        } else if (filter instanceof And and) {
+            ensureNoContainsString(and.left());
+            ensureNoContainsString(and.right());
+        } else if (filter instanceof Or or) {
+            ensureNoContainsString(or.left());
+            ensureNoContainsString(or.right());
+        } else if (filter instanceof Not not) {
+            ensureNoContainsString(not.expression());
+        }
+    }
 
     public static Bson map(Filter filter) {
         if (filter instanceof IsEqualTo) {
@@ -55,7 +78,8 @@ class MongoDbMetadataFilterMapper {
     }
 
     private static Bson mapEqual(IsEqualTo filter) {
-        return Filters.eq(getFieldName(filter.key()), filter.comparisonValue());
+        // Filters.eq writes {field: value}, where a document value would be read as query operators
+        return new Document(getFieldName(filter.key()), new Document("$eq", filter.comparisonValue()));
     }
 
     private static Bson mapNotEqual(IsNotEqualTo filter) {

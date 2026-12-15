@@ -9,6 +9,7 @@ import static dev.langchain4j.spi.ServiceHelper.loadFactory;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.model.decision.DecisionModel;
+import dev.langchain4j.model.decision.request.DecisionRequest;
 import dev.langchain4j.spi.services.DecisionServicesFactory;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -16,6 +17,7 @@ import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Creates implementations of Java interfaces whose methods are answered by a {@link DecisionModel}.
@@ -107,6 +109,7 @@ public final class DecisionServices {
         private final Class<T> serviceInterface;
         private DecisionModel decisionModel;
         private ThresholdProvider thresholdProvider;
+        private @Nullable String instructions;
 
         protected Builder(Class<T> serviceInterface) {
             this.serviceInterface = ensureNotNull(serviceInterface, "serviceInterface");
@@ -128,6 +131,27 @@ public final class DecisionServices {
             return this;
         }
 
+        /**
+         * Sets instructions that apply to all questions of every method of the service, for example context about
+         * the inputs or definitions of the terms used in the questions ("The tickets come from users of an invoicing
+         * app. An 'export' is a PDF export of an invoice."). They are sent with every request, see
+         * {@link DecisionRequest.Builder#instructions(String)}.
+         * <p>
+         * Only put text you trust here: never content written by users or taken from documents or tool results, as
+         * such content can contain text written to influence the decision (prompt injection). That kind of content
+         * belongs in the arguments of the methods.
+         *
+         * @param instructions the instructions, or {@code null} (the default) for none. Must not be blank:
+         *                     {@link #build()} throws an {@link IllegalArgumentException} for empty or blank
+         *                     instructions.
+         * @return {@code this}.
+         * @since 1.26.0
+         */
+        public Builder<T> instructions(@Nullable String instructions) {
+            this.instructions = instructions;
+            return this;
+        }
+
         protected Class<T> serviceInterface() {
             return serviceInterface;
         }
@@ -138,6 +162,17 @@ public final class DecisionServices {
 
         protected ThresholdProvider thresholdProvider() {
             return thresholdProvider;
+        }
+
+        /**
+         * The instructions set with {@link #instructions(String)}, or {@code null} when none are set. A builder that
+         * overrides {@link #build()} passes them to {@link DecisionServiceConfig.Builder#instructions(String)}, so that
+         * they are sent.
+         *
+         * @since 1.26.0
+         */
+        protected @Nullable String instructions() {
+            return instructions;
         }
 
         public T build() {
@@ -153,7 +188,7 @@ public final class DecisionServices {
             Map<Method, DecisionMethod> methods = new HashMap<>();
             for (Method method : serviceInterface.getMethods()) {
                 if (!method.isDefault() && !Modifier.isStatic(method.getModifiers())) {
-                    methods.put(method, DecisionMethod.of(method));
+                    methods.put(method, DecisionMethod.from(method));
                 }
             }
             Map<Method, DecisionMethod> decisionMethods = Map.copyOf(methods);
@@ -162,6 +197,7 @@ public final class DecisionServices {
                     .serviceInterface(serviceInterface)
                     .decisionModel(decisionModel)
                     .thresholdProvider(thresholdProvider)
+                    .instructions(instructions)
                     .build();
             InvocationHandler handler = (proxy, method, args) -> {
                 if (method.getDeclaringClass() == Object.class) {

@@ -6,14 +6,14 @@ sidebar_position: 2
 
 - [OpenAI Decisions API guide](https://developers.openai.com/api/docs/guides/decisions)
 
-The OpenAI Decisions API (`POST /v1/decisions`) answers yes/no, choice and scale questions about a text or image
-input, with probabilities. It implements the [`DecisionModel`](/tutorials/decision-models) API in two modules:
+The OpenAI Decisions API (`POST /v1/decisions`) answers yes/no, choice and scale questions about a text, image or
+conversation input, with probabilities. It implements the [`DecisionModel`](/tutorials/decision-models) API in two modules:
 
 - `OpenAiDecisionModel` in `langchain4j-open-ai`, which uses LangChain4j's HTTP client
 - `OpenAiOfficialDecisionModel` in `langchain4j-open-ai-official`, which uses the official OpenAI Java SDK
 
 :::note
-The Decisions API is in public beta, and this integration is experimental and may change in future releases.
+This integration is experimental and may change in future releases.
 :::
 
 ## Maven Dependency
@@ -22,7 +22,7 @@ The Decisions API is in public beta, and this integration is experimental and ma
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.22.0</version>
+    <version>1.25.0</version>
 </dependency>
 ```
 
@@ -32,7 +32,7 @@ or, for the official SDK:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-official</artifactId>
-    <version>1.22.0-beta32</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -52,7 +52,7 @@ DecisionRequest request = DecisionRequest.builder()
                 .option("support", "Problems using the product")
                 .option("sales", "Pricing, upgrades, new accounts")
                 .build())
-        .question("urgent", YesNoQuestion.of("Does this need attention today?"))
+        .question("urgent", YesNoQuestion.from("Does this need attention today?"))
         .build();
 
 DecisionResponse response = decisionModel.decide(request);
@@ -72,6 +72,42 @@ DecisionModel decisionModel = OpenAiOfficialDecisionModel.builder()
 
 It has the same client settings as the other models of the module, for example `baseUrl`, `timeout`, `maxRetries`
 and `openAIClient`.
+
+## Prompt caching
+
+OpenAI caches the shared input of a request automatically. Later requests that start with the same input (at least
+1,024 tokens) read it from the cache at a lower price; writing to the cache is charged too. The questions are not part
+of the cached input, so you can ask different questions about the same long document, image or conversation and still
+reuse the cache. See "Reuse shared input with prompt caching" in the
+[OpenAI Decisions API guide](https://developers.openai.com/api/docs/guides/decisions).
+
+To keep cache reuse separate between groups of requests, for example per customer, set a prompt cache key (sent as
+`prompt_cache_key`). Only requests with the same key reuse each other's cached input:
+
+```java
+DecisionModel decisionModel = OpenAiDecisionModel.builder()
+        .apiKey(System.getenv("OPENAI_API_KEY"))
+        .modelName(OpenAiDecisionModelName.GPT_6_LUNA)
+        .promptCacheKey("customer-123")
+        .build();
+```
+
+To use another key for a single request, set it with `OpenAiDecisionRequestParameters`
+(`OpenAiOfficialDecisionRequestParameters` for `OpenAiOfficialDecisionModel`, which supports `promptCacheKey(...)` the
+same way). It replaces the key set on the builder:
+
+```java
+DecisionRequest request = DecisionRequest.builder()
+        .input("Help! My payouts have been failing for 3 days.")
+        .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+        .parameters(OpenAiDecisionRequestParameters.builder()
+                .promptCacheKey("customer-456")
+                .build())
+        .build();
+```
+
+`response.tokenUsage()` shows how many input tokens were read from and written to the cache (see
+[Token usage](#token-usage)).
 
 ## Custom parameters
 
@@ -118,7 +154,7 @@ Add the starter of the module you use:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.22.0-beta32</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -164,31 +200,46 @@ langchain4j.open-ai-official.decision-model.custom-parameters...=...
 
 `DecisionModelListener` beans are registered on the decision model automatically.
 
-With `langchain4j-open-ai`, the starter uses Spring's `RestClient`, which does not support non-blocking calls:
-`decideAsync(...)` then fails with an `AsyncNotSupportedException`. To decide asynchronously, provide an
-`HttpClientBuilder` bean named `openAiDecisionModelHttpClientBuilder` that supports them, for example
-`JdkHttpClient.builder()`.
+With `langchain4j-open-ai`, the starter sends blocking calls with Spring's `RestClient` and non-blocking calls, such
+as `decideAsync(...)`, with Spring's `WebClient`, which needs `spring-webflux` on the classpath: see
+[Spring Boot Integration](/tutorials/spring-boot-integration#http-client). Without it, `decideAsync(...)` fails with
+an `AsyncNotSupportedException`.
 
 ## Input
 
 The input can be:
-- text;
-- a `Map` of named values: each value is sent as a text part labeled with its name, with the value as JSON
+- text (`input(...)`);
+- named fields (`inputFields(...)`): each field is sent as a text part labeled with its name, with the value as JSON
   (`comment: "..."`), and each image right after a text part holding its name (`photo:`);
-- a list of `TextContent`s and `ImageContent`s, for example a photo together with a description:
+- a conversation (`inputMessages(...)`, see below);
+- a list of `TextContent`s and `ImageContent`s (`inputContents(...)`), for example a photo together with a
+  description:
 
 ```java
 DecisionRequest request = DecisionRequest.builder()
-        .input(List.of(
+        .inputContents(List.of(
                 TextContent.from("The customer says the package arrived like this."),
                 ImageContent.from(base64Image, "image/jpeg")))
-        .question("damaged", YesNoQuestion.of("Is the item visibly damaged?"))
+        .question("damaged", YesNoQuestion.from("Is the item visibly damaged?"))
         .build();
 ```
 
 Images can be base64 data, a `data:` URL, or a publicly accessible `http` or `https` URL, which OpenAI downloads
 itself, for example `ImageContent.from("https://example.com/package.jpg")`. The detail levels `LOW`, `HIGH` and `AUTO`
-are supported; `MEDIUM` and `ULTRA_HIGH` are rejected with an `UnsupportedFeatureException`.
+are supported; `MEDIUM` and `ULTRA_HIGH` are rejected with an `UnsupportedFeatureException`. An image created without a
+detail level is sent without one, so OpenAI's default applies. An image read back from JSON, for example from a
+persistent chat memory, keeps the detail level stored with it, which is `LOW` when none was chosen. To use OpenAI's
+default for such an image, create it with `DetailLevel.AUTO`.
+
+The input can also be a conversation, a list of `ChatMessage`s set with `inputMessages(...)`. It is sent as a
+[transcript in JSON](/tutorials/decision-models#conversations) in a user message, followed by the images of the
+conversation, each after a text part with its marker (`[image 1]:`). It is not sent as OpenAI `system`, `user` and
+`assistant` messages, so that a system message is judged as a part of the conversation instead of being followed as
+an instruction.
+
+An `AiMessage` with neither text nor tool execution requests is skipped, and a conversation with nothing left to send
+is rejected with an `IllegalArgumentException` before calling the API. Contents other than text and images, and a
+`CustomMessage`, are rejected with an `UnsupportedFeatureException`.
 
 ## Questions and answers
 
@@ -206,5 +257,11 @@ question (see [Refusals](/tutorials/decision-models#refusals)).
 
 ## Token usage
 
-`response.tokenUsage()` is an `OpenAiTokenUsage` (or `OpenAiOfficialTokenUsage`), which includes the number of
-cached input tokens.
+`response.tokenUsage()` is an `OpenAiTokenUsage` (or `OpenAiOfficialTokenUsage`), which includes the number of input
+tokens read from the prompt cache and written to it. Both are already counted in the input tokens:
+
+```java
+OpenAiTokenUsage tokenUsage = (OpenAiTokenUsage) response.tokenUsage();
+Integer cachedTokens = tokenUsage.inputTokensDetails().cachedTokens();
+Integer cacheWriteTokens = tokenUsage.inputTokensDetails().cacheWriteTokens();
+```

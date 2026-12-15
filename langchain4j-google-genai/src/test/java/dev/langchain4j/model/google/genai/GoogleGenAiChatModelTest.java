@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.google.genai.AsyncModels;
@@ -12,12 +13,16 @@ import com.google.genai.Client;
 import com.google.genai.Models;
 import com.google.genai.types.AudioTranscriptionConfig;
 import com.google.genai.types.Candidate;
+import com.google.genai.types.CodeExecutionResult;
 import com.google.genai.types.Content;
+import com.google.genai.types.ExecutableCode;
 import com.google.genai.types.GenerateContentConfig;
 import com.google.genai.types.GenerateContentResponse;
 import com.google.genai.types.Part;
 import com.google.genai.types.SafetySetting;
 import com.google.genai.types.SpeechConfig;
+import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.CustomMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.chat.Capability;
@@ -415,5 +420,201 @@ class GoogleGenAiChatModelTest {
 
         ChatResponse response = future.get();
         assertThat(response.aiMessage().text()).isEqualTo("Async hello!");
+    }
+
+    @Test
+    void should_add_executed_code_to_text_in_async_chat() throws Exception {
+        Client client = mock(Client.class);
+        Client.Async async = mock(Client.Async.class);
+        AsyncModels asyncModels = mock(AsyncModels.class);
+
+        Field asyncField = Client.class.getDeclaredField("async");
+        asyncField.setAccessible(true);
+        asyncField.set(client, async);
+
+        Field asyncModelsField = Client.Async.class.getDeclaredField("models");
+        asyncModelsField.setAccessible(true);
+        asyncModelsField.set(async, asyncModels);
+
+        when(asyncModels.generateContent(any(String.class), anyList(), any(GenerateContentConfig.class)))
+                .thenReturn(CompletableFuture.completedFuture(responseWithParts(
+                        Part.builder()
+                                .executableCode(ExecutableCode.builder()
+                                        .language("PYTHON")
+                                        .code("print(6 * 7)"))
+                                .build(),
+                        Part.builder()
+                                .codeExecutionResult(CodeExecutionResult.builder()
+                                        .outcome("OUTCOME_OK")
+                                        .output("42\n"))
+                                .build(),
+                        Part.fromText("6 times 7 is 42."))));
+
+        GoogleGenAiChatModel model = GoogleGenAiChatModel.builder()
+                .client(client)
+                .modelName("gemini-3.8-flash")
+                .enableCodeExecution(true)
+                .includeCodeExecutionOutput(true)
+                .build();
+
+        ChatResponse response = model.chatAsync(ChatRequest.builder()
+                        .messages(UserMessage.from("What is 6 times 7?"))
+                        .build())
+                .get();
+
+        assertThat(response.aiMessage().text())
+                .isEqualTo("Code executed:\n```python\nprint(6 * 7)\n```\n\nOutput:\n```\n42\n```\n\n"
+                        + "6 times 7 is 42.");
+    }
+
+    @Test
+    void should_send_code_execution_tool_when_enabled() throws Exception {
+        Models models = mockModels();
+        ArgumentCaptor<GenerateContentConfig> configCaptor = ArgumentCaptor.forClass(GenerateContentConfig.class);
+        when(models.generateContent(any(String.class), anyList(), configCaptor.capture()))
+                .thenReturn(responseWithParts(Part.fromText("42")));
+
+        GoogleGenAiChatModel.builder()
+                .client(clientWith(models))
+                .modelName("gemini-3.8-flash")
+                .enableCodeExecution(true)
+                .build()
+                .chat("What is 6 times 7?");
+
+        assertThat(configCaptor.getValue().tools().get())
+                .anySatisfy(tool -> assertThat(tool.codeExecution()).isPresent());
+    }
+
+    @Test
+    void should_add_executed_code_to_text_when_requested() throws Exception {
+        Models models = mockModels();
+        when(models.generateContent(any(String.class), anyList(), any(GenerateContentConfig.class)))
+                .thenReturn(responseWithParts(
+                        Part.builder()
+                                .executableCode(ExecutableCode.builder()
+                                        .language("PYTHON")
+                                        .code("print(6 * 7)"))
+                                .build(),
+                        Part.builder()
+                                .codeExecutionResult(CodeExecutionResult.builder()
+                                        .outcome("OUTCOME_OK")
+                                        .output("42\n"))
+                                .build(),
+                        Part.fromText("6 times 7 is 42.")));
+
+        ChatResponse response = GoogleGenAiChatModel.builder()
+                .client(clientWith(models))
+                .modelName("gemini-3.8-flash")
+                .enableCodeExecution(true)
+                .includeCodeExecutionOutput(true)
+                .build()
+                .chat(ChatRequest.builder()
+                        .messages(UserMessage.from("What is 6 times 7?"))
+                        .build());
+
+        assertThat(response.aiMessage().text())
+                .isEqualTo("Code executed:\n```python\nprint(6 * 7)\n```\n\nOutput:\n```\n42\n```\n\n"
+                        + "6 times 7 is 42.");
+    }
+
+    @Test
+    void should_include_server_side_tool_invocations_on_the_gemini_developer_api() throws Exception {
+        Models models = mockModels();
+        ArgumentCaptor<GenerateContentConfig> configCaptor = ArgumentCaptor.forClass(GenerateContentConfig.class);
+        when(models.generateContent(any(String.class), anyList(), configCaptor.capture()))
+                .thenReturn(responseWithParts(Part.fromText("42")));
+
+        modelWithGoogleSearch(clientWith(models)).chat(chatRequestWithFunction());
+
+        assertThat(configCaptor.getValue().toolConfig().orElseThrow().includeServerSideToolInvocations())
+                .hasValue(true);
+    }
+
+    @Test
+    void should_not_include_server_side_tool_invocations_on_vertex_ai() throws Exception {
+        Models models = mockModels();
+        ArgumentCaptor<GenerateContentConfig> configCaptor = ArgumentCaptor.forClass(GenerateContentConfig.class);
+        when(models.generateContent(any(String.class), anyList(), configCaptor.capture()))
+                .thenReturn(responseWithParts(Part.fromText("42")));
+        Client client = clientWith(models);
+        when(client.vertexAI()).thenReturn(true);
+
+        modelWithGoogleSearch(client).chat(chatRequestWithFunction());
+
+        assertThat(configCaptor.getValue().toolConfig().orElseThrow().includeServerSideToolInvocations())
+                .isEmpty();
+    }
+
+    private static GoogleGenAiChatModel modelWithGoogleSearch(Client client) {
+        return GoogleGenAiChatModel.builder()
+                .client(client)
+                .modelName("gemini-3.8-flash")
+                .enableGoogleSearch(true)
+                .build();
+    }
+
+    private static ChatRequest chatRequestWithFunction() {
+        return ChatRequest.builder()
+                .messages(UserMessage.from("When was the Eiffel Tower completed?"))
+                .toolSpecifications(
+                        ToolSpecification.builder().name("record_fact").build())
+                .build();
+    }
+
+    private static Models mockModels() {
+        return mock(Models.class);
+    }
+
+    private static Client clientWith(Models models) throws Exception {
+        Client client = mock(Client.class);
+        Field modelsField = Client.class.getDeclaredField("models");
+        modelsField.setAccessible(true);
+        modelsField.set(client, models);
+        return client;
+    }
+
+    private static GenerateContentResponse responseWithParts(Part... parts) {
+        return GenerateContentResponse.builder()
+                .candidates(List.of(Candidate.builder()
+                        .content(Content.builder()
+                                .role("model")
+                                .parts(List.of(parts))
+                                .build())
+                        .build()))
+                .build();
+    }
+
+    @Test
+    void doChatAsync_reports_an_unsupported_message_through_the_future_without_calling_the_api() throws Exception {
+        Client client = mock(Client.class);
+        Client.Async async = mock(Client.Async.class);
+        AsyncModels asyncModels = mock(AsyncModels.class);
+
+        Field asyncField = Client.class.getDeclaredField("async");
+        asyncField.setAccessible(true);
+        asyncField.set(client, async);
+
+        Field asyncModelsField = Client.Async.class.getDeclaredField("models");
+        asyncModelsField.setAccessible(true);
+        asyncModelsField.set(async, asyncModels);
+
+        GoogleGenAiChatModel model = GoogleGenAiChatModel.builder()
+                .client(client)
+                .modelName("gemini-3.1-flash-lite")
+                .build();
+        ChatRequest request = ChatRequest.builder()
+                .messages(CustomMessage.from(Map.of("key", "value")))
+                .parameters(model.defaultRequestParameters())
+                .build();
+
+        CompletableFuture<ChatResponse> future = model.doChatAsync(request);
+
+        assertThat(future)
+                .failsWithin(Duration.ofSeconds(10))
+                .withThrowableThat()
+                .havingCause()
+                .isInstanceOf(IllegalArgumentException.class)
+                .withMessageContaining("Unknown message type");
+        verifyNoInteractions(asyncModels);
     }
 }

@@ -2,8 +2,10 @@ package dev.langchain4j.agentic.workflow.impl;
 
 import dev.langchain4j.agentic.UntypedAgent;
 import dev.langchain4j.agentic.internal.AbstractServiceBuilder;
+import dev.langchain4j.agentic.internal.AgentHelpers;
 import dev.langchain4j.agentic.workflow.SequentialAgentService;
 import java.lang.reflect.Method;
+import java.util.List;
 
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.buildAgentFeatures;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.configureOutput;
@@ -13,7 +15,21 @@ public class SequentialAgentServiceImpl<T> extends AbstractServiceBuilder<T, Seq
 
     public SequentialAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod) {
         super(agentServiceClass, agenticMethod);
-        configureSequential(agentServiceClass);
+        configureSequential(AgentHelpers.staticOnly(agentServiceClass));
+    }
+
+    /**
+     * @param helperObjects the helper objects of the agent, whose instance helper methods configure it together
+     *        with the static methods of its type
+     */
+    public SequentialAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod, List<Object> helperObjects) {
+        this(agentServiceClass, agenticMethod);
+        helperObjects(helperObjects);
+    }
+
+    @Override
+    protected void applyHelperObjects(List<Object> helperObjects) {
+        configureSequential(AgentHelpers.instanceOnly(agentServiceClass, helperObjects));
     }
 
     @Override
@@ -34,8 +50,8 @@ public class SequentialAgentServiceImpl<T> extends AbstractServiceBuilder<T, Seq
         return "Sequential";
     }
 
-    private void configureSequential(Class<T> agentServiceClass) {
-        configureOutput(agentServiceClass, this);
-        buildAgentFeatures(agentServiceClass, this);
+    private void configureSequential(AgentHelpers helpers) {
+        configureOutput(helpers, this);
+        buildAgentFeatures(helpers, this);
     }
 }

@@ -58,11 +58,11 @@ import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.reactive.streaming.HttpStreamingChatPublisher;
 import dev.langchain4j.reactive.streaming.TubeBackedStreamingChatResponseHandler;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow.Publisher;
 import java.util.function.Supplier;
@@ -113,7 +113,6 @@ class OpenAiResponsesClient {
     private static final String FIELD_ID = "id";
     private static final String FIELD_CALL_ID = "call_id";
     private static final String FIELD_ITEM_ID = "item_id";
-    private static final String FIELD_OUTPUT_INDEX = "output_index";
     private static final String FIELD_RESPONSE = "response";
     private static final String FIELD_ERROR = "error";
     private static final String FIELD_MESSAGE = "message";
@@ -1062,8 +1061,7 @@ class OpenAiResponsesClient {
         private volatile StreamingHandle streamingHandle;
         private final Map<String, ToolExecutionRequest.Builder> toolCallBuilders = new LinkedHashMap<>();
         private final Map<String, Integer> toolCallIndices = new LinkedHashMap<>();
-        private final List<ToolExecutionRequest> completedToolCalls = new ArrayList<>();
-        private final Set<String> completedToolCallItemIds = new HashSet<>();
+        private final Map<Integer, ToolExecutionRequest> completedToolCalls = new TreeMap<>();
         private final List<ServerSentEvent> rawServerSentEvents = new ArrayList<>();
         private SuccessfulHttpResponse rawHttpResponse;
 
@@ -1075,8 +1073,12 @@ class OpenAiResponsesClient {
             return streamingHandle != null && streamingHandle.isCancelled();
         }
 
-        private void assignIndexIfAbsent(String itemId, int index) {
-            toolCallIndices.putIfAbsent(itemId, index);
+        private void assignIndexIfAbsent(String itemId) {
+            // the position among the tool calls of the response, not the output index, which also counts the other
+            // output items, such as reasoning and messages
+            if (!toolCallIndices.containsKey(itemId)) {
+                toolCallIndices.put(itemId, toolCallIndices.size());
+            }
         }
 
         @Override
@@ -1146,14 +1148,13 @@ class OpenAiResponsesClient {
                     var item = at(node, FIELD_ITEM);
                     if (TYPE_FUNCTION_CALL.equals(str(at(item, FIELD_TYPE)))) {
                         var itemId = str(at(item, FIELD_ID));
-                        int outputIndex = intOf(at(node, FIELD_OUTPUT_INDEX));
                         toolCallBuilders.put(
                                 itemId,
                                 ToolExecutionRequest.builder()
                                         .id(str(at(item, FIELD_CALL_ID)))
                                         .name(str(at(item, FIELD_NAME)))
                                         .arguments(""));
-                        assignIndexIfAbsent(itemId, outputIndex);
+                        assignIndexIfAbsent(itemId);
                     }
                 } else if (EVENT_FUNCTION_CALL_ARGUMENTS_DELTA.equals(type)) {
                     var itemId = str(at(node, FIELD_ITEM_ID));
@@ -1198,9 +1199,8 @@ class OpenAiResponsesClient {
                 return false;
             }
             var itemId = str(at(item, FIELD_ID));
-            int outputIndex = intOf(at(node, FIELD_OUTPUT_INDEX));
             var builder = toolCallBuilders.computeIfAbsent(itemId, ignored -> ToolExecutionRequest.builder());
-            assignIndexIfAbsent(itemId, outputIndex);
+            assignIndexIfAbsent(itemId);
 
             var callIdNode = at(item, FIELD_CALL_ID);
             if (callIdNode != null) {
@@ -1226,8 +1226,10 @@ class OpenAiResponsesClient {
             String thinking = extractReasoningSummary(outputNode);
             String encryptedContent = extractReasoningEncryptedContent(outputNode);
 
-            AiMessage.Builder aiMessageBuilder =
-                    AiMessage.builder().text(text).thinking(thinking).toolExecutionRequests(completedToolCalls);
+            AiMessage.Builder aiMessageBuilder = AiMessage.builder()
+                    .text(text)
+                    .thinking(thinking)
+                    .toolExecutionRequests(List.copyOf(completedToolCalls.values()));
             if (encryptedContent != null) {
                 aiMessageBuilder.attributes(Map.of(ENCRYPTED_REASONING_KEY, encryptedContent));
             }
@@ -1299,19 +1301,17 @@ class OpenAiResponsesClient {
 
         /** @return whether a {@code CompleteToolCall} typed event was emitted. */
         private boolean completeToolCall(String itemId, ToolExecutionRequest.Builder builder) {
-            if (builder == null || completedToolCallItemIds.contains(itemId)) {
+            int index = toolCallIndices.get(itemId);
+            toolCallBuilders.remove(itemId);
+            if (completedToolCalls.containsKey(index)) {
                 return false;
             }
-            ToolExecutionRequest toolExecutionRequest = builder.build();
-            completedToolCalls.add(toolExecutionRequest);
-            completedToolCallItemIds.add(itemId);
-            toolCallBuilders.remove(itemId);
-            Integer index = toolCallIndices.remove(itemId);
-            int safeIndex = index != null ? index : completedToolCalls.size() - 1;
+            var toolExecutionRequest = builder.build();
+            completedToolCalls.put(index, toolExecutionRequest);
             if (isCancelled()) {
                 return false;
             }
-            onCompleteToolCall(handler, new CompleteToolCall(safeIndex, toolExecutionRequest));
+            onCompleteToolCall(handler, new CompleteToolCall(index, toolExecutionRequest));
             return true;
         }
     }

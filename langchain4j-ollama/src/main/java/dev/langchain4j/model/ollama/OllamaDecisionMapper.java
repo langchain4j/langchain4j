@@ -1,5 +1,6 @@
 package dev.langchain4j.model.ollama;
 
+import static dev.langchain4j.internal.DecisionModelInputUtils.questionInstructions;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
@@ -8,11 +9,18 @@ import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.exception.InvalidDecisionResponseException;
+import dev.langchain4j.internal.DecisionModelInputUtils;
+import dev.langchain4j.internal.DecisionModelInputUtils.Transcript;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.decision.request.ChoiceQuestion;
+import dev.langchain4j.model.decision.request.ContentsInput;
+import dev.langchain4j.model.decision.request.DecisionInput;
 import dev.langchain4j.model.decision.request.DecisionRequest;
+import dev.langchain4j.model.decision.request.FieldsInput;
+import dev.langchain4j.model.decision.request.MessagesInput;
 import dev.langchain4j.model.decision.request.Question;
 import dev.langchain4j.model.decision.request.ScaleQuestion;
+import dev.langchain4j.model.decision.request.TextInput;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.decision.response.ChoiceAnswer;
 import dev.langchain4j.model.decision.response.DecisionAnswer;
@@ -24,6 +32,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 class OllamaDecisionMapper {
 
@@ -43,12 +52,18 @@ class OllamaDecisionMapper {
         ollamaRequest.setState(state(request.input(), images));
         ollamaRequest.setImages(images.isEmpty() ? null : images);
         Map<String, OllamaDecisionRequest.Question> questions = new LinkedHashMap<>();
-        request.questions().forEach((name, question) -> questions.put(name, toQuestion(question)));
+        request.questions().forEach((name, question) -> questions.put(name, toQuestion(question, request.instructions())));
         ollamaRequest.setQuestions(questions);
         ollamaRequest.setKeepAlive(keepAlive);
         if (request.parameters() instanceof OllamaDecisionRequestParameters parameters
                 && !isNullOrEmpty(parameters.customParameters())) {
             Map<String, Object> customParameters = parameters.customParameters();
+            if (customParameters.containsKey("questions") && request.instructions() != null) {
+                throw new IllegalArgumentException("The instructions of the DecisionRequest cannot be combined with "
+                        + "the custom parameter 'questions': they are added to the text of each question in 'questions'. "
+                        + "Either add the instructions to the questions in the custom 'questions', "
+                        + "or remove the custom 'questions'");
+            }
             ollamaRequest.setCustomParameters(customParameters);
             // a custom parameter replaces the field of the same name, which is then omitted (not sent twice)
             if (customParameters.containsKey("model")) ollamaRequest.setModel(null);
@@ -60,10 +75,12 @@ class OllamaDecisionMapper {
         return ollamaRequest;
     }
 
-    private static Object state(Object input, List<String> images) {
-        if (input instanceof Map<?, ?> map) {
-            Map<Object, Object> state = new LinkedHashMap<>();
-            map.forEach((name, value) -> {
+    private static Object state(DecisionInput input, List<String> images) {
+        if (input instanceof TextInput text) {
+            return text.text();
+        } else if (input instanceof FieldsInput fields) {
+            Map<String, Object> state = new LinkedHashMap<>();
+            fields.fields().forEach((name, value) -> {
                 if (value instanceof Content content) {
                     state.put(name, text(List.of(content), images));
                 } else if (isContents(value)) {
@@ -73,8 +90,16 @@ class OllamaDecisionMapper {
                 }
             });
             return state;
+        } else if (input instanceof ContentsInput contents) {
+            return text(contents.contents(), images);
+        } else if (input instanceof MessagesInput messages) {
+            // a conversation is sent as a transcript, its images are sent like other images
+            Transcript transcript = DecisionModelInputUtils.transcript(messages.messages(), "The Ollama decision model");
+            transcript.images().forEach(image -> images.add(ImageUtils.base64Image(image.image())));
+            return Map.of("messages", transcript.messages());
         }
-        return input instanceof List<?> contents ? text(contents, images) : input;
+        throw new UnsupportedFeatureException(
+                "Ollama decision models do not support " + input.getClass().getName() + " as input");
     }
 
     private static boolean isContents(Object value) {
@@ -102,9 +127,9 @@ class OllamaDecisionMapper {
         return String.join("\n\n", parts);
     }
 
-    private static OllamaDecisionRequest.Question toQuestion(Question question) {
+    private static OllamaDecisionRequest.Question toQuestion(Question question, @Nullable String instructions) {
+        String text = questionInstructions(instructions, question.text());
         OllamaDecisionRequest.Question result = new OllamaDecisionRequest.Question();
-        result.setInstructions(question.text());
         if (question instanceof YesNoQuestion yesNo) {
             result.setType("noul");
             if (yesNo.yesWhen() != null && yesNo.noWhen() != null) {
@@ -115,9 +140,9 @@ class OllamaDecisionMapper {
             } else if (yesNo.yesWhen() != null) {
                 // a single criterion is replaced by a model-specific default for the other side, which can turn
                 // the meaning around, so it is given in the instructions instead
-                result.setInstructions(question.text() + "\nAnswer yes when: " + yesNo.yesWhen());
+                text += "\nAnswer yes when: " + yesNo.yesWhen();
             } else if (yesNo.noWhen() != null) {
-                result.setInstructions(question.text() + "\nAnswer no when: " + yesNo.noWhen());
+                text += "\nAnswer no when: " + yesNo.noWhen();
             }
         } else if (question instanceof ChoiceQuestion choice) {
             result.setType("choice");
@@ -129,6 +154,7 @@ class OllamaDecisionMapper {
             throw new UnsupportedFeatureException(
                     "Ollama decision models do not support " + question.getClass().getName() + " questions");
         }
+        result.setInstructions(text);
         return result;
     }
 

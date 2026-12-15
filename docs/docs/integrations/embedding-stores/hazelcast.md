@@ -25,7 +25,7 @@ stays free of any Enterprise/licensing requirement:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-hazelcast</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -46,7 +46,7 @@ open-source Community Edition:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-hazelcast-enterprise</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -58,7 +58,7 @@ Or use the BOM to manage versions consistently:
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-community-bom</artifactId>
-            <version>${latest version here}</version>
+            <version>1.25.0-beta35</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>
@@ -176,6 +176,6 @@ returned by `search(...)` is Hazelcast's already-normalised COSINE score, used d
 
 ## Examples
 
-- [HazelcastChatMemoryStoreExample](https://github.com/langchain4j/langchain4j-examples/blob/main/hazelcast-example/src/main/java/HazelcastChatMemoryStoreExample.java)
-- [HazelcastCPMapChatMemoryStoreExample](https://github.com/langchain4j/langchain4j-examples/blob/main/hazelcast-example/src/main/java/HazelcastCPMapChatMemoryStoreExample.java)
-- [HazelcastEmbeddingStoreExample](https://github.com/langchain4j/langchain4j-examples/blob/main/hazelcast-example/src/main/java/HazelcastEmbeddingStoreExample.java)
+- [HazelcastChatMemoryStoreIT](https://github.com/langchain4j/langchain4j-community/blob/main/chat-memory-stores/langchain4j-community-hazelcast/src/test/java/dev/langchain4j/community/store/memory/chat/hazelcast/HazelcastChatMemoryStoreIT.java)
+- [HazelcastCPMapChatMemoryStoreIT](https://github.com/langchain4j/langchain4j-community/blob/main/embedding-stores/langchain4j-community-hazelcast-enterprise/src/test/java/dev/langchain4j/community/store/memory/chat/hazelcast/HazelcastCPMapChatMemoryStoreIT.java)
+- [HazelcastEmbeddingStoreIT](https://github.com/langchain4j/langchain4j-community/blob/main/embedding-stores/langchain4j-community-hazelcast-enterprise/src/test/java/dev/langchain4j/community/store/embedding/hazelcast/HazelcastEmbeddingStoreIT.java)

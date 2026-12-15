@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 610" width="1200" height="610" role="img" aria-labelledby="title">
+<title id="title">Guardrails in an AI Service: input guardrails check the user message before the LLM is called, output guardrails check the response and can retry or reprompt the LLM at most maxRetries - 1 times</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#202124"/></marker></defs>
+<rect x="4" y="4" width="1192" height="602" rx="30" fill="#FFFFFF" stroke="#4285F4" stroke-width="4"/>
+<text x="600.0" y="44.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="central">Guardrails in an AI Service</text>
+<rect x="30.0" y="235.0" width="170.0" height="90.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="115.0" y="265.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">AI Service</text>
+<text x="115.0" y="295.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">call</text>
+<rect x="270.0" y="235.0" width="190.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="365.0" y="265.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Input</text>
+<text x="365.0" y="295.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">guardrails</text>
+<rect x="540.0" y="235.0" width="150.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="615.0" y="280.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">LLM</text>
+<rect x="770.0" y="235.0" width="190.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="865.0" y="265.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Output</text>
+<text x="865.0" y="295.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">guardrails</text>
+<rect x="1030.0" y="235.0" width="140.0" height="90.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="1100.0" y="280.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">Result</text>
+<path d="M200.0,280.0 L270.0,280.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M460.0,280.0 L540.0,280.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="470.9" y="239.9" width="58.2" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="500.0" y="256.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">pass</text>
+<path d="M690.0,280.0 L770.0,280.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M960.0,280.0 L1030.0,280.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="965.9" y="239.9" width="58.2" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="995.0" y="256.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">pass</text>
+<path d="M865.0,235.0 L865.0,180.0 L615.0,180.0 L615.0,235.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="740.0" y="91.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">retry: same prompt</text>
+<text x="740.0" y="118.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">reprompt: extra message</text>
+<text x="740.0" y="144.2" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">(at most maxRetries - 1 times)</text>
+<rect x="215.0" y="425.0" width="300.0" height="84.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="365.0" y="453.2" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">InputGuardrailException</text>
+<text x="365.0" y="480.8" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">(LLM not called)</text>
+<rect x="715.0" y="425.0" width="300.0" height="84.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="865.0" y="467.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">OutputGuardrailException</text>
+<path d="M365.0,325.0 L365.0,425.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="266.6" y="358.9" width="196.8" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="365.0" y="375.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">failure or fatal</text>
+<path d="M865.0,325.0 L865.0,425.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="760.8" y="345.8" width="208.4" height="58.5" rx="6" fill="#FFFFFF"/>
+<text x="865.0" y="361.9" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">failure, fatal or</text>
+<text x="865.0" y="388.1" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">retries used up</text>
+<text x="600.0" y="562.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="normal" fill="#5F6368" text-anchor="middle" dominant-baseline="central">A guardrail can also rewrite the user message or the response before passing it on.</text>
+</svg>

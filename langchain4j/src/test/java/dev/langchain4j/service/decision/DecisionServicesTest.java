@@ -1,6 +1,7 @@
 package dev.langchain4j.service.decision;
 
 import dev.langchain4j.exception.ContentFilteredException;
+import dev.langchain4j.model.decision.request.FieldsInput;
 import dev.langchain4j.model.decision.response.RefusalAnswer;
 import dev.langchain4j.service.decision.internal.DecisionMethod;
 import dev.langchain4j.service.decision.internal.DecisionServiceConfig;
@@ -9,9 +10,14 @@ import static org.assertj.core.api.Assertions.offset;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.data.image.Image;
+import dev.langchain4j.data.video.Video;
+import dev.langchain4j.data.pdf.PdfFile;
+import dev.langchain4j.data.message.VideoContent;
+import dev.langchain4j.data.message.AudioContent;
+import dev.langchain4j.data.audio.Audio;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.PdfFileContent;
-import dev.langchain4j.model.decision.mock.DecisionModelMock;
+import dev.langchain4j.test.mock.MockDecisionModel;
 import dev.langchain4j.exception.InvalidDecisionResponseException;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.response.ScaleAnswer;
@@ -35,6 +41,8 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 
 class DecisionServicesTest {
 
@@ -132,11 +140,19 @@ class DecisionServicesTest {
 
         @Decide("Is the invoice for a damaged item?")
         boolean isInvoiceForDamagedItem(@V("invoice") PdfFileContent invoice);
+
+        @Decide("Is the item visibly damaged?")
+        boolean isDamagedAccordingToMedia(
+                @V("call") Audio call, @V("video") Video video, @V("receipt") PdfFile receipt);
+
+        @Decide("Is any of the invoices for a damaged item?")
+        boolean anyInvoiceForDamagedItem(@V("invoices") List<PdfFile> invoices);
     }
 
     static final ImageContent PHOTO = ImageContent.from("iVBORw0KGgo=", "image/png");
 
-    DecisionModelMock damaged = DecisionModelMock.thatAnswersYesNoQuestions(question -> 0.9);
+    MockDecisionModel damaged =
+            MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9).thenRepeats();
 
     DamageInspector inspector = DecisionServices.builder(DamageInspector.class)
             .decisionModel(damaged)
@@ -147,7 +163,7 @@ class DecisionServicesTest {
 
         assertThat(inspector.isDamaged(PHOTO, "Arrived like this")).isTrue();
 
-        assertThat(damaged.request().input()).isEqualTo(Map.of("photo", PHOTO, "comment", "Arrived like this"));
+        assertThat(damaged.request().input()).isEqualTo(FieldsInput.from(Map.of("photo", PHOTO, "comment", "Arrived like this")));
     }
 
     @Test
@@ -155,7 +171,7 @@ class DecisionServicesTest {
 
         inspector.isDamaged(PHOTO, null);
 
-        assertThat(damaged.request().input()).isEqualTo(Map.of("photo", PHOTO));
+        assertThat(damaged.request().input()).isEqualTo(FieldsInput.from(Map.of("photo", PHOTO)));
     }
 
     @Test
@@ -172,7 +188,7 @@ class DecisionServicesTest {
         inspector.anyDamagedInWildcardList(List.of(PHOTO));
 
         assertThat(damaged.requests())
-                .extracting(DecisionRequest::input)
+                .extracting(request -> ((FieldsInput) request.input()).fields())
                 .containsExactly(
                         Map.of(
                                 "photos",
@@ -188,7 +204,7 @@ class DecisionServicesTest {
 
         inspector.isDamagedAccordingTo(PHOTO);
 
-        assertThat(damaged.request().input()).isEqualTo(Map.of("evidence", PHOTO));
+        assertThat(damaged.request().input()).isEqualTo(FieldsInput.from(Map.of("evidence", PHOTO)));
     }
 
     @Test
@@ -198,7 +214,32 @@ class DecisionServicesTest {
 
         inspector.isInvoiceForDamagedItem(invoice);
 
-        assertThat(damaged.request().input()).isEqualTo(Map.of("invoice", invoice));
+        assertThat(damaged.request().input()).isEqualTo(FieldsInput.from(Map.of("invoice", invoice)));
+    }
+
+    @Test
+    void should_send_audio_video_and_pdf_files_as_contents() throws Exception {
+
+        Audio call = Audio.builder().base64Data("SUQz").mimeType("audio/mp3").build();
+        Video video = Video.builder().url("https://example.com/unboxing.mp4").build();
+        PdfFile receipt = PdfFile.builder().base64Data("JVBERi0=").build();
+        PdfFile second = PdfFile.builder().url("https://example.com/invoice.pdf").build();
+
+        inspector.isDamagedAccordingToMedia(call, video, receipt);
+        inspector.anyInvoiceForDamagedItem(List.of(receipt, second));
+
+        assertThat(damaged.requests())
+                .extracting(request -> ((FieldsInput) request.input()).fields())
+                .containsExactly(
+                        Map.of(
+                                "call", AudioContent.from(call),
+                                "video", VideoContent.from(video),
+                                "receipt", PdfFileContent.from(receipt)),
+                        Map.of("invoices", List.of(PdfFileContent.from(receipt), PdfFileContent.from(second))));
+        assertThat(DecisionMethod.from(DamageInspector.class.getMethod(
+                                "isDamagedAccordingToMedia", Audio.class, Video.class, PdfFile.class))
+                        .inputTypes())
+                .isEmpty();
     }
 
     @Test
@@ -212,7 +253,7 @@ class DecisionServicesTest {
     @Test
     void should_not_register_content_parameters_as_json_input_types() throws Exception {
 
-        DecisionMethod method = DecisionMethod.of(
+        DecisionMethod method = DecisionMethod.from(
                 DamageInspector.class.getMethod("isDamaged", ImageContent.class, String.class));
 
         assertThat(method.inputTypes()).containsExactly(String.class);
@@ -231,7 +272,7 @@ class DecisionServicesTest {
 
         // then
         assertThat(spam).isTrue();
-        assertThat(model.request().input()).isEqualTo(Map.of("message", "You won a cruise!"));
+        assertThat(model.request().input()).isEqualTo(FieldsInput.from(Map.of("message", "You won a cruise!")));
         assertThat(model.request().questions())
                 .isEqualTo(Map.of(
                         "isSpam",
@@ -354,6 +395,137 @@ class DecisionServicesTest {
         boolean isSpam(@V("message") String message, DecisionRequestParameters parameters);
     }
 
+    // instructions
+
+    @Test
+    void should_send_instructions_with_every_request() {
+
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9).thenRepeats();
+        SpamFilter spamFilter = DecisionServices.builder(SpamFilter.class)
+                .decisionModel(model)
+                .instructions("The messages come from a forum about gardening.")
+                .build();
+
+        spamFilter.isSpam("Buy cheap seeds!");
+        spamFilter.isSpam("My tomatoes are yellow.");
+
+        assertThat(model.requests())
+                .extracting(DecisionRequest::instructions)
+                .containsExactly(
+                        "The messages come from a forum about gardening.",
+                        "The messages come from a forum about gardening.");
+    }
+
+    @Test
+    void should_send_instructions_with_async_requests() {
+
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9);
+        AsyncSpamFilter spamFilter = DecisionServices.builder(AsyncSpamFilter.class)
+                .decisionModel(model)
+                .instructions("The messages come from a forum about gardening.")
+                .build();
+
+        assertThat(spamFilter.isSpam("Buy cheap seeds!", DecisionRequestParameters.builder()
+                                .modelName("per-call-model")
+                                .build())
+                        .join())
+                .isTrue();
+
+        assertThat(model.request().instructions()).isEqualTo("The messages come from a forum about gardening.");
+        assertThat(model.request().parameters().modelName()).isEqualTo("per-call-model");
+    }
+
+    @Test
+    void should_send_instructions_together_with_per_call_parameters() {
+
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9);
+        SpamFilterWithParameters spamFilter = DecisionServices.builder(SpamFilterWithParameters.class)
+                .decisionModel(model)
+                .instructions("The messages come from a forum about gardening.")
+                .build();
+
+        spamFilter.isSpam(
+                "Buy cheap seeds!",
+                DecisionRequestParameters.builder().modelName("per-call-model").build());
+
+        assertThat(model.request().instructions()).isEqualTo("The messages come from a forum about gardening.");
+        assertThat(model.request().parameters().modelName()).isEqualTo("per-call-model");
+    }
+
+    @Test
+    void should_send_no_instructions_by_default() {
+
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9);
+        SpamFilter spamFilter = DecisionServices.create(SpamFilter.class, model);
+
+        spamFilter.isSpam("Buy cheap seeds!");
+
+        assertThat(model.request().instructions()).isNull();
+    }
+
+    @Test
+    void should_send_no_instructions_when_they_are_reset_to_null() {
+
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9);
+        SpamFilter spamFilter = DecisionServices.builder(SpamFilter.class)
+                .decisionModel(model)
+                .instructions("The messages come from a forum about gardening.")
+                .instructions(null)
+                .build();
+
+        spamFilter.isSpam("Buy cheap seeds!");
+
+        assertThat(model.request().instructions()).isNull();
+    }
+
+    @Test
+    void should_add_the_service_instructions_to_a_request_built_by_a_framework() throws Exception {
+
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9);
+        DecisionMethod method = DecisionMethod.from(SpamFilter.class.getMethod("isSpam", String.class));
+        DecisionServiceConfig config = DecisionServiceConfig.builder()
+                .serviceInterface(SpamFilter.class)
+                .decisionModel(model)
+                .instructions("service instructions")
+                .build();
+
+        method.invokeWithResponse(config, method.toRequest(new Object[] {"Buy cheap seeds!"}));
+
+        assertThat(model.request().instructions()).isEqualTo("service instructions");
+    }
+
+    @Test
+    void should_keep_the_instructions_of_a_request_built_by_a_framework() throws Exception {
+
+        MockDecisionModel model = MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9);
+        DecisionMethod method = DecisionMethod.from(SpamFilter.class.getMethod("isSpam", String.class));
+        DecisionServiceConfig config = DecisionServiceConfig.builder()
+                .serviceInterface(SpamFilter.class)
+                .decisionModel(model)
+                .instructions("service instructions")
+                .build();
+        DecisionRequest request = method.toRequest(new Object[] {"Buy cheap seeds!"}).toBuilder()
+                .instructions("request instructions")
+                .build();
+
+        method.invokeWithResponse(config, request);
+
+        assertThat(model.request().instructions()).isEqualTo("request instructions");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " "})
+    void should_reject_blank_instructions_when_building(String instructions) {
+
+        DecisionServices.Builder<SpamFilter> builder = DecisionServices.builder(SpamFilter.class)
+                .decisionModel(MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.9))
+                .instructions(instructions);
+
+        assertThatThrownBy(builder::build)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("instructions must not be blank; set them to null for no instructions");
+    }
+
     @Test
     void should_pass_request_parameters_and_not_send_them_as_input() {
 
@@ -370,7 +542,7 @@ class DecisionServicesTest {
 
         // then
         assertThat(model.request().modelName()).isEqualTo("jev-1.13.0");
-        assertThat(model.request().input()).isEqualTo(Map.of("message", "You won a cruise!"));
+        assertThat(model.request().input()).isEqualTo(FieldsInput.from(Map.of("message", "You won a cruise!")));
     }
 
     @Test
@@ -639,7 +811,7 @@ class DecisionServicesTest {
         assertThat(triage.refund.probability()).isEqualTo(0.3);
 
         DecisionRequest request = model.request();
-        assertThat(request.input()).isEqualTo(Map.of("ticket", "I was charged twice", "plan", "enterprise"));
+        assertThat(request.input()).isEqualTo(FieldsInput.from(Map.of("ticket", "I was charged twice", "plan", "enterprise")));
         assertThat(request.questions()).containsOnlyKeys("team", "urgent", "refund");
         assertThat(request.questions().get("urgent"))
                 .isEqualTo(YesNoQuestion.builder()
@@ -669,7 +841,7 @@ class DecisionServicesTest {
         assertThat(triage.team().value()).isEqualTo(Team.BILLING);
         assertThat(triage.urgent()).isFalse(); // 0.7 < 0.8 (from thresholdProvider)
         assertThat(triage.refund()).isTrue(); // 0.7 >= 0.5 (default)
-        assertThat(model.request().input()).isEqualTo(Map.of("ticket", "I was charged twice"));
+        assertThat(model.request().input()).isEqualTo(FieldsInput.from(Map.of("ticket", "I was charged twice")));
     }
 
     // wrappers
@@ -825,16 +997,16 @@ class DecisionServicesTest {
         desk.urgent("Payouts are failing", new Customer("enterprise", 3));
 
         assertThat(model.request().input())
-                .isEqualTo(Map.of(
+                .isEqualTo(FieldsInput.from(Map.of(
                         "ticket", "Payouts are failing",
-                        "customer", Map.of("customerPlan", "enterprise", "openTickets", 3)));
+                        "customer", Map.of("customerPlan", "enterprise", "openTickets", 3))));
     }
 
     @Test
     void decision_method_should_expose_its_analysis() throws Exception {
 
         // given
-        DecisionMethod method = DecisionMethod.of(SupportDesk.class.getMethod("triageRecord", String.class));
+        DecisionMethod method = DecisionMethod.from(SupportDesk.class.getMethod("triageRecord", String.class));
 
         // then
         assertThat(method.questions()).containsOnlyKeys("team", "urgent", "refund");
@@ -843,7 +1015,7 @@ class DecisionServicesTest {
         assertThat(method.reflectiveTypes()).containsExactlyInAnyOrder(TriageRecord.class, Team.class);
 
         DecisionRequest request = method.toRequest(new Object[] {"I was charged twice"});
-        assertThat(request.input()).isEqualTo(Map.of("ticket", "I was charged twice"));
+        assertThat(request.input()).isEqualTo(FieldsInput.from(Map.of("ticket", "I was charged twice")));
 
         TriageRecord triage = (TriageRecord) method.toResult(
                 DecisionResponse.builder()
@@ -922,7 +1094,7 @@ class DecisionServicesTest {
     @Test
     void decision_method_should_expose_reflective_and_input_types() throws Exception {
 
-        DecisionMethod method = DecisionMethod.of(
+        DecisionMethod method = DecisionMethod.from(
                 ExtendedDesk.class.getMethod("triage", String.class, DecisionRequestParameters.class));
 
         assertThat(method.questions()).containsOnlyKeys("team", "urgent");
@@ -940,7 +1112,7 @@ class DecisionServicesTest {
     void frameworks_should_be_able_to_invoke_methods_with_their_own_async_types() throws Exception {
 
         // given: a return type unknown to LangChain4j, analyzed as if it returned its type argument
-        DecisionMethod method = DecisionMethod.of(LazyRouter.class.getMethod("route", String.class), Team.class);
+        DecisionMethod method = DecisionMethod.from(LazyRouter.class.getMethod("route", String.class), Team.class);
         FakeDecisionModel model = new FakeDecisionModel(Map.of("route", BILLING_ANSWER));
 
         // when
