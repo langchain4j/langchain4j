@@ -1,6 +1,7 @@
 package dev.langchain4j.model.googleai;
 
 import static dev.langchain4j.internal.Utils.firstNotNull;
+import static dev.langchain4j.internal.Utils.isNotNullOrEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.model.googleai.Json.fromJson;
@@ -9,11 +10,14 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
@@ -34,6 +38,7 @@ public final class GeminiFiles {
     private static final String DELETE_FILE_PATH = "/v1beta";
     private static final String GET_FILE_PATH = "/v1beta";
     private static final String LIST_FILES_PATH = "/v1beta/files";
+    private static final int LIST_FILES_PAGE_SIZE = 100;
     private static final String UPLOAD_PATH = "/upload/v1beta/files";
     private static final String API_KEY_HEADER_NAME = "x-goog-api-key";
     private static final String UPLOAD_URL_HEADER = "x-goog-upload-url";
@@ -120,12 +125,30 @@ public final class GeminiFiles {
 
     /**
      * Lists all uploaded files. Returns a list of uploaded files.
+     * The Files API returns files in pages; this method requests all pages and returns the files of all of them.
      *
      * <p><strong>Note:</strong> The Files API lets you store up to 20 GB of files per project, with a per-file
      * maximum size of 2 GB. Files are stored for 48 hours.
      */
     public List<GeminiFile> listFiles() throws IOException, InterruptedException {
-        String url = baseUrl + LIST_FILES_PATH;
+        List<GeminiFile> allFiles = new ArrayList<>();
+        String pageToken = null;
+        do {
+            GeminiFilesListResponse listResponse = listFilesPage(pageToken);
+            if (listResponse.files() != null) {
+                allFiles.addAll(listResponse.files());
+            }
+            pageToken = listResponse.nextPageToken();
+        } while (isNotNullOrEmpty(pageToken));
+        return allFiles;
+    }
+
+    private GeminiFilesListResponse listFilesPage(@Nullable String pageToken)
+            throws IOException, InterruptedException {
+        String url = baseUrl + LIST_FILES_PATH + "?pageSize=" + LIST_FILES_PAGE_SIZE;
+        if (pageToken != null) {
+            url += "&pageToken=" + URLEncoder.encode(pageToken, StandardCharsets.UTF_8);
+        }
 
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(url))
@@ -138,9 +161,7 @@ public final class GeminiFiles {
             throw new GeminiUploadFailureException("Failed to list files. Status code: " + response.statusCode());
         }
 
-        GeminiFilesListResponse listResponse = fromJson(response.body(), GeminiFilesListResponse.class);
-
-        return listResponse.files() != null ? listResponse.files() : List.of();
+        return fromJson(response.body(), GeminiFilesListResponse.class);
     }
 
     /**
@@ -251,7 +272,9 @@ public final class GeminiFiles {
      * Response from listing files.
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record GeminiFilesListResponse(@JsonProperty("files") List<GeminiFile> files) {}
+    record GeminiFilesListResponse(
+            @JsonProperty("files") @Nullable List<GeminiFile> files,
+            @JsonProperty("nextPageToken") @Nullable String nextPageToken) {}
 
     static class GeminiUploadFailureException extends RuntimeException {
         GeminiUploadFailureException(String message, Throwable cause) {
