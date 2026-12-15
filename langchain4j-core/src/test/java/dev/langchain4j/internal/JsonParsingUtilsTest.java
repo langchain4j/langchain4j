@@ -273,4 +273,30 @@ class JsonParsingUtilsTest {
                 .isExactlyInstanceOf(RuntimeException.class)
                 .hasRootCauseInstanceOf(JsonParseException.class);
     }
+
+    @Test
+    void extract_fails_when_object_is_inside_an_array_with_an_extra_opening_bracket() {
+        String text = "[[{\"name\":\"Klaus\",\"age\":42}]";
+
+        assertThatThrownBy(() -> JsonParsingUtils.extractAndParseJson(text, MyPojo.class))
+                .isExactlyInstanceOf(RuntimeException.class);
+    }
+
+    @Test
+    void extract_fails_when_object_has_an_extra_opening_brace() {
+        String text = "{{\"outerValue\":1,\"nested\":{\"nestedValue\":2}}";
+
+        assertThatThrownBy(() -> JsonParsingUtils.extractAndParseJson(text, Map.class))
+                .isExactlyInstanceOf(RuntimeException.class)
+                .hasRootCauseInstanceOf(JsonParseException.class);
+    }
+
+    @Test
+    void extract_object_with_stray_bracket_in_quoted_prose_after_it() throws Exception {
+        String text = "Sure! {\"name\":\"Klaus\",\"age\":42} He said \"ok :]\" bye";
+
+        JsonParsingUtils.ParsedJson<MyPojo> result = JsonParsingUtils.extractAndParseJson(text, MyPojo.class);
+
+        assertThat(result.value()).isEqualTo(new MyPojo("Klaus", 42));
+    }
 }
