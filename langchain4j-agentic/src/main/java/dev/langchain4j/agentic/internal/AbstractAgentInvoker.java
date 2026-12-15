@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic.internal;
 
+import dev.langchain4j.agentic.planner.AgentCondition;
 import java.lang.reflect.Method;
 import java.lang.reflect.Type;
 import java.util.List;
@@ -79,13 +80,23 @@ public abstract class AbstractAgentInvoker implements AgentInvoker, InternalAgen
     }
 
     @Override
+    public AgentCondition activationCondition() {
+        return agent.activationCondition();
+    }
+
+    @Override
     public AgentInvocationArguments toInvocationArguments(AgenticScope agenticScope) throws MissingArgumentException {
         return AgentUtil.agentInvocationArguments(agenticScope, arguments());
     }
 
     @Override
-    public Object invoke(final DefaultAgenticScope agenticScope, final Object agent, final AgentInvocationArguments args) throws AgentInvocationException {
-        return AgentInvoker.super.invoke(agenticScope, agent, args);
+    public Object invoke(
+            final DefaultAgenticScope agenticScope,
+            final Object agent,
+            final AgentInvocationArguments args,
+            final boolean compensated)
+            throws AgentInvocationException {
+        return AgentInvoker.super.invoke(agenticScope, agent, args, compensated);
     }
 
     @Override

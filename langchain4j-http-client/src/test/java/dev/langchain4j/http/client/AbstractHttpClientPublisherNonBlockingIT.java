@@ -9,6 +9,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.List;
@@ -91,6 +93,12 @@ public abstract class AbstractHttpClientPublisherNonBlockingIT {
                 // (WritingThread.add → Object.notify()). The worker can briefly contend on that monitor and park — the
                 // logging backend's internal handoff, not our pipeline. Tolerate it so logging=true doesn't flake.
                 .allowBlockingCallsInside("org.tinylog.core.WritingThread", "add")
+                // JDK HttpClient bookkeeping, not application blocking: its selector thread
+                // ("HttpClient-<id>-SelectorManager", matched by the "HttpClient-" prefix) and the workers that
+                // register I/O events with it share a short lock (a ReentrantLock in recent JDKs), which can briefly
+                // park when the other side holds it.
+                .allowBlockingCallsInside("jdk.internal.net.http.HttpClientImpl$SelectorManager", "run")
+                .allowBlockingCallsInside("jdk.internal.net.http.HttpClientImpl$SelectorManager", "register")
                 // Record (don't throw): a thrown error on a worker thread kills the thread but never reaches our
                 // subscriber, so the test would pass despite the violation. Recording lets us assert on it afterwards.
                 .blockingMethodCallback(method -> violations.add(new BlockingOperationError(method)))
@@ -137,8 +145,8 @@ public abstract class AbstractHttpClientPublisherNonBlockingIT {
 
         // ...and no blocking call was detected on the transport threads anywhere in the pipeline.
         assertThat(violations)
-                .as("BlockHound detected blocking calls on the transport threads (logging=%s) — see stack(s) below",
-                        logging)
+                .withFailMessage(() -> "BlockHound detected blocking calls on the transport threads (logging=%s):%n%s"
+                        .formatted(logging, stackTracesOf(violations)))
                 .isEmpty();
     }
 
@@ -164,6 +172,18 @@ public abstract class AbstractHttpClientPublisherNonBlockingIT {
         assertThat(violations)
                 .as("BlockHound must flag a blocking call on a policed transport thread")
                 .isNotEmpty();
+    }
+
+    /**
+     * The full stack trace of each recorded violation. AssertJ's default failure message cuts every stack after a few
+     * frames, so it shows BlockHound's own frames but not the code that actually blocked.
+     */
+    private static String stackTracesOf(List<Throwable> violations) {
+        StringWriter stackTraces = new StringWriter();
+        PrintWriter writer = new PrintWriter(stackTraces);
+        violations.forEach(violation -> violation.printStackTrace(writer));
+        writer.flush();
+        return stackTraces.toString();
     }
 
     private Capture awaitEvents(HttpClient client, int count) throws Exception {

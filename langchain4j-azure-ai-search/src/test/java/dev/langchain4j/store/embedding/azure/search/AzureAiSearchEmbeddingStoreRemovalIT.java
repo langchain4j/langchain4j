@@ -1,14 +1,21 @@
 package dev.langchain4j.store.embedding.azure.search;
 
 import static dev.langchain4j.internal.RetryUtils.withRetry;
+import static dev.langchain4j.store.embedding.TestUtils.awaitUntilAsserted;
 import static dev.langchain4j.store.embedding.azure.search.AbstractAzureAiSearchEmbeddingStore.DEFAULT_INDEX_NAME;
+import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
+import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.langchain4j.data.document.Metadata;
+import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2q.AllMiniLmL6V2QuantizedEmbeddingModel;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.EmbeddingStoreWithRemovalIT;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,6 +42,23 @@ class AzureAiSearchEmbeddingStoreRemovalIT extends EmbeddingStoreWithRemovalIT {
     @Override
     protected EmbeddingModel embeddingModel() {
         return embeddingModel;
+    }
+
+    @Test
+    void should_remove_all_by_number_filter_with_number_semantics() {
+        List<TextSegment> segments = List.of(
+                TextSegment.from("cheap", new Metadata().put("price", 9)),
+                TextSegment.from("medium", new Metadata().put("price", 11)),
+                TextSegment.from("expensive", new Metadata().put("price", 100)));
+        List<Embedding> embeddings =
+                segments.stream().map(segment -> embeddingModel.embed(segment).content()).toList();
+        embeddingStore.addAll(embeddings, segments);
+        awaitUntilAsserted(() -> assertThat(getAllEmbeddings()).hasSize(3));
+
+        embeddingStore.removeAll(metadataKey("price").isGreaterThan(10));
+
+        awaitUntilAsserted(() -> assertThat(getAllEmbeddings()).hasSize(1));
+        assertThat(getAllEmbeddings().get(0).embedded().text()).isEqualTo("cheap");
     }
 
     @AfterEach

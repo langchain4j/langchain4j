@@ -124,12 +124,15 @@ public class ToolSpecifications {
      *
      * @param method the method.
      * @return the {@link ToolSpecification}.
+     * @throws IllegalArgumentException if both {@code value} and {@code description} are set in the {@link Tool}
+     *                                  annotation, or in a {@link P} annotation of one of the method's parameters.
      */
     public static ToolSpecification toolSpecificationFrom(Method method) {
         Tool tool = method.getAnnotation(Tool.class);
+        String toolName = toolNameFrom(method);
         return ToolSpecification.builder()
-                .name(toolNameFrom(method))
-                .description(getDescription(tool))
+                .name(toolName)
+                .description(getDescription(tool, toolName))
                 .parameters(parametersFrom(method.getParameters()))
                 .metadata(getMetadata(tool))
                 .build();
@@ -160,9 +163,16 @@ public class ToolSpecifications {
         return isNullOrBlank(tool.name()) ? method.getName() : tool.name();
     }
 
-    private static String getDescription(Tool tool) {
-        String description = String.join("\n", tool.value());
-        return description.isEmpty() ? null : description;
+    private static String getDescription(Tool tool, String toolName) {
+        String value = String.join("\n", tool.value());
+        String description = tool.description();
+        if (isNotNullOrBlank(value) && isNotNullOrBlank(description)) {
+            throw new IllegalArgumentException(String.format(
+                    "Tool '%s' has both 'value' and 'description' set in @Tool. Use one or the other, but not both.",
+                    toolName));
+        }
+        String result = isNotNullOrBlank(description) ? description : value;
+        return result.isEmpty() ? null : result;
     }
 
     private static Map<String, Object> getMetadata(Tool annotation) {

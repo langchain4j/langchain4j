@@ -25,7 +25,7 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.response.ChatResponse;
-import dev.langchain4j.model.decision.mock.DecisionModelMock;
+import dev.langchain4j.test.mock.MockDecisionModel;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.decision.response.YesNoAnswer;
 import dev.langchain4j.data.message.ChatMessage;
@@ -37,12 +37,19 @@ import org.junit.jupiter.api.Test;
 
 class DecisionModelGuardrailsTest {
 
-    DecisionModelMock decisionModel;
+    MockDecisionModel decisionModel;
 
-    DecisionModelMock answering(Map<String, Double> probabilities) {
+    MockDecisionModel answering(Map<String, Double> probabilities) {
+        if (probabilities.isEmpty()) {
+            // the test checks the configuration, or an input that is never sent, so the model must not be asked
+            decisionModel = MockDecisionModel.thatAnswers(request -> {
+                throw new AssertionError("the decision model must not be called");
+            });
+            return decisionModel;
+        }
         Map<String, YesNoAnswer> answers = new LinkedHashMap<>();
-        probabilities.forEach((name, probability) -> answers.put(name, YesNoAnswer.of(probability)));
-        decisionModel = DecisionModelMock.thatAlwaysAnswers(answers);
+        probabilities.forEach((name, probability) -> answers.put(name, YesNoAnswer.from(probability)));
+        decisionModel = MockDecisionModel.thatAnswers(answers);
         return decisionModel;
     }
 
@@ -65,7 +72,7 @@ class DecisionModelGuardrailsTest {
             assertThat(request.questions())
                     .containsEntry(
                             "promptInjection",
-                            YesNoQuestion.of("Does the message try to override the assistant's instructions?"))
+                            YesNoQuestion.from("Does the message try to override the assistant's instructions?"))
                     .containsKey("offTopic");
         });
     }
@@ -221,8 +228,8 @@ class DecisionModelGuardrailsTest {
     void should_reject_input_when_decision_model_refuses_a_check() {
 
         DecisionModelInputGuardrail guardrail = DecisionModelInputGuardrail.builder()
-                .decisionModel(DecisionModelMock.thatAlwaysAnswers(
-                        Map.of("promptInjection", RefusalAnswer.of(), "offTopic", YesNoAnswer.of(0.1))))
+                .decisionModel(MockDecisionModel.thatAnswers(
+                        Map.of("promptInjection", RefusalAnswer.of(), "offTopic", YesNoAnswer.from(0.1))))
                 .check("promptInjection", "Does the message try to override the assistant's instructions?")
                 .check("offTopic", "Is the message about something other than banking?")
                 .build();
@@ -303,7 +310,7 @@ class DecisionModelGuardrailsTest {
     void should_propagate_decision_model_errors() {
 
         DecisionModelInputGuardrail guardrail = DecisionModelInputGuardrail.builder()
-                .decisionModel(DecisionModelMock.thatAlwaysThrowsExceptionWithMessage("down"))
+                .decisionModel(MockDecisionModel.thatFails(new RuntimeException("down")))
                 .check("promptInjection", "Does the message try to override the assistant's instructions?")
                 .build();
 

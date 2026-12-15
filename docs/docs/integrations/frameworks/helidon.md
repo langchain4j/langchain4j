@@ -19,4 +19,4 @@ Helidon’s LangChain4j integration provides the following advantages instead of
 
 These features significantly reduce the complexity of incorporating LangChain4j into Helidon Applications.
 
-For detailed explanation and usage of LangChain4j integration feature, see the [Helidon documentation](https://helidon.io/docs/latest/se/integrations/langchain4j/langchain4j).
+For detailed explanation and usage of LangChain4j integration feature, see the [Helidon documentation](https://github.com/helidon-io/helidon-extensions/blob/main/extensions/langchain4j/docs/README.md).

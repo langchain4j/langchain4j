@@ -47,7 +47,7 @@ import org.openapitools.db_control.client.model.IndexModel;
  * Possible workaround: convert integer/double values to {@link String} before storing them in {@link Metadata}.
  * Please note that in this case metadata filtering might not work properly!</b>
  */
-public class PineconeEmbeddingStore implements EmbeddingStore<TextSegment> {
+public class PineconeEmbeddingStore implements EmbeddingStore<TextSegment>, AutoCloseable {
 
     private static final String DEFAULT_NAMESPACE = "default"; // do not change, will break backward compatibility!
     private static final String DEFAULT_METADATA_TEXT_KEY =
@@ -195,6 +195,15 @@ public class PineconeEmbeddingStore implements EmbeddingStore<TextSegment> {
         return !isNullOrEmpty(indexModels)
                 && indexModels.stream()
                         .anyMatch(indexModel -> indexModel.getName().equals(index));
+    }
+
+    /**
+     * Closes the connection to the Pinecone index that this store opened, releasing its resources.
+     * The store must not be used after it is closed. Repeated calls have no effect.
+     */
+    @Override
+    public void close() {
+        index.close();
     }
 
     private EmbeddingMatch<TextSegment> toEmbeddingMatch(

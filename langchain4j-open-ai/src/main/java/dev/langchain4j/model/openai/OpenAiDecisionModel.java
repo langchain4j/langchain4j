@@ -1,5 +1,6 @@
 package dev.langchain4j.model.openai;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptions;
 import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptionsAsync;
@@ -45,7 +46,7 @@ import org.slf4j.Logger;
  * or a conversation (a list of {@link dev.langchain4j.data.message.ChatMessage}s), see
  * {@link dev.langchain4j.model.decision.request.DecisionRequest}. Images can be base64 data, {@code data:} URLs or
  * publicly accessible {@code http(s)} URLs. The image detail levels {@code LOW}, {@code HIGH} and {@code AUTO} are
- * supported.
+ * supported; an image created without a detail level is sent without one, so OpenAI's default applies.
  * <p>
  * A conversation is sent as a JSON transcript in a user message, followed by its images.
  * <p>
@@ -81,6 +82,7 @@ public class OpenAiDecisionModel implements DecisionModel {
         this.maxRetries = getOrDefault(builder.maxRetries, 2);
         this.defaultRequestParameters = OpenAiDecisionRequestParameters.builder()
                 .modelName(builder.modelName)
+                .promptCacheKey(builder.promptCacheKey)
                 .customParameters(builder.customParameters)
                 .build();
         this.listeners = copy(builder.listeners);
@@ -96,13 +98,15 @@ public class OpenAiDecisionModel implements DecisionModel {
 
     @Override
     public CompletableFuture<DecisionResponse> doDecideAsync(DecisionRequest request) {
-        DecisionCreateRequest openAiRequest = DecisionMapper.toOpenAiRequest(request);
-        CompletableFuture<ParsedAndRawResponse<DecisionCreateResponse>> responseFuture =
-                withRetryMappingExceptionsAsync(() -> client.decision(openAiRequest).executeRawAsync(), maxRetries);
-        CompletableFuture<DecisionResponse> result = responseFuture.thenApply(
-                response -> DecisionMapper.toDecisionResponse(response.parsedResponse(), request));
-        propagateCancellation(result, responseFuture);
-        return result;
+        return failOnThrow(() -> {
+            DecisionCreateRequest openAiRequest = DecisionMapper.toOpenAiRequest(request);
+            CompletableFuture<ParsedAndRawResponse<DecisionCreateResponse>> responseFuture =
+                    withRetryMappingExceptionsAsync(() -> client.decision(openAiRequest).executeRawAsync(), maxRetries);
+            CompletableFuture<DecisionResponse> result = responseFuture.thenApply(
+                    response -> DecisionMapper.toDecisionResponse(response.parsedResponse(), request));
+            propagateCancellation(result, responseFuture);
+            return result;
+        });
     }
 
     @Override
@@ -142,6 +146,7 @@ public class OpenAiDecisionModel implements DecisionModel {
         private Logger logger;
         private Supplier<Map<String, String>> customHeadersSupplier;
         private Map<String, String> customQueryParams;
+        private String promptCacheKey;
         private Map<String, Object> customParameters;
         private List<DecisionModelListener> listeners;
 
@@ -262,6 +267,21 @@ public class OpenAiDecisionModel implements DecisionModel {
 
         public OpenAiDecisionModelBuilder customQueryParams(Map<String, String> customQueryParams) {
             this.customQueryParams = customQueryParams;
+            return this;
+        }
+
+        /**
+         * A key that separates prompt caching between groups of requests, sent as {@code prompt_cache_key}. OpenAI
+         * caches the shared input of requests automatically, also without a key. With a key, only requests with the
+         * same key reuse each other's cached input, for example to keep cache reuse and the cached token counts
+         * separate per customer or user. Not set by default.
+         * <p>
+         * It can be replaced for a single request with
+         * {@link OpenAiDecisionRequestParameters.Builder#promptCacheKey(String)}.
+         * See the <a href="https://developers.openai.com/api/docs/guides/prompt-caching">prompt caching guide</a>.
+         */
+        public OpenAiDecisionModelBuilder promptCacheKey(String promptCacheKey) {
+            this.promptCacheKey = promptCacheKey;
             return this;
         }
 

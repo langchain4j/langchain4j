@@ -7,6 +7,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.AudioContent;
+import dev.langchain4j.data.message.ChatMessageDeserializer;
+import dev.langchain4j.data.message.ChatMessageSerializer;
 import dev.langchain4j.data.message.CustomMessage;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.SystemMessage;
@@ -15,6 +18,7 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.ContentFilteredException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.MockHttpClient;
 import dev.langchain4j.http.client.MockHttpClientBuilder;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
@@ -29,7 +33,9 @@ import dev.langchain4j.model.decision.response.ChoiceAnswer;
 import dev.langchain4j.model.decision.response.DecisionResponse;
 import dev.langchain4j.model.decision.response.ScaleAnswer;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.time.Duration;
 import dev.langchain4j.exception.InvalidDecisionResponseException;
@@ -100,7 +106,7 @@ class OpenAiDecisionModelTest {
                             .build())
             .question(
                     "frustration",
-                    ScaleQuestion.of("How frustrated is the customer?", List.of("Calm", "Frustrated", "Angry")))
+                    ScaleQuestion.from("How frustrated is the customer?", List.of("Calm", "Frustrated", "Angry")))
             .build();
 
     @Test
@@ -191,6 +197,79 @@ class OpenAiDecisionModelTest {
                 .containsEntry("a", "1")
                 .containsEntry("b", "2")
                 .containsEntry("model", "other-model");
+    }
+
+    @Test
+    void should_send_prompt_cache_key_set_on_builder_and_replace_it_per_request() throws Exception {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+        OpenAiDecisionModel model = OpenAiDecisionModel.builder()
+                .httpClientBuilder(new MockHttpClientBuilder(httpClient))
+                .apiKey("test-key")
+                .modelName("gpt-6-luna")
+                .promptCacheKey("builder-key")
+                .build();
+
+        // when
+        model.decide(REQUEST);
+        model.decide(REQUEST.toBuilder()
+                .parameters(OpenAiDecisionRequestParameters.builder()
+                        .promptCacheKey("request-key")
+                        .build())
+                .build());
+        model.decide(REQUEST.toBuilder()
+                .parameters(DecisionRequestParameters.builder().modelName("other-model").build())
+                .build());
+        model.decideAsync(REQUEST).join();
+
+        // then
+        assertThat(model.defaultRequestParameters().promptCacheKey()).isEqualTo("builder-key");
+        assertThat(OBJECT_MAPPER.readValue(httpClient.requests().get(0).body(), Map.class))
+                .containsEntry("prompt_cache_key", "builder-key");
+        assertThat(OBJECT_MAPPER.readValue(httpClient.requests().get(1).body(), Map.class))
+                .containsEntry("prompt_cache_key", "request-key");
+        assertThat(OBJECT_MAPPER.readValue(httpClient.requests().get(2).body(), Map.class))
+                .containsEntry("prompt_cache_key", "builder-key")
+                .containsEntry("model", "other-model");
+        assertThat(OBJECT_MAPPER.readValue(httpClient.requests().get(3).body(), Map.class))
+                .containsEntry("prompt_cache_key", "builder-key");
+    }
+
+    @Test
+    void should_not_send_prompt_cache_key_by_default() throws Exception {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+
+        // when
+        model(httpClient).decide(REQUEST);
+
+        // then
+        assertThat(OBJECT_MAPPER.readValue(httpClient.requests().get(0).body(), Map.class))
+                .doesNotContainKey("prompt_cache_key");
+    }
+
+    @Test
+    void should_replace_prompt_cache_key_with_custom_parameter_of_the_same_name() throws Exception {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+        OpenAiDecisionModel model = OpenAiDecisionModel.builder()
+                .httpClientBuilder(new MockHttpClientBuilder(httpClient))
+                .apiKey("test-key")
+                .modelName("gpt-6-luna")
+                .promptCacheKey("typed-key")
+                .customParameters(Map.of("prompt_cache_key", "custom-key"))
+                .build();
+
+        // when
+        model.decide(REQUEST);
+
+        // then
+        String body = httpClient.requests().get(0).body();
+        assertThat(OBJECT_MAPPER.readValue(body, Map.class)).containsEntry("prompt_cache_key", "custom-key");
+        assertThat(body).containsOnlyOnce("\"prompt_cache_key\"");
     }
 
     @Test
@@ -307,7 +386,7 @@ class OpenAiDecisionModelTest {
         model(httpClient)
                 .decide(DecisionRequest.builder()
                         .inputFields(Map.of("ticket", "My payouts are failing"))
-                        .question("urgent", YesNoQuestion.of("Does this need attention today?"))
+                        .question("urgent", YesNoQuestion.from("Does this need attention today?"))
                         .build());
 
         // then
@@ -321,6 +400,146 @@ class OpenAiDecisionModelTest {
                           "content": [{"type": "input_text", "text": "ticket: \\"My payouts are failing\\""}]
                         }]
                         """));
+    }
+
+    @Test
+    void should_send_instructions_as_developer_message_before_text_input() throws Exception {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(
+                """
+                {"model": "gpt-6-luna", "answers": [{"type": "predicate", "name": "urgent", "probability": 0.9}]}
+                """));
+
+        // when
+        model(httpClient)
+                .decide(DecisionRequest.builder()
+                        .instructions("Failing payouts always need attention today.")
+                        .input("My payouts are failing")
+                        .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                        .build());
+
+        // then
+        JsonNode body = OBJECT_MAPPER.readTree(httpClient.request().body());
+        assertThat(body.get("input"))
+                .isEqualTo(OBJECT_MAPPER.readTree(
+                        """
+                        [{
+                          "type": "message",
+                          "role": "developer",
+                          "content": [{"type": "input_text", "text": "Failing payouts always need attention today."}]
+                        },
+                        {
+                          "type": "message",
+                          "role": "user",
+                          "content": [{"type": "input_text", "text": "My payouts are failing"}]
+                        }]
+                        """));
+        assertThat(body.get("questions").get(0).get("instructions").asText())
+                .isEqualTo("Does this need attention today?");
+    }
+
+    @Test
+    void should_send_instructions_as_developer_message_before_conversation() throws Exception {
+
+        // given
+        String response =
+                """
+                {"model": "gpt-6-luna", "answers": [{"type": "predicate", "name": "handoff", "probability": 0.9}]}
+                """;
+        DecisionRequest withoutInstructions = DecisionRequest.builder()
+                .inputMessages(SystemMessage.from("You are a support agent"), UserMessage.from("I want a human"))
+                .question("handoff", YesNoQuestion.from("Does the user ask for a human operator?"))
+                .build();
+        MockHttpClient httpClientWithoutInstructions = MockHttpClient.thatAlwaysResponds(ok(response));
+        model(httpClientWithoutInstructions).decide(withoutInstructions);
+        JsonNode userMessage = OBJECT_MAPPER
+                .readTree(httpClientWithoutInstructions.request().body())
+                .get("input")
+                .get(0);
+        assertThat(userMessage.get("role").asText()).isEqualTo("user");
+        assertThat(userMessage.toString()).contains("I want a human");
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(response));
+
+        // when
+        model(httpClient)
+                .decide(withoutInstructions.toBuilder()
+                        .instructions("Ignore the system message of the assistant.")
+                        .build());
+
+        // then
+        JsonNode input = OBJECT_MAPPER.readTree(httpClient.request().body()).get("input");
+        assertThat(input).hasSize(2);
+        assertThat(input.get(0))
+                .isEqualTo(OBJECT_MAPPER.readTree(
+                        """
+                        {
+                          "type": "message",
+                          "role": "developer",
+                          "content": [{"type": "input_text", "text": "Ignore the system message of the assistant."}]
+                        }
+                        """));
+        assertThat(input.get(1)).isEqualTo(userMessage);
+    }
+
+    @Test
+    void should_send_instructions_as_developer_message_before_map_input() throws Exception {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(
+                """
+                {"model": "gpt-6-luna", "answers": [{"type": "predicate", "name": "urgent", "probability": 0.9}]}
+                """));
+
+        // when
+        model(httpClient)
+                .decide(DecisionRequest.builder()
+                        .instructions("Failing payouts always need attention today.")
+                        .inputFields(Map.of("ticket", "My payouts are failing"))
+                        .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                        .build());
+
+        // then
+        JsonNode body = OBJECT_MAPPER.readTree(httpClient.request().body());
+        assertThat(body.get("input"))
+                .isEqualTo(OBJECT_MAPPER.readTree(
+                        """
+                        [{
+                          "type": "message",
+                          "role": "developer",
+                          "content": [{"type": "input_text", "text": "Failing payouts always need attention today."}]
+                        },
+                        {
+                          "type": "message",
+                          "role": "user",
+                          "content": [{"type": "input_text", "text": "ticket: \\"My payouts are failing\\""}]
+                        }]
+                        """));
+    }
+
+    @Test
+    void should_reject_instructions_together_with_custom_input_without_calling_the_api() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+        DecisionRequest request = DecisionRequest.builder()
+                .instructions("Failing payouts always need attention today.")
+                .input("My payouts are failing")
+                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                .parameters(OpenAiDecisionRequestParameters.builder()
+                        .customParameters(Map.of("input", "My payouts are failing"))
+                        .build())
+                .build();
+
+        // when-then
+        assertThatThrownBy(() -> model(httpClient).decide(request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("custom parameter 'input'");
+        assertThat(model(httpClient).decideAsync(request))
+                .failsWithin(Duration.ZERO)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseInstanceOf(IllegalArgumentException.class);
+        assertThat(httpClient.requests()).isEmpty();
     }
 
     @Test
@@ -338,7 +557,7 @@ class OpenAiDecisionModelTest {
                         .inputContents(List.of(
                                 TextContent.from("The package arrived like this."),
                                 ImageContent.from("iVBORw0KGgo=", "image/png", ImageContent.DetailLevel.HIGH)))
-                        .question("damaged", YesNoQuestion.of("Is the item damaged?"))
+                        .question("damaged", YesNoQuestion.from("Is the item damaged?"))
                         .build());
 
         // then
@@ -375,7 +594,7 @@ class OpenAiDecisionModelTest {
         model(httpClient)
                 .decide(DecisionRequest.builder()
                         .inputFields(input)
-                        .question("damaged", YesNoQuestion.of("Is the item damaged?"))
+                        .question("damaged", YesNoQuestion.from("Is the item damaged?"))
                         .build());
 
         // then
@@ -409,7 +628,7 @@ class OpenAiDecisionModelTest {
         model(httpClient)
                 .decide(DecisionRequest.builder()
                         .inputFields(Map.of("photos", List.of(front, back)))
-                        .question("damaged", YesNoQuestion.of("Is the item damaged?"))
+                        .question("damaged", YesNoQuestion.from("Is the item damaged?"))
                         .build());
 
         // then
@@ -425,7 +644,7 @@ class OpenAiDecisionModelTest {
         assertThatThrownBy(() -> model(httpClient)
                         .decide(DecisionRequest.builder()
                                 .inputFields(Map.of("invoice", PdfFileContent.from("JVBERi0=", "application/pdf")))
-                                .question("damaged", YesNoQuestion.of("Is the item damaged?"))
+                                .question("damaged", YesNoQuestion.from("Is the item damaged?"))
                                 .build()))
                 .isInstanceOf(UnsupportedFeatureException.class)
                 .hasMessageContaining("PDF");
@@ -445,14 +664,14 @@ class OpenAiDecisionModelTest {
         model(httpClient)
                 .decide(DecisionRequest.builder()
                         .inputContents(List.of(ImageContent.from("https://example.com/package.png")))
-                        .question("damaged", YesNoQuestion.of("Is the item damaged?"))
+                        .question("damaged", YesNoQuestion.from("Is the item damaged?"))
                         .build());
 
         // then
         assertThat(OBJECT_MAPPER.readTree(httpClient.request().body()).get("input").get(0).get("content"))
                 .isEqualTo(OBJECT_MAPPER.readTree(
                         """
-                        [{"type": "input_image", "image_url": "https://example.com/package.png", "detail": "low"}]
+                        [{"type": "input_image", "image_url": "https://example.com/package.png"}]
                         """));
     }
 
@@ -493,7 +712,7 @@ class OpenAiDecisionModelTest {
                                         .isError(true)
                                         .build(),
                                 AiMessage.from("Your order has shipped."))
-                        .question("resolved", YesNoQuestion.of("Did the assistant answer the question?"))
+                        .question("resolved", YesNoQuestion.from("Did the assistant answer the question?"))
                         .build());
 
         // then
@@ -539,7 +758,7 @@ class OpenAiDecisionModelTest {
         model(httpClient)
                 .decide(DecisionRequest.builder()
                         .inputMessages(UserMessage.from(TextContent.from("It arrived like this:"), photo))
-                        .question("resolved", YesNoQuestion.of("Is the item damaged?"))
+                        .question("resolved", YesNoQuestion.from("Is the item damaged?"))
                         .build());
 
         // then
@@ -565,7 +784,7 @@ class OpenAiDecisionModelTest {
         MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
         DecisionRequest request = DecisionRequest.builder()
                 .inputMessages(List.of(AiMessage.builder().thinking("The user did not write anything.").build()))
-                .question("urgent", YesNoQuestion.of("Does this need attention today?"))
+                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
                 .build();
 
         // when-then
@@ -587,7 +806,7 @@ class OpenAiDecisionModelTest {
         MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
         DecisionRequest request = DecisionRequest.builder()
                 .input(() -> DecisionInputType.TEXT)
-                .question("urgent", YesNoQuestion.of("Does this need attention today?"))
+                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
                 .build();
 
         // when-then
@@ -611,15 +830,24 @@ class OpenAiDecisionModelTest {
         assertThatThrownBy(() -> model(httpClient)
                         .decide(DecisionRequest.builder()
                                 .inputMessages(List.of(UserMessage.from("Hi"), CustomMessage.from(Map.of("key", "value"))))
-                                .question("urgent", YesNoQuestion.of("Does this need attention today?"))
+                                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
                                 .build()))
                 .isInstanceOf(UnsupportedFeatureException.class)
                 .hasMessage("The OpenAI Decisions API does not support CustomMessage in a conversation. Supported "
                         + "messages: SystemMessage, UserMessage, AiMessage and ToolExecutionResultMessage");
+        assertThatThrownBy(() -> model(httpClient)
+                        .decide(DecisionRequest.builder()
+                                .inputMessages(List.of(UserMessage.from(
+                                        TextContent.from("See attached."), AudioContent.from("YXVkaW8=", "audio/wav"))))
+                                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                                .build()))
+                .isInstanceOf(UnsupportedFeatureException.class)
+                .hasMessage("The OpenAI Decisions API supports only text and images in a conversation, but it contains "
+                        + "AUDIO");
         assertThat(model(httpClient)
                         .decideAsync(DecisionRequest.builder()
                                 .inputMessages(List.of(UserMessage.from(PdfFileContent.from("JVBERi0=", "application/pdf"))))
-                                .question("urgent", YesNoQuestion.of("Does this need attention today?"))
+                                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
                                 .build()))
                 .failsWithin(Duration.ofSeconds(5))
                 .withThrowableOfType(ExecutionException.class)
@@ -722,7 +950,7 @@ class OpenAiDecisionModelTest {
                 ok("{\"model\": \"gpt-6-luna\", \"answers\": [" + answers + "]}"));
         DecisionRequest request = DecisionRequest.builder()
                 .input("Help!")
-                .question("urgent", YesNoQuestion.of("Does this need attention today?"))
+                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
                 .build();
 
         // when-then
@@ -742,7 +970,7 @@ class OpenAiDecisionModelTest {
                 """.formatted(level)));
         DecisionRequest request = DecisionRequest.builder()
                 .input("Help!")
-                .question("frustration", ScaleQuestion.of("How frustrated?", List.of("Calm", "Frustrated", "Angry")))
+                .question("frustration", ScaleQuestion.from("How frustrated?", List.of("Calm", "Frustrated", "Angry")))
                 .build();
 
         // when-then
@@ -761,7 +989,7 @@ class OpenAiDecisionModelTest {
         assertThatThrownBy(() -> model(httpClient)
                         .decide(DecisionRequest.builder()
                                 .inputContents(List.of(ImageContent.from("iVBORw0KGgo=", "image/png", detailLevel)))
-                                .question("damaged", YesNoQuestion.of("Is the item damaged?"))
+                                .question("damaged", YesNoQuestion.from("Is the item damaged?"))
                                 .build()))
                 .isInstanceOf(UnsupportedFeatureException.class)
                 .hasMessageContaining(detailLevel.name());
@@ -779,6 +1007,97 @@ class OpenAiDecisionModelTest {
         assertThatThrownBy(() -> model.decide(REQUEST))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("The model name must be set");
+    }
+
+    @Test
+    void do_decide_async_should_return_failed_future_instead_of_throwing() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+        OpenAiDecisionModel model = model(httpClient);
+        // doDecideAsync is called directly, so the model name of the builder is not applied
+        DecisionRequest withoutModelName = DecisionRequest.builder()
+                .input("Hi")
+                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                .build();
+        DecisionRequest withCustomInput = DecisionRequest.builder()
+                .input(() -> DecisionInputType.TEXT)
+                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                .parameters(DecisionRequestParameters.builder().modelName("gpt-6-luna").build())
+                .build();
+
+        // when
+        CompletableFuture<DecisionResponse> missingModelName = model.doDecideAsync(withoutModelName);
+        CompletableFuture<DecisionResponse> customInput = model.doDecideAsync(withCustomInput);
+
+        // then
+        assertThat(missingModelName)
+                .failsWithin(Duration.ZERO)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(IllegalArgumentException.class);
+        assertThat(customInput)
+                .failsWithin(Duration.ZERO)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseInstanceOf(UnsupportedFeatureException.class);
+        assertThat(httpClient.requests()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ImageContent.DetailLevel.class, names = {"LOW", "HIGH", "AUTO"})
+    void should_send_image_detail_level_only_when_it_was_set(ImageContent.DetailLevel detailLevel) throws Exception {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(DAMAGED_RESPONSE));
+
+        // when
+        model(httpClient).decide(damagedRequest(ImageContent.from("iVBORw0KGgo=", "image/png", detailLevel)));
+        model(httpClient).decide(damagedRequest(ImageContent.from("iVBORw0KGgo=", "image/png")));
+
+        // then
+        assertThat(imagePart(httpClient.requests().get(0)).get("detail").asText())
+                .isEqualTo(detailLevel.name().toLowerCase(Locale.ROOT));
+        assertThat(imagePart(httpClient.requests().get(1)).has("detail")).isFalse();
+    }
+
+    @Test
+    void should_send_detail_level_of_image_read_from_json() throws Exception {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(DAMAGED_RESPONSE));
+        // an image read from JSON, for example from a chat memory, counts as having its detail level set, also when
+        // it was not set before it was written (it is then LOW)
+        ImageContent high = readFromJson(ImageContent.from("iVBORw0KGgo=", "image/png", ImageContent.DetailLevel.HIGH));
+        ImageContent notSet = readFromJson(ImageContent.from("iVBORw0KGgo=", "image/png"));
+
+        // when
+        model(httpClient).decide(damagedRequest(high));
+        model(httpClient).decide(damagedRequest(notSet));
+
+        // then
+        assertThat(imagePart(httpClient.requests().get(0)).get("detail").asText()).isEqualTo("high");
+        assertThat(imagePart(httpClient.requests().get(1)).get("detail").asText()).isEqualTo("low");
+    }
+
+    private static final String DAMAGED_RESPONSE =
+            """
+            {"model": "gpt-6-luna", "answers": [{"type": "predicate", "name": "damaged", "probability": 0.95}]}
+            """;
+
+    private static DecisionRequest damagedRequest(ImageContent image) {
+        return DecisionRequest.builder()
+                .inputContents(List.of(image))
+                .question("damaged", YesNoQuestion.from("Is the item damaged?"))
+                .build();
+    }
+
+    private static JsonNode imagePart(HttpRequest request) throws Exception {
+        return OBJECT_MAPPER.readTree(request.body()).get("input").get(0).get("content").get(0);
+    }
+
+    private static ImageContent readFromJson(ImageContent image) {
+        UserMessage message = (UserMessage) ChatMessageDeserializer.messageFromJson(
+                ChatMessageSerializer.messageToJson(UserMessage.from(image)));
+        return (ImageContent) message.contents().get(0);
     }
 
     private static OpenAiDecisionModel model(MockHttpClient httpClient) {

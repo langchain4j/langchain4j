@@ -96,7 +96,7 @@ public abstract class AbstractDecisionModelIT {
                 .input("I love this product, it works perfectly!")
                 .question(
                         "sentiment",
-                        ChoiceQuestion.of("What is the sentiment?", List.of("positive", "negative", "neutral")))
+                        ChoiceQuestion.from("What is the sentiment?", List.of("positive", "negative", "neutral")))
                 .build());
 
         assertThat(response.choice("sentiment").value()).isEqualTo("positive");
@@ -137,6 +137,20 @@ public abstract class AbstractDecisionModelIT {
         }
 
         assertThat(response.yesNo("spam").probability()).isBetween(0.0, 1.0);
+    }
+
+    @Test
+    void should_follow_request_instructions() {
+
+        // without the instructions, an outage is a support ticket: the model can only answer "billing" by following them
+        DecisionResponse response = model().decide(DecisionRequest.builder()
+                .instructions("ZX-9 is the name of our invoicing system. "
+                        + "Every ticket about ZX-9 goes to the billing team, whatever the problem is.")
+                .input("ZX-9 is down again, please fix it today.")
+                .question("team", TEAM)
+                .build());
+
+        assertThat(response.choice("team").value()).isEqualTo("billing");
     }
 
     @Test
@@ -293,7 +307,7 @@ public abstract class AbstractDecisionModelIT {
         DecisionRequest.Builder request =
                 DecisionRequest.builder().input("I was charged twice this month and nobody answers my emails!");
         for (int i = 1; i <= 10; i++) {
-            request.question("question" + i, YesNoQuestion.of("Does the message mention the number " + i + "?"));
+            request.question("question" + i, YesNoQuestion.from("Does the message mention the number " + i + "?"));
         }
 
         DecisionResponse response = model().decide(request.build());
