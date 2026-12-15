@@ -5,6 +5,8 @@ import dev.langchain4j.Experimental;
 /**
  * A hint about what a tool does, given by the author of the tool. A tool policy can use the hints to decide which
  * calls run without approval, for example {@code ToolCallPolicy.requireApprovalForSideEffects()} of AI Services.
+ * Hints mark the tools that are safe; this is the other way round from {@link Tool#requiresApproval()}, which marks
+ * the tools that must be approved (see {@link Tool#hints()}).
  * <p>
  * Each hint is a claim by the author of the tool that the tool is safe in one way. LangChain4j does not check the
  * claim: a tool marked {@link #READ_ONLY} that deletes data still deletes it. Give a hint only when it is true for

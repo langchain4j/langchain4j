@@ -545,6 +545,21 @@ Assistant assistant = AiServices.builder(Assistant.class)
 
 Here `getBalance` and `addNote` run without approval, and every call of `transferMoney` must be approved.
 
+Hints work the other way round from `@Tool(requiresApproval = true)` and `requireApprovalFor(...)`:
+
+| | You mark... | A tool you did not mark... |
+|---|---|---|
+| `requiresApproval = true`, `requireApprovalFor(...)` | the tools whose calls must be approved | runs without approval |
+| hints, with `requireApprovalForSideEffects()` or `requireApprovalUnlessAll(...)` | the tools that are safe | must be approved |
+
+So with hints, a tool that you forget to mark, or a new tool, must be approved; with `requiresApproval`, it runs.
+Mark the risky tools when only a few known tools need approval. Use hints when most tools need approval, or when the
+tools are not known in advance, for example tools from an MCP server or a tool provider.
+
+Hints alone change nothing: only a policy that reads them, such as `requireApprovalForSideEffects()`, uses them.
+Without such a policy, a tool with hints runs like any other tool. Both ways can be used together: a tool with
+`requiresApproval = true` must always be approved, whatever its hints say.
+
 There are three hints. They are the same three facts as the tool annotations of MCP:
 
 | `ToolHint` | The tool... | MCP tool annotation | MCP default |

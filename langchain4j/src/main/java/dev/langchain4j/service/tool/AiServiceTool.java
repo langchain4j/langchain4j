@@ -215,8 +215,11 @@ public class AiServiceTool {
      * nothing is claimed, so the tool is treated as the worst case: it may change or delete data and may reach the
      * outside world.
      * <p>
-     * Hints only let a policy allow a call: a tool that {@link #requiresApproval() requires approval} waits for
-     * approval whatever its hints are.
+     * Hints work the other way round from {@link #requiresApproval()}: {@code requiresApproval} marks a tool whose
+     * calls must be approved, and hints mark a tool that is safe. With a policy that reads hints, such as
+     * {@code ToolCallPolicy.requireApprovalForSideEffects()}, a tool without hints must be approved. Without such a
+     * policy, hints change nothing. Hints only let a policy allow a call: a tool that
+     * {@link #requiresApproval() requires approval} waits for approval whatever its hints are.
      *
      * @return the hints of this tool, in the order of {@link ToolHint}; never {@code null} and cannot be modified.
      * @since 1.26.0

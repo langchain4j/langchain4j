@@ -769,7 +769,9 @@ extension does not support it yet and runs such tools without approval.
 `ToolHint.NON_DESTRUCTIVE` (it only adds data) and `ToolHint.CLOSED_WORLD` (it does not reach the outside world).
 A [tool call policy](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) such as
 `ToolCallPolicy.requireApprovalForSideEffects()` uses them to decide which calls run without approval. A tool without
-hints is treated as the worst case. The hints are not sent to the LLM.
+hints is treated as the worst case. This is the other way round from `requiresApproval`: `requiresApproval` marks
+the tools that must be approved, and hints mark the tools that are safe. Without such a policy, the hints change
+nothing. The hints are not sent to the LLM.
 - `metadata`: a valid JSON string that contains LLM-provider-specific tool metadata entries.
 By default, it is not sent to the LLM provider, you must explicitly specify which metadata keys should be sent
 when creating a `ChatModel`.

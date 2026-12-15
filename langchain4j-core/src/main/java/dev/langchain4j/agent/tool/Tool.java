@@ -116,6 +116,8 @@ public @interface Tool {
      * <p>
      * A {@code ToolCallPolicy} configured on the AI Service can require approval for other tools too, or deny calls;
      * a policy that allows the call does not make it run without approval.
+     * <p>
+     * To mark the tools that are safe instead, and require approval for all others, see {@link #hints()}.
      *
      * @return {@code true} if every call of this tool must be approved before it runs.
      * @since 1.25.0
@@ -136,6 +138,11 @@ public @interface Tool {
      * }</pre>
      * The hints are not sent to the LLM. A tool without hints is treated as the worst case: it may change or delete
      * data and may reach the outside world. See {@link ToolHint}.
+     * <p>
+     * Hints work the other way round from {@link #requiresApproval()}: {@code requiresApproval} marks a tool whose
+     * calls must be approved, and a tool without it runs without approval. Hints mark a tool that is safe, and with a
+     * policy that reads them, a tool without them must be approved. Without such a policy, hints change nothing. A
+     * tool with {@code requiresApproval = true} must always be approved, whatever its hints say.
      *
      * @return the hints of this tool, none by default.
      * @since 1.26.0
