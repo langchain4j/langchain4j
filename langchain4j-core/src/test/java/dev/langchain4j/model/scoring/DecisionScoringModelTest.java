@@ -362,10 +362,11 @@ class DecisionScoringModelTest {
     }
 
     @Test
-    void should_not_send_more_requests_once_async_scoring_is_cancelled() {
+    void should_not_send_more_requests_once_async_scoring_is_cancelled() throws InterruptedException {
 
         CountDownLatch started = new CountDownLatch(1);
         AtomicReference<CompletableFuture<ScoringResponse>> scoring = new AtomicReference<>();
+        AtomicReference<Thread> segmentsAloneThread = new AtomicReference<>();
         MockDecisionModel decisionModel = MockDecisionModel.thatAnswers((DecisionRequest request) -> {
                     await(started);
                     return Map.of("document1", RefusalAnswer.of(), "document2", RefusalAnswer.of());
@@ -376,6 +377,7 @@ class DecisionScoringModelTest {
             @Override
             public void onRequest(DecisionModelRequestContext requestContext) {
                 if (requestContext.decisionRequest().questions().size() == 1) {
+                    segmentsAloneThread.set(Thread.currentThread());
                     scoring.get().cancel(true);
                 }
             }
@@ -390,6 +392,10 @@ class DecisionScoringModelTest {
         started.countDown();
 
         assertThat(scoring.get()).failsWithin(Duration.ofSeconds(5));
+        // the cancellation completes the future before the first segment alone is sent,
+        // so wait until the thread that sends the segments alone is done
+        segmentsAloneThread.get().join(5_000);
+        assertThat(segmentsAloneThread.get().isAlive()).isFalse();
         assertThat(decisionModel.requests()).hasSize(2); // the batch and the first segment alone, not the second
     }
 
