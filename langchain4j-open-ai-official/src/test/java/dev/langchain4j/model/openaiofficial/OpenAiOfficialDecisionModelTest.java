@@ -948,6 +948,26 @@ class OpenAiOfficialDecisionModelTest {
         assertThatThrownBy(() -> model().decide(request)).isInstanceOf(InvalidDecisionResponseException.class);
     }
 
+    @Test
+    void should_fail_with_invalid_decision_response_exception_when_there_are_no_answers() {
+
+        // given
+        httpClient.enqueue(
+                "decisions",
+                """
+                {"model": "gpt-6-luna", "answers": []}
+                """);
+        DecisionRequest request = DecisionRequest.builder()
+                .input("Help!")
+                .question("urgent", YesNoQuestion.from("Does this need attention today?"))
+                .build();
+
+        // when-then
+        assertThatThrownBy(() -> model().decide(request))
+                .isExactlyInstanceOf(InvalidDecisionResponseException.class)
+                .hasCauseInstanceOf(IllegalArgumentException.class);
+    }
+
     @ParameterizedTest
     @EnumSource(value = ImageContent.DetailLevel.class, names = {"MEDIUM", "ULTRA_HIGH"})
     void should_reject_unsupported_image_detail_levels_without_calling_the_api(ImageContent.DetailLevel detailLevel) {
