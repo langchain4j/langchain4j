@@ -19,6 +19,10 @@ sidebar_position: 4
 
 - `YamlDocumentParser`
 
+A file can contain several YAML documents separated by `---` (for example, Kubernetes manifests).
+The text of the parsed `Document` then contains all of them, separated by a blank line.
+Empty documents are ignored.
+
 
 ## Examples
 
