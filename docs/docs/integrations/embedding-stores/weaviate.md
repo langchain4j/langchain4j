@@ -13,7 +13,7 @@ https://weaviate.io/
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-weaviate</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -39,22 +39,28 @@ https://weaviate.io/
 | `metadataFieldName` | The name of the field where `Metadata` entries are stored. If set to an empty string (`""`), `Metadata` entries will be stored in the root object. It is recommended to use `metadataKeys` if using root object. | Optional (default: `_metadata`) |
 |   `metadataKeys`    | Metadata keys that should be persisted.                                                                                                                                                                          | Optional                        |
 
+## Filtering by Metadata
+
+`WeaviateEmbeddingStore` does not support filtering search results by metadata.
+Passing a filter in `EmbeddingSearchRequest` throws `UnsupportedFeatureException`.
+Removing embeddings by a filter with `removeAll(Filter)` is supported.
+
 ## Weaviate 1.39 and Newer
 
 Starting from version 1.39, Weaviate stores the embedding of an object in a *named vector*
 (called `default`) when it creates a collection automatically. Older versions of Weaviate
 used a single unnamed vector instead.
 
-`langchain4j-weaviate` `1.24.1-beta34` and earlier read only the single unnamed vector.
+`langchain4j-weaviate` `1.19.0-beta29` and earlier read only the single unnamed vector.
 When such a version is used with a collection created by Weaviate 1.39 or newer,
 `EmbeddingMatch.embedding()` is empty for every search result. The score, the ID,
 the `TextSegment` and its `Metadata` are returned correctly, so this is only relevant
 if your application uses the embedding of a match.
 
-This is fixed in `1.24.1-beta34`, which reads both layouts: embeddings that were stored
+This is fixed in `1.20.0-beta30`, which reads both layouts: embeddings that were stored
 by an earlier version are returned as well, and no change is needed.
 
-With `1.24.1-beta34` and earlier, create the collection yourself, before using
+With `1.19.0-beta29` and earlier, create the collection yourself, before using
 `WeaviateEmbeddingStore`, and configure it without a named vector:
 
 ```java

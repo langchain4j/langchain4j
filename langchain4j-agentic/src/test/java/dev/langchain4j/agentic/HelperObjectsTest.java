@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.validateAgentClass;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -36,6 +37,7 @@ import dev.langchain4j.agentic.declarative.SupplierParameterResolver;
 import dev.langchain4j.agentic.declarative.SystemMessageProviderSupplier;
 import dev.langchain4j.agentic.declarative.ToolsSupplier;
 import dev.langchain4j.agentic.declarative.UserMessageProviderSupplier;
+import dev.langchain4j.agentic.internal.AbstractServiceBuilder;
 import dev.langchain4j.agentic.internal.AgenticScopeOwner;
 import dev.langchain4j.agentic.internal.InternalAgent;
 import dev.langchain4j.agentic.internal.PlannerBasedInvocationHandler;
@@ -51,6 +53,9 @@ import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.supervisor.SupervisorResponseStrategy;
+import dev.langchain4j.agentic.workflow.SequentialAgentService;
+import dev.langchain4j.agentic.workflow.impl.LoopAgentServiceImpl;
+import dev.langchain4j.agentic.workflow.impl.SequentialAgentServiceImpl;
 import dev.langchain4j.agentic.workflow.impl.SequentialPlanner;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -1785,6 +1790,59 @@ class HelperObjectsTest {
                 .hasMessageContaining(LoopHelpers.class.getName());
     }
 
+    public interface CountingLoopWithTwoStaticExits {
+
+        @LoopAgent(outputKey = "count", maxIterations = 10, subAgents = Counter.class)
+        int count(@V("count") int count);
+
+        @ExitCondition
+        static boolean done(@V("count") int count) {
+            return count >= 5;
+        }
+
+        @ExitCondition
+        static boolean enough(@V("count") int count) {
+            return count >= 3;
+        }
+    }
+
+    @Test
+    void two_static_helpers_for_the_same_annotation_are_rejected() {
+        assertThatThrownBy(() -> AgenticServices.createAgenticSystem(CountingLoopWithTwoStaticExits.class))
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining("has two @ExitCondition helpers")
+                .hasMessageContaining(CountingLoopWithTwoStaticExits.class.getName() + ".done")
+                .hasMessageContaining(CountingLoopWithTwoStaticExits.class.getName() + ".enough");
+    }
+
+    public interface GreetingWithTwoConditionsForOneSubagent {
+
+        @ConditionalAgent(
+                outputKey = "greeting",
+                subAgents = {Shouter.class, Whisperer.class})
+        String greet(@V("name") String name, @V("loud") boolean loud);
+
+        @ActivationCondition({Shouter.class, Whisperer.class})
+        static boolean any(@V("loud") boolean loud) {
+            return true;
+        }
+
+        @ActivationCondition(Whisperer.class)
+        static boolean quiet(@V("loud") boolean loud) {
+            return !loud;
+        }
+    }
+
+    @Test
+    void two_static_activation_conditions_naming_the_same_subagent_are_rejected() {
+        assertThatThrownBy(() -> AgenticServices.createAgenticSystem(GreetingWithTwoConditionsForOneSubagent.class))
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining("The subagent " + Whisperer.class.getName())
+                .hasMessageContaining("is named by two @ActivationCondition helpers")
+                .hasMessageContaining(GreetingWithTwoConditionsForOneSubagent.class.getName() + ".any(")
+                .hasMessageContaining(GreetingWithTwoConditionsForOneSubagent.class.getName() + ".quiet(");
+    }
+
     public static class OtherLoopHelpers {
 
         @ExitCondition
@@ -1858,5 +1916,101 @@ class HelperObjectsTest {
         assertThatThrownBy(() -> AgenticServices.createAgenticSystem(CountingLoop.class, configurator))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("The helperObjectsResolver returned a null helper object for the agent");
+    }
+
+    // ── A builder extending AbstractServiceBuilder directly has to apply the helper objects itself ──
+
+    /** Shaped like the builder of an integration that does not extend the default builder of its kind. */
+    static class BareSequenceBuilder<T> extends AbstractServiceBuilder<T, SequentialAgentService<T>>
+            implements SequentialAgentService<T> {
+
+        BareSequenceBuilder(Class<T> agentServiceClass) {
+            super(agentServiceClass, validateAgentClass(agentServiceClass, false, SequenceAgent.class));
+        }
+
+        @Override
+        public T build() {
+            return build(SequentialPlanner::new);
+        }
+
+        @Override
+        public String serviceType() {
+            return "Sequential";
+        }
+    }
+
+    @Test
+    void builder_not_applying_the_helper_objects_rejects_them() {
+        BareSequenceBuilder<Story> builder = new BareSequenceBuilder<>(Story.class);
+
+        // they would otherwise be ignored silently
+        assertThatThrownBy(() -> builder.helperObjects(List.of(new StoryHelpers())))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining(BareSequenceBuilder.class.getName())
+                .hasMessageContaining(Story.class.getName())
+                .hasMessageContaining("it has to override applyHelperObjects");
+    }
+
+    @Test
+    void helper_objects_are_applied_only_once() {
+        var builder = new SequentialAgentServiceImpl<>(
+                Story.class, validateAgentClass(Story.class, false, SequenceAgent.class));
+        builder.helperObjects(List.of(new StoryHelpers()));
+
+        // the helpers already applied could not be removed
+        assertThatThrownBy(() -> builder.helperObjects(List.of(new StoryHelpers())))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(Story.class.getName());
+    }
+
+    @Test
+    void helper_object_added_to_the_list_after_it_was_applied_is_ignored() {
+        List<Object> helperObjects = new ArrayList<>();
+        var builder = new LoopAgentServiceImpl<>(
+                        LoopWithDefaultExit.class,
+                        validateAgentClass(LoopWithDefaultExit.class, false, LoopAgent.class),
+                        helperObjects)
+                .subAgents(Counter.class);
+        helperObjects.add(new LoopWithDefaultExit() {
+            @Override
+            public int count(int count) {
+                return count;
+            }
+        });
+
+        // its @ExitCondition was never applied, so it must not satisfy the check either
+        assertThatThrownBy(builder::build)
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining("@ExitCondition");
+    }
+
+    @Test
+    void non_static_helper_without_helper_object_is_rejected_also_when_built_with_an_invocation_handler() {
+        var builder = new LoopAgentServiceImpl<>(
+                LoopWithDefaultExit.class, validateAgentClass(LoopWithDefaultExit.class, false, LoopAgent.class));
+        InvocationHandler invocationHandler = (proxy, method, args) -> null;
+
+        assertThatThrownBy(() -> builder.build(invocationHandler))
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining("@ExitCondition");
+    }
+
+    public interface PlannedStoryWithDefaultPlanner {
+
+        @PlannerAgent(outputKey = "story", subAgents = TopicWriter.class)
+        String write(@V("topic") String topic);
+
+        @PlannerSupplier
+        default Planner planner() {
+            return new SequentialPlanner();
+        }
+    }
+
+    @Test
+    void non_static_planner_supplier_without_helper_object_is_rejected_as_not_static_rather_than_missing() {
+        assertThatThrownBy(() -> AgenticServices.createAgenticSystem(PlannedStoryWithDefaultPlanner.class))
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining("@PlannerSupplier")
+                .hasMessageContaining("is not static");
     }
 }

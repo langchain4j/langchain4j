@@ -236,6 +236,16 @@
           "old": "method dev.langchain4j.model.decision.request.DecisionRequestParameters dev.langchain4j.model.openai.OpenAiDecisionModel::defaultRequestParameters()",
           "new": "method dev.langchain4j.model.openai.OpenAiDecisionRequestParameters dev.langchain4j.model.openai.OpenAiDecisionModel::defaultRequestParameters()",
           "justification": "defaultRequestParameters() now returns the provider-specific OpenAiDecisionRequestParameters (covariant return, the compiler keeps a bridge method), consistent with OpenAiChatModel and AnthropicChatModel"
+        },
+        {
+          "code": "java.annotation.attributeAdded",
+          "old": "field dev.langchain4j.model.openai.OpenAiImageModelName.DALL_E_2",
+          "justification": "OpenAI shut down DALL-E 2; the constant, already deprecated, is now marked for removal (since/forRemoval only). Source and binary compatible"
+        },
+        {
+          "code": "java.annotation.attributeAdded",
+          "old": "field dev.langchain4j.model.openai.OpenAiImageModelName.DALL_E_3",
+          "justification": "OpenAI shut down DALL-E 3; the constant, already deprecated, is now marked for removal (since/forRemoval only). Source and binary compatible"
         }
       ]
     }

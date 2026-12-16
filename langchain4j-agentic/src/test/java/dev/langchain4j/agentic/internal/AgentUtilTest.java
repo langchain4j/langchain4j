@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.agent.tool.P;
+import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import java.lang.reflect.Method;
@@ -150,7 +151,7 @@ class AgentUtilTest {
 
         assertThatThrownBy(() -> AgentUtil.agentInvocationArguments(
                         scope, List.of(new AgentArgument(Category.class, "category"))))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(AgentInvocationException.class)
                 .hasMessage("Cannot read agent argument 'category' as " + Category.class.getName()
                         + ". It must be the name of one of its constants: LEGAL, MEDICAL.");
     }
@@ -162,7 +163,7 @@ class AgentUtilTest {
 
         assertThatThrownBy(() ->
                         AgentUtil.agentInvocationArguments(scope, List.of(new AgentArgument(Person.class, "person"))))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(AgentInvocationException.class);
     }
 
     @Test

@@ -93,6 +93,12 @@ public abstract class AbstractHttpClientPublisherNonBlockingIT {
                 // (WritingThread.add → Object.notify()). The worker can briefly contend on that monitor and park — the
                 // logging backend's internal handoff, not our pipeline. Tolerate it so logging=true doesn't flake.
                 .allowBlockingCallsInside("org.tinylog.core.WritingThread", "add")
+                // JDK HttpClient bookkeeping, not application blocking: its selector thread
+                // ("HttpClient-<id>-SelectorManager", matched by the "HttpClient-" prefix) and the workers that
+                // register I/O events with it share a short lock (a ReentrantLock in recent JDKs), which can briefly
+                // park when the other side holds it.
+                .allowBlockingCallsInside("jdk.internal.net.http.HttpClientImpl$SelectorManager", "run")
+                .allowBlockingCallsInside("jdk.internal.net.http.HttpClientImpl$SelectorManager", "register")
                 // Record (don't throw): a thrown error on a worker thread kills the thread but never reaches our
                 // subscriber, so the test would pass despite the violation. Recording lets us assert on it afterwards.
                 .blockingMethodCallback(method -> violations.add(new BlockingOperationError(method)))

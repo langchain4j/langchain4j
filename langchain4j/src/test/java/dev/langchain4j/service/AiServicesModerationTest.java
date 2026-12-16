@@ -19,8 +19,12 @@ import dev.langchain4j.model.openai.internal.chat.ChatCompletionChoice;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
 import dev.langchain4j.model.openai.internal.chat.FunctionCall;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
+import java.time.Duration;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import org.junit.jupiter.api.Test;
 
@@ -122,28 +126,51 @@ class AiServicesModerationTest {
 
     @Test
     void should_reject_moderation_on_async_return_type() {
-        // moderation is not supported on the new asynchronous (CompletableFuture) return type: fail fast
+        // moderation is not supported on the asynchronous (CompletableFuture) return type: the future fails at once
         AsyncAssistant assistant = AiServices.builder(AsyncAssistant.class)
                 .chatModel(MockChatModel.thatResponds("Hello"))
                 .moderationModel(moderationModelReturning(Moderation.notFlagged()))
                 .build();
 
-        assertThatThrownBy(() -> assistant.chat("Hi"))
+        assertThat(assistant.chat("Hi"))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
                 .isInstanceOf(IllegalConfigurationException.class)
-                .hasMessageContaining("@Moderate");
+                .withMessageContaining("@Moderate");
     }
 
     @Test
     void should_reject_moderation_on_reactive_return_type() {
-        // moderation is not supported on the reactive (Flow.Publisher) path: fail fast at invocation time
+        // moderation is not supported on the reactive (Flow.Publisher) path: the publisher fails on subscription
         ReactiveAssistant assistant = AiServices.builder(ReactiveAssistant.class)
                 .streamingChatModel(MockStreamingChatModel.thatResponds(AiMessage.from("Hello")))
                 .moderationModel(moderationModelReturning(Moderation.notFlagged()))
                 .build();
+        List<Throwable> errors = new CopyOnWriteArrayList<>();
 
-        assertThatThrownBy(() -> assistant.chat("Hi"))
+        assistant.chat("Hi").subscribe(new Flow.Subscriber<>() {
+
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                subscription.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(String item) {}
+
+            @Override
+            public void onError(Throwable throwable) {
+                errors.add(throwable);
+            }
+
+            @Override
+            public void onComplete() {}
+        });
+
+        assertThat(errors).singleElement().satisfies(error -> assertThat(error)
                 .isInstanceOf(IllegalConfigurationException.class)
-                .hasMessageContaining("@Moderate");
+                .hasMessageContaining("@Moderate"));
     }
 
     @Test

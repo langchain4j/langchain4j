@@ -1,5 +1,6 @@
 package dev.langchain4j.model.googleai;
 
+import static dev.langchain4j.internal.DecisionModelInputUtils.questionInstructions;
 import static dev.langchain4j.internal.Json.toJson;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
@@ -88,7 +89,7 @@ class GeminiDecisionMapper {
         Map<String, GeminiDecisionRequest.Question> questions = new LinkedHashMap<>();
         questionNamesByKey(request)
                 .forEach((key, name) ->
-                        questions.put(key, toQuestion(request.questions().get(name))));
+                        questions.put(key, toQuestion(request.questions().get(name), request.instructions())));
         geminiRequest.questions = questions;
         if (!isNullOrEmpty(customParameters)) {
             geminiRequest.customParameters = customParameters;
@@ -264,13 +265,16 @@ class GeminiDecisionMapper {
         };
     }
 
-    private static GeminiDecisionRequest.Question toQuestion(Question question) {
+    private static GeminiDecisionRequest.Question toQuestion(Question question, @Nullable String instructions) {
         if (question instanceof YesNoQuestion yesNo) {
-            return new GeminiDecisionRequest.Question("noul", yesNo.text(), yesNoCriteria(yesNo));
+            return new GeminiDecisionRequest.Question(
+                    "noul", questionInstructions(instructions, yesNo.text()), yesNoCriteria(yesNo));
         } else if (question instanceof ChoiceQuestion choice) {
-            return new GeminiDecisionRequest.Question("choice", choice.text(), choice.options());
+            return new GeminiDecisionRequest.Question(
+                    "choice", questionInstructions(instructions, choice.text()), choice.options());
         } else if (question instanceof ScaleQuestion scale) {
-            return new GeminiDecisionRequest.Question("score", scale.text(), levels(scale));
+            return new GeminiDecisionRequest.Question(
+                    "score", questionInstructions(instructions, scale.text()), levels(scale));
         }
         throw new UnsupportedFeatureException(
                 PROVIDER + " does not support " + question.getClass().getName() + " questions");
@@ -320,6 +324,19 @@ class GeminiDecisionMapper {
     }
 
     static DecisionResponse toDecisionResponse(
+            GeminiDecisionResponse response,
+            @Nullable SuccessfulHttpResponse rawHttpResponse,
+            DecisionRequest request) {
+        try {
+            return mapDecisionResponse(response, rawHttpResponse, request);
+        } catch (IllegalArgumentException e) {
+            // an answer that cannot be built, for example a blank choice, is an invalid response, not an invalid argument
+            throw new InvalidDecisionResponseException(
+                    "The response of the Gemini Decisions API is invalid: " + e.getMessage(), e);
+        }
+    }
+
+    private static DecisionResponse mapDecisionResponse(
             GeminiDecisionResponse response,
             @Nullable SuccessfulHttpResponse rawHttpResponse,
             DecisionRequest request) {

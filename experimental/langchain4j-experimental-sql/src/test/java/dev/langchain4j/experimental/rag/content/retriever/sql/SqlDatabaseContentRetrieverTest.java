@@ -117,6 +117,8 @@ class SqlDatabaseContentRetrieverTest {
                 "UPDATE customers SET email = 'bad@guy.com' WHERE customer_id = 1",
                 "DELETE FROM customers WHERE customer_id = 1",
                 "DROP TABLE orders",
+                "SELECT * FROM customers; DROP TABLE orders",
+                "SELECT * FROM customers -- comment\n; DELETE FROM customers",
                 "```sql\nINSERT INTO customers (customer_id, first_name) VALUES (7, 'James')\n```"
             })
     void should_not_execute_statements_other_than_select(String modelAnswer) {

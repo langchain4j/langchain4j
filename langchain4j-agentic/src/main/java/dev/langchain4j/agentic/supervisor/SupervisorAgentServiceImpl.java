@@ -48,7 +48,10 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
     }
 
     public SupervisorAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod, ChatModel chatModel) {
-        this(agentServiceClass, agenticMethod, chatModel, List.of());
+        super(agentServiceClass, agenticMethod);
+        if (!configureSupervisor(AgentHelpers.staticOnly(agentServiceClass))) {
+            this.chatModel(chatModel);
+        }
     }
 
     /**
@@ -58,10 +61,13 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
      */
     public SupervisorAgentServiceImpl(
             Class<T> agentServiceClass, Method agenticMethod, ChatModel chatModel, List<Object> helperObjects) {
-        super(agentServiceClass, agenticMethod);
-        if (!configureSupervisor(AgentHelpers.of(agentServiceClass, helperObjects))) {
-            this.chatModel(chatModel);
-        }
+        this(agentServiceClass, agenticMethod, chatModel);
+        helperObjects(helperObjects);
+    }
+
+    @Override
+    protected void applyHelperObjects(List<Object> helperObjects) {
+        configureSupervisor(AgentHelpers.instanceOnly(agentServiceClass, helperObjects));
     }
 
     public T build() {
