@@ -5,13 +5,14 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
 
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.planner.AgenticService;
+import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopePersister;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import java.lang.annotation.Retention;
 import java.lang.annotation.Target;
 
 /**
- * Marks a method as a supplier of the store where the {@link dev.langchain4j.agentic.scope.AgenticScope}s of this
+ * Marks a method as a supplier of the store where the {@link AgenticScope}s of this
  * agentic system are persisted, in place of the one set globally through {@link AgenticScopePersister}. It is the
  * declarative form of {@link AgenticService#agenticScopeStore(AgenticScopeStore)}.
  * The method must be static on the agent type and return an instance of {@link AgenticScopeStore}, or {@code null} to

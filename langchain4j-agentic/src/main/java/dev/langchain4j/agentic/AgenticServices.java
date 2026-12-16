@@ -1148,6 +1148,7 @@ public class AgenticServices {
     private static <T> T createA2AClient(
             Class<T> agentServiceClass, Method a2aMethod, AgentConfigurator agentConfigurator) {
         AgentHelpers helpers = helpers(agentServiceClass, agentConfigurator);
+        checkNoAgenticScopeStoreSupplier(helpers);
         var a2aClient = a2aMethod.getAnnotation(A2AClientAgent.class);
         String a2aServerUrl = resolveA2AServerUrl(helpers, a2aClient);
         // checked before creating the builder, which validates the A2A server URL, and its resolved parameters are
@@ -1222,6 +1223,7 @@ public class AgenticServices {
     private static <T> T createMcpClient(
             Class<T> agentServiceClass, Method mcpMethod, AgentConfigurator agentConfigurator) {
         AgentHelpers helpers = helpers(agentServiceClass, agentConfigurator);
+        checkNoAgenticScopeStoreSupplier(helpers);
         var mcpAgent = mcpMethod.getAnnotation(McpClientAgent.class);
 
         HelperMethod mcpClientSupplierMethod = helpers.select(McpClientSupplier.class)

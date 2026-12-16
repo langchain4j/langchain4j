@@ -4,12 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.agentic.AgenticServices.AgentConfigurator;
+import dev.langchain4j.agentic.declarative.A2AClientAgent;
 import dev.langchain4j.agentic.declarative.ActivationCondition;
 import dev.langchain4j.agentic.declarative.AgenticScopeStoreSupplier;
 import dev.langchain4j.agentic.declarative.ConditionalAgent;
 import dev.langchain4j.agentic.declarative.DeclarativeUtil;
 import dev.langchain4j.agentic.declarative.HumanInTheLoop;
 import dev.langchain4j.agentic.declarative.LoopAgent;
+import dev.langchain4j.agentic.declarative.McpClientAgent;
+import dev.langchain4j.agentic.declarative.McpClientSupplier;
 import dev.langchain4j.agentic.declarative.ParallelAgent;
 import dev.langchain4j.agentic.declarative.ParallelMapperAgent;
 import dev.langchain4j.agentic.declarative.PlannerAgent;
@@ -411,6 +414,45 @@ class DeclarativeAgenticScopeStoreSupplierTest {
         }
     }
 
+    public interface A2AClientWithAStore {
+
+        @A2AClientAgent(a2aServerUrl = "http://localhost:8080", outputKey = "answer")
+        String answer(@V("input") String input);
+
+        @AgenticScopeStoreSupplier
+        static AgenticScopeStore store() {
+            return supplied;
+        }
+    }
+
+    public interface McpClientWithAStore {
+
+        @McpClientAgent(toolName = "answer", outputKey = "answer")
+        String answer(@V("input") String input);
+
+        @McpClientSupplier
+        static Object mcpClient() {
+            return new Object();
+        }
+
+        @AgenticScopeStoreSupplier
+        static AgenticScopeStore store() {
+            return supplied;
+        }
+    }
+
+    public interface SequenceOfAnA2AClient {
+
+        @SequenceAgent(outputKey = "answer", subAgents = A2AClientWithAStore.class)
+        String run(@V("input") String input);
+    }
+
+    public interface SequenceOfAnMcpClient {
+
+        @SequenceAgent(outputKey = "answer", subAgents = McpClientWithAStore.class)
+        String run(@V("input") String input);
+    }
+
     public interface SequenceOfANonAiAgent {
 
         @SequenceAgent(outputKey = "answer", subAgents = NonAiAgentWithAStore.class)
@@ -431,7 +473,11 @@ class DeclarativeAgenticScopeStoreSupplierTest {
                 AiAgentWithAStore.class,
                 DecisionAgentWithAStore.class,
                 SequenceOfANonAiAgent.class,
-                SequenceOfAHuman.class
+                SequenceOfAHuman.class,
+                A2AClientWithAStore.class,
+                McpClientWithAStore.class,
+                SequenceOfAnA2AClient.class,
+                SequenceOfAnMcpClient.class
             })
     void supplier_on_an_agent_that_orchestrates_no_subagents_is_rejected(Class<?> type) {
         assertRejected(() -> AgenticServices.createAgenticSystem(type, model()));
