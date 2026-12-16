@@ -127,8 +127,7 @@ final class JitLLMConversions {
                                 toolResult.toolName(),
                                 unwrapToolResult(toolResult.text())))));
             } else {
-                throw new UnsupportedFeatureException(
-                        String.format(NOT_SUPPORTED, message.type() + " message type"));
+                throw new UnsupportedFeatureException(String.format(NOT_SUPPORTED, message.type() + " message type"));
             }
         }
         return converted;

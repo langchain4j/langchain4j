@@ -96,8 +96,7 @@ abstract class JitLLMBaseModel implements AutoCloseable {
         }
     }
 
-    GenerationResult generate(
-            ChatRequest chatRequest, JitLLMOutputParser parser, CancellationToken cancellationToken) {
+    GenerationResult generate(ChatRequest chatRequest, JitLLMOutputParser parser, CancellationToken cancellationToken) {
         JitLLMConversions.validate(chatRequest);
         var generationRequest = JitLLMConversions.toGenerationRequest(
                 chatRequest, seed, event -> parser.accept(event.text()), cancellationToken);
@@ -126,7 +125,8 @@ abstract class JitLLMBaseModel implements AutoCloseable {
     }
 
     ChatResponse toChatResponse(GenerationResult result, JitLLMOutputParser parser) {
-        List<ToolExecutionRequest> toolExecutionRequests = JitLLMConversions.toToolExecutionRequests(result.toolCalls());
+        List<ToolExecutionRequest> toolExecutionRequests =
+                JitLLMConversions.toToolExecutionRequests(result.toolCalls());
         AiMessage.Builder aiMessage = AiMessage.builder();
         if (toolExecutionRequests.isEmpty()) {
             aiMessage.text(parser.answer());

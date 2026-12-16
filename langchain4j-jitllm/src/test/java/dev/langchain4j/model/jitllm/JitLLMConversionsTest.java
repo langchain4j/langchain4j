@@ -108,10 +108,8 @@ class JitLLMConversionsTest {
     @Test
     void should_generate_tool_call_id_when_missing_and_keep_it_matched_with_result() {
 
-        AiMessage aiMessage = AiMessage.from(ToolExecutionRequest.builder()
-                .name("getWeather")
-                .arguments("")
-                .build());
+        AiMessage aiMessage = AiMessage.from(
+                ToolExecutionRequest.builder().name("getWeather").arguments("").build());
 
         ChatContent.ToolCall call = (ChatContent.ToolCall)
                 JitLLMConversions.toAssistantMessage(aiMessage).content().get(0);
@@ -123,7 +121,8 @@ class JitLLMConversionsTest {
     @Test
     void should_unwrap_tool_result_that_is_a_json_string() {
         assertThat(JitLLMConversions.unwrapToolResult("\"sunny\"")).isEqualTo("sunny");
-        assertThat(JitLLMConversions.unwrapToolResult("\"sunny\" is the answer")).isEqualTo("\"sunny\" is the answer");
+        assertThat(JitLLMConversions.unwrapToolResult("\"sunny\" is the answer"))
+                .isEqualTo("\"sunny\" is the answer");
         assertThat(JitLLMConversions.unwrapToolResult("{\"t\":1}")).isEqualTo("{\"t\":1}");
         assertThat(JitLLMConversions.unwrapToolResult(null)).isEmpty();
     }
@@ -134,8 +133,7 @@ class JitLLMConversionsTest {
         List<ToolSpec> toolSpecs = JitLLMConversions.toEngineTools(
                 List.of(ToolSpecification.builder().name("getTime").build()));
 
-        assertThat(toolSpecs)
-                .containsExactly(new ToolSpec("getTime", "", "{\"type\":\"object\",\"properties\":{}}"));
+        assertThat(toolSpecs).containsExactly(new ToolSpec("getTime", "", "{\"type\":\"object\",\"properties\":{}}"));
     }
 
     @Test
@@ -172,9 +170,8 @@ class JitLLMConversionsTest {
                 ChatRequest.builder().messages(UserMessage.from("hello")).build();
 
         GenerationRequest request = JitLLMConversions.toGenerationRequest(chatRequest, null, null, null);
-        GenerationRequest engineDefaults = GenerationRequest.builder()
-                .messages(request.messages())
-                .build();
+        GenerationRequest engineDefaults =
+                GenerationRequest.builder().messages(request.messages()).build();
 
         assertThat(request.temperature()).isEqualTo(engineDefaults.temperature());
         assertThat(request.topP()).isEqualTo(engineDefaults.topP());
@@ -223,8 +220,7 @@ class JitLLMConversionsTest {
     @Test
     void should_map_token_usage() {
 
-        GenerationResult result =
-                new GenerationResult(
+        GenerationResult result = new GenerationResult(
                 "Berlin",
                 12,
                 3,
