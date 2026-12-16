@@ -180,8 +180,11 @@ future or publisher fails with an `AsyncNotSupportedException` naming the compon
 `AsyncNotSupportedException` is an `UnsupportedFeatureException`, so one catch clause covers both flavours of
 "not supported", and it is never retried.
 
-The asynchronous methods never throw: every failure, including an invalid request, completes the returned future
-exceptionally or reaches the subscriber's `onError`. So handle errors on the future (for example with
+The asynchronous methods never throw: every failure, including an invalid request, a configuration error of the
+AI Service method and an `Error` such as an `AssertionError`, completes the returned future exceptionally or reaches
+the subscriber's `onError`. Only a `VirtualMachineError`, such as an `OutOfMemoryError`, is thrown. The other
+exception is a `Flow.Publisher` method whose element type is not supported: no such publisher can be built, so the
+call throws an `IllegalConfigurationException`. So handle errors on the future (for example with
 `exceptionally(...)` or `whenComplete(...)`) or in `onError`, not with a `try`/`catch` around the call.
 
 ## Blocking code you cannot avoid
@@ -227,7 +230,7 @@ deliberately different. If you are migrating an existing method, these are the o
 | Multiple tool calls | executed **sequentially** | executed **concurrently** |
 | Tool **execution** error | sent back to the LLM | **fails the invocation**, unless the exception implements `ToolErrorVisibleToLlm` |
 | Tool **argument-parse** error | **fails the invocation** | sent back to the LLM |
-| `@Moderate` | supported | rejected at AI Service creation |
+| `@Moderate` | supported | not supported: the invocation fails with an `IllegalConfigurationException` |
 
 ### Tool errors
 

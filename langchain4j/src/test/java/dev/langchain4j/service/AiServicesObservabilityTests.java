@@ -476,6 +476,7 @@ class AiServicesObservabilityTests {
                 assistant -> assertThatExceptionOfType(InputGuardrailException.class)
                         .isThrownBy(() -> assistant
                                 .streamingChatWithInputGuardrails("Hello!")
+                                .ignoreErrors()
                                 .start())
                         .withMessage(
                                 "The guardrail %s failed with this message: User message is not valid",

@@ -22,6 +22,9 @@ final class TokenStreamCancellation {
     private boolean ended;
     private @Nullable AiServiceStreamingResponseHandler roundInProgress;
     private @Nullable StreamingHandle modelHandle;
+    // The thread that runs start(), until start() returns.
+    private @Nullable Thread startingThread;
+    private @Nullable Throwable errorHandlerFailure;
 
     /**
      * Cancels the run, once: cancels the model call in progress, when the model gave a handle for it, then lets the
@@ -76,6 +79,64 @@ final class TokenStreamCancellation {
             modelHandle = null;
             return true;
         }
+    }
+
+    /**
+     * Marks the current thread as the one that runs {@link TokenStream#start()}, until {@link #startReturns(Throwable)}.
+     */
+    void startsOnCurrentThread() {
+        synchronized (lock) {
+            startingThread = Thread.currentThread();
+        }
+    }
+
+    /**
+     * Keeps what the application's error handler threw, when it threw on the thread that runs
+     * {@link TokenStream#start()} before it returned: {@link #startReturns(Throwable)} throws it then.
+     *
+     * @return {@code false} when it threw later or on another thread: nothing can throw it to the application
+     */
+    boolean keepErrorHandlerFailure(Throwable failure) {
+        synchronized (lock) {
+            if (startingThread != Thread.currentThread()) {
+                return false;
+            }
+            if (errorHandlerFailure == null) {
+                errorHandlerFailure = failure;
+            } else {
+                errorHandlerFailure.addSuppressed(failure);
+            }
+            return true;
+        }
+    }
+
+    /**
+     * Called when {@link TokenStream#start()} returns or throws: throws what the application's error handler threw
+     * meanwhile on its thread (see {@link #keepErrorHandlerFailure(Throwable)}), with what {@link TokenStream#start()}
+     * throws added to it as a suppressed exception.
+     *
+     * @param thrownByStart what {@link TokenStream#start()} throws, or {@code null} when it returns normally
+     */
+    void startReturns(@Nullable Throwable thrownByStart) {
+        Throwable failure;
+        synchronized (lock) {
+            startingThread = null;
+            failure = errorHandlerFailure;
+            errorHandlerFailure = null;
+        }
+        if (failure == null) {
+            return;
+        }
+        if (thrownByStart != null && thrownByStart != failure) {
+            failure.addSuppressed(thrownByStart);
+        }
+        if (failure instanceof RuntimeException runtimeException) {
+            throw runtimeException;
+        }
+        if (failure instanceof Error error) {
+            throw error;
+        }
+        throw new RuntimeException(failure);
     }
 
     /**

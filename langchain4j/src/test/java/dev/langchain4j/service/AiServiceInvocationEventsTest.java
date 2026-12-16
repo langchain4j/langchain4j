@@ -1052,9 +1052,12 @@ class AiServiceInvocationEventsTest {
                 })
                 .registerListeners(listeners())
                 .build();
-        TokenStream tokenStream = assistant.chat("Hello").onPartialResponse(token -> {}).onError(error -> {});
+        List<Throwable> errors = new CopyOnWriteArrayList<>();
+        TokenStream tokenStream = assistant.chat("Hello").onPartialResponse(token -> {}).onError(errors::add);
 
-        assertThatThrownBy(tokenStream::start).hasMessage("transformer failed");
+        tokenStream.start();
+
+        assertThat(errors).singleElement().satisfies(error -> assertThat(error).hasMessage("transformer failed"));
 
         assertSingleTerminalEvent(AiServiceErrorEvent.class);
         assertThat(events(AiServiceErrorEvent.class))
@@ -1069,14 +1072,17 @@ class AiServiceInvocationEventsTest {
                 .contentRetriever(query -> List.of(Content.from("source")))
                 .registerListeners(listeners())
                 .build();
+        List<Throwable> errors = new CopyOnWriteArrayList<>();
         TokenStream tokenStream = assistant.chat("Hello")
                 .onRetrieved(contents -> {
                     throw new IllegalStateException("handler failed");
                 })
                 .onPartialResponse(token -> {})
-                .onError(error -> {});
+                .onError(errors::add);
 
-        assertThatThrownBy(tokenStream::start).hasMessage("handler failed");
+        tokenStream.start();
+
+        assertThat(errors).singleElement().satisfies(error -> assertThat(error).hasMessage("handler failed"));
 
         assertSingleTerminalEvent(AiServiceErrorEvent.class);
         assertThat(events(AiServiceErrorEvent.class))
