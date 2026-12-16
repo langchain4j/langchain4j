@@ -987,6 +987,38 @@ An `AiMessage` with [thinking](#thinking) is counted the way the chat models sen
 `sendThinking(true)`: with its stored thinking blocks and, for example, web search results.
 For a chat model with `sendThinking(false)`, the estimate is therefore higher than what is sent.
 
+## AnthropicModelCatalog
+
+`AnthropicModelCatalog` lists the available models:
+
+```java
+AnthropicModelCatalog catalog = AnthropicModelCatalog.builder()
+    .apiKey(System.getenv("ANTHROPIC_API_KEY"))
+    .build();
+
+List<ModelDescription> models = catalog.listModels();
+```
+
+`describeModel` describes a single model, including the capabilities Anthropic reports for it.
+Use it, for example, to find out which thinking types and effort levels a model accepts:
+
+```java
+AnthropicModelDescription model = catalog.describeModel("claude-opus-5-5");
+
+Integer maxInputTokens = model.modelDescription().maxInputTokens();
+
+AnthropicModelCapabilities capabilities = model.capabilities();
+Set<String> thinkingTypes = capabilities.supportedThinkingTypes();
+Set<String> effortLevels = capabilities.supportedEffortLevels();
+boolean adaptiveThinking = capabilities.isSupported("thinking", "types", "adaptive");
+```
+
+`isSupported` reads any capability by its path in the response of the
+[Models API](https://platform.claude.com/docs/en/api/models/retrieve).
+`capabilities()` is `null` when the API does not report any, for example with an Anthropic-compatible endpoint.
+
+`describeModel` is experimental and may change in a future release.
+
 ## Quarkus
 
 See more details [here](https://docs.quarkiverse.io/quarkus-langchain4j/dev/anthropic.html).
