@@ -1,8 +1,8 @@
 package dev.langchain4j.service.tool.loop;
 
-import static dev.langchain4j.internal.ValidationUtils.ensureNoNullElements;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNegative;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNullAndNoNullElements;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
@@ -140,7 +140,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
     AiServiceListenerRegistrar eventListenerRegistrar();
 
     /**
-     * Returns the service that binds and executes tool guardrails.
+     * Returns the service that runs tool guardrails. When empty, no tool guardrails run.
      *
      * @since 1.26.0
      */
@@ -357,7 +357,8 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
         }
 
         /**
-         * Sets the service that binds and executes tool guardrails.
+         * Sets the service that runs tool guardrails. Without it, the runner runs no tool guardrails,
+         * including those declared on the tools from the {@link StaticToolResolver} or a dynamic tool provider.
          *
          * @since 1.26.0
          */
@@ -369,10 +370,11 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
         /**
          * Validates the inputs and builds the value.
          *
+         * @throws IllegalArgumentException if a required input is missing or invalid
+         *
          * @since 1.26.0
          */
         public ToolLoopConfig build() {
-            ensureNoNullElements(gatekeepers, "gatekeepers");
             return new DefaultToolLoopConfig(this);
         }
     }
@@ -401,7 +403,7 @@ record DefaultToolLoopConfig(
                 ensureNotNegative(builder.maxToolCallingRoundTrips, "maxToolCallingRoundTrips"),
                 ensureNotNull(builder.chatRequestTransformer, "chatRequestTransformer"),
                 Optional.ofNullable(builder.toolSearchStrategy),
-                List.copyOf(ensureNotNull(builder.gatekeepers, "gatekeepers")),
+                List.copyOf(ensureNotNullAndNoNullElements(builder.gatekeepers, "gatekeepers")),
                 Optional.ofNullable(builder.argumentsErrorHandler),
                 Optional.ofNullable(builder.executionErrorHandler),
                 ensureNotNull(builder.unknownToolHandler, "unknownToolHandler"),

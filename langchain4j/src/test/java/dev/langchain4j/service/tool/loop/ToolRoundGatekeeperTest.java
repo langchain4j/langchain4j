@@ -2,6 +2,7 @@ package dev.langchain4j.service.tool.loop;
 
 import static dev.langchain4j.service.tool.loop.ScriptedModel.ANSWER;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.USER;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.createMemoryWithUserMessage;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.responseWithToolCalls;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.toolCall;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -83,8 +84,7 @@ class ToolRoundGatekeeperTest {
         var allowed = responseWithToolCalls(toolCall("1", "weather"));
         var rejected = responseWithToolCalls(toolCall("2", "weather"));
         var model = new ScriptedModel(allowed, rejected);
-        var memory = MessageWindowChatMemory.withMaxMessages(10);
-        memory.add(USER);
+        var memory = createMemoryWithUserMessage();
         var checked = new ArrayList<Integer>();
         var executed = new ArrayList<String>();
         var config = ToolLoopConfig.builder()

@@ -1304,7 +1304,8 @@ public class ToolService {
         return prepareInitialTools(context, messages, invocationContext);
     }
 
-    private ToolServiceContext bindResolvedTools(List<AiServiceTool> resolvedTools, List<ToolProvider> dynamicProviders) {
+    private ToolServiceContext bindResolvedTools(
+            List<AiServiceTool> resolvedTools, List<ToolProvider> dynamicProviders) {
         var specifications = new ArrayList<ToolSpecification>();
         var executors = new HashMap<String, ToolExecutor>();
         var behaviors = new HashMap<String, ReturnBehavior>();
@@ -4304,29 +4305,13 @@ public class ToolService {
             InvocationContext invocationContext,
             AiServiceListenerRegistrar listenerRegistrar,
             ToolExecutionRound decidedRound) {
+        var toolRequests = aiMessage.toolExecutionRequests();
         var round = (decidedRound != null)
                 ? decidedRound
                 : startRound(toolServiceContext, invocationContext, listenerRegistrar);
-        return executeToolsOrThrow(
-                round, aiMessage.toolExecutionRequests(), compensableExecutions, chatMemory, messages);
-    }
-
-    /**
-     * Runs a complete round using synchronous tool contracts. A configured executor runs multiple calls
-     * concurrently. A failed round reports its events and completes the history before the error propagates.
-     *
-     * @since 1.26.0
-     */
-    @Internal
-    public ToolExecutionRound.Outcome executeToolsOrThrow(
-            ToolExecutionRound round,
-            List<ToolExecutionRequest> toolRequests,
-            @Nullable List<CompensableToolExecution> compensableExecutions,
-            @Nullable ChatMemory chatMemory,
-            List<ChatMessage> messages) {
         // when there is only one tool to execute, it doesn't make sense to do it in a separate thread
         Optional<Throwable> errorToRethrow = ((executor != null) && (toolRequests.size() > 1))
-                ? executeConcurrently(toolRequests, round, round.invocationContext())
+                ? executeConcurrently(toolRequests, round, invocationContext)
                 : executeSequentially(toolRequests, round);
         errorToRethrow.ifPresent(error -> {
             round.failBeforeRethrow(toolRequests, error, compensableExecutions, chatMemory, messages);

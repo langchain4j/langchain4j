@@ -90,9 +90,10 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
             this.history = new ArrayList<>(request.messages());
             this.operations = ToolLoopOperations.from(request.executionProfile());
 
-            var reused = request.reusingToolsOf().map(RunnerResult.class::cast).flatMap(RunnerResult::initialTools);
-            this.search = reused.flatMap(InitialTools::search)
-                    .or(() -> config.toolSearchStrategy().map(ToolSearchService::new))
+            var reused = request.reusingToolsOf().flatMap(RunnerResult::initialToolsOf);
+            // Reuse the original run's tool search, even if it had none. Only fresh runs use the configured strategy.
+            this.search = reused.map(InitialTools::search)
+                    .orElseGet(() -> config.toolSearchStrategy().map(ToolSearchService::new))
                     .orElse(null);
             this.service = createToolService();
             this.compensableExecutions = service.newCompensableExecutionsAccumulator();

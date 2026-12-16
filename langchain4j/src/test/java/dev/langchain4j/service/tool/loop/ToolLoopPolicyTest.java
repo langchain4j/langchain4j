@@ -173,8 +173,8 @@ class ToolLoopPolicyTest {
                 .returns(IMMEDIATE, ending -> ending.returnBehavior("publish"))
                 .returns(List.of(), ToolLoopResult.Suspended::messages);
         assertThat(result.toolExecutions()).singleElement().returns("rain", ToolExecution::result);
-        assertThat(((RunnerResult) result).initialTools()).isPresent();
-        assertThat(((RunnerResult) result.toBuilder().build()).initialTools()).isEmpty();
+        assertThat(RunnerResult.initialToolsOf(result)).isPresent();
+        assertThat(RunnerResult.initialToolsOf(result.toBuilder().build())).isEmpty();
         var approval = result.toolApprovalRequest();
         assertThat(approval.suspendedMethodKey()).isEqualTo("forecast");
         assertThat(approval.toolCalls())

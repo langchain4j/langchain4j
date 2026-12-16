@@ -96,6 +96,8 @@ public sealed interface ToolLoopModelRequest permits DefaultToolLoopModelRequest
         /**
          * Validates the inputs and builds the value.
          *
+         * @throws IllegalArgumentException if a required input is missing or invalid
+         *
          * @since 1.26.0
          */
         public ToolLoopModelRequest build() {

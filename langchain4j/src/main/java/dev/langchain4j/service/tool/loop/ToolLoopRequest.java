@@ -1,8 +1,10 @@
 package dev.langchain4j.service.tool.loop;
 
+import static dev.langchain4j.internal.Exceptions.illegalArgument;
 import static dev.langchain4j.internal.ValidationUtils.ensureNoNullElements;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNullAndNoNullElements;
 import static dev.langchain4j.internal.ValidationUtils.ensureTrue;
 
 import dev.langchain4j.Experimental;
@@ -107,7 +109,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
     List<ChatMessage> messages();
 
     /**
-     * Returns the memory that receives AI messages and tool results, if configured.
+     * Returns the memory that receives AI messages and tool results, if configured, empty when reusing tools.
      *
      * @since 1.26.0
      */
@@ -143,7 +145,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
     Optional<ToolLoopResult> reusingToolsOf();
 
     /**
-     * Returns the dynamic providers refreshed between rounds.
+     * Returns the dynamic providers refreshed between rounds, empty when reusing tools.
      *
      * @since 1.26.0
      */
@@ -210,6 +212,8 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
 
     /**
      * Creates an independent builder initialized with these values.
+     * The copy holds the resolved messages and parameters, so set them again when changing the start.
+     * It shares this request's cancellation future, so set a new one for another invocation.
      *
      * @since 1.26.0
      */
@@ -324,7 +328,8 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
 
         /**
          * Starts from a response already obtained by a reprompt. Supply the conversation
-         * through {@link #messages} and the invocation parameters through {@link #parameters}.
+         * through {@link #messages(List) messages} and the invocation parameters through
+         * {@link #parameters(ChatRequestParameters) parameters}.
          *
          * @since 1.26.0
          */
@@ -358,13 +363,15 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          *
          * @since 1.26.0
          */
-        public Builder messages(List<ChatMessage> messages) {
+        public Builder messages(@Nullable List<ChatMessage> messages) {
             this.messages = messages;
             return this;
         }
 
         /**
          * Sets the memory that receives AI messages and tool results, if configured.
+         * Mutually exclusive with {@link #reusingToolsOf(ToolLoopResult) reusingToolsOf},
+         * because a reprompt's conversation is not stored.
          *
          * @since 1.26.0
          */
@@ -391,14 +398,14 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          *
          * @since 1.26.0
          */
-        public Builder parameters(ChatRequestParameters parameters) {
+        public Builder parameters(@Nullable ChatRequestParameters parameters) {
             this.parameters = parameters;
             return this;
         }
 
         /**
          * Sets the resolver for static tools. Defaults to no static tools.
-         * Mutually exclusive with {@link #reusingToolsOf}.
+         * Mutually exclusive with {@link #reusingToolsOf(ToolLoopResult) reusingToolsOf}.
          *
          * @since 1.26.0
          */
@@ -408,9 +415,18 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         }
 
         /**
-         * Reuses the tools available at the start of a previous run, excluding tools later
-         * discovered by search. A result built or copied by a caller has no reusable state.
-         * Mutually exclusive with {@link #staticToolResolver}.
+         * Reuses the tools available at the start of a previous run, excluding tools later discovered by search.
+         * The run keeps refreshing the previous run's dynamic tool providers and uses its tool search.
+         * The configuration's tool search strategy does not apply.
+         * Requires the same tool guardrail service instance as the run that produced the result,
+         * or none when that run had none.
+         * The service need not match when the previous run had no static tools, dynamic tool providers or tool search.
+         * A result built or copied by a caller has no reusable state, so it is rejected.
+         * Mutually exclusive with {@link #resume(ToolApprovalResponse) resume},
+         * {@link #staticToolResolver(StaticToolResolver) staticToolResolver},
+         * a non-empty {@link #dynamicToolProviders(List) dynamicToolProviders} list
+         * and {@link #chatMemory(ChatMemory) chatMemory}.
+         * A reprompt's conversation is not stored.
          *
          * @since 1.26.0
          */
@@ -421,6 +437,8 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
 
         /**
          * Sets the dynamic providers refreshed between rounds.
+         * A non-empty list is mutually exclusive with {@link #reusingToolsOf(ToolLoopResult) reusingToolsOf},
+         * which keeps the previous run's providers.
          *
          * @since 1.26.0
          */
@@ -491,10 +509,11 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
 
         /**
          * Sets the future the caller cancels to stop this invocation.
+         * Defaults to a new future, available from {@link ToolLoopRequest#cancellation()}.
          *
          * @since 1.26.0
          */
-        public Builder cancellation(CompletableFuture<?> cancellation) {
+        public Builder cancellation(@Nullable CompletableFuture<?> cancellation) {
             this.cancellation = cancellation;
             return this;
         }
@@ -515,29 +534,33 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
             ensureTrue(
                     (staticToolResolver == null) || (reusingToolsOf == null),
                     "staticToolResolver and reusingToolsOf are mutually exclusive");
+            ensureNotNullAndNoNullElements(dynamicToolProviders, "dynamicToolProviders");
+            ensureTrue(
+                    dynamicToolProviders.isEmpty() || (reusingToolsOf == null),
+                    "dynamicToolProviders and reusingToolsOf are mutually exclusive");
+            ensureTrue((resume == null) || (reusingToolsOf == null), "A resume must resolve tools again");
+            ensureTrue(
+                    (chatMemory == null) || (reusingToolsOf == null),
+                    "chatMemory and reusingToolsOf are mutually exclusive");
 
             if (reusingToolsOf != null) {
+                var initialTools = RunnerResult.initialToolsOf(reusingToolsOf)
+                        .orElseThrow(() -> illegalArgument("reusingToolsOf requires a result produced by the runner"));
                 ensureTrue(
-                        (reusingToolsOf instanceof RunnerResult result)
-                                && result.initialTools().isPresent(),
-                        "reusingToolsOf requires a result produced by the runner");
+                        initialTools.acceptsGuardrailService(config.toolGuardrailService()),
+                        "reusingToolsOf requires the same tool guardrail service instance as the run it reuses");
             }
 
             if (resume != null) {
                 ensureNotNull(chatMemory, "chatMemory");
                 ensureNotNull(parameters, "parameters");
-                ensureTrue(reusingToolsOf == null, "A resume must resolve tools again");
             }
 
             if (config.isToolApprovalEnabled() || (methodKey != null)) {
                 ensureNotBlank(methodKey, "methodKey");
             }
 
-            ensureNoNullElements(messages, "messages");
-            ensureNoNullElements(dynamicToolProviders, "dynamicToolProviders");
-            ensureNoNullElements(retrievedTextsForReview, "retrievedTextsForReview");
             ensureNotNull(executionProfile, "executionProfile");
-
             return new DefaultToolLoopRequest(this, ToolLoopOperations.from(executionProfile));
         }
 
@@ -548,11 +571,14 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         }
 
         List<ChatMessage> initialMessages() {
-            return (messages != null)
-                    ? List.copyOf(messages)
-                    : Optional.ofNullable(firstRequest)
-                            .map(ChatRequest::messages)
-                            .orElse(List.of());
+            if (messages != null) {
+                ensureNoNullElements(messages, "messages");
+                return List.copyOf(messages);
+            } else {
+                return Optional.ofNullable(firstRequest)
+                        .map(ChatRequest::messages)
+                        .orElse(List.of());
+            }
         }
 
         ChatRequestParameters invocationParameters() {
@@ -606,9 +632,9 @@ record DefaultToolLoopRequest(
                 builder.invocationParameters(),
                 builder.effectiveStaticToolResolver(),
                 Optional.ofNullable(builder.reusingToolsOf),
-                List.copyOf(ensureNotNull(builder.dynamicToolProviders, "dynamicToolProviders")),
+                List.copyOf(builder.dynamicToolProviders),
                 Optional.ofNullable(builder.userMessageForReview),
-                List.copyOf(ensureNotNull(builder.retrievedTextsForReview, "retrievedTextsForReview")),
+                List.copyOf(ensureNotNullAndNoNullElements(builder.retrievedTextsForReview, "retrievedTextsForReview")),
                 Optional.ofNullable(builder.requestParametersAfterTools),
                 Optional.ofNullable(builder.guardrailRequestParams),
                 Optional.ofNullable(builder.methodKey),

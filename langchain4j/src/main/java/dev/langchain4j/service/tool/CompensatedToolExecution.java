@@ -110,6 +110,8 @@ public sealed interface CompensatedToolExecution permits DefaultCompensatedToolE
         /**
          * Validates the inputs and builds the value.
          *
+         * @throws IllegalArgumentException if a required input is missing or invalid
+         *
          * @since 1.26.0
          */
         public CompensatedToolExecution build() {

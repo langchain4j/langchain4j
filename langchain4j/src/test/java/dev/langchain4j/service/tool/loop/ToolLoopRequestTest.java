@@ -3,6 +3,8 @@ package dev.langchain4j.service.tool.loop;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
@@ -12,18 +14,28 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
+import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.search.simple.SimpleToolSearchStrategy;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ToolLoopRequestTest {
 
@@ -45,7 +57,11 @@ class ToolLoopRequestTest {
             .approveAll();
 
     private ToolLoopRequest.Builder requestBuilder() {
-        return ToolLoopRequest.builder(config)
+        return requestBuilder(config);
+    }
+
+    private ToolLoopRequest.Builder requestBuilder(ToolLoopConfig serviceConfig) {
+        return ToolLoopRequest.builder(serviceConfig)
                 .executionProfile(ToolLoopExecutionProfile.sync())
                 .invocationContext(context)
                 .modelInvoker(request -> CompletableFuture.completedFuture(answer));
@@ -63,7 +79,7 @@ class ToolLoopRequestTest {
     }
 
     @Test
-    void requires_the_service_config_context_profile_and_invoker() {
+    void requires_the_service_config_context_profile_invoker_and_observer() {
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> ToolLoopRequest.builder(null).build())
                 .withMessageContaining("config");
@@ -83,6 +99,10 @@ class ToolLoopRequestTest {
                 .isThrownBy(() ->
                         requestBuilder().firstRequest(first).modelInvoker(null).build())
                 .withMessageContaining("modelInvoker");
+        assertThatIllegalArgumentException()
+                .isThrownBy(() ->
+                        requestBuilder().firstRequest(first).observer(null).build())
+                .withMessageContaining("observer");
     }
 
     @Test
@@ -151,26 +171,124 @@ class ToolLoopRequestTest {
                             .firstResponse(answer)
                             .reusingToolsOf(result)
                             .build())
-                    .withMessageContaining("reusingToolsOf");
+                    .withMessageContainingAll("reusingToolsOf", "produced by the runner");
         }
     }
 
     @Test
-    void a_resume_cannot_reuse_tools_even_from_a_runner_result() {
-        var previous = ToolLoopRunner.instance()
-                .run(requestBuilder().firstResponse(answer).build())
-                .join();
-        var builder = requestBuilder()
-                .resume(approval)
-                .parameters(first.parameters())
-                .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
-                .reusingToolsOf(previous);
+    void reusing_tools_rejects_a_different_guardrail_service_instance() {
+        var previous = runWithWeatherTool(createConfigWithGuardrailService());
 
-        assertThatIllegalArgumentException().isThrownBy(builder::build).withMessageContaining("resolve tools again");
+        assertGuardrailServiceMismatch(previous, createConfigWithGuardrailService());
     }
 
     @Test
-    void rejects_two_tool_sources() {
+    void reusing_tools_rejects_adding_a_guardrail_service() {
+        var previous = runWithWeatherTool(config);
+
+        assertGuardrailServiceMismatch(previous, createConfigWithGuardrailService());
+    }
+
+    @Test
+    void reusing_tools_rejects_removing_the_guardrail_service() {
+        var previous = runWithWeatherTool(createConfigWithGuardrailService());
+
+        assertGuardrailServiceMismatch(previous, config);
+    }
+
+    @Test
+    void reusing_tools_accepts_different_configs_with_the_same_guardrail_service_or_none() {
+        for (var original : List.of(config, createConfigWithGuardrailService())) {
+            var previous = runWithWeatherTool(original);
+            var copy = original.toBuilder().maxToolCallingRoundTrips(1).build();
+
+            var reprompt = requestBuilder(copy)
+                    .firstResponse(answer)
+                    .reusingToolsOf(previous)
+                    .build();
+
+            assertThat(reprompt.reusingToolsOf()).containsSame(previous);
+        }
+    }
+
+    @ParameterizedTest(name = "search only = {0}")
+    @ValueSource(booleans = {true, false})
+    void an_empty_provider_or_search_alone_requires_the_same_guardrail_service_instance(boolean isSearchOnly) {
+        var originalConfig = createConfigWithGuardrailService().toBuilder()
+                .toolSearchStrategy(isSearchOnly ? new SimpleToolSearchStrategy() : null)
+                .build();
+        var original = requestBuilder(originalConfig)
+                .firstResponse(answer)
+                .dynamicToolProviders(isSearchOnly ? List.of() : List.of(input -> new ToolProviderResult(List.of())))
+                .build();
+        var previous = ToolLoopRunner.instance().run(original).join();
+
+        var reprompt = requestBuilder(originalConfig)
+                .firstResponse(answer)
+                .reusingToolsOf(previous)
+                .build();
+
+        assertThat(reprompt.reusingToolsOf()).containsSame(previous);
+        assertGuardrailServiceMismatch(previous, createConfigWithGuardrailService());
+    }
+
+    @Test
+    void reusing_a_run_without_tools_allows_a_different_guardrail_service() {
+        var original = requestBuilder().firstResponse(answer).build();
+        var previous = ToolLoopRunner.instance().run(original).join();
+
+        var reprompt = requestBuilder(createConfigWithGuardrailService())
+                .firstResponse(answer)
+                .reusingToolsOf(previous)
+                .build();
+
+        assertThat(reprompt.reusingToolsOf()).containsSame(previous);
+    }
+
+    private ToolLoopConfig createConfigWithGuardrailService() {
+        return config.toBuilder()
+                .toolGuardrailService(
+                        ToolGuardrailService.builder(ToolLoopRequestTest.class).build())
+                .build();
+    }
+
+    private ToolLoopResult runWithWeatherTool(ToolLoopConfig serviceConfig) {
+        var request = requestBuilder(serviceConfig)
+                .firstResponse(answer)
+                .staticToolResolver(() -> List.of(ScriptedModel.WEATHER))
+                .build();
+        return ToolLoopRunner.instance().run(request).join();
+    }
+
+    private void assertGuardrailServiceMismatch(ToolLoopResult previous, ToolLoopConfig repromptConfig) {
+        var reprompt = requestBuilder(repromptConfig).firstResponse(answer).reusingToolsOf(previous);
+
+        assertThatIllegalArgumentException()
+                .isThrownBy(reprompt::build)
+                .withMessageContainingAll("reusingToolsOf", "tool guardrail service");
+    }
+
+    @Test
+    void a_resume_cannot_reuse_tools_even_from_a_runner_result() {
+        var withoutTools = ToolLoopRunner.instance()
+                .run(requestBuilder().firstResponse(answer).build())
+                .join();
+        var withGuardrails = runWithWeatherTool(createConfigWithGuardrailService());
+        for (var previous : List.of(withoutTools, withGuardrails)) {
+            var builder = requestBuilder()
+                    .resume(approval)
+                    .parameters(first.parameters())
+                    .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
+                    .reusingToolsOf(previous);
+
+            assertThatIllegalArgumentException()
+                    .isThrownBy(builder::build)
+                    .withMessageContaining("resolve tools again");
+        }
+    }
+
+    @Test
+    void reusing_tools_rejects_a_static_tool_resolver() {
         var builder = requestBuilder()
                 .firstResponse(answer)
                 .staticToolResolver(List::of)
@@ -181,6 +299,64 @@ class ToolLoopRequestTest {
         assertThatIllegalArgumentException()
                 .isThrownBy(builder::build)
                 .withMessageContainingAll("staticToolResolver", "reusingToolsOf");
+    }
+
+    @Test
+    void reusing_tools_rejects_dynamic_tool_providers() {
+        var previous = runWithWeatherTool(config);
+        var reprompt = requestBuilder()
+                .firstResponse(answer)
+                .dynamicToolProviders(List.of(input -> new ToolProviderResult(List.of(ScriptedModel.WEATHER))))
+                .reusingToolsOf(previous);
+
+        assertThatIllegalArgumentException()
+                .isThrownBy(reprompt::build)
+                .withMessageContainingAll("dynamicToolProviders", "reusingToolsOf");
+    }
+
+    @Test
+    void reusing_tools_rejects_chat_memory() {
+        var previous = runWithWeatherTool(config);
+        var reprompt = requestBuilder()
+                .firstResponse(answer)
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
+                .reusingToolsOf(previous);
+
+        assertThatIllegalArgumentException()
+                .isThrownBy(reprompt::build)
+                .withMessageContainingAll("chatMemory", "reusingToolsOf");
+    }
+
+    private static Stream<Arguments> nullListsAndElements() {
+        return Stream.of(
+                createNullInputCase(
+                        "dynamicToolProviders", "null provider list", builder -> builder.dynamicToolProviders(null)),
+                createNullInputCase(
+                        "dynamicToolProviders",
+                        "null provider",
+                        builder -> builder.dynamicToolProviders(Collections.singletonList(null))),
+                createNullInputCase(
+                        "retrievedTextsForReview", "null text list", builder -> builder.retrievedTextsForReview(null)),
+                createNullInputCase(
+                        "retrievedTextsForReview",
+                        "null text",
+                        builder -> builder.retrievedTextsForReview(Collections.singletonList(null))),
+                createNullInputCase(
+                        "messages", "null message", builder -> builder.messages(Collections.singletonList(null))));
+    }
+
+    private static Arguments createNullInputCase(
+            String field, String description, Consumer<ToolLoopRequest.Builder> setNullInput) {
+        return arguments(field, named(description, setNullInput));
+    }
+
+    @ParameterizedTest(name = "{1}")
+    @MethodSource("nullListsAndElements")
+    void rejects_a_null_list_or_element(String field, Consumer<ToolLoopRequest.Builder> invalidInput) {
+        var builder = requestBuilder().firstRequest(first);
+        invalidInput.accept(builder);
+
+        assertThatIllegalArgumentException().isThrownBy(builder::build).withMessageContaining(field);
     }
 
     @Test
@@ -209,6 +385,12 @@ class ToolLoopRequestTest {
     void requires_a_model_request_and_preserves_its_announcement_handler() {
         var builder = ToolLoopModelRequest.builder();
         assertThatIllegalArgumentException().isThrownBy(builder::build).withMessageContaining("chatRequest");
+
+        var builderWithNullHandler =
+                ToolLoopModelRequest.builder().chatRequest(first).onAnnouncement(null);
+        assertThatIllegalArgumentException()
+                .isThrownBy(builderWithNullHandler::build)
+                .withMessageContaining("onAnnouncement");
 
         var calls = new ArrayList<ToolExecutionRequest>();
         var request = builder.chatRequest(first).onAnnouncement(calls::add).build();
@@ -353,25 +535,38 @@ class ToolLoopRequestTest {
                 .withMessageContaining("consumer");
     }
 
-    @Test
-    void rejects_explicit_null_callbacks_when_building_the_config() {
-        assertThatIllegalArgumentException()
-                .isThrownBy(() ->
-                        ToolLoopConfig.builder().chatRequestTransformer(null).build())
-                .withMessageContaining("chatRequestTransformer");
-        assertThatIllegalArgumentException()
-                .isThrownBy(
-                        () -> ToolLoopConfig.builder().unknownToolHandler(null).build())
-                .withMessageContaining("unknownToolHandler");
-        assertThatIllegalArgumentException()
-                .isThrownBy(() ->
-                        ToolLoopConfig.builder().toolExecutionObserver(null).build())
-                .withMessageContaining("toolExecutionObserver");
-        assertThatIllegalArgumentException()
-                .isThrownBy(() -> ToolLoopModelRequest.builder()
-                        .chatRequest(first)
-                        .onAnnouncement(null)
-                        .build())
-                .withMessageContaining("onAnnouncement");
+    private static Stream<Arguments> nullConfigInputs() {
+        return Stream.of(
+                createNullConfigInputCase(
+                        "chatRequestTransformer",
+                        "null request transformer",
+                        builder -> builder.chatRequestTransformer(null)),
+                createNullConfigInputCase(
+                        "unknownToolHandler", "null unknown tool handler", builder -> builder.unknownToolHandler(null)),
+                createNullConfigInputCase(
+                        "toolExecutionObserver",
+                        "null tool execution observer",
+                        builder -> builder.toolExecutionObserver(null)),
+                createNullConfigInputCase("gatekeepers", "null gatekeeper list", builder -> builder.gatekeepers(null)),
+                createNullConfigInputCase(
+                        "gatekeepers",
+                        "null gatekeeper",
+                        builder -> builder.gatekeepers(Collections.singletonList(null))),
+                createNullConfigInputCase(
+                        "eventListenerRegistrar", "null registrar", builder -> builder.eventListenerRegistrar(null)));
+    }
+
+    private static Arguments createNullConfigInputCase(
+            String field, String description, Consumer<ToolLoopConfig.Builder> setNullInput) {
+        return arguments(field, named(description, setNullInput));
+    }
+
+    @ParameterizedTest(name = "{1}")
+    @MethodSource("nullConfigInputs")
+    void rejects_a_null_config_input(String field, Consumer<ToolLoopConfig.Builder> invalidInput) {
+        var builder = ToolLoopConfig.builder();
+        invalidInput.accept(builder);
+
+        assertThatIllegalArgumentException().isThrownBy(builder::build).withMessageContaining(field);
     }
 }
