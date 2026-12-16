@@ -122,8 +122,8 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
 
     /**
      * The {@link LangChain4jManaged} parameters of this invocation: the scope and the model response holder.
-     * An invoker that runs a copy of another agent, like {@link MapperAgentInvoker}, overrides this to also
-     * register itself as the {@link CurrentAgentInvocation}.
+     * An invoker that runs a copy of another agent, like {@link MapperAgentInvoker}, or invokes one again, like
+     * {@link ReplayedAgentInvoker}, overrides this to also register itself as the {@link CurrentAgentInvocation}.
      */
     default Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> managedParameters(
             DefaultAgenticScope agenticScope, AgentModelResponse modelResponse, boolean compensated) {

@@ -96,19 +96,24 @@ public class MapperAgentInvoker extends AbstractAgentInvoker {
     }
 
     /**
-     * Whether this copy runs {@code agent}: the delegate chain ends at the invoker of an agent with the same id under
-     * the same parent. The two are not always the same object: {@code agent} can be the proxy of the subagent, an
-     * object created for it by an integration, or a copy built again for each scope. The id of this copy itself is
-     * never compared, since agent ids are user-chosen names: an id like {@code report_2} can be a sibling agent and
-     * not a copy of {@code report}. The parent is compared because a tool can invoke an agent of another agentic
-     * system that has the same id.
+     * Whether this copy runs {@code agent}: the delegate chain ends at the invoker of that agent. The id of this copy
+     * itself is never compared, since agent ids are user-chosen names: an id like {@code report_2} can be a sibling
+     * agent and not a copy of {@code report}.
      */
     boolean isCopyOf(AgentInstance agent) {
         if (delegate instanceof MapperAgentInvoker mapperDelegate) {
             return mapperDelegate.isCopyOf(agent);
         }
-        return delegate instanceof AbstractAgentInvoker invoker
-                && invoker.agent.agentId().equals(agent.agentId())
-                && invoker.agent.parent() == agent.parent();
+        return delegate instanceof AbstractAgentInvoker invoker && isSameAgent(invoker.agent, agent);
+    }
+
+    /**
+     * Whether the two are the same agent, with the same id under the same parent. They are not always the same object:
+     * {@code agent} can be the proxy of the subagent, an object created for it by an integration, or a copy built
+     * again for each scope. The parent is compared because a tool can invoke an agent of another agentic system that
+     * has the same id.
+     */
+    static boolean isSameAgent(AgentInstance candidate, AgentInstance agent) {
+        return candidate.agentId().equals(agent.agentId()) && candidate.parent() == agent.parent();
     }
 }

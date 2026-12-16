@@ -5,11 +5,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import dev.langchain4j.agent.tool.P;
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
 import dev.langchain4j.agentic.internal.CrossAgentCompensation;
 import dev.langchain4j.agentic.observability.AgentMonitor;
+import dev.langchain4j.agentic.observability.MonitoredExecution;
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
@@ -22,10 +26,15 @@ import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
+import dev.langchain4j.test.mock.MockChatModel;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -606,5 +615,83 @@ class AsyncInvocationReplayTest {
         AgenticScopeKey key = new AgenticScopeKey(Workflow.class.getName(), MEMORY_ID);
         await().atMost(10, SECONDS).until(() -> store.getJson(key).contains("\"aOut\":\"a(one)\""));
         await().atMost(10, SECONDS).until(() -> !store.getJson(key).contains(RECORD));
+    }
+
+    public interface Searcher {
+
+        @UserMessage("Search {{topic}}")
+        @Agent(name = "searcher", outputKey = "result", async = true)
+        String search(@V("topic") String topic);
+    }
+
+    public static class SearchTools {
+
+        @Tool("Searches for a topic")
+        public String lookup(@P(name = "topic") String topic) {
+            return "results for " + topic;
+        }
+    }
+
+    public interface TopicsWorkflow {
+
+        @Agent
+        String run(@MemoryId String memoryId, @V("topics") List<String> topics);
+    }
+
+    /** A mapper with an asynchronous copy of the searcher for each topic, each executing a tool before it answers. */
+    private static TopicsWorkflow mapper(
+            Runnable beforeTheModelAnswers, AgentMonitor monitor, JsonInMemoryAgenticScopeStore store) {
+        MockChatModel model = MockChatModel.thatResponds(request -> {
+                    beforeTheModelAnswers.run();
+                    return request.messages().stream().anyMatch(ToolExecutionResultMessage.class::isInstance)
+                            ? AiMessage.from("done")
+                            : AiMessage.from(ToolExecutionRequest.builder()
+                                    .id("1")
+                                    .name("lookup")
+                                    .arguments("{\"topic\": \"any\"}")
+                                    .build());
+                })
+                .thenRepeats();
+        return AgenticServices.parallelMapperBuilder(TopicsWorkflow.class)
+                .subAgents(AgenticServices.agentBuilder(Searcher.class)
+                        .chatModel(model)
+                        .tools(new SearchTools())
+                        .build())
+                .itemsProvider("topics")
+                .output(scope -> "done")
+                .listener(monitor)
+                .agenticScopeStore(store)
+                .build();
+    }
+
+    @Test
+    void tool_executions_of_a_mapper_copy_invoked_again_are_recorded_by_the_monitor() {
+        List<String> topics = List.of("one", "two");
+        RecordingStore store = new RecordingStore();
+        // a mapper waits for its copies, so one can only be lost while the mapper is running
+        CompletableFuture<String> crashed = CompletableFuture.supplyAsync(
+                () -> mapper(this::awaitRelease, new AgentMonitor(), store).run(MEMORY_ID, topics));
+        await().atMost(10, SECONDS)
+                .until(() -> store.savedScopes.stream().anyMatch(scope -> scope.contains(RECORD)));
+        String savedWhileACopyWasRunning = store.savedScopes.stream()
+                .filter(scope -> scope.contains(RECORD))
+                .findFirst()
+                .orElseThrow();
+
+        AgentMonitor monitor = new AgentMonitor();
+        assertThat(mapper(() -> {}, monitor, store.holdingOnly(savedWhileACopyWasRunning))
+                        .run(MEMORY_ID, topics))
+                .isEqualTo("done");
+
+        await().atMost(10, SECONDS).untilAsserted(() -> {
+            List<MonitoredExecution> executions = monitor.successfulExecutions();
+            assertThat(executions).hasSize(1);
+            assertThat(executions.get(0).topLevelInvocations().nestedInvocations())
+                    .extracting(invocation -> invocation.agent().agentId() + " executed "
+                            + invocation.toolExecutions().size() + " tool")
+                    .containsExactlyInAnyOrder("searcher$0_0 executed 1 tool", "searcher$0_1 executed 1 tool");
+        });
+        release.countDown();
+        assertThat(crashed.orTimeout(10, SECONDS).join()).isEqualTo("done");
     }
 }
