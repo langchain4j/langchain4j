@@ -385,6 +385,24 @@ class JsonSchemaElementJsonUtilsTest {
     // ---- enum type validation ----
 
     @Test
+    void should_round_trip_typed_primitive_enums() {
+        Map<String, Object> integer = Map.of("type", "integer", "enum", List.of(1, 2));
+        Map<String, Object> number = Map.of("type", "number", "enum", List.of(0.25, 0.5));
+        Map<String, Object> bool = Map.of("type", "boolean", "enum", List.of(true));
+
+        assertThat(JsonSchemaElementJsonUtils.fromMap(integer))
+                .isInstanceOf(dev.langchain4j.model.chat.request.json.JsonIntegerSchema.class);
+        assertThat(JsonSchemaElementJsonUtils.fromMap(number))
+                .isInstanceOf(dev.langchain4j.model.chat.request.json.JsonNumberSchema.class);
+        assertThat(JsonSchemaElementJsonUtils.fromMap(bool))
+                .isInstanceOf(dev.langchain4j.model.chat.request.json.JsonBooleanSchema.class);
+        for (Map<String, Object> schema : List.of(integer, number, bool)) {
+            assertThat(JsonSchemaElementJsonUtils.toMap(JsonSchemaElementJsonUtils.fromMap(schema)))
+                    .isEqualTo(schema);
+        }
+    }
+
+    @Test
     void should_fallback_to_raw_for_enum_with_non_string_type() {
         // {"type":"integer","enum":["A"]} — type is not "string", must fall back to raw
         Map<String, Object> map = new LinkedHashMap<>();

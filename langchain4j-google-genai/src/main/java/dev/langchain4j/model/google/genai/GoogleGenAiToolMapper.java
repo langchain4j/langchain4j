@@ -30,6 +30,16 @@ import java.util.Map;
 class GoogleGenAiToolMapper {
 
     static boolean canBeMapped(JsonSchemaElement element) {
+        // Gemini's typed schema represents enum entries as strings; use the JSON Schema path
+        // rather than coercing numeric/boolean values or dropping the constraint.
+        if ((element instanceof JsonIntegerSchema integer
+                        && !integer.enumValues().isEmpty())
+                || (element instanceof JsonNumberSchema number
+                        && !number.enumValues().isEmpty())
+                || (element instanceof JsonBooleanSchema bool
+                        && !bool.enumValues().isEmpty())) {
+            return false;
+        }
         if (element == null) {
             return true;
         }

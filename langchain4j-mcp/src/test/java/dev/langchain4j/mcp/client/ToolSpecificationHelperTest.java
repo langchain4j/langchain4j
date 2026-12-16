@@ -23,7 +23,6 @@ import dev.langchain4j.model.chat.request.json.JsonIntegerSchema;
 import dev.langchain4j.model.chat.request.json.JsonNullSchema;
 import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
-import dev.langchain4j.model.chat.request.json.JsonRawSchema;
 import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
@@ -2031,26 +2030,23 @@ class ToolSpecificationHelperTest {
     }
 
     @Test
-    void integerEnumIsKeptAsRawSchema() {
+    void integerEnumIsKeptAsTypedSchema() {
         JsonSchemaElement shift = property(nonStringEnumTool(), "shift");
 
-        assertThat(shift).isInstanceOf(JsonRawSchema.class);
-        assertThat(McpJson.toMap(((JsonRawSchema) shift).schema()))
-                .containsEntry("type", "integer")
-                .containsEntry("enum", List.of(1, 2, 3))
-                .containsEntry("description", "Shift number");
+        assertThat(shift).isInstanceOf(JsonIntegerSchema.class);
         // the path used when sending the tool to the model must still carry type and enum
         assertThat(JsonSchemaElementUtils.toMap(shift))
                 .containsEntry("type", "integer")
                 .containsEntry("enum", List.of(1, 2, 3))
-                .containsEntry("description", "Shift number");
+                .containsEntry("description", "Shift number")
+                .doesNotContainKeys("examples", "x-doc-note");
     }
 
     @Test
-    void numberEnumIsKeptAsRawSchema() {
+    void numberEnumIsKeptAsTypedSchema() {
         JsonSchemaElement ratio = property(nonStringEnumTool(), "ratio");
 
-        assertThat(ratio).isInstanceOf(JsonRawSchema.class);
+        assertThat(ratio).isInstanceOf(JsonNumberSchema.class);
         assertThat(JsonSchemaElementUtils.toMap(ratio))
                 .containsEntry("type", "number")
                 .containsEntry("enum", List.of(0.25, 0.5))
@@ -2058,13 +2054,23 @@ class ToolSpecificationHelperTest {
     }
 
     @Test
-    void booleanEnumIsKeptAsRawSchema() {
+    void booleanEnumIsKeptAsTypedSchema() {
         JsonSchemaElement enabled = property(nonStringEnumTool(), "enabled");
 
-        assertThat(enabled).isInstanceOf(JsonRawSchema.class);
+        assertThat(enabled).isInstanceOf(JsonBooleanSchema.class);
         assertThat(JsonSchemaElementUtils.toMap(enabled))
                 .containsEntry("type", "boolean")
                 .containsEntry("enum", List.of(true));
+    }
+
+    @Test
+    void optionalIntegerEnumRemainsNullableInStrictMode() {
+        JsonSchemaElement shift = property(nonStringEnumTool(), "shift");
+        Map<String, Object> mapped = JsonSchemaElementUtils.toMap(shift, true, false);
+
+        assertThat((String[]) mapped.get("type")).containsExactly("integer", "null");
+        assertThat(mapped).containsEntry("enum", java.util.Arrays.asList(1, 2, 3, null));
+        assertThat(JsonSchemaElementUtils.toMap(shift, true, true)).containsEntry("enum", List.of(1, 2, 3));
     }
 
     @Test
@@ -2104,7 +2110,8 @@ class ToolSpecificationHelperTest {
                 {
                   "type": "object",
                   "properties": {
-                    "shift": {"type": "integer", "enum": [1, 2, 3], "description": "Shift number"},
+                    "shift": {"type": "integer", "enum": [1, 2, 3], "description": "Shift number",
+                              "examples": [2], "x-doc-note": "A documentation hint"},
                     "ratio": {"type": "number", "enum": [0.25, 0.5], "description": "A ratio"},
                     "enabled": {"type": "boolean", "enum": [true]},
                     "mode": {"type": "string", "enum": ["a", "b"]}

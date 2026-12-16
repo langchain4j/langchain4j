@@ -3,6 +3,7 @@ package dev.langchain4j.mcp.client;
 import static dev.langchain4j.mcp.client.McpToolMetadataKeys.*;
 
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.internal.JsonSchemaElementJsonUtils;
 import dev.langchain4j.mcp.client.transport.McpJson;
 import dev.langchain4j.model.chat.request.json.JsonAnyOfSchema;
 import dev.langchain4j.model.chat.request.json.JsonArraySchema;
@@ -12,7 +13,6 @@ import dev.langchain4j.model.chat.request.json.JsonIntegerSchema;
 import dev.langchain4j.model.chat.request.json.JsonNullSchema;
 import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
-import dev.langchain4j.model.chat.request.json.JsonRawSchema;
 import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
@@ -245,31 +245,37 @@ class ToolSpecificationHelper {
                     return builder.build();
                 }
             } else if (nodeType.equals("number")) {
-                if (node.containsKey("enum")) {
-                    // JsonNumberSchema has no enum field; keep the node as declared so the enum reaches the model
-                    return rawSchema(node);
-                }
                 JsonNumberSchema.Builder builder = JsonNumberSchema.builder();
+                if (node.get("enum") instanceof List<?> values) {
+                    builder.enumValues(values.stream()
+                            .filter(Number.class::isInstance)
+                            .map(Number.class::cast)
+                            .toList());
+                }
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
                 return builder.build();
             } else if (nodeType.equals("integer")) {
-                if (node.containsKey("enum")) {
-                    // JsonIntegerSchema has no enum field; keep the node as declared so the enum reaches the model
-                    return rawSchema(node);
-                }
                 JsonIntegerSchema.Builder builder = JsonIntegerSchema.builder();
+                if (node.get("enum") instanceof List<?> values) {
+                    builder.enumValues(values.stream()
+                            .filter(JsonSchemaElementJsonUtils::isIntegerValue)
+                            .map(Number.class::cast)
+                            .toList());
+                }
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
                 return builder.build();
             } else if (nodeType.equals("boolean")) {
-                if (node.containsKey("enum")) {
-                    // JsonBooleanSchema has no enum field; keep the node as declared so the enum reaches the model
-                    return rawSchema(node);
-                }
                 JsonBooleanSchema.Builder builder = JsonBooleanSchema.builder();
+                if (node.get("enum") instanceof List<?> values) {
+                    builder.enumValues(values.stream()
+                            .filter(Boolean.class::isInstance)
+                            .map(Boolean.class::cast)
+                            .toList());
+                }
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
@@ -843,14 +849,6 @@ class ToolSpecificationHelper {
         }
         // TextNode.asBoolean() accepts only the exact, trimmed token
         return value instanceof String && "true".equals(((String) value).trim());
-    }
-
-    /**
-     * Keeps a schema node verbatim as a {@link JsonRawSchema}, for nodes that declare keywords
-     * (such as {@code enum} on an integer, number or boolean) the typed schema elements cannot carry.
-     */
-    private static JsonRawSchema rawSchema(Map<String, Object> node) {
-        return JsonRawSchema.from(McpJson.serialize(node));
     }
 
     /**

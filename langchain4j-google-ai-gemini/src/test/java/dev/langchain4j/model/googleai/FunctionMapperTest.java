@@ -362,6 +362,25 @@ class FunctionMapperTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void should_preserve_numeric_enum_values_in_tool_parameters() {
+        JsonObjectSchema parameters = JsonObjectSchema.builder()
+                .addProperty(
+                        "count",
+                        dev.langchain4j.model.chat.request.json.JsonIntegerSchema.builder()
+                                .enumValues(List.of(2, 4))
+                                .build())
+                .build();
+
+        var declaration = declarationFor(parameters);
+        assertThat(declaration.parameters()).isNull();
+        assertThat((Map<String, Object>)
+                        propertiesOf(declaration.parametersJsonSchema()).get("count"))
+                .containsEntry("type", "integer")
+                .containsEntry("enum", List.of(2, 4));
+    }
+
+    @Test
     void should_use_json_schema_for_a_raw_element() {
         // given
         JsonObjectSchema parameters = JsonObjectSchema.builder()

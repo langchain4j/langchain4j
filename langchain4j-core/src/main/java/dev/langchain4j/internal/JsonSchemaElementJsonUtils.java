@@ -15,6 +15,7 @@ import dev.langchain4j.model.chat.request.json.JsonRawSchema;
 import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -75,9 +76,9 @@ public class JsonSchemaElementJsonUtils {
 
         // Simple typed schemas: type + description
         if (element instanceof JsonStringSchema s) return typedSchema("string", s.description());
-        if (element instanceof JsonIntegerSchema i) return typedSchema("integer", i.description());
-        if (element instanceof JsonNumberSchema n) return typedSchema("number", n.description());
-        if (element instanceof JsonBooleanSchema b) return typedSchema("boolean", b.description());
+        if (element instanceof JsonIntegerSchema i) return typedSchema("integer", i.description(), i.enumValues());
+        if (element instanceof JsonNumberSchema n) return typedSchema("number", n.description(), n.enumValues());
+        if (element instanceof JsonBooleanSchema b) return typedSchema("boolean", b.description(), b.enumValues());
         if (element instanceof JsonNullSchema) return typedSchema("null", null);
 
         // Reference
@@ -97,6 +98,25 @@ public class JsonSchemaElementJsonUtils {
         }
 
         throw new IllegalArgumentException("Unknown JsonSchemaElement type: " + element.getClass());
+    }
+
+    public static boolean isIntegerValue(Object value) {
+        if (!(value instanceof Number number)) {
+            return false;
+        }
+        try {
+            return new BigDecimal(number.toString()).stripTrailingZeros().scale() <= 0;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    private static Map<String, Object> typedSchema(String type, String description, List<?> values) {
+        Map<String, Object> map = typedSchema(type, description);
+        if (!values.isEmpty()) {
+            map.put("enum", new ArrayList<>(values));
+        }
+        return map;
     }
 
     private static Map<String, Object> typedSchema(String type, String description) {
@@ -223,6 +243,31 @@ public class JsonSchemaElementJsonUtils {
             // type is absent or explicitly "string" to avoid silent schema rewriting.
             // Note: isRepresentable() already rejects null values (e.g., type:null).
             Object enumTypeObj = map.get("type");
+            if (isRepresentable(map, ENUM_KEYS) && !enumList.isEmpty()) {
+                if ("integer".equals(enumTypeObj)
+                        && enumList.stream().allMatch(JsonSchemaElementJsonUtils::isIntegerValue)) {
+                    return JsonIntegerSchema.builder()
+                            .description(optionalString(map, "description"))
+                            .enumValues(
+                                    enumList.stream().map(Number.class::cast).toList())
+                            .build();
+                }
+                if ("number".equals(enumTypeObj) && enumList.stream().allMatch(Number.class::isInstance)) {
+                    return JsonNumberSchema.builder()
+                            .description(optionalString(map, "description"))
+                            .enumValues(
+                                    enumList.stream().map(Number.class::cast).toList())
+                            .build();
+                }
+                if ("boolean".equals(enumTypeObj) && enumList.stream().allMatch(Boolean.class::isInstance)) {
+                    return JsonBooleanSchema.builder()
+                            .description(optionalString(map, "description"))
+                            .enumValues(
+                                    enumList.stream().map(Boolean.class::cast).toList())
+                            .build();
+                }
+            }
+
             if (!isRepresentable(map, ENUM_KEYS)
                     || !allStrings(enumList)
                     || (enumTypeObj != null && !"string".equals(enumTypeObj))) {
