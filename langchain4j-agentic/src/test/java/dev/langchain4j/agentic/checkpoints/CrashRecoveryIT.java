@@ -29,6 +29,8 @@ import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.SystemMessage;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
+import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
+import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -59,13 +61,17 @@ class CrashRecoveryIT {
         }
 
         @Tool("Withdraw the given amount of USD from the account of the given user and return the new balance")
-        Double withdraw(@P("user name") String user, @P("amount") Double amount) {
+        Double withdraw(
+                @P(name = "user", description = "user name") String user,
+                @P(name = "amount", description = "amount") Double amount) {
             withdrawals.incrementAndGet();
             return accounts.merge(user, -amount, Double::sum);
         }
 
         @Tool("Credit the given amount of USD to the account of the given user and return the new balance")
-        Double credit(@P("user name") String user, @P("amount") Double amount) {
+        Double credit(
+                @P(name = "user", description = "user name") String user,
+                @P(name = "amount", description = "amount") Double amount) {
             credits.incrementAndGet();
             return accounts.merge(user, amount, Double::sum);
         }
@@ -99,11 +105,15 @@ class CrashRecoveryIT {
                 .chatModel(baseModel())
                 .name("withdraw")
                 .tools(bank)
+                .toolArgumentsErrorHandler(ToolArgumentsErrorHandler.sendExceptionMessageToLlm())
+                .toolExecutionErrorHandler(ToolExecutionErrorHandler.failInvocationUnlessVisibleToLlm())
                 .build();
         CreditAgent creditAgent = AgenticServices.agentBuilder(CreditAgent.class)
                 .chatModel(baseModel())
                 .name("credit")
                 .tools(bank)
+                .toolArgumentsErrorHandler(ToolArgumentsErrorHandler.sendExceptionMessageToLlm())
+                .toolExecutionErrorHandler(ToolExecutionErrorHandler.failInvocationUnlessVisibleToLlm())
                 .build();
         return AgenticServices.supervisorBuilder(BankSupervisor.class)
                 .chatModel(plannerModel)
