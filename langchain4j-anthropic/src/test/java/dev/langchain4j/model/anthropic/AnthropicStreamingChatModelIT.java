@@ -4,7 +4,6 @@ import static dev.langchain4j.data.message.UserMessage.userMessage;
 import static dev.langchain4j.internal.Utils.randomString;
 import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_HAIKU_4_5_20251001;
 import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_SONNET_4_6;
-import static java.lang.System.getenv;
 import static java.util.Arrays.asList;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -90,6 +89,29 @@ class AnthropicStreamingChatModelIT {
 
         // then
         assertThat(response.aiMessage().text()).isNotBlank();
+    }
+
+    @Test
+    void should_support_effort() {
+
+        // given
+        StreamingChatModel model = AnthropicStreamingChatModel.builder()
+                .baseUrl(System.getenv("ANTHROPIC_CACHING_BASE_URL"))
+                .apiKey(System.getenv("ANTHROPIC_API_KEY"))
+                .modelName(CLAUDE_SONNET_4_6)
+                .maxTokens(32)
+                .effort("low")
+                .logRequests(true)
+                .logResponses(true)
+                .build();
+
+        // when
+        TestStreamingChatResponseHandler handler = new TestStreamingChatResponseHandler();
+        model.chat("Reply with exactly OK.", handler);
+        ChatResponse response = handler.get();
+
+        // then
+        assertThat(response.aiMessage().text()).containsIgnoringCase("ok");
     }
 
     @Test
@@ -265,8 +287,7 @@ class AnthropicStreamingChatModelIT {
         Map<String, Object> customParameters =
                 Map.of("context_management", Map.of("edits", List.of(Map.of("type", "clear_tool_uses_20250919"))));
 
-        SpyingHttpClient spyingHttpClient =
-                new SpyingHttpClient(JdkHttpClient.builder());
+        SpyingHttpClient spyingHttpClient = new SpyingHttpClient(JdkHttpClient.builder());
 
         StreamingChatModel model = AnthropicStreamingChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
@@ -301,8 +322,7 @@ class AnthropicStreamingChatModelIT {
 
     @Test
     void should_send_strict_true_in_tools_definition_streaming() {
-        SpyingHttpClient spyingHttpClient =
-                new SpyingHttpClient(JdkHttpClient.builder());
+        SpyingHttpClient spyingHttpClient = new SpyingHttpClient(JdkHttpClient.builder());
 
         AnthropicStreamingChatModel model = AnthropicStreamingChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))

@@ -133,6 +133,7 @@ public final class AnthropicBatchChatModel implements BatchChatModel {
                 .cacheTtl(anthropicDefaults.cacheTtl())
                 .thinkingType(anthropicDefaults.thinkingType())
                 .thinkingBudgetTokens(anthropicDefaults.thinkingBudgetTokens())
+                .effort(anthropicDefaults.effort())
                 .sendThinking(anthropicDefaults.sendThinking())
                 .midConversationSystemMessages(anthropicDefaults.midConversationSystemMessages())
                 .returnThinking(getOrDefault(builder.returnThinking, anthropicDefaults.returnThinking()))
@@ -222,6 +223,7 @@ public final class AnthropicBatchChatModel implements BatchChatModel {
                 effectiveRequest,
                 AnthropicChatModel.toThinking(
                         parameters.thinkingType(), parameters.thinkingBudgetTokens(), thinkingDisplay),
+                parameters.effort(),
                 getOrDefault(parameters.sendThinking(), true),
                 getOrDefault(parameters.midConversationSystemMessages(), false),
                 getOrDefault(parameters.cacheSystemMessages(), false)

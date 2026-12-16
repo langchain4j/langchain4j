@@ -34,9 +34,9 @@ import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.request.DefaultChatRequestParameters;
 import dev.langchain4j.model.chat.request.ResponseFormat;
 import dev.langchain4j.model.chat.request.ToolChoice;
+import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.PartialThinking;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
-import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.reactive.streaming.ReactiveStreamingDefaults;
 import java.time.Duration;
 import java.util.Arrays;
@@ -67,7 +67,6 @@ import org.slf4j.Logger;
  * Supports caching {@link SystemMessage}s and {@link ToolSpecification}s.
  */
 public class AnthropicStreamingChatModel implements StreamingChatModel {
-
 
     private final AnthropicClient client;
     private final String thinkingDisplay;
@@ -143,6 +142,7 @@ public class AnthropicStreamingChatModel implements StreamingChatModel {
                 .thinkingType(getOrDefault(builder.thinkingType, anthropicDefaults.thinkingType()))
                 .thinkingBudgetTokens(
                         getOrDefault(builder.thinkingBudgetTokens, anthropicDefaults.thinkingBudgetTokens()))
+                .effort(getOrDefault(builder.effort, anthropicDefaults.effort()))
                 .sendThinking(getOrDefault(builder.sendThinking, anthropicDefaults.sendThinking()))
                 .midConversationSystemMessages(getOrDefault(
                         builder.midConversationSystemMessages, anthropicDefaults.midConversationSystemMessages()))
@@ -184,6 +184,7 @@ public class AnthropicStreamingChatModel implements StreamingChatModel {
         private String thinkingType;
         private Integer thinkingBudgetTokens;
         private String thinkingDisplay;
+        private String effort;
         private Boolean returnThinking;
         private Boolean sendThinking;
         private Boolean midConversationSystemMessages;
@@ -540,6 +541,24 @@ public class AnthropicStreamingChatModel implements StreamingChatModel {
          */
         public AnthropicStreamingChatModelBuilder thinkingDisplay(String thinkingDisplay) {
             this.thinkingDisplay = thinkingDisplay;
+            return this;
+        }
+
+        /**
+         * Sets the <a href="https://platform.claude.com/docs/en/build-with-claude/effort">effort</a>
+         * the model puts into a response, for example {@code "low"}, {@code "medium"} or {@code "high"}.
+         * The supported values and the default depend on the model.
+         * <p>
+         * It is sent as {@code output_config.effort}, in the same {@code output_config} object as the format
+         * of a JSON schema response format.
+         * Not set by default: the parameter is not sent, and the model uses its own default.
+         *
+         * @param effort the effort level
+         * @return {@code this}
+         * @see #thinkingType(String)
+         */
+        public AnthropicStreamingChatModelBuilder effort(String effort) {
+            this.effort = effort;
             return this;
         }
 
@@ -949,7 +968,9 @@ public class AnthropicStreamingChatModel implements StreamingChatModel {
     @Override
     public Publisher<ChatModelStreamingEvent> doChat(ChatRequest chatRequest) {
         return failPublisherOnThrow(
-                client, "createMessagePublisher(AnthropicCreateMessageRequest, AnthropicCreateMessageOptions, int)", () -> {
+                client,
+                "createMessagePublisher(AnthropicCreateMessageRequest, AnthropicCreateMessageOptions, int)",
+                () -> {
                     AnthropicChatRequestParameters parameters =
                             (AnthropicChatRequestParameters) chatRequest.parameters();
                     AnthropicCreateMessageRequest anthropicRequest = toAnthropicRequest(chatRequest, parameters);
@@ -964,6 +985,7 @@ public class AnthropicStreamingChatModel implements StreamingChatModel {
         return createAnthropicRequest(
                 chatRequest,
                 toThinking(parameters.thinkingType(), parameters.thinkingBudgetTokens(), this.thinkingDisplay),
+                parameters.effort(),
                 getOrDefault(parameters.sendThinking(), true),
                 getOrDefault(parameters.midConversationSystemMessages(), false),
                 getOrDefault(parameters.cacheSystemMessages(), false) ? EPHEMERAL : NO_CACHE,
