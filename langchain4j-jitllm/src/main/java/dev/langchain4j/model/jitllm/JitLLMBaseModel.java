@@ -139,7 +139,7 @@ abstract class JitLLMBaseModel implements AutoCloseable {
         return ChatResponse.builder()
                 .aiMessage(aiMessage.build())
                 .tokenUsage(JitLLMConversions.toTokenUsage(result))
-                .finishReason(JitLLMConversions.toFinishReason(result.finishReason()))
+                .finishReason(JitLLMConversions.toFinishReason(result.finishReason(), parser.stopSequenceFound()))
                 .build();
     }
 

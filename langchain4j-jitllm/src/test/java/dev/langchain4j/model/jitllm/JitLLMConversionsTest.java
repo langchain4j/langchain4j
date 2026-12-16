@@ -159,7 +159,7 @@ class JitLLMConversionsTest {
         assertThat(request.temperature()).isEqualTo(0.7f);
         assertThat(request.topP()).isEqualTo(0.8f);
         assertThat(request.maxNewTokens()).isEqualTo(100);
-        assertThat(request.stopSequences()).containsExactly("STOP");
+        assertThat(request.stopSequences()).isEmpty(); // applied to the answer by JitLLMOutputParser
         assertThat(request.tools()).extracting(ToolSpec::name).containsExactly("getTime");
         assertThat(request.seed()).isEqualTo(42L);
         assertThat(request.cancellation()).isSameAs(cancellationToken);
@@ -247,5 +247,18 @@ class JitLLMConversionsTest {
                 };
 
         assertThat(JitLLMConversions.toFinishReason(finishReason)).isEqualTo(expected);
+        assertThat(JitLLMConversions.toFinishReason(finishReason, false)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @EnumSource(org.beehive.jitllm.api.FinishReason.class)
+    void should_report_stop_when_answer_was_cut_at_stop_sequence(org.beehive.jitllm.api.FinishReason finishReason) {
+
+        // stop sequences are applied by JitLLMOutputParser, so jitLLM itself may report e.g. MAX_TOKENS
+        FinishReason expected = finishReason == org.beehive.jitllm.api.FinishReason.TOOL_CALL
+                ? FinishReason.TOOL_EXECUTION
+                : FinishReason.STOP;
+
+        assertThat(JitLLMConversions.toFinishReason(finishReason, true)).isEqualTo(expected);
     }
 }
