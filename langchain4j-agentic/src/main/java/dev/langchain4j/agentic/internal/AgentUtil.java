@@ -3,6 +3,7 @@ package dev.langchain4j.agentic.internal;
 import static dev.langchain4j.agentic.AgenticServices.createBuiltInAgentExecutor;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.activationCondition;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.agentListener;
+import static dev.langchain4j.agentic.declarative.DeclarativeUtil.checkNoAgenticScopeStoreSupplier;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.checkNoDecisionSuppliers;
 import static dev.langchain4j.agentic.scope.DefaultAgenticScope.isSerializable;
 import static dev.langchain4j.internal.Utils.getAnnotatedMethod;
@@ -152,6 +153,7 @@ public class AgentUtil {
             return humanInTheLoopExecutor(agentMethod, agent, helpers);
         }
         checkNoDecisionSuppliers(helpers);
+        checkNoAgenticScopeStoreSupplier(helpers);
         return nonAiAgentToExecutor(agent, agentMethod, helpers);
     }
 
@@ -161,6 +163,7 @@ public class AgentUtil {
      */
     public static AgentExecutor humanInTheLoopExecutor(Method method, Object target, AgentHelpers helpers) {
         checkNoDecisionSuppliers(helpers);
+        checkNoAgenticScopeStoreSupplier(helpers);
         var humanInTheLoop = method.getAnnotation(HumanInTheLoop.class);
 
         HelperMethod helper = new HelperMethod(method, target);

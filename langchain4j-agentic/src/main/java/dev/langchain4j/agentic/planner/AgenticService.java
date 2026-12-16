@@ -2,6 +2,7 @@ package dev.langchain4j.agentic.planner;
 
 import dev.langchain4j.agentic.agent.ErrorContext;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
+import dev.langchain4j.agentic.declarative.AgenticScopeStoreSupplier;
 import dev.langchain4j.agentic.declarative.TypedKey;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.scope.AgenticScope;
@@ -181,6 +182,8 @@ public interface AgenticService<T, A> {
      * scope can be rolled back to one of its checkpoints or forked from one. Such a store is also called once for each
      * agent of the agentic systems nested in this one, at any depth, and its scopes also record the chat memories of
      * the agents, so that these follow a rollback or a fork.
+     * <p>
+     * In the declarative API it is the store returned by a method annotated with {@link AgenticScopeStoreSupplier}.
      *
      * @param agenticScopeStore the store of the scopes of this agentic system
      * @return this builder for fluent chaining

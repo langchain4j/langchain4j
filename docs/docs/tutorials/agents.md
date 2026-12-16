@@ -1346,6 +1346,7 @@ Similarly to what demonstrated for the `@Output` annotation, annotating other `s
 | `@ExitCondition`         | Only available on the `LoopAgent` to define an exit predicate for the loop, it must return a `boolean`                            |
 | `@ParallelExecutor`      | Only available on the `ParallelAgent` and `ParallelMapperAgent` to specify the executor used to run the sub-agents in parallel.   |
 | `@AgentListenerSupplier` | Returns the `AgentListener` registered on this agentic pattern.                                                                   |
+| `@AgenticScopeStoreSupplier` | Returns the [`AgenticScopeStore`](#agenticscope-registry-and-persistence) where the `AgenticScope`s of this agentic pattern are persisted. |
 | `@PlannerSupplier`       | Returns the `Planner` implementation used by this agentic pattern.                                                                |
 | `@SupervisorRequest`     | Only available on the `SupervisorAgent` to define the request that will be sent to the supervisor.                                |
 
@@ -3868,15 +3869,28 @@ The store set on the builder wins over the global one, while a system without it
 
 The store is used when the agentic system is invoked directly. When the same system runs as a subagent of another one, it works on the `AgenticScope` of that system, which is persisted in the store of the root agent, so the store set on its own builder is not used.
 
-In a declarative agentic system, the store is set through the `configurator` of an `AgentConfigurator`, described in the section on [helper objects](#helper-objects). The configurator is called for every workflow, supervisor and planner agent of the system, so the following one gives the same store to all of them, and the one of the root agent is used:
+In a declarative agentic system, the store is returned by a static method annotated with `@AgenticScopeStoreSupplier`:
 
 ```java
 public interface StoryCreatorWithMemory {
 
+    AgenticScopeStore STORE = new MyAgenticScopeStore();
+
     @SequenceAgent(outputKey = "story", subAgents = { CreativeWriter.class, AudienceEditor.class })
     String write(@MemoryId String memoryId, @V("topic") String topic, @V("audience") String audience);
-}
 
+    @AgenticScopeStoreSupplier
+    static AgenticScopeStore store() {
+        return STORE;
+    }
+}
+```
+
+This method is invoked each time the agentic system is created, so return a shared store, as above. With a new store each time, an agentic system that is created again doesn't find the `AgenticScope`s of the previous one. When the method returns `null`, the global store is used. Like the other helper methods, it can also be an instance method of a [helper object](#helper-objects), and its parameters can be provided by a `SupplierParameterResolver`, for example to receive a store managed by a dependency injection container. It is rejected on an agent that orchestrates no subagents, like an AI agent, which works on the `AgenticScope` of the agentic system it is part of.
+
+To give the same store to several declarative agentic systems, set it through the `configurator` of an `AgentConfigurator` instead. The configurator is called for every workflow, supervisor and planner agent of the system, so the following one gives the same store to all of them, and the one of the root agent is used. It is applied after the helper methods, so the store it sets replaces the one returned by a `@AgenticScopeStoreSupplier` method:
+
+```java
 AgenticScopeStore store = new MyAgenticScopeStore();
 
 AgentConfigurator configurator = new AgentConfigurator(context -> {

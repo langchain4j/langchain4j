@@ -3,6 +3,7 @@ package dev.langchain4j.agentic;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.activationCondition;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.agenticScopePredicate;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.buildListener;
+import static dev.langchain4j.agentic.declarative.DeclarativeUtil.checkNoAgenticScopeStoreSupplier;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.checkNoDecisionSuppliers;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.checkReturnType;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.configureAgent;
@@ -1101,6 +1102,7 @@ public class AgenticServices {
             if (agenticMethod != null) {
                 AgentHelpers helpers = helpers(agentServiceClass, agentConfigurator);
                 checkNoDecisionSuppliers(helpers);
+                checkNoAgenticScopeStoreSupplier(helpers);
                 ResolvedParameters parameters = ResolvedParameters.of(agentServiceClass, agenticMethod);
                 return nonAiAgentToExecutor(
                         new AgenticScopeFunction<>(scope -> invokeStatic(

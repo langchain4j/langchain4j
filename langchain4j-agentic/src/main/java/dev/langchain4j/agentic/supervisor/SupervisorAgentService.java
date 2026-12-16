@@ -2,6 +2,7 @@ package dev.langchain4j.agentic.supervisor;
 
 import dev.langchain4j.agentic.agent.ErrorContext;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
+import dev.langchain4j.agentic.declarative.AgenticScopeStoreSupplier;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeCheckpointStore;
@@ -89,6 +90,8 @@ public interface SupervisorAgentService<T> {
      * agent of the agentic systems that the supervisor invokes, at any depth, and its scopes also record the chat
      * memory of the planner agent of the supervisor and the ones of its agents, so that these follow a rollback or a
      * fork.
+     * <p>
+     * In the declarative API it is the store returned by a method annotated with {@link AgenticScopeStoreSupplier}.
      *
      * @param agenticScopeStore the store of the scopes of this supervisor
      * @return this builder for fluent chaining
