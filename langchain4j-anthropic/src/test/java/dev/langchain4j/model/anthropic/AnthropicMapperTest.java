@@ -1242,6 +1242,19 @@ class AnthropicMapperTest {
         assertThat(thinkingContent.signature).isEqualTo("sig-abc");
     }
 
+    @Test
+    void should_not_send_thinking_block_that_has_text_but_no_signature() {
+        AiMessage aiMessage = AiMessage.builder()
+                .text("Hello")
+                .thinking("Let me think about this")
+                .build();
+
+        List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(aiMessage), true);
+
+        assertThat(anthropicMessages.get(0).content).noneMatch(AnthropicThinkingContent.class::isInstance);
+        assertThat(anthropicMessages.get(0).content).hasSize(1);
+    }
+
     @ParameterizedTest
     @NullAndEmptySource
     void should_not_send_thinking_block_when_there_is_neither_text_nor_signature(String thinking) {

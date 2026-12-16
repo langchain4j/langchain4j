@@ -694,6 +694,8 @@ public class AnthropicChatModel implements ChatModel {
          * Enabled by default.
          * If enabled, the contents of {@link AiMessage#thinking()} will be sent in the API request.
          * If enabled, thinking signatures (inside the {@link AiMessage#attributes()}) will also be sent.
+         * Thinking is only sent together with its signature: thinking text that has no signature
+         * (for example, from another model provider) is left out.
          *
          * @see #thinkingType(String)
          * @see #thinkingBudgetTokens(Integer)
