@@ -70,6 +70,8 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.IntStream;
 
@@ -82,7 +84,19 @@ public class AnthropicMapper {
             "redacted_thinking"; // do not change, will break backward compatibility!
     public static final String SERVER_TOOL_RESULTS_KEY =
             "server_tool_results"; // do not change, will break backward compatibility!
+    /**
+     * Attribute key under which the order of the response blocks is kept, so that each thinking block can be sent
+     * back unchanged, with its own signature, at its original position.
+     * The value is a list of plain maps: thinking and redacted thinking blocks are stored in full,
+     * text and tool use blocks only as markers ({@code {"type": "text"}}, {@code {"type": "tool_use", "id": "..."}}),
+     * because their content is taken from {@link AiMessage#text()} and {@link AiMessage#toolExecutionRequests()}.
+     */
+    public static final String CONTENT_BLOCKS_KEY =
+            "content_blocks"; // do not change, will break backward compatibility!
+
     public static final String CACHE_CONTROL = "cache_control";
+
+    private static final Object TEXT_BLOCK = new Object();
 
     private static boolean isMarkedForCaching(Map<String, Object> attributes) {
         return attributes != null && "ephemeral".equals(attributes.get(CACHE_CONTROL));
@@ -235,52 +249,96 @@ public class AnthropicMapper {
 
     private static List<AnthropicMessageContent> toAnthropicMessageContents(
             AiMessage message, boolean sendThinking, String cacheTtl) {
-        List<AnthropicMessageContent> contents = new ArrayList<>();
+        boolean hasText = isNotNullOrBlank(message.text());
+        List<ToolExecutionRequest> remainingToolExecutionRequests = new ArrayList<>(message.toolExecutionRequests());
 
-        if (sendThinking) {
-            String signature = message.attribute(THINKING_SIGNATURE_KEY, String.class);
-            if (isNotNullOrBlank(message.thinking()) || isNotNullOrBlank(signature)) {
-                // "thinking" is required by the API, so an empty string is sent when the model returned no text
-                contents.add(new AnthropicThinkingContent(getOrDefault(message.thinking(), ""), signature));
+        // ordered blocks: thinking contents, TEXT_BLOCK and ToolExecutionRequests
+        List<Object> blocks = new ArrayList<>();
+
+        List<?> contentBlocks = message.attribute(CONTENT_BLOCKS_KEY, List.class);
+        if (sendThinking && contentBlocks != null) {
+            for (Object contentBlock : contentBlocks) {
+                if (!(contentBlock instanceof Map<?, ?> block)) {
+                    continue;
+                }
+                Object type = block.get("type");
+                if ("thinking".equals(type)) {
+                    addThinkingBlock(blocks, (String) block.get("thinking"), (String) block.get("signature"));
+                } else if (REDACTED_THINKING_KEY.equals(type)) {
+                    blocks.add(new AnthropicRedactedThinkingContent((String) block.get("data")));
+                } else if ("text".equals(type) && hasText && !blocks.contains(TEXT_BLOCK)) {
+                    blocks.add(TEXT_BLOCK);
+                } else if ("tool_use".equals(type)) {
+                    removeById(remainingToolExecutionRequests, block.get("id")).ifPresent(blocks::add);
+                }
             }
-
+        } else if (sendThinking) {
+            addThinkingBlock(blocks, message.thinking(), message.attribute(THINKING_SIGNATURE_KEY, String.class));
             if (message.attributes().containsKey(REDACTED_THINKING_KEY)) {
                 List<String> redactedThinkings = message.attribute(REDACTED_THINKING_KEY, List.class);
                 for (String redactedThinking : redactedThinkings) {
-                    contents.add(new AnthropicRedactedThinkingContent(redactedThinking));
+                    blocks.add(new AnthropicRedactedThinkingContent(redactedThinking));
                 }
             }
         }
 
-        boolean shouldCache = isMarkedForCaching(message.attributes());
-        boolean hasToolExecutionRequests = message.hasToolExecutionRequests();
+        if (hasText && !blocks.contains(TEXT_BLOCK)) {
+            blocks.add(TEXT_BLOCK);
+        }
+        blocks.addAll(remainingToolExecutionRequests);
 
-        if (isNotNullOrBlank(message.text())) {
-            // the tool_use blocks added below (if any) become the last content block instead of this text
-            boolean applyCache = shouldCache && !hasToolExecutionRequests;
-            contents.add(
-                    applyCache
-                            ? new AnthropicTextContent(message.text(), AnthropicCacheType.EPHEMERAL.cacheControl(cacheTtl))
-                            : new AnthropicTextContent(message.text()));
+        boolean shouldCache = isMarkedForCaching(message.attributes());
+        int lastCacheableIndex = -1;
+        for (int i = 0; i < blocks.size(); i++) {
+            if (blocks.get(i) == TEXT_BLOCK || blocks.get(i) instanceof ToolExecutionRequest) {
+                lastCacheableIndex = i;
+            }
         }
 
-        if (hasToolExecutionRequests) {
-            List<ToolExecutionRequest> toolExecutionRequests = message.toolExecutionRequests();
-            for (int i = 0; i < toolExecutionRequests.size(); i++) {
-                ToolExecutionRequest toolExecutionRequest = toolExecutionRequests.get(i);
-                boolean isLastItem = i == toolExecutionRequests.size() - 1;
+        List<AnthropicMessageContent> contents = new ArrayList<>();
+        for (int i = 0; i < blocks.size(); i++) {
+            Object block = blocks.get(i);
+            boolean applyCache = shouldCache && i == lastCacheableIndex;
+            if (block == TEXT_BLOCK) {
+                contents.add(
+                        applyCache
+                                ? new AnthropicTextContent(
+                                        message.text(), AnthropicCacheType.EPHEMERAL.cacheControl(cacheTtl))
+                                : new AnthropicTextContent(message.text()));
+            } else if (block instanceof ToolExecutionRequest toolExecutionRequest) {
                 AnthropicToolUseContent.Builder toolUseContentBuilder = AnthropicToolUseContent.builder()
                         .id(toolExecutionRequest.id())
                         .name(toolExecutionRequest.name())
                         .input(toAnthropicInput(toolExecutionRequest));
-                if (shouldCache && isLastItem) {
+                if (applyCache) {
                     toolUseContentBuilder.cacheControl(AnthropicCacheType.EPHEMERAL.cacheControl(cacheTtl));
                 }
                 contents.add(toolUseContentBuilder.build());
+            } else {
+                contents.add((AnthropicMessageContent) block);
             }
         }
 
         return contents;
+    }
+
+    private static void addThinkingBlock(List<Object> blocks, String thinking, String signature) {
+        if (isNullOrBlank(signature)) {
+            // the API rejects a thinking block without a signature,
+            // for example one that comes from another provider or was built by hand
+            return;
+        }
+        // "thinking" is required by the API, so an empty string is sent when the model returned no text
+        blocks.add(new AnthropicThinkingContent(getOrDefault(thinking, ""), signature));
+    }
+
+    private static Optional<ToolExecutionRequest> removeById(List<ToolExecutionRequest> requests, Object id) {
+        for (int i = 0; i < requests.size(); i++) {
+            if (Objects.equals(requests.get(i).id(), id)) {
+                return Optional.of(requests.remove(i));
+            }
+        }
+        return Optional.empty();
     }
 
     private static String toAnthropicInput(ToolExecutionRequest toolExecutionRequest) {
@@ -345,10 +403,7 @@ public class AnthropicMapper {
     public static AiMessage toAiMessage(
             List<AnthropicContent> contents, boolean returnThinking, boolean returnServerToolResults) {
 
-        String text = contents.stream()
-                .filter(content -> "text".equals(content.type))
-                .map(content -> content.text)
-                .collect(joining("\n"));
+        String text = toText(contents);
 
         String thinking = null;
         Map<String, Object> attributes = new HashMap<>();
@@ -372,6 +427,11 @@ public class AnthropicMapper {
                     .toList();
             if (!redactedThinkings.isEmpty()) {
                 attributes.put(REDACTED_THINKING_KEY, redactedThinkings);
+            }
+
+            List<Map<String, Object>> contentBlocks = toContentBlocks(contents);
+            if (!contentBlocks.isEmpty()) {
+                attributes.put(CONTENT_BLOCKS_KEY, contentBlocks);
             }
         }
 
@@ -404,6 +464,64 @@ public class AnthropicMapper {
                 .toolExecutionRequests(toolExecutionRequests)
                 .attributes(attributes)
                 .build();
+    }
+
+    /**
+     * Joins the text blocks of a response. Adjacent text blocks are parts of the same text
+     * (for example, a sentence split around a citation), so they are joined as they are.
+     * Text blocks separated by another block (thinking, tool use, server tool result) are joined with a line break.
+     */
+    public static String toText(List<AnthropicContent> contents) {
+        StringBuilder text = new StringBuilder();
+        boolean previousBlockIsText = false;
+        for (AnthropicContent content : contents) {
+            if (!"text".equals(content.type)) {
+                previousBlockIsText = false;
+                continue;
+            }
+            if (isNullOrEmpty(content.text)) {
+                continue;
+            }
+            if (!text.isEmpty() && !previousBlockIsText) {
+                text.append("\n");
+            }
+            text.append(content.text);
+            previousBlockIsText = true;
+        }
+        return text.toString();
+    }
+
+    /**
+     * Returns the value for {@link #CONTENT_BLOCKS_KEY}: the order of the response blocks,
+     * or an empty list when the response has no thinking blocks.
+     */
+    public static List<Map<String, Object>> toContentBlocks(List<AnthropicContent> contents) {
+        List<Map<String, Object>> contentBlocks = new ArrayList<>();
+        boolean hasThinking = false;
+        for (AnthropicContent content : contents) {
+            Map<String, Object> contentBlock = new LinkedHashMap<>();
+            if ("thinking".equals(content.type)) {
+                contentBlock.put("type", "thinking");
+                contentBlock.put("thinking", getOrDefault(content.thinking, ""));
+                if (content.signature != null) {
+                    contentBlock.put("signature", content.signature);
+                }
+                hasThinking = true;
+            } else if (REDACTED_THINKING_KEY.equals(content.type)) {
+                contentBlock.put("type", REDACTED_THINKING_KEY);
+                contentBlock.put("data", content.data);
+                hasThinking = true;
+            } else if ("text".equals(content.type) && isNotNullOrEmpty(content.text)) {
+                contentBlock.put("type", "text");
+            } else if ("tool_use".equals(content.type)) {
+                contentBlock.put("type", "tool_use");
+                contentBlock.put("id", content.id);
+            } else {
+                continue;
+            }
+            contentBlocks.add(contentBlock);
+        }
+        return hasThinking ? contentBlocks : emptyList();
     }
 
     private static boolean isServerToolResultType(String type) {

@@ -1,10 +1,13 @@
 package dev.langchain4j.model.anthropic.internal.client;
 
 import static dev.langchain4j.model.anthropic.internal.api.AnthropicRole.USER;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.CONTENT_BLOCKS_KEY;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.THINKING_SIGNATURE_KEY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.http.client.HttpMethod;
 import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.MockHttpClient;
@@ -736,6 +739,99 @@ class DefaultAnthropicClientTest {
             assertThat(toolRequests).hasSize(2);
             assertThat(toolRequests.get(0).name()).isEqualTo("get_weather");
             assertThat(toolRequests.get(1).name()).isEqualTo("get_time");
+        }
+
+        @Test
+        void shouldKeepOrderOfThinkingBlocksAndJoinAdjacentTextBlocks() throws Exception {
+            // given: thinking, two adjacent text blocks, thinking, tool use
+            List<ServerSentEvent> events = List.of(
+                    createMessageStartEvent(),
+                    new ServerSentEvent(
+                            "content_block_start",
+                            "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}"),
+                    new ServerSentEvent(
+                            "content_block_delta",
+                            "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Plan\"}}"),
+                    new ServerSentEvent(
+                            "content_block_delta",
+                            "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-1\"}}"),
+                    new ServerSentEvent("content_block_stop", "{\"type\":\"content_block_stop\",\"index\":0}"),
+                    new ServerSentEvent(
+                            "content_block_start",
+                            "{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}"),
+                    new ServerSentEvent(
+                            "content_block_delta",
+                            "{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"The grass is \"}}"),
+                    new ServerSentEvent("content_block_stop", "{\"type\":\"content_block_stop\",\"index\":1}"),
+                    new ServerSentEvent(
+                            "content_block_start",
+                            "{\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}"),
+                    new ServerSentEvent(
+                            "content_block_delta",
+                            "{\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"text_delta\",\"text\":\"green.\"}}"),
+                    new ServerSentEvent("content_block_stop", "{\"type\":\"content_block_stop\",\"index\":2}"),
+                    new ServerSentEvent(
+                            "content_block_start",
+                            "{\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}"),
+                    new ServerSentEvent(
+                            "content_block_delta",
+                            "{\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Call the tool\"}}"),
+                    new ServerSentEvent(
+                            "content_block_delta",
+                            "{\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-2\"}}"),
+                    new ServerSentEvent("content_block_stop", "{\"type\":\"content_block_stop\",\"index\":3}"),
+                    new ServerSentEvent(
+                            "content_block_start",
+                            "{\"type\":\"content_block_start\",\"index\":4,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"get_weather\"}}"),
+                    new ServerSentEvent(
+                            "content_block_delta",
+                            "{\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}"),
+                    new ServerSentEvent("content_block_stop", "{\"type\":\"content_block_stop\",\"index\":4}"),
+                    createMessageDeltaWithToolUse(),
+                    createMessageStopEvent());
+
+            // when
+            ChatResponse returningThinking = stream(events, true);
+            ChatResponse notReturningThinking = stream(events, false);
+
+            // then
+            AiMessage aiMessage = returningThinking.aiMessage();
+            assertThat(aiMessage.text()).isEqualTo("The grass is green.");
+            assertThat(aiMessage.thinking()).isEqualTo("Plan\nCall the tool");
+            assertThat(aiMessage.attribute(THINKING_SIGNATURE_KEY, String.class))
+                    .isEqualTo("sig-1\nsig-2");
+            assertThat(aiMessage.attribute(CONTENT_BLOCKS_KEY, List.class))
+                    .containsExactly(
+                            Map.of("type", "thinking", "thinking", "Plan", "signature", "sig-1"),
+                            Map.of("type", "text"),
+                            Map.of("type", "text"),
+                            Map.of("type", "thinking", "thinking", "Call the tool", "signature", "sig-2"),
+                            Map.of("type", "tool_use", "id", "tool_1"));
+
+            AiMessage withoutThinking = notReturningThinking.aiMessage();
+            assertThat(withoutThinking.text()).isEqualTo("The grass is green.");
+            assertThat(withoutThinking.thinking()).isNull();
+            assertThat(withoutThinking.attributes()).doesNotContainKey(CONTENT_BLOCKS_KEY);
+        }
+
+        private ChatResponse stream(List<ServerSentEvent> events, boolean returnThinking) throws Exception {
+            DefaultAnthropicClient subject = createClient(MockHttpClient.thatAlwaysResponds(events));
+            CompletableFuture<ChatResponse> futureResponse = new CompletableFuture<>();
+            subject.createMessage(
+                    createMessageRequest(),
+                    new AnthropicCreateMessageOptions(returnThinking),
+                    new StreamingChatResponseHandler() {
+                        @Override
+                        public void onCompleteResponse(ChatResponse completeResponse) {
+                            futureResponse.complete(completeResponse);
+                        }
+
+                        @Override
+                        public void onError(Throwable error) {
+                            futureResponse.completeExceptionally(error);
+                        }
+                    });
+            return futureResponse.get(5, TimeUnit.SECONDS);
         }
     }
 

@@ -17,9 +17,12 @@ import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.anthropic.internal.client.Json.fromJson;
 import static dev.langchain4j.model.anthropic.internal.client.Json.toJson;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.CONTENT_BLOCKS_KEY;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.REDACTED_THINKING_KEY;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.SERVER_TOOL_RESULTS_KEY;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.THINKING_SIGNATURE_KEY;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toContentBlocks;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toText;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toCacheDiagnostics;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toFinishReason;
 import static java.util.Collections.synchronizedList;
@@ -50,6 +53,7 @@ import dev.langchain4j.model.anthropic.AnthropicServerToolResult;
 import dev.langchain4j.model.anthropic.AnthropicTokenUsage;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicBatch;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicBatchResult;
+import dev.langchain4j.model.anthropic.internal.api.AnthropicContent;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCountTokensRequest;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCreateBatchRequest;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCreateMessageRequest;
@@ -330,13 +334,16 @@ public class DefaultAnthropicClient extends AnthropicClient {
             final MappingTrackingStreamingChatResponseHandler handler =
                     new MappingTrackingStreamingChatResponseHandler(targetHandler);
 
-            final List<String> contents = synchronizedList(new ArrayList<>());
             final StringBuffer contentBuilder = new StringBuffer();
 
             final List<String> thinkings = synchronizedList(new ArrayList<>());
             final StringBuffer thinkingBuilder = new StringBuffer();
             final List<String> thinkingSignatures = synchronizedList(new ArrayList<>());
+            final StringBuffer thinkingSignatureBuilder = new StringBuffer();
             final List<String> redactedThinkings = synchronizedList(new ArrayList<>());
+            final StringBuffer redactedThinkingBuilder = new StringBuffer();
+
+            final List<AnthropicContent> completedContentBlocks = synchronizedList(new ArrayList<>());
 
             final ConcurrentHashMap<Integer, String> contentBlockTypes = new ConcurrentHashMap<>();
 
@@ -488,11 +495,13 @@ public class DefaultAnthropicClient extends AnthropicClient {
                     String signature = data.contentBlock.signature;
                     if (isNotNullOrEmpty(signature)) {
                         thinkingSignatures.add(signature);
+                        thinkingSignatureBuilder.append(signature);
                     }
                 } else if (CONTENT_BLOCK_REDACTED_THINKING.equals(blockType) && options.returnThinking()) {
                     String redactedThinking = data.contentBlock.data;
                     if (isNotNullOrEmpty(redactedThinking)) {
                         redactedThinkings.add(redactedThinking);
+                        redactedThinkingBuilder.append(redactedThinking);
                     }
                 } else if (CONTENT_BLOCK_TOOL_USE.equals(blockType)) {
                     ToolCallBuilder toolCallBuilder = new ToolCallBuilder(toolCallIndex.incrementAndGet());
@@ -535,11 +544,13 @@ public class DefaultAnthropicClient extends AnthropicClient {
                     String signature = data.delta.signature;
                     if (isNotNullOrEmpty(signature)) {
                         thinkingSignatures.add(signature);
+                        thinkingSignatureBuilder.append(signature);
                     }
                 } else if (CONTENT_BLOCK_REDACTED_THINKING.equals(blockType) && options.returnThinking()) {
                     String redactedThinking = data.delta.data;
                     if (isNotNullOrEmpty(redactedThinking)) {
                         redactedThinkings.add(redactedThinking);
+                        redactedThinkingBuilder.append(redactedThinking);
                     }
                 } else if (CONTENT_BLOCK_TOOL_USE.equals(blockType)) {
                     String partialJson = data.delta.partialJson;
@@ -562,15 +573,34 @@ public class DefaultAnthropicClient extends AnthropicClient {
                 String blockType = contentBlockTypes.remove(data.index);
 
                 if (CONTENT_BLOCK_TEXT.equals(blockType)) {
-                    contents.add(contentBuilder.toString());
+                    completedContentBlocks.add(AnthropicContent.builder()
+                            .type(blockType)
+                            .text(contentBuilder.toString())
+                            .build());
                     contentBuilder.setLength(0);
                 } else if (CONTENT_BLOCK_THINKING.equals(blockType) && options.returnThinking()) {
                     thinkings.add(thinkingBuilder.toString());
+                    completedContentBlocks.add(AnthropicContent.builder()
+                            .type(blockType)
+                            .thinking(thinkingBuilder.toString())
+                            .signature(thinkingSignatureBuilder.isEmpty() ? null : thinkingSignatureBuilder.toString())
+                            .build());
                     thinkingBuilder.setLength(0);
+                    thinkingSignatureBuilder.setLength(0);
+                } else if (CONTENT_BLOCK_REDACTED_THINKING.equals(blockType) && options.returnThinking()) {
+                    completedContentBlocks.add(AnthropicContent.builder()
+                            .type(blockType)
+                            .data(redactedThinkingBuilder.toString())
+                            .build());
+                    redactedThinkingBuilder.setLength(0);
                 } else if (CONTENT_BLOCK_TOOL_USE.equals(blockType)) {
                     ToolCallBuilder toolCallBuilder = toolCallBuilders.remove(data.index);
                     CompleteToolCall completeToolCall = toolCallBuilder.buildAndReset();
                     completedToolExecutionRequests.add(completeToolCall.toolExecutionRequest());
+                    completedContentBlocks.add(AnthropicContent.builder()
+                            .type(blockType)
+                            .id(completeToolCall.toolExecutionRequest().id())
+                            .build());
 
                     if (completeToolCall.toolExecutionRequest().arguments().equals("{}")) {
                         PartialToolCall partialToolRequest = PartialToolCall.builder()
@@ -584,6 +614,9 @@ public class DefaultAnthropicClient extends AnthropicClient {
                     }
 
                     onCompleteToolCall(handler, completeToolCall);
+                } else if (blockType != null) {
+                    completedContentBlocks.add(
+                            AnthropicContent.builder().type(blockType).build());
                 }
             }
 
@@ -606,8 +639,7 @@ public class DefaultAnthropicClient extends AnthropicClient {
 
             private ChatResponse build() {
 
-                String text =
-                        contents.stream().filter(content -> !content.isEmpty()).collect(joining("\n"));
+                String text = toText(completedContentBlocks);
 
                 String thinking =
                         thinkings.stream().filter(content -> !content.isEmpty()).collect(joining("\n"));
@@ -621,6 +653,12 @@ public class DefaultAnthropicClient extends AnthropicClient {
                 }
                 if (!redactedThinkings.isEmpty()) {
                     attributes.put(REDACTED_THINKING_KEY, redactedThinkings);
+                }
+                if (options.returnThinking()) {
+                    List<Map<String, Object>> contentBlocks = toContentBlocks(completedContentBlocks);
+                    if (!contentBlocks.isEmpty()) {
+                        attributes.put(CONTENT_BLOCKS_KEY, contentBlocks);
+                    }
                 }
                 if (options.returnServerToolResults() && !serverToolResults.isEmpty()) {
                     attributes.put(SERVER_TOOL_RESULTS_KEY, serverToolResults);

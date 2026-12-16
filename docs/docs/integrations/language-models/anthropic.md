@@ -750,6 +750,15 @@ It is controlled by the following parameters:
 - `sendThinking`: controls whether to send thinking and signatures stored in `AiMessage` to the LLM in follow-up requests.
 Enabled by default.
 
+A response can contain several thinking blocks, for example one before each tool call.
+The Anthropic API requires them to be sent back unchanged and in their original order.
+When `returnThinking` is enabled, the order of the response blocks is stored in `AiMessage.attributes()`
+under the `"content_blocks"` key, as a list of plain maps, so that it survives chat memory serialization.
+With `sendThinking` enabled, each thinking block is then sent back at its original position, with its own signature.
+Text and tool calls are taken from `AiMessage.text()` and `AiMessage.toolExecutionRequests()`.
+A thinking block without a signature (for example, one that comes from another provider) is not sent,
+because the Anthropic API rejects it.
+
 In order to configure `effort` parameter, set `customParameters` when building the model:
 ```java
 ChatModel model = AnthropicChatModel.builder()
