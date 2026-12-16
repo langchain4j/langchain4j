@@ -41,6 +41,11 @@ class ToolExecutorTest {
         }
 
         @Tool
+        String plainBigDecimal(BigDecimal arg0) {
+            return arg0.toPlainString();
+        }
+
+        @Tool
         long longs(long arg0, Long arg1) {
             return arg0 + arg1;
         }
@@ -139,6 +144,22 @@ class ToolExecutorTest {
     void should_execute_tool_with_parameters_of_type_BigDecimal(String arguments, String expectedResult)
             throws NoSuchMethodException {
         executeAndAssert(arguments, "bigDecimals", BigDecimal.class, BigDecimal.class, expectedResult);
+    }
+
+    @Test
+    void should_preserve_unquoted_decimal_arguments_for_BigDecimal_parameter() throws NoSuchMethodException {
+        // A JSON decimal is read as a Double before coercion unless it is kept as a BigDecimal,
+        // which rounds 0.10000000000000001 to 0.1.
+        DefaultToolExecutor toolExecutor = new DefaultToolExecutor(
+                testTool, TestTool.class.getDeclaredMethod("plainBigDecimal", BigDecimal.class));
+
+        for (String token : new String[] {"0.10000000000000001", "\"0.10000000000000001\"", "0.25"}) {
+            ToolExecutionRequest request = ToolExecutionRequest.builder()
+                    .arguments("{\"arg0\":" + token + "}")
+                    .build();
+
+            assertThat(toolExecutor.execute(request, "DEFAULT")).isEqualTo(token.replace("\"", ""));
+        }
     }
 
     @ParameterizedTest
