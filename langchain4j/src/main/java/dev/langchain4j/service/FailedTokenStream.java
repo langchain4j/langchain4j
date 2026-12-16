@@ -2,6 +2,7 @@ package dev.langchain4j.service;
 
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
+import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.PartialResponse;
 import dev.langchain4j.model.chat.response.PartialResponseContext;
@@ -121,7 +122,7 @@ final class FailedTokenStream implements TokenStream {
         if (errorHandler == null) {
             throw failure;
         }
-        AiServiceStreamingResponseHandler.notifyError(errorHandler, failure);
+        CurrentInvocation.runWithout(() -> AiServiceStreamingResponseHandler.notifyError(errorHandler, failure));
     }
 
     @Override

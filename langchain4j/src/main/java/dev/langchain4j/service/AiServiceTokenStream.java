@@ -45,9 +45,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Internal
 public class AiServiceTokenStream implements TokenStream {
+
+    private static final Logger LOG = LoggerFactory.getLogger(AiServiceTokenStream.class);
 
     private final List<ChatMessage> messages;
 
@@ -285,16 +289,20 @@ public class AiServiceTokenStream implements TokenStream {
         } catch (VirtualMachineError e) {
             throw e;
         } catch (Throwable t) {
-            if (fireErrorUnlessEnded(run, runContext, t)) {
+            if (configured && run.isCancelled()) {
+                // cancelled before or while it was prepared: it ends as cancelled, and is not told a failure too
+                LOG.debug("Ignored an error that followed the cancellation", t);
+                fireCancelledUnlessEnded(run, runContext);
+            } else if (fireErrorUnlessEnded(run, runContext, t)) {
                 if (!configured || errorHandler == null) {
                     // the handlers are set in a wrong way, or errors are ignored: nothing can take the failure
                     throw t;
                 }
                 AiServiceStreamingResponseHandler.notifyError(errorHandler, t);
-            } else if (!run.isCancelled()) {
+            } else {
                 // the run ended before, and the application was told how: for example, its own error handler threw
                 throw t;
-            } // else the run ended as cancelled, and the application was told so: it is not told a failure too
+            }
         }
     }
 

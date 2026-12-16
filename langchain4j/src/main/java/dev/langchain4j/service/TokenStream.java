@@ -264,10 +264,11 @@ public interface TokenStream {
      * call, including an invalid request, is passed to this consumer and is not thrown from {@link #start()}. The
      * consumer can be called before {@link #start()} returns.
      * <p>
-     * A failure that happens when the AI Service method is called, before the stream starts, is passed to this
+     * Any failure that happens when the AI Service method is called, before the stream starts, is passed to this
      * consumer too, when {@link #start()} is called: for example a failed input guardrail, a failure of the retrieval
-     * augmentor, a configuration error (such as two tools with the same name), or a new message while tool calls wait
-     * for approval. The AI Service method does not throw it.
+     * augmentor or of the chat memory, a configuration error (such as two tools with the same name), or a new message
+     * while tool calls wait for approval. The AI Service method does not throw it. If {@link #start()} is never
+     * called, the application does not receive it.
      * <p>
      * If this consumer throws an {@link Exception}, it is logged and not thrown from {@link #start()}. An
      * {@link Error} that it throws on the calling thread before {@link #start()} returns comes out of
@@ -312,7 +313,8 @@ public interface TokenStream {
     /**
      * Every failure that would be passed to {@link #onError(Consumer)} during streaming, including an invalid
      * request, is ignored and logged with the WARN level. It is not thrown from {@link #start()}. A failure that
-     * happens before the stream starts (see {@link #onError(Consumer)}) is not ignored: {@link #start()} throws it,
+     * happens before the model is called (see {@link #onError(Consumer)} and {@link #start()}) is not ignored:
+     * {@link #start()} throws it,
      * for example an {@link InputGuardrailException} or a {@link ToolApprovalStateException}. After a
      * failure of the model call, no other callback is called, so code that waits for
      * {@link #onCompleteResponse(Consumer)} would wait forever: to also finish on a failure, use
@@ -337,7 +339,9 @@ public interface TokenStream {
      * <p>
      * Each call is a separate AI Service invocation with its own invocation id. A second call reuses the retrieved
      * contents, the result of the input guardrails and the messages prepared when the AI Service method was called:
-     * only the model call, the tools and the output guardrails run again.
+     * only the model call, the tools and the output guardrails run again. When the AI Service method call itself failed
+     * (see {@link #onError(Consumer)}), the invocation ended with that failure already: each call of this method passes
+     * the same failure to {@link #onError(Consumer)}, and the model is not called.
      * <p>
      * When this token stream resumes a suspended invocation (it was returned by a resume method of the AI Service, see
      * {@link #onToolApprovalRequested(Consumer)}), this method first runs the approved and allowed tool calls of the

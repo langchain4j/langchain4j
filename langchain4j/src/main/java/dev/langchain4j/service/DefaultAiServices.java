@@ -234,31 +234,32 @@ class DefaultAiServices<T> extends AiServices<T> {
                             return invokeImplementedByProxy(proxy, method, args);
                         }
 
-                        // TODO do it once, when creating AI Service?
+                        InvocationContext invocationContext;
                         try {
+                            // TODO do it once, when creating AI Service?
                             validateParameters(context.aiServiceClass, method);
-                        } catch (IllegalConfigurationException e) {
-                            return asAsyncOrReactiveFailure(method, e).orElseThrow(() -> e);
+
+                            InvocationParameters invocationParameters = findArgumentOfType(
+                                            InvocationParameters.class, args, method.getParameters())
+                                    .orElseGet(InvocationParameters::new);
+
+                            invocationContext = InvocationContext.builder()
+                                    .invocationId(UUID.randomUUID())
+                                    .parentInvocationId(CurrentInvocation.invocationId())
+                                    .interfaceName(context.aiServiceClass.getName())
+                                    .methodName(method.getName())
+                                    .methodReturnType(method.getGenericReturnType())
+                                    .methodArguments(args != null ? Arrays.asList(args) : List.of())
+                                    .chatMemoryId(findMemoryId(method, args).orElse(ChatMemoryService.DEFAULT))
+                                    .defaultRequestParameters(determineChatRequestParameters(context))
+                                    .modelProvider(determineModelProvider(context))
+                                    .invocationParameters(invocationParameters)
+                                    .managedParameters(LangChain4jManaged.current())
+                                    .timestampNow()
+                                    .build();
+                        } catch (RuntimeException e) {
+                            return asNonBlockingFailure(method, e).orElseThrow(() -> e);
                         }
-
-                        InvocationParameters invocationParameters = findArgumentOfType(
-                                        InvocationParameters.class, args, method.getParameters())
-                                .orElseGet(InvocationParameters::new);
-
-                        InvocationContext invocationContext = InvocationContext.builder()
-                                .invocationId(UUID.randomUUID())
-                                .parentInvocationId(CurrentInvocation.invocationId())
-                                .interfaceName(context.aiServiceClass.getName())
-                                .methodName(method.getName())
-                                .methodReturnType(method.getGenericReturnType())
-                                .methodArguments(args != null ? Arrays.asList(args) : List.of())
-                                .chatMemoryId(findMemoryId(method, args).orElse(ChatMemoryService.DEFAULT))
-                                .defaultRequestParameters(determineChatRequestParameters(context))
-                                .modelProvider(determineModelProvider(context))
-                                .invocationParameters(invocationParameters)
-                                .managedParameters(LangChain4jManaged.current())
-                                .timestampNow()
-                                .build();
                         try {
                             InvocationContext withCapturedContext =
                                     CapturedContextSupport.captureInto(invocationContext.toBuilder()).build();
@@ -271,9 +272,9 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 return null;
                             });
                             if (t instanceof Exception e) {
-                                Optional<Object> asyncFailure = asAsyncOrReactiveFailure(method, e);
-                                if (asyncFailure.isPresent()) {
-                                    return asyncFailure.get();
+                                Optional<Object> nonBlockingFailure = asNonBlockingFailure(method, e);
+                                if (nonBlockingFailure.isPresent()) {
+                                    return nonBlockingFailure.get();
                                 }
                             }
                             throw t;
@@ -290,11 +291,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                      * caller then rethrows) and for a reactive stream of an unsupported element type: no publisher of
                      * that type can be built, so this configuration error surfaces synchronously.
                      */
-                    private Optional<Object> asAsyncOrReactiveFailure(Method method, Exception error) {
-                        Optional<Object> failedTokenStream = asFailedTokenStream(method, error);
-                        if (failedTokenStream.isPresent()) {
-                            return failedTokenStream;
-                        }
+                    private Optional<Object> asNonBlockingFailure(Method method, Exception error) {
                         Type declaredReturnType =
                                 context.returnType != null ? context.returnType : method.getGenericReturnType();
                         CompletableFutureAdapter completableFutureAdapter =
@@ -322,10 +319,9 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 // Unsupported element type is a configuration error; let it surface synchronously.
                                 return Optional.empty();
                             }
-                            Flow.Publisher<AiServiceStreamingEvent> failingEvents = subscriber -> {
-                                subscriber.onSubscribe(NOOP_SUBSCRIPTION);
-                                subscriber.onError(error);
-                            };
+                            Flow.Publisher<AiServiceStreamingEvent> failingEvents = subscriber -> CurrentInvocation.runWithout(
+                                    () -> InternalFlowUtils.<AiServiceStreamingEvent>failedPublisher(error)
+                                            .subscribe(subscriber));
                             // No text to hold back for output guardrails, and the guardrail lookup may be what failed
                             Flow.Publisher<?> mapped = elementType == AiServiceStreamingEvent.class
                                     ? failingEvents
@@ -335,22 +331,13 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     publisherAdapter != null ? publisherAdapter.fromPublisher(returnType, mapped) : mapped);
                         }
 
-                        return Optional.empty();
-                    }
-
-                    /**
-                     * If {@code method} returns a {@link TokenStream} (or an adapted type), a stream whose
-                     * {@link TokenStream#start()} gives {@code error} to its error handler.
-                     */
-                    private Optional<Object> asFailedTokenStream(Method method, Exception error) {
-                        Type returnType =
-                                context.returnType != null ? context.returnType : method.getGenericReturnType();
-                        if (!(error instanceof RuntimeException runtimeError)
-                                || !(returnType == TokenStream.class || canAdaptTokenStreamTo(returnType))) {
-                            return Optional.empty();
+                        if (error instanceof RuntimeException runtimeError
+                                && (returnType == TokenStream.class || canAdaptTokenStreamTo(returnType))) {
+                            TokenStream failed = new FailedTokenStream(runtimeError);
+                            return Optional.of(returnType == TokenStream.class ? failed : adapt(failed, returnType));
                         }
-                        TokenStream failed = new FailedTokenStream(runtimeError);
-                        return Optional.of(returnType == TokenStream.class ? failed : adapt(failed, returnType));
+
+                        return Optional.empty();
                     }
 
                     private static ChatRequestParameters determineChatRequestParameters(AiServiceContext context) {

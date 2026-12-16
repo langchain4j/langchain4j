@@ -8,11 +8,19 @@ import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.guardrail.InputGuardrail;
 import dev.langchain4j.guardrail.InputGuardrailException;
 import dev.langchain4j.guardrail.InputGuardrailResult;
+import dev.langchain4j.internal.CurrentInvocation;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.observability.api.event.AiServiceCancelledEvent;
 import dev.langchain4j.observability.api.event.AiServiceErrorEvent;
+import dev.langchain4j.observability.api.listener.AiServiceCancelledListener;
 import dev.langchain4j.observability.api.listener.AiServiceErrorListener;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -29,6 +37,16 @@ class AiServiceTokenStreamEarlyFailuresTest {
     interface AssistantWithTwoMessages {
 
         TokenStream chat(String first, String second);
+    }
+
+    interface AssistantWithMemory {
+
+        TokenStream chat(@MemoryId String memoryId, @dev.langchain4j.service.UserMessage String message);
+    }
+
+    interface AssistantWithAdaptedType {
+
+        TokenStreamBox chat(String message);
     }
 
     static class RejectingInputGuardrail implements InputGuardrail {
@@ -69,12 +87,14 @@ class AiServiceTokenStreamEarlyFailuresTest {
                 .contentRetriever(query -> {
                     throw new IllegalStateException("the vector store is down");
                 })
+                .registerListener((AiServiceErrorListener) errorEvents::add)
                 .build();
 
         TokenStream tokenStream = assistant.chat("Hello");
         tokenStream.onPartialResponse(token -> {}).onError(errors::add).start();
 
         assertThat(errors).singleElement().satisfies(error -> assertThat(error).hasMessage("the vector store is down"));
+        assertThat(errorEvents).hasSize(1);
         assertThat(model.requests()).isEmpty();
     }
 
@@ -87,7 +107,41 @@ class AiServiceTokenStreamEarlyFailuresTest {
         TokenStream tokenStream = assistant.chat("Hello", "World");
         tokenStream.onPartialResponse(token -> {}).onError(errors::add).start();
 
-        assertThat(errors).singleElement().isInstanceOf(IllegalConfigurationException.class);
+        assertThat(errors)
+                .singleElement()
+                .isInstanceOf(IllegalConfigurationException.class)
+                .satisfies(error -> assertThat(error).hasMessageContaining("must be annotated"));
+        assertThat(model.requests()).isEmpty();
+    }
+
+    @Test
+    void should_pass_a_null_memory_id_to_on_error() {
+        AssistantWithMemory assistant = AiServices.builder(AssistantWithMemory.class)
+                .streamingChatModel(model)
+                .chatMemoryProvider(memoryId -> MessageWindowChatMemory.withMaxMessages(10))
+                .build();
+
+        TokenStream tokenStream = assistant.chat(null, "Hello");
+        tokenStream.onPartialResponse(token -> {}).onError(errors::add).start();
+
+        assertThat(errors)
+                .singleElement()
+                .isInstanceOf(IllegalArgumentException.class)
+                .satisfies(error -> assertThat(error.getMessage()).contains("@MemoryId"));
+        assertThat(model.requests()).isEmpty();
+    }
+
+    @Test
+    void should_pass_an_early_failure_to_on_error_of_an_adapted_token_stream() {
+        AssistantWithAdaptedType assistant = AiServices.builder(AssistantWithAdaptedType.class)
+                .streamingChatModel(model)
+                .inputGuardrails(new RejectingInputGuardrail())
+                .build();
+
+        TokenStreamBox box = assistant.chat("Hello");
+        box.tokenStream().onPartialResponse(token -> {}).onError(errors::add).start();
+
+        assertThat(errors).singleElement().isInstanceOf(InputGuardrailException.class);
         assertThat(model.requests()).isEmpty();
     }
 
@@ -105,7 +159,26 @@ class AiServiceTokenStreamEarlyFailuresTest {
     }
 
     @Test
-    void should_log_and_not_throw_when_the_error_handler_throws_for_a_failure_of_start() {
+    void should_throw_a_failure_of_start_from_start_when_errors_are_ignored() {
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(model)
+                .chatRequestTransformer(chatRequest -> {
+                    throw new IllegalStateException("transformer failed");
+                })
+                .registerListener((AiServiceErrorListener) errorEvents::add)
+                .build();
+
+        TokenStream tokenStream = assistant.chat("Hello").onPartialResponse(token -> {}).ignoreErrors();
+
+        assertThatThrownBy(tokenStream::start)
+                .isExactlyInstanceOf(IllegalStateException.class)
+                .hasMessage("transformer failed");
+        assertThat(errorEvents).hasSize(1);
+        assertThat(model.requests()).isEmpty();
+    }
+
+    @Test
+    void should_not_throw_when_the_error_handler_throws_for_a_failure_of_start() {
         Assistant assistant = AiServices.builder(Assistant.class)
                 .streamingChatModel(model)
                 .chatRequestTransformer(chatRequest -> {
@@ -132,6 +205,52 @@ class AiServiceTokenStreamEarlyFailuresTest {
         TokenStream tokenStream = assistant.chat("Hello").onPartialResponse(token -> {});
 
         assertThatThrownBy(tokenStream::start).isExactlyInstanceOf(IllegalConfigurationException.class);
+        assertThat(model.requests()).isEmpty();
+    }
+
+    @Test
+    void should_not_pass_the_current_invocation_to_the_error_handler_of_a_failed_invocation() {
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(model)
+                .inputGuardrails(new RejectingInputGuardrail())
+                .build();
+        UUID outerInvocationId = UUID.randomUUID();
+        List<Optional<UUID>> invocationIdsInErrorHandler = new CopyOnWriteArrayList<>();
+
+        // for example, a tool of another AI Service starts the token stream
+        CurrentInvocation.runWithIdOrWithout(outerInvocationId, () -> assistant.chat("Hello")
+                .onPartialResponse(token -> {})
+                .onError(error -> invocationIdsInErrorHandler.add(Optional.ofNullable(CurrentInvocation.invocationId())))
+                .start());
+
+        assertThat(invocationIdsInErrorHandler).containsExactly(Optional.empty());
+    }
+
+    @Test
+    void should_end_as_cancelled_when_cancelled_while_it_is_prepared() {
+        AtomicReference<TokenStream> tokenStream = new AtomicReference<>();
+        List<AiServiceCancelledEvent> cancelledEvents = new CopyOnWriteArrayList<>();
+        AtomicInteger cancelled = new AtomicInteger();
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(model)
+                .chatRequestTransformer(chatRequest -> {
+                    tokenStream.get().cancel();
+                    throw new IllegalStateException("transformer failed after the cancellation");
+                })
+                .registerListener((AiServiceErrorListener) errorEvents::add)
+                .registerListener((AiServiceCancelledListener) cancelledEvents::add)
+                .build();
+        tokenStream.set(assistant.chat("Hello")
+                .onPartialResponse(token -> {})
+                .onCancelled(cancelled::incrementAndGet)
+                .onError(errors::add));
+
+        assertThatCode(tokenStream.get()::start).doesNotThrowAnyException();
+
+        assertThat(cancelled).hasValue(1);
+        assertThat(cancelledEvents).hasSize(1);
+        assertThat(errors).isEmpty();
+        assertThat(errorEvents).isEmpty();
         assertThat(model.requests()).isEmpty();
     }
 }
