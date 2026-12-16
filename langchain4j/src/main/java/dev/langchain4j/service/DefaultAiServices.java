@@ -76,7 +76,6 @@ import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
-import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
@@ -236,7 +235,11 @@ class DefaultAiServices<T> extends AiServices<T> {
                         }
 
                         // TODO do it once, when creating AI Service?
-                        validateParameters(context.aiServiceClass, method);
+                        try {
+                            validateParameters(context.aiServiceClass, method);
+                        } catch (IllegalConfigurationException e) {
+                            return asAsyncOrReactiveFailure(method, e).orElseThrow(() -> e);
+                        }
 
                         InvocationParameters invocationParameters = findArgumentOfType(
                                         InvocationParameters.class, args, method.getParameters())
@@ -267,8 +270,8 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 TerminalEvents.fireError(context.eventListenerRegistrar, invocationContext, t);
                                 return null;
                             });
-                            if (t instanceof Exception) {
-                                Optional<Object> asyncFailure = asAsyncOrReactiveFailure(method, t);
+                            if (t instanceof Exception e) {
+                                Optional<Object> asyncFailure = asAsyncOrReactiveFailure(method, e);
                                 if (asyncFailure.isPresent()) {
                                     return asyncFailure.get();
                                 }
@@ -281,15 +284,16 @@ class DefaultAiServices<T> extends AiServices<T> {
                      * If {@code method} returns an asynchronous ({@code CompletableFuture}/{@code CompletionStage} or an
                      * adapted type) or reactive ({@code Flow.Publisher} or an adapted type) value, wraps {@code error}
                      * into a matching already-failed future / immediately-failing publisher so a synchronous prologue
-                     * failure is delivered through the returned value rather than thrown. A {@link TokenStream} (or an
-                     * adapted type) gets the same only for a {@link ToolApprovalStateException}: its error handler
-                     * receives it on {@link TokenStream#start()}. Returns empty for other synchronous return types (the
-                     * caller then rethrows) and for a reactive stream of an unsupported element type (a configuration
-                     * error, left to surface synchronously).
+                     * failure, configuration errors included, is delivered through the returned value rather than
+                     * thrown. A {@link TokenStream} (or an adapted type) gets the same: its error handler receives the
+                     * failure on {@link TokenStream#start()}. Returns empty for other synchronous return types (the
+                     * caller then rethrows) and for a reactive stream of an unsupported element type: no publisher of
+                     * that type can be built, so this configuration error surfaces synchronously.
                      */
-                    private Optional<Object> asAsyncOrReactiveFailure(Method method, Throwable error) {
-                        if (error instanceof IllegalConfigurationException) {
-                            return Optional.empty();
+                    private Optional<Object> asAsyncOrReactiveFailure(Method method, Exception error) {
+                        Optional<Object> failedTokenStream = asFailedTokenStream(method, error);
+                        if (failedTokenStream.isPresent()) {
+                            return failedTokenStream;
                         }
                         Type declaredReturnType =
                                 context.returnType != null ? context.returnType : method.getGenericReturnType();
@@ -331,13 +335,22 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     publisherAdapter != null ? publisherAdapter.fromPublisher(returnType, mapped) : mapped);
                         }
 
-                        if (error instanceof ToolApprovalStateException stateError
-                                && (returnType == TokenStream.class || canAdaptTokenStreamTo(returnType))) {
-                            TokenStream failed = new FailedTokenStream(stateError);
-                            return Optional.of(returnType == TokenStream.class ? failed : adapt(failed, returnType));
-                        }
-
                         return Optional.empty();
+                    }
+
+                    /**
+                     * If {@code method} returns a {@link TokenStream} (or an adapted type), a stream whose
+                     * {@link TokenStream#start()} gives {@code error} to its error handler.
+                     */
+                    private Optional<Object> asFailedTokenStream(Method method, Exception error) {
+                        Type returnType =
+                                context.returnType != null ? context.returnType : method.getGenericReturnType();
+                        if (!(error instanceof RuntimeException runtimeError)
+                                || !(returnType == TokenStream.class || canAdaptTokenStreamTo(returnType))) {
+                            return Optional.empty();
+                        }
+                        TokenStream failed = new FailedTokenStream(runtimeError);
+                        return Optional.of(returnType == TokenStream.class ? failed : adapt(failed, returnType));
                     }
 
                     private static ChatRequestParameters determineChatRequestParameters(AiServiceContext context) {

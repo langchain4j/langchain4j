@@ -7,6 +7,7 @@ import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.guardrail.InputGuardrailException;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.PartialResponse;
 import dev.langchain4j.model.chat.response.PartialResponseContext;
@@ -263,6 +264,11 @@ public interface TokenStream {
      * call, including an invalid request, is passed to this consumer and is not thrown from {@link #start()}. The
      * consumer can be called before {@link #start()} returns.
      * <p>
+     * A failure that happens when the AI Service method is called, before the stream starts, is passed to this
+     * consumer too, when {@link #start()} is called: for example a failed input guardrail, a failure of the retrieval
+     * augmentor, a configuration error (such as two tools with the same name), or a new message while tool calls wait
+     * for approval. The AI Service method does not throw it.
+     * <p>
      * If this consumer throws an {@link Exception}, it is logged and not thrown from {@link #start()}. An
      * {@link Error} that it throws on the calling thread before {@link #start()} returns comes out of
      * {@link #start()}.
@@ -304,10 +310,10 @@ public interface TokenStream {
     }
 
     /**
-     * Every failure that would be passed to {@link #onError(Consumer)}, before or during streaming, including an
-     * invalid request, is ignored and logged with the WARN level. It is not thrown from {@link #start()}, except a
-     * {@link ToolApprovalStateException} when the invocation cannot start because of tool approval (for example a new
-     * message while tool calls wait for approval): {@link #start()} throws it. After a
+     * Every failure that would be passed to {@link #onError(Consumer)} during streaming, including an invalid
+     * request, is ignored and logged with the WARN level. It is not thrown from {@link #start()}. A failure that
+     * happens before the stream starts (see {@link #onError(Consumer)}) is not ignored: {@link #start()} throws it,
+     * for example an {@link InputGuardrailException} or a {@link ToolApprovalStateException}. After a
      * failure of the model call, no other callback is called, so code that waits for
      * {@link #onCompleteResponse(Consumer)} would wait forever: to also finish on a failure, use
      * {@link #onError(Consumer)} instead.
@@ -324,9 +330,10 @@ public interface TokenStream {
      * A failure of the model call, including an invalid request, is passed to {@link #onError(Consumer)} (possibly
      * before this method returns) and is not thrown from this method. This method throws an
      * {@link IllegalConfigurationException} if this token stream is not configured correctly, for example if neither
-     * or both of {@link #onError(Consumer)} and {@link #ignoreErrors()} were called. With {@link #ignoreErrors()}, it
-     * throws a {@link ToolApprovalStateException} when the invocation cannot start because of tool approval. It also
-     * throws what the {@link #onRetrieved(Consumer)} callback or the chat request transformer of the AI Service throws.
+     * or both of {@link #onError(Consumer)} and {@link #ignoreErrors()} were called. Any other failure before the
+     * model call, for example a failure of the AI Service method call (see {@link #onError(Consumer)}), of the
+     * {@link #onRetrieved(Consumer)} callback or of the chat request transformer of the AI Service, is passed to
+     * {@link #onError(Consumer)}. With {@link #ignoreErrors()}, this method throws it.
      * <p>
      * Each call is a separate AI Service invocation with its own invocation id. A second call reuses the retrieved
      * contents, the result of the input guardrails and the messages prepared when the AI Service method was called:

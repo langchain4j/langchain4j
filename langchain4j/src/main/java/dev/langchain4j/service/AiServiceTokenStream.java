@@ -8,7 +8,6 @@ import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
-import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -267,11 +266,13 @@ public class AiServiceTokenStream implements TokenStream {
         if (startedAgain) {
             cancellation = run;
         }
+        boolean configured = false;
         try {
             if (startedAgain) {
                 fireStartedEvent(runContext);
             }
             validateConfiguration();
+            configured = true;
             if (startedAgain && toolApprovalResponse == null && context.toolService.isToolApprovalEnabled()) {
                 // the earlier run can have suspended in the same chat memory
                 ToolApprovalMarker.ensureNoSuspendedRound(
@@ -283,22 +284,22 @@ public class AiServiceTokenStream implements TokenStream {
             start(runContext, run);
         } catch (VirtualMachineError e) {
             throw e;
-        } catch (ToolApprovalStateException e) {
-            boolean endedTheRun = fireErrorUnlessEnded(run, runContext, e);
-            if (errorHandler == null) {
-                throw e;
-            }
-            if (endedTheRun || !run.isCancelled()) {
-                errorHandler.accept(e); // like the suspension checks of a new stream
-            } // else the run ended as cancelled, and the application was told so: it is not told a failure too
         } catch (Throwable t) {
-            fireErrorUnlessEnded(run, runContext, t);
-            throw t;
+            if (fireErrorUnlessEnded(run, runContext, t)) {
+                if (!configured || errorHandler == null) {
+                    // the handlers are set in a wrong way, or errors are ignored: nothing can take the failure
+                    throw t;
+                }
+                AiServiceStreamingResponseHandler.notifyError(errorHandler, t);
+            } else if (!run.isCancelled()) {
+                // the run ended before, and the application was told how: for example, its own error handler threw
+                throw t;
+            } // else the run ended as cancelled, and the application was told so: it is not told a failure too
         }
     }
 
     /**
-     * Ends the run with the failure that start() throws, unless it has ended already: a cancellation that comes later,
+     * Ends the run with the failure of start(), unless it has ended already: a cancellation that comes later,
      * for example in a finally block of the caller, then finds nothing to settle or to roll back.
      *
      * @return whether the failure ended the run

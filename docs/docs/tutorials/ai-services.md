@@ -706,18 +706,19 @@ tokenStream
 futureResponse.join(); // Blocks the main thread until the streaming process (running in another thread) is complete
 ```
 
-A failure of the model call, including an invalid request, is not thrown from `start()`:
+A failure is not thrown from the AI Service method or from `start()`:
 it is passed to `onError`, possibly before `start()` returns.
-`start()` throws only if the `TokenStream` is not configured correctly (an `IllegalConfigurationException`,
-for example if neither or both of `onError(...)` and `ignoreErrors()` are called),
-or if your `onRetrieved` callback or the chat request transformer of the AI Service throws.
+This includes a failure of the model call (also an invalid request), and a failure that happens before the model is
+called: for example a failed input guardrail, a failure of the content retriever, a configuration error of the AI
+Service method, or an exception thrown by your `onRetrieved` callback or by the chat request transformer of the AI Service.
+`start()` throws only if the `TokenStream` itself is not configured correctly (an `IllegalConfigurationException`,
+for example if neither or both of `onError(...)` and `ignoreErrors()` are called).
 If your `onError` callback throws an exception, it is logged and not thrown from `start()`,
 but an `Error` that it throws on the calling thread before `start()` returns comes out of `start()`.
-If you call `ignoreErrors()` instead of `onError(...)`, failures are only logged
-(except a [tool approval](/tutorials/tool-approval) `ToolApprovalStateException`, for example for a new message while
-tool calls wait for approval, which `start()` throws),
+If you call `ignoreErrors()` instead of `onError(...)`, failures during streaming are only logged,
 and after a failure of the model call no other callback is called,
 so code that waits for `onCompleteResponse` (like the `futureResponse.join()` above) would wait forever.
+A failure that happens before the model is called is not ignored: with `ignoreErrors()`, `start()` throws it.
 
 When tool calls can wait for [tool approval](/tutorials/tool-approval), also register `onToolApprovalRequested(...)`:
 it is called instead of `onCompleteResponse(...)` when the invocation suspends. See

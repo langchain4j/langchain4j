@@ -1219,14 +1219,22 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             return;
         }
         if (errorHandler != null) {
-            try {
-                errorHandler.accept(error);
-            } catch (Exception e) {
-                LOG.error("While handling the following error...", error);
-                LOG.error("...the following error happened", e);
-            }
+            notifyError(errorHandler, error);
         } else {
             LOG.warn("Ignored error", error);
+        }
+    }
+
+    /**
+     * Tells the application about the failure that ends the run. A handler that throws an {@link Exception} is
+     * logged.
+     */
+    static void notifyError(Consumer<Throwable> errorHandler, Throwable error) {
+        try {
+            errorHandler.accept(error);
+        } catch (Exception e) {
+            LOG.error("While handling the following error...", error);
+            LOG.error("...the following error happened", e);
         }
     }
 }

@@ -239,6 +239,25 @@ class ToolApprovalToolSourcesTest {
         assertThat(model.requests()).isEmpty();
     }
 
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void two_providers_with_the_same_tool_name_fail_before_the_llm_is_called(Mode mode) {
+        Model model = model(mode, AiMessage.from("unused"));
+        ToolProvider first = request -> ToolProviderResult.builder().add(tool("wire", false)).build();
+        ToolProvider second = request -> ToolProviderResult.builder().add(tool("wire", false)).build();
+        Service service = service(mode, model, services -> services.toolProviders(first, second));
+
+        End end = service.chat("Wire the money");
+
+        // a non-blocking method reports it through its future or handler; the harness fails on a direct throw
+        assertThat(end.failure())
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("Duplicated definition for tool: wire");
+        assertThat(end.failedOnCall()).isEqualTo(mode == Mode.BLOCKING);
+        assertThat(model.requests()).isEmpty();
+        assertThat(calls).isEmpty();
+    }
+
     interface PlainAssistant {
 
         String chat(String message);

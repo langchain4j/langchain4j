@@ -18,11 +18,11 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
- * The {@link TokenStream} of an invocation that cannot start, for example because the conversation waits for tool call
- * approvals, the response to resume with is {@code null}, or a tool requires approval that nothing can give:
- * {@link #start()} gives the failure to the error handler, the same way a stream reports a failure while it runs. With
- * {@link #ignoreErrors()}, or without an error handler, {@link #start()} throws it: the AI Service is used in a wrong
- * way, which is not a failure during streaming.
+ * The {@link TokenStream} of an invocation that failed before its stream could start, for example because an input
+ * guardrail failed, the retrieval augmentor failed, a tool provider gave two tools with the same name, or the
+ * conversation waits for tool call approvals: {@link #start()} gives the failure to the error handler, the same way a
+ * stream reports a failure while it runs. With {@link #ignoreErrors()}, or without an error handler, {@link #start()}
+ * throws it: nothing can take the failure.
  */
 final class FailedTokenStream implements TokenStream {
 
@@ -121,7 +121,7 @@ final class FailedTokenStream implements TokenStream {
         if (errorHandler == null) {
             throw failure;
         }
-        errorHandler.accept(failure);
+        AiServiceStreamingResponseHandler.notifyError(errorHandler, failure);
     }
 
     @Override
