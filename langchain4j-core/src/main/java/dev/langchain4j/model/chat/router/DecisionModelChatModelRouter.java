@@ -2,6 +2,7 @@ package dev.langchain4j.model.chat.router;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
+import static dev.langchain4j.internal.Exceptions.isConfigurationError;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureBetween;
@@ -13,7 +14,10 @@ import dev.langchain4j.Experimental;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.exception.AuthenticationException;
 import dev.langchain4j.exception.ContentFilteredException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.internal.DecisionModelInputUtils;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.request.ChoiceQuestion;
@@ -82,7 +86,13 @@ public class DecisionModelChatModelRouter implements ChatModelRouter {
     private static final String QUESTION_NAME = "route";
 
     /**
-     * What the router does when the decision model fails.
+     * What the router does when the decision model fails or refuses to choose a route.
+     * <p>
+     * An error in the configuration of the decision model fails the request whatever the strategy, since it
+     * would happen again for every request: an invalid API key ({@link AuthenticationException}), an unknown model
+     * ({@link ModelNotFoundException}), an input or a feature that the decision model does not support
+     * ({@link UnsupportedFeatureException}) or an invalid argument, such as a missing model name
+     * ({@link IllegalArgumentException}).
      */
     public enum FallbackStrategy {
 
@@ -182,7 +192,7 @@ public class DecisionModelChatModelRouter implements ChatModelRouter {
     }
 
     private ChatModelRoutingResult fallback(RuntimeException error) {
-        if (fallbackStrategy == FallbackStrategy.FAIL) {
+        if (fallbackStrategy == FallbackStrategy.FAIL || isConfigurationError(error)) {
             throw error;
         }
         log.warn("Failed to select a route, the default route will be used", error);

@@ -8,6 +8,9 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.exception.AuthenticationException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.model.decision.DecisionModel;
@@ -133,6 +136,12 @@ public class DecisionModelToolCallApprover implements ToolCallApprover {
 
     /**
      * What the approver does when the decision model fails or refuses to answer.
+     * <p>
+     * An error in the configuration of the decision model fails the AI Service invocation whatever the strategy, since it
+     * would happen again for every request: an invalid API key ({@link AuthenticationException}), an unknown model
+     * ({@link ModelNotFoundException}), an input or a feature that the decision model does not support
+     * ({@link UnsupportedFeatureException}) or an invalid argument, such as a missing model name
+     * ({@link IllegalArgumentException}). No call of the LLM response runs then.
      */
     public enum FallbackStrategy {
 

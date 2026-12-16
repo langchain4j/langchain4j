@@ -720,9 +720,11 @@ answer, except by the guardrails, where a refused check fails, so the message is
 `DecisionScoringModel`, which by default [gives a refused segment a score of 0](#re-ranking-retrieved-content). Where the call
 fails, the error is (or is caused by) a `ContentFilteredException`.
 
-The fallback strategy of `ConfidenceCascadePlanner` does not apply to errors that would happen again for every
-request, such as an invalid API key, an unknown model or an input that the decision model does not support: they
-fail the cascade whatever the strategy (see the [confidence cascade](/tutorials/agents#confidence-cascade-agentic-pattern)).
+No fallback strategy applies to errors that would happen again for every request: an invalid API key
+(`AuthenticationException`), an unknown model (`ModelNotFoundException`), an input or a feature that the decision
+model does not support (`UnsupportedFeatureException`), or an invalid argument, such as a missing model name
+(`IllegalArgumentException`). They fail the request whatever the strategy, so that a wrong configuration does not
+go unnoticed. This applies to every component above with a `fallbackStrategy`.
 
 The routers, the tool call policy and the approver do not fall back when the call is cancelled, or when an asynchronous
 call meets a decision model without asynchronous support (`AsyncNotSupportedException`): the call fails.

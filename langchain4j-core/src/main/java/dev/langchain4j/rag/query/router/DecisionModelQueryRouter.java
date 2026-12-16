@@ -2,6 +2,7 @@ package dev.langchain4j.rag.query.router;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
+import static dev.langchain4j.internal.Exceptions.isConfigurationError;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureBetween;
@@ -14,6 +15,9 @@ import static java.util.Collections.emptyList;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.internal.DecisionModelInputUtils;
 import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.exception.AuthenticationException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.model.decision.request.DecisionRequest;
@@ -79,7 +83,13 @@ public class DecisionModelQueryRouter implements QueryRouter {
     private static final int DEFAULT_MAX_MESSAGE_LENGTH = 2000;
 
     /**
-     * What the router does when the decision model fails.
+     * What the router does when the decision model fails or refuses to answer.
+     * <p>
+     * An error in the configuration of the decision model fails the request whatever the strategy, since it
+     * would happen again for every request: an invalid API key ({@link AuthenticationException}), an unknown model
+     * ({@link ModelNotFoundException}), an input or a feature that the decision model does not support
+     * ({@link UnsupportedFeatureException}) or an invalid argument, such as a missing model name
+     * ({@link IllegalArgumentException}).
      */
     public enum FallbackStrategy {
 
@@ -240,7 +250,15 @@ public class DecisionModelQueryRouter implements QueryRouter {
         return selected;
     }
 
+    /**
+     * Called when the decision model fails or refuses to answer: rethrows an error in the configuration of the
+     * decision model (see {@link FallbackStrategy}), and applies the {@link FallbackStrategy} otherwise. Override it to
+     * handle these failures in another way.
+     */
     protected Collection<ContentRetriever> fallback(Query query, Exception e) {
+        if (isConfigurationError(e)) {
+            throw e instanceof RuntimeException re ? re : new RuntimeException(e);
+        }
         return switch (fallbackStrategy) {
             case DO_NOT_ROUTE -> {
                 log.warn("Failed to route the query, no content will be retrieved", e);

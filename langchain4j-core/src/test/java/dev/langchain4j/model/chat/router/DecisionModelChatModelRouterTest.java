@@ -26,6 +26,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import org.junit.jupiter.api.Test;
+import dev.langchain4j.exception.AuthenticationException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import java.util.stream.Stream;
 
 class DecisionModelChatModelRouterTest {
 
@@ -461,5 +467,27 @@ class DecisionModelChatModelRouterTest {
         assertThatThrownBy(() -> DecisionModelChatModelRouter.builder().build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("decisionModel");
+    }
+
+    static Stream<RuntimeException> configurationErrors() {
+        return Stream.of(
+                new AuthenticationException("invalid API key"),
+                new ModelNotFoundException("unknown model"),
+                new UnsupportedFeatureException("conversations are not supported"),
+                new IllegalArgumentException("model name must be set"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("configurationErrors")
+    void should_fail_on_a_configuration_error_whatever_the_fallback_strategy(RuntimeException failure) {
+
+        ChatModelRouter router = new DecisionModelChatModelRouter(MockDecisionModel.thatFails(failure).thenRepeats());
+
+        assertThatThrownBy(() -> router.route(request(UserMessage.from("Hi!")))).isSameAs(failure);
+        assertThat(router.routeAsync(request(UserMessage.from("Hi!"))))
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableOfType(ExecutionException.class)
+                .havingRootCause()
+                .isSameAs(failure);
     }
 }

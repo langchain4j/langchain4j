@@ -918,7 +918,9 @@ the user; the user's text and each retrieved text are shortened on their own. To
 retrieved texts, each inside `<document>` tags). With `markRetrievedContent(false)`, the user message is sent as it
 is stored in the chat memory, with the retrieved content not marked; a `retrievedContentTemplate(...)` is then not
 used, so building the policy fails when it is set. If the decision model fails, every call
-of the response waits for approval; with `fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)`, the invocation fails instead. The
+of the response waits for approval; with `fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)`, the invocation fails instead. An
+error in the configuration of the decision model, such as an invalid API key, an unknown model or a missing model
+name, always fails the invocation, so that it does not go unnoticed. The
 policy can also deny calls that go against what the user asked, with a second question: set a `denyThreshold(...)`
 (the question and the text the LLM gets can be changed too).
 
@@ -968,7 +970,8 @@ arguments a tool input guardrail restructured is not put to it as a question and
 tool marked with `requiresApproval = true` waits for approval even when the chat model allows it. If the chat model
 fails or its
 answer cannot be read, every call of the response waits for approval; with `fallbackStrategy(ChatModelToolCallPolicy.FallbackStrategy.FAIL)`,
-the invocation fails instead. The user message, the line that shows each call, the user message with retrieved
+the invocation fails instead. An error in the configuration of the chat model, such as an invalid API key or an
+unknown model, always fails the invocation. The user message, the line that shows each call, the user message with retrieved
 content and the text for a denied call (`denyToolResultTemplate(...)`) can be changed, as for the
 `ChatModelToolCallApprover` below.
 
@@ -1052,7 +1055,8 @@ that shows each call (`toolCallTemplate(...)`, with `{{number}}`, `{{name}}`, `{
 the user message with retrieved content (`retrievedContentTemplate(...)` and `markRetrievedContent(...)`, as above) and the text for a rejected call
 (`rejectToolResultTemplate(...)`, used with `rejectCalls(true)`) can be changed. If the reviewer fails or its answer
 cannot be read, the calls wait for a person; with `fallbackStrategy(ChatModelToolCallApprover.FallbackStrategy.FAIL)`, the invocation fails
-instead. The same applies to the `DecisionModelToolCallApprover` when its decision model fails.
+instead. An error in the configuration of the chat model, such as an invalid API key or an unknown model, always
+fails the invocation. The same applies to the `DecisionModelToolCallApprover` when its decision model fails.
 Use a capable model, other than the one of the AI Service if you can.
 
 Each decision of these policies and approvers carries what the model said, for audits, in its attributes: the

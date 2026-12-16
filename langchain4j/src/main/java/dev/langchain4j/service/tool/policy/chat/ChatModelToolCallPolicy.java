@@ -6,6 +6,9 @@ import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.exception.AuthenticationException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.input.PromptTemplate;
@@ -172,6 +175,12 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
 
     /**
      * What the policy does when the chat model fails or its answer cannot be read.
+     * <p>
+     * An error in the configuration of the chat model fails the AI Service invocation whatever the strategy, since it
+     * would happen again for every request: an invalid API key ({@link AuthenticationException}), an unknown model
+     * ({@link ModelNotFoundException}), an input or a feature that the chat model does not support
+     * ({@link UnsupportedFeatureException}) or an invalid argument, such as a missing model name
+     * ({@link IllegalArgumentException}). No call of the LLM response runs then.
      */
     public enum FallbackStrategy {
 
