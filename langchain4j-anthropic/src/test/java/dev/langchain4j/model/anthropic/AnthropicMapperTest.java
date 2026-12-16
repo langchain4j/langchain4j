@@ -21,6 +21,7 @@ import static java.util.Collections.singletonList;
 import static java.util.Collections.singletonMap;
 import static java.util.stream.Collectors.toMap;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -41,11 +42,13 @@ import dev.langchain4j.model.anthropic.internal.api.AnthropicCacheControl;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCacheMissReason;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCacheType;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicContent;
+import dev.langchain4j.model.anthropic.internal.api.AnthropicCreateMessageResponse;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicDiagnostics;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicImageContent;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicMessage;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicMessageContent;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicPdfContent;
+import dev.langchain4j.model.anthropic.internal.api.AnthropicRawContent;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicTextContent;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicThinkingContent;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicTool;
@@ -59,6 +62,7 @@ import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import java.net.URI;
 import java.util.AbstractMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -69,6 +73,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class AnthropicMapperTest {
 
@@ -1192,14 +1197,12 @@ class AnthropicMapperTest {
         List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(aiMessage), true);
 
         // then the block must still be echoed back: Anthropic requires the assistant turn to be sent back unchanged
-        assertThat(anthropicMessages).hasSize(1);
-        AnthropicMessageContent content = anthropicMessages.get(0).content.get(0);
-        assertThat(content).isInstanceOf(AnthropicThinkingContent.class);
-
-        AnthropicThinkingContent thinkingContent = (AnthropicThinkingContent) content;
-        // "" and not null: the field is required by the API and the class is @JsonInclude(NON_NULL)
-        assertThat(thinkingContent.thinking).isEmpty();
-        assertThat(thinkingContent.signature).isEqualTo(signature);
+        assertJsonEquals(anthropicMessages.get(0).content, """
+                [
+                  {"type": "thinking", "thinking": "", "signature": "EoAECpABCBEYAipARsBWFsXRge7q"},
+                  {"type": "tool_use", "id": "tool-1", "name": "getWeather", "input": {}}
+                ]
+                """);
     }
 
     @Test
@@ -1299,12 +1302,16 @@ class AnthropicMapperTest {
                         CONTENT_BLOCKS_KEY,
                         List.of(
                                 Map.of("type", "thinking", "thinking", "Let me think about this"),
-                                Map.of("type", "text"))))
+                                Map.of("type", "text", "text", "Hello"))))
                 .build();
 
         List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(aiMessage), true);
 
-        assertThat(anthropicMessages.get(0).content).noneMatch(AnthropicThinkingContent.class::isInstance);
+        assertJsonEquals(anthropicMessages.get(0).content, """
+                [
+                  {"type": "text", "text": "Hello"}
+                ]
+                """);
     }
 
     @Test
@@ -1375,7 +1382,7 @@ class AnthropicMapperTest {
         List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(aiMessage), true);
 
         // then
-        assertThat(Json.toJson(anthropicMessages.get(0).content)).isEqualToIgnoringWhitespace("""
+        assertJsonEquals(anthropicMessages.get(0).content, """
                 [
                   {"type": "thinking", "thinking": "I need the weather and the time.", "signature": "sig-1"},
                   {"type": "text", "text": "Let me check."},
@@ -1405,7 +1412,7 @@ class AnthropicMapperTest {
 
         // then
         assertThat(restored).isEqualTo(aiMessage);
-        assertThat(Json.toJson(anthropicMessages.get(0).content)).isEqualToIgnoringWhitespace("""
+        assertJsonEquals(anthropicMessages.get(0).content, """
                 [
                   {"type": "thinking", "thinking": "", "signature": "sig-1"},
                   {"type": "redacted_thinking", "data": "redacted-1"},
@@ -1417,23 +1424,28 @@ class AnthropicMapperTest {
     }
 
     @Test
-    void should_send_current_text_and_tool_calls_at_positions_from_content_blocks() {
-        // given an AiMessage whose text was changed after the response, for example by an output guardrail,
-        // and that has a tool call that is not in the content blocks
+    void should_send_changed_message_without_its_thinking() {
+        // given an AiMessage whose text and tool calls were changed after the response,
+        // for example by an output guardrail
         AiMessage original = toAiMessage(
-                List.of(thinkingBlock("Thinking", "sig-1"), textBlock("Original text"), toolUseBlock("tool-1", "a")),
+                List.of(
+                        thinkingBlock("First", "sig-1"),
+                        textBlock("Original text"),
+                        toolUseBlock("tool-1", "a"),
+                        thinkingBlock("Second", "sig-2"),
+                        toolUseBlock("tool-2", "b")),
                 true);
         AiMessage aiMessage = original.toBuilder()
                 .text("Rewritten text")
                 .toolExecutionRequests(List.of(
                         ToolExecutionRequest.builder()
-                                .id("tool-1")
-                                .name("a")
-                                .arguments("{}")
+                                .id("tool-2")
+                                .name("b")
+                                .arguments("{\"changed\":true}")
                                 .build(),
                         ToolExecutionRequest.builder()
-                                .id("tool-9")
-                                .name("b")
+                                .id("tool-1")
+                                .name("a")
                                 .arguments("{}")
                                 .build()))
                 .build();
@@ -1441,15 +1453,336 @@ class AnthropicMapperTest {
         // when
         List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(aiMessage), true);
 
-        // then
-        assertThat(Json.toJson(anthropicMessages.get(0).content)).isEqualToIgnoringWhitespace("""
+        // then the thinking blocks are not sent: the API accepts them only together with the original content
+        assertJsonEquals(anthropicMessages.get(0).content, """
                 [
-                  {"type": "thinking", "thinking": "Thinking", "signature": "sig-1"},
                   {"type": "text", "text": "Rewritten text"},
-                  {"type": "tool_use", "id": "tool-1", "name": "a", "input": {}},
-                  {"type": "tool_use", "id": "tool-9", "name": "b", "input": {}}
+                  {"type": "tool_use", "id": "tool-2", "name": "b", "input": {"changed": true}},
+                  {"type": "tool_use", "id": "tool-1", "name": "a", "input": {}}
                 ]
                 """);
+    }
+
+    @Test
+    void should_send_message_without_its_thinking_when_only_the_text_was_changed() {
+        AiMessage original = toAiMessage(List.of(thinkingBlock("Plan", "sig-1"), textBlock("Original")), true);
+        AiMessage aiMessage = original.toBuilder().text("Rewritten").build();
+
+        List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(aiMessage), true);
+
+        assertJsonEquals(anthropicMessages.get(0).content, """
+                [
+                  {"type": "text", "text": "Rewritten"}
+                ]
+                """);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = "Changed thinking")
+    void should_send_message_without_its_thinking_when_the_thinking_was_cleared_or_changed(String thinking) {
+        AiMessage original = toAiMessage(List.of(thinkingBlock("Plan", "sig-1"), textBlock("Hello")), true);
+        AiMessage aiMessage = original.toBuilder().thinking(thinking).build();
+
+        List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(aiMessage), true);
+
+        assertJsonEquals(anthropicMessages.get(0).content, """
+                [
+                  {"type": "text", "text": "Hello"}
+                ]
+                """);
+    }
+
+    @Test
+    void should_send_message_without_its_thinking_when_a_tool_call_was_added() {
+        AiMessage original = toAiMessage(List.of(thinkingBlock("Plan", "sig-1"), toolUseBlock("tool-1", "a")), true);
+        AiMessage aiMessage = original.toBuilder()
+                .toolExecutionRequests(List.of(
+                        original.toolExecutionRequests().get(0),
+                        ToolExecutionRequest.builder()
+                                .id("tool-2")
+                                .name("b")
+                                .arguments("{}")
+                                .build()))
+                .build();
+
+        List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(aiMessage), true);
+
+        assertJsonEquals(anthropicMessages.get(0).content, """
+                [
+                  {"type": "tool_use", "id": "tool-1", "name": "a", "input": {}},
+                  {"type": "tool_use", "id": "tool-2", "name": "b", "input": {}}
+                ]
+                """);
+    }
+
+    @Test
+    void should_treat_tool_arguments_with_other_formatting_as_unchanged() {
+        // given tool call arguments as streamed by the API, formatted differently from the stored input
+        AiMessage original = toAiMessage(
+                List.of(
+                        thinkingBlock("Plan", "sig-1"),
+                        AnthropicContent.builder()
+                                .type("tool_use")
+                                .id("tool-1")
+                                .name("getWeather")
+                                .input(Map.of("city", "Ljubljana", "days", 3))
+                                .build()),
+                true);
+        AiMessage aiMessage = original.toBuilder()
+                .toolExecutionRequests(List.of(ToolExecutionRequest.builder()
+                        .id("tool-1")
+                        .name("getWeather")
+                        .arguments("{\"days\":3,\"city\":\"Ljubljana\"}")
+                        .build()))
+                .build();
+
+        List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(aiMessage), true);
+
+        assertThat(anthropicMessages.get(0).content).first().isInstanceOf(AnthropicRawContent.class);
+        assertJsonEquals(anthropicMessages.get(0).content, """
+                [
+                  {"type": "thinking", "thinking": "Plan", "signature": "sig-1"},
+                  {"type": "tool_use", "id": "tool-1", "name": "getWeather", "input": {"city": "Ljubljana", "days": 3}}
+                ]
+                """);
+    }
+
+    @Test
+    void should_send_text_blocks_back_at_their_original_positions() {
+        // given a response with a thinking block between two text blocks
+        AiMessage aiMessage = toAiMessage(
+                List.of(
+                        thinkingBlock("First", "sig-1"),
+                        textBlock("A"),
+                        thinkingBlock("Second", "sig-2"),
+                        textBlock("B"),
+                        toolUseBlock("tool-1", "a")),
+                true);
+        assertThat(aiMessage.text()).isEqualTo("A\nB");
+
+        // when
+        List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(aiMessage), true);
+
+        // then
+        assertJsonEquals(anthropicMessages.get(0).content, """
+                [
+                  {"type": "thinking", "thinking": "First", "signature": "sig-1"},
+                  {"type": "text", "text": "A"},
+                  {"type": "thinking", "thinking": "Second", "signature": "sig-2"},
+                  {"type": "text", "text": "B"},
+                  {"type": "tool_use", "id": "tool-1", "name": "a", "input": {}}
+                ]
+                """);
+    }
+
+    @Test
+    void should_send_server_tool_blocks_and_citations_back_exactly() {
+        // given a web search response, parsed from the JSON of the API
+        String responseJson = """
+                {
+                  "id": "msg_1",
+                  "type": "message",
+                  "role": "assistant",
+                  "model": "claude-haiku-5-5",
+                  "content": [
+                    {"type": "thinking", "thinking": "", "signature": "sig-1"},
+                    {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search",
+                     "input": {"query": "Ljubljana population"}, "caller": {"type": "direct"}},
+                    {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "caller": {"type": "direct"},
+                     "content": [{"type": "web_search_result", "title": "Ljubljana", "url": "https://example.com",
+                                  "encrypted_content": "enc-1", "page_age": null}]},
+                    {"type": "thinking", "thinking": "", "signature": "sig-2"},
+                    {"type": "text", "text": "Ljubljana has "},
+                    {"type": "text", "text": "about 298,000 inhabitants",
+                     "citations": [{"type": "web_search_result_location", "url": "https://example.com",
+                                    "title": "Ljubljana", "encrypted_index": "idx-1", "cited_text": "298,000"}]},
+                    {"type": "text", "text": "."}
+                  ],
+                  "stop_reason": "end_turn",
+                  "usage": {"input_tokens": 10, "output_tokens": 20}
+                }
+                """;
+        AnthropicCreateMessageResponse response = Json.fromJson(responseJson, AnthropicCreateMessageResponse.class);
+        AiMessage aiMessage = toAiMessage(response.content, true);
+        assertThat(aiMessage.text()).isEqualTo("Ljubljana has about 298,000 inhabitants.");
+
+        // when stored in chat memory and sent back
+        AiMessage restored = (AiMessage)
+                ChatMessageDeserializer.messageFromJson(ChatMessageSerializer.messageToJson(aiMessage));
+        List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(restored), true);
+
+        // then the turn is sent back exactly as the API returned it
+        assertJsonEquals(anthropicMessages.get(0).content, """
+                [
+                  {"type": "thinking", "thinking": "", "signature": "sig-1"},
+                  {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search",
+                   "input": {"query": "Ljubljana population"}, "caller": {"type": "direct"}},
+                  {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "caller": {"type": "direct"},
+                   "content": [{"type": "web_search_result", "title": "Ljubljana", "url": "https://example.com",
+                                "encrypted_content": "enc-1", "page_age": null}]},
+                  {"type": "thinking", "thinking": "", "signature": "sig-2"},
+                  {"type": "text", "text": "Ljubljana has "},
+                  {"type": "text", "text": "about 298,000 inhabitants",
+                   "citations": [{"type": "web_search_result_location", "url": "https://example.com",
+                                  "title": "Ljubljana", "encrypted_index": "idx-1", "cited_text": "298,000"}]},
+                  {"type": "text", "text": "."}
+                ]
+                """);
+    }
+
+    @Test
+    void should_apply_cache_control_to_the_last_text_or_tool_use_block_of_the_stored_blocks() {
+        AiMessage aiMessage = toAiMessage(
+                List.of(thinkingBlock("Plan", "sig-1"), textBlock("Hello"), toolUseBlock("tool-1", "a")), true);
+        Map<String, Object> attributes = new HashMap<>(aiMessage.attributes());
+        attributes.put("cache_control", "ephemeral");
+
+        List<AnthropicMessage> anthropicMessages = toAnthropicMessages(
+                singletonList(aiMessage.toBuilder().attributes(attributes).build()), true);
+
+        assertJsonEquals(anthropicMessages.get(0).content, """
+                [
+                  {"type": "thinking", "thinking": "Plan", "signature": "sig-1"},
+                  {"type": "text", "text": "Hello"},
+                  {"type": "tool_use", "id": "tool-1", "name": "a", "input": {}, "cache_control": {"type": "ephemeral"}}
+                ]
+                """);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void should_ignore_content_blocks_attribute_of_unexpected_type(boolean sendThinking) {
+        // given an attribute with the same key set by the application or by another integration
+        AiMessage aiMessage = AiMessage.builder()
+                .text("Hello")
+                .thinking("Thinking")
+                .attributes(Map.<String, Object>of(
+                        CONTENT_BLOCKS_KEY,
+                        "something else",
+                        THINKING_SIGNATURE_KEY,
+                        "sig-1"))
+                .build();
+
+        // when
+        List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(aiMessage), sendThinking);
+
+        // then the previous behaviour is used
+        assertJsonEquals(anthropicMessages.get(0).content, sendThinking ? """
+                [
+                  {"type": "thinking", "thinking": "Thinking", "signature": "sig-1"},
+                  {"type": "text", "text": "Hello"}
+                ]
+                """ : """
+                [
+                  {"type": "text", "text": "Hello"}
+                ]
+                """);
+    }
+
+    @Test
+    void should_ignore_content_block_values_of_unexpected_type() {
+        AiMessage aiMessage = AiMessage.builder()
+                .text("Hello")
+                .attributes(Map.<String, Object>of(
+                        CONTENT_BLOCKS_KEY,
+                        List.of(
+                                "not a map",
+                                Map.of("type", "thinking", "thinking", 42, "signature", "sig-1"),
+                                Map.of("type", "text", "text", "Hello"))))
+                .build();
+
+        List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(aiMessage), true);
+
+        assertJsonEquals(anthropicMessages.get(0).content, """
+                [
+                  {"type": "text", "text": "Hello"}
+                ]
+                """);
+    }
+
+    @Test
+    void should_send_thinking_blocks_from_chat_memory_json() {
+        // given a message stored in chat memory, with the attribute keys written as literals
+        String json = """
+                {
+                  "type": "AI",
+                  "text": "Let me check.",
+                  "thinking": "Plan\\nNext",
+                  "toolExecutionRequests": [
+                    {"id": "tool-1", "name": "a", "arguments": "{\\"limit\\": 2}"},
+                    {"id": "tool-2", "name": "b", "arguments": "{}"}
+                  ],
+                  "attributes": {
+                    "thinking_signature": "sig-1\\nsig-2",
+                    "redacted_thinking": ["redacted-1"],
+                    "content_blocks": [
+                      {"type": "thinking", "thinking": "Plan", "signature": "sig-1"},
+                      {"type": "text", "text": "Let me check."},
+                      {"type": "tool_use", "id": "tool-1", "name": "a", "input": {"limit": 2}},
+                      {"type": "redacted_thinking", "data": "redacted-1"},
+                      {"type": "thinking", "thinking": "Next", "signature": "sig-2"},
+                      {"type": "tool_use", "id": "tool-2", "name": "b", "input": {}}
+                    ]
+                  }
+                }
+                """;
+
+        // when
+        ChatMessage message = ChatMessageDeserializer.messageFromJson(json);
+        List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(message), true);
+
+        // then
+        assertJsonEquals(anthropicMessages.get(0).content, """
+                [
+                  {"type": "thinking", "thinking": "Plan", "signature": "sig-1"},
+                  {"type": "text", "text": "Let me check."},
+                  {"type": "tool_use", "id": "tool-1", "name": "a", "input": {"limit": 2}},
+                  {"type": "redacted_thinking", "data": "redacted-1"},
+                  {"type": "thinking", "thinking": "Next", "signature": "sig-2"},
+                  {"type": "tool_use", "id": "tool-2", "name": "b", "input": {}}
+                ]
+                """);
+    }
+
+    @Test
+    void should_keep_legacy_thinking_attributes_next_to_content_blocks() {
+        // so that a message stored by this version can still be sent by an older version
+        AiMessage aiMessage = toAiMessage(
+                List.of(
+                        thinkingBlock("Plan", "sig-1"),
+                        AnthropicContent.builder()
+                                .type("redacted_thinking")
+                                .data("redacted-1")
+                                .build(),
+                        textBlock("Hello")),
+                true);
+
+        assertThat(aiMessage.attributes())
+                .containsEntry("thinking_signature", "sig-1")
+                .containsEntry("redacted_thinking", List.of("redacted-1"))
+                .containsKey("content_blocks");
+    }
+
+    @Test
+    void should_not_allow_changing_content_blocks() {
+        AiMessage aiMessage = toAiMessage(List.of(thinkingBlock("Plan", "sig-1"), textBlock("Hello")), true);
+
+        List<Map<String, Object>> contentBlocks = aiMessage.attribute(CONTENT_BLOCKS_KEY, List.class);
+
+        assertThatThrownBy(() -> contentBlocks.add(Map.of("type", "text")))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> contentBlocks.get(0).put("thinking", "changed"))
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void should_not_return_thinking_when_no_thinking_block_has_text() {
+        // given thinking blocks with display "omitted"
+        AiMessage aiMessage = toAiMessage(List.of(thinkingBlock("", "sig-1"), thinkingBlock("", "sig-2")), true);
+
+        assertThat(aiMessage.thinking()).isNull();
+        assertThat(aiMessage.attribute(THINKING_SIGNATURE_KEY, String.class)).isEqualTo("sig-1\nsig-2");
     }
 
     @Test
@@ -1459,7 +1792,7 @@ class AnthropicMapperTest {
 
         List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(aiMessage), false);
 
-        assertThat(Json.toJson(anthropicMessages.get(0).content)).isEqualToIgnoringWhitespace("""
+        assertJsonEquals(anthropicMessages.get(0).content, """
                 [
                   {"type": "text", "text": "Hello"},
                   {"type": "tool_use", "id": "tool-1", "name": "a", "input": {}}
@@ -1478,15 +1811,32 @@ class AnthropicMapperTest {
     }
 
     @Test
-    void should_store_text_and_tool_calls_only_as_markers_in_content_blocks() {
+    void should_store_all_blocks_in_full_in_content_blocks() {
         AiMessage aiMessage = toAiMessage(
-                List.of(thinkingBlock("Thinking", "sig-1"), textBlock("Hello"), toolUseBlock("tool-1", "a")), true);
+                List.of(
+                        thinkingBlock("Thinking", "sig-1"),
+                        AnthropicContent.builder()
+                                .type("text")
+                                .text("Hello")
+                                .additionalProperty("citations", List.of(Map.of("cited_text", "Hi")))
+                                .build(),
+                        toolUseBlock("tool-1", "a")),
+                true);
 
         assertThat(aiMessage.attribute(CONTENT_BLOCKS_KEY, List.class))
                 .containsExactly(
                         Map.of("type", "thinking", "thinking", "Thinking", "signature", "sig-1"),
-                        Map.of("type", "text"),
-                        Map.of("type", "tool_use", "id", "tool-1"));
+                        Map.of("type", "text", "text", "Hello", "citations", List.of(Map.of("cited_text", "Hi"))),
+                        Map.of("type", "tool_use", "id", "tool-1", "name", "a", "input", Map.of()));
+    }
+
+    private static void assertJsonEquals(Object actual, String expectedJson) {
+        try {
+            ObjectMapper objectMapper = new ObjectMapper();
+            assertThat(objectMapper.readTree(Json.toJson(actual))).isEqualTo(objectMapper.readTree(expectedJson));
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException(e);
+        }
     }
 
     private static AnthropicContent textBlock(String text) {

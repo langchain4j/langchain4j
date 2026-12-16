@@ -2,8 +2,11 @@ package dev.langchain4j.model.anthropic.internal.api;
 
 import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter;
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -73,6 +76,11 @@ public class AnthropicContent {
      */
     public Object content;
 
+    /**
+     * The other fields of the block, as returned by the API (for example, "citations" of a text block).
+     */
+    private final Map<String, Object> additionalProperties = new LinkedHashMap<>();
+
     public AnthropicContent() {}
 
     private AnthropicContent(Builder builder) {
@@ -86,6 +94,17 @@ public class AnthropicContent {
         this.data = builder.data;
         this.toolUseId = builder.toolUseId;
         this.content = builder.content;
+        this.additionalProperties.putAll(builder.additionalProperties);
+    }
+
+    @JsonAnySetter
+    public void additionalProperty(String name, Object value) {
+        additionalProperties.put(name, value);
+    }
+
+    @JsonAnyGetter
+    public Map<String, Object> additionalProperties() {
+        return additionalProperties;
     }
 
     /**
@@ -99,7 +118,8 @@ public class AnthropicContent {
 
     @Override
     public int hashCode() {
-        return Objects.hash(type, text, id, name, input, thinking, signature, data, toolUseId, content);
+        return Objects.hash(
+                type, text, id, name, input, thinking, signature, data, toolUseId, content, additionalProperties);
     }
 
     @Override
@@ -115,7 +135,8 @@ public class AnthropicContent {
                 && Objects.equals(signature, that.signature)
                 && Objects.equals(data, that.data)
                 && Objects.equals(toolUseId, that.toolUseId)
-                && Objects.equals(content, that.content);
+                && Objects.equals(content, that.content)
+                && Objects.equals(additionalProperties, that.additionalProperties);
     }
 
     @Override
@@ -130,7 +151,8 @@ public class AnthropicContent {
                 + signature + '\'' + ", data='"
                 + data + '\'' + ", toolUseId='"
                 + toolUseId + '\'' + ", content="
-                + content + '}';
+                + content + ", additionalProperties="
+                + additionalProperties + '}';
     }
 
     /**
@@ -148,6 +170,7 @@ public class AnthropicContent {
         private String data;
         private String toolUseId;
         private Object content;
+        private final Map<String, Object> additionalProperties = new LinkedHashMap<>();
 
         /**
          * Sets the content type.
@@ -264,6 +287,18 @@ public class AnthropicContent {
          *
          * @return a new {@link AnthropicContent} instance
          */
+        /**
+         * Sets a field of the block that has no dedicated setter (for example, "citations").
+         *
+         * @param name the field name, as used by the API
+         * @param value the field value
+         * @return this builder for chaining
+         */
+        public Builder additionalProperty(String name, Object value) {
+            this.additionalProperties.put(name, value);
+            return this;
+        }
+
         public AnthropicContent build() {
             return new AnthropicContent(this);
         }

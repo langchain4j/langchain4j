@@ -673,7 +673,8 @@ public class AnthropicChatModel implements ChatModel {
          * <p>
          * Disabled by default.
          * If enabled, the thinking text will be stored within the {@link AiMessage} and may be persisted.
-         * If enabled, thinking signatures will also be stored and returned inside the {@link AiMessage#attributes()}.
+         * If enabled, the content blocks needed to send the thinking back (see {@link #sendThinking(Boolean)})
+         * will also be stored and returned inside the {@link AiMessage#attributes()}.
          * <p>
          * Please note that {@link AiMessage#thinking()} stays empty when the API returns no thinking text,
          * which is the default for recent Claude models. See {@link #thinkingDisplay(String)}.
@@ -692,8 +693,17 @@ public class AnthropicChatModel implements ChatModel {
          * Controls whether to send thinking/reasoning text to the LLM in follow-up requests.
          * <p>
          * Enabled by default.
-         * If enabled, the contents of {@link AiMessage#thinking()} will be sent in the API request.
-         * If enabled, thinking signatures (inside the {@link AiMessage#attributes()}) will also be sent.
+         * If enabled, an {@link AiMessage} with thinking is sent back exactly as the API returned it:
+         * all its content blocks (thinking, text, tool calls, server tool calls and their results),
+         * in their original order.
+         * They are taken from the {@code "content_blocks"} attribute (see {@link AiMessage#attributes()})
+         * that is set when {@link #returnThinking(Boolean)} is enabled.
+         * If the text, thinking or tool calls of the message were changed after it was received,
+         * the message is sent with its current text and tool calls, but without its thinking,
+         * because the API rejects changed thinking.
+         * For messages without the {@code "content_blocks"} attribute, {@link AiMessage#thinking()} is sent
+         * together with the signature from the {@code "thinking_signature"} attribute.
+         * A thinking block without a signature is not sent, because the API rejects it.
          *
          * @see #thinkingType(String)
          * @see #thinkingBudgetTokens(Integer)

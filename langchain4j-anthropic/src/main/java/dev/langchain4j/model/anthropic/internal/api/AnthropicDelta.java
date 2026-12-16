@@ -5,6 +5,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 
 import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
 
+import java.util.Map;
+
 @JsonInclude(NON_NULL)
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class AnthropicDelta {
@@ -16,6 +18,7 @@ public class AnthropicDelta {
     public String thinking;
     public String signature;
     public String data;
+    public Map<String, Object> citation;
 
     // when AnthropicStreamingData.type = "message_delta"
     public String stopReason;
