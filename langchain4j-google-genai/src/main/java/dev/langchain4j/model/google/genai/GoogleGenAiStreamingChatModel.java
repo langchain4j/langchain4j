@@ -219,9 +219,18 @@ public class GoogleGenAiStreamingChatModel implements StreamingChatModel {
                         return;
                     }
                     trackingHandler.resetMappingTracking();
-                    lastChunk = chunk;
                     ChatResponse partialResponse = GoogleGenAiContentMapper.toChatResponse(
                             chunk, modelName, returnThinking, includeCodeExecutionOutput, textBuilder);
+                    // Keep the block reason from the first chunk even when usage arrives separately.
+                    if (finishReason == FinishReason.CONTENT_FILTER
+                            && chunk.candidates().orElse(List.of()).isEmpty()) {
+                        if (chunk.usageMetadata().isPresent()) {
+                            tokenUsage = partialResponse.tokenUsage();
+                        }
+                        onUnmappedRawEvent(trackingHandler, chunk);
+                        continue;
+                    }
+                    lastChunk = chunk;
                     AiMessage aiMessage = partialResponse.aiMessage();
 
                     if (aiMessage.attributes() != null

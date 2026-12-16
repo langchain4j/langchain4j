@@ -14,6 +14,7 @@ import com.google.genai.types.ExecutableCode;
 import com.google.genai.types.FunctionCall;
 import com.google.genai.types.FunctionResponse;
 import com.google.genai.types.GenerateContentResponse;
+import com.google.genai.types.GenerateContentResponsePromptFeedback;
 import com.google.genai.types.Outcome;
 import com.google.genai.types.Part;
 import com.google.genai.types.Transcription;
@@ -327,12 +328,14 @@ class GoogleGenAiContentMapper {
         GoogleGenAiTokenUsage usage = toTokenUsage(response);
 
         if (candidates.isEmpty()) {
+            boolean blocked = isPromptBlocked(response);
             return ChatResponse.builder()
-                    .aiMessage(AiMessage.from("Empty response"))
+                    .aiMessage(AiMessage.from(blocked ? "" : "Empty response"))
                     .metadata(GoogleGenAiChatResponseMetadata.builder()
                             .modelName(modelName)
                             .tokenUsage(usage)
-                            .finishReason(FinishReason.OTHER)
+                            .finishReason(blocked ? FinishReason.CONTENT_FILTER : FinishReason.OTHER)
+                            .rawResponse(blocked ? response : null)
                             .build())
                     .build();
         }
@@ -458,6 +461,17 @@ class GoogleGenAiContentMapper {
                 .build();
 
         return ChatResponse.builder().aiMessage(aiMessage).metadata(metadata).build();
+    }
+
+    private static boolean isPromptBlocked(GenerateContentResponse response) {
+        // The SDK maps unknown reasons to its unspecified enum, so check the original wire value.
+        String reason = response.promptFeedback()
+                .flatMap(GenerateContentResponsePromptFeedback::blockReason)
+                .map(value -> value.toString().strip())
+                .orElse("");
+        return !reason.isEmpty()
+                && !"BLOCK_REASON_UNSPECIFIED".equals(reason)
+                && !"BLOCKED_REASON_UNSPECIFIED".equals(reason);
     }
 
     private static boolean isServerSideToolPart(Part part) {
@@ -622,7 +636,8 @@ class GoogleGenAiContentMapper {
 
     private static Part getPart(URI url, String mimeType, String base64data, byte[] binaryData) {
         if (binaryData == null && base64data == null && url != null) {
-            if (url.getScheme() == null || !URL_SCHEMES_PASSED_ON.contains(url.getScheme().toLowerCase(Locale.ROOT))) {
+            if (url.getScheme() == null
+                    || !URL_SCHEMES_PASSED_ON.contains(url.getScheme().toLowerCase(Locale.ROOT))) {
                 throw new UnsupportedFeatureException(URL_NOT_SUPPORTED);
             }
             return fromMimeTypeAndData(getOrDefault(mimeType, () -> detectMimeType(url)), url);
