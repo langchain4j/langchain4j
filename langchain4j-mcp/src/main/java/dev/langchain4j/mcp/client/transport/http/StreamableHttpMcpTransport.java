@@ -287,6 +287,12 @@ public class StreamableHttpMcpTransport implements McpTransport {
                 if (uri != null) {
                     builder.addHeader("Mcp-Name", McpHeaderEncoding.encode(uri));
                 }
+            } else if ("tasks/get".equals(method) || "tasks/cancel".equals(method)) {
+                // the Tasks extension requires Mcp-Name to carry the task id
+                String taskId = text(params, "taskId");
+                if (taskId != null) {
+                    builder.addHeader("Mcp-Name", McpHeaderEncoding.encode(taskId));
+                }
             }
             // Mcp-Param headers from context
             if (callContext.mcpParamHeaders() != null) {
