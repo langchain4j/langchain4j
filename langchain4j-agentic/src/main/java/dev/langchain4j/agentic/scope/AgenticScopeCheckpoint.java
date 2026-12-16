@@ -8,7 +8,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Describes a saved copy of an {@link AgenticScope} that its store kept, instead of replacing it with the next one. The
- * checkpoints of a scope are its history: {@link AgenticScope#checkpoints()} lists them,
+ * checkpoints of a scope are its history: {@link AgenticScope#history()} lists them all,
+ * {@link AgenticScope#checkpoints()} the ones that led to what the scope holds now,
  * {@link AgenticScope#rollback(long)} puts the scope back to one of them, and
  * {@link AgenticScope#fork(long, Object)} creates another scope from one of them.
  * <p>

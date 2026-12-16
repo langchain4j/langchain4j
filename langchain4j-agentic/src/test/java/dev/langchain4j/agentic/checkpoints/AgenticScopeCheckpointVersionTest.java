@@ -120,7 +120,7 @@ class AgenticScopeCheckpointVersionTest {
     }
 
     private static long checkpointAfter(AgenticScope scope, String agentName) {
-        return scope.checkpoints().stream()
+        return scope.history().stream()
                 .filter(checkpoint -> agentName.equals(checkpoint.agentName()))
                 .findFirst()
                 .orElseThrow()
@@ -128,7 +128,7 @@ class AgenticScopeCheckpointVersionTest {
     }
 
     private static List<String> described(AgenticScope scope) {
-        return scope.checkpoints().stream()
+        return scope.history().stream()
                 .map(checkpoint ->
                         checkpoint.event() + (checkpoint.agentName() == null ? "" : " " + checkpoint.agentName()))
                 .toList();
@@ -143,7 +143,7 @@ class AgenticScopeCheckpointVersionTest {
         AgenticScope scope = workflow.getAgenticScope("id");
         assertThat(described(scope))
                 .containsExactly("CREATED", "AGENT_COMPLETED draft", "AGENT_COMPLETED edit", "CALL_ENDED");
-        for (AgenticScopeCheckpoint checkpoint : scope.checkpoints()) {
+        for (AgenticScopeCheckpoint checkpoint : scope.history()) {
             assertThat(store.loadCheckpoint(key("id"), checkpoint.id()).orElseThrow().version())
                     .as("version of the copy kept as checkpoint %s", checkpoint.id())
                     .isEqualTo(checkpoint.id());

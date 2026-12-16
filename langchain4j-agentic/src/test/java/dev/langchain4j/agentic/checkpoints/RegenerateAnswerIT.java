@@ -5,7 +5,8 @@ import static dev.langchain4j.agentic.Models.plannerModel;
 import static dev.langchain4j.agentic.checkpoints.CheckpointITSupport.agentsOf;
 import static dev.langchain4j.agentic.checkpoints.CheckpointITSupport.conversationOf;
 import static dev.langchain4j.agentic.checkpoints.CheckpointITSupport.described;
-import static dev.langchain4j.agentic.checkpoints.CheckpointITSupport.first;
+import static dev.langchain4j.agentic.checkpoints.CheckpointITSupport.endOfThePreviousCall;
+import static dev.langchain4j.agentic.checkpoints.CheckpointITSupport.last;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.agentic.Agent;
@@ -123,7 +124,7 @@ class RegenerateAnswerIT {
         assertThat(((ChatMemoryAccess) legalExpert).getChatMemory("Mario").messages()).hasSize(2);
 
         // back to the end of the first turn: the second one never happened
-        scope.rollback(first(scope, Event.CALL_ENDED).id());
+        scope.rollback(endOfThePreviousCall(scope).id());
 
         assertThat(scope.readState("response")).isEqualTo(firstAnswer);
         assertThat(((ChatMemoryAccess) legalExpert).getChatMemory("Mario")).isNull();
@@ -141,9 +142,9 @@ class RegenerateAnswerIT {
         assertThat(newAnswer).isNotBlank();
 
         // the discarded turn is still in the history, before the rollback
-        List<AgenticScopeCheckpoint> history = scope.checkpoints();
+        List<AgenticScopeCheckpoint> history = scope.history();
         System.out.println("History: " + described(history));
-        int rollback = history.indexOf(first(scope, Event.ROLLED_BACK));
+        int rollback = history.indexOf(last(scope, Event.ROLLED_BACK));
         assertThat(history.subList(0, rollback)).extracting(AgenticScopeCheckpoint::agentName).contains("legal");
         assertThat(history.subList(rollback, history.size()))
                 .extracting(AgenticScopeCheckpoint::agentName)
@@ -187,7 +188,7 @@ class RegenerateAnswerIT {
                 .contains("sue my neighbor");
         AgenticScope scope = supervisor.getAgenticScope("Mario");
 
-        scope.rollback(first(scope, Event.CALL_ENDED).id());
+        scope.rollback(endOfThePreviousCall(scope).id());
         int plannerRequestsBeforeTheNewTurn = plannerRequests(recordedPlannerRequests).size();
         String newAnswer = supervisor.ask("Mario", NEW_QUESTION);
         System.out.println("New answer of the supervisor: " + newAnswer);

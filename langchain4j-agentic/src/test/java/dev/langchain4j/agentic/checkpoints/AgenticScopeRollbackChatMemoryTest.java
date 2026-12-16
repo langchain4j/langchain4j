@@ -166,7 +166,7 @@ class AgenticScopeRollbackChatMemoryTest {
 
     /** The id of the checkpoint that ended the first call on the scope. */
     private static long endOfTheFirstCall(AgenticScope scope) {
-        return scope.checkpoints().stream()
+        return scope.history().stream()
                 .filter(checkpoint -> checkpoint.event() == Event.CALL_ENDED)
                 .findFirst()
                 .orElseThrow()
@@ -310,7 +310,7 @@ class AgenticScopeRollbackChatMemoryTest {
         conversation.ask(MEMORY_ID, "two");
         AgenticScope scope = conversation.getAgenticScope(MEMORY_ID);
         List<Event> history =
-                scope.checkpoints().stream().map(AgenticScopeCheckpoint::event).toList();
+                scope.history().stream().map(AgenticScopeCheckpoint::event).toList();
         List<String> invocations = scope.agentInvocations().stream()
                 .map(invocation -> String.valueOf(invocation.output()))
                 .toList();
@@ -325,7 +325,7 @@ class AgenticScopeRollbackChatMemoryTest {
         assertThat(scope.contextAsConversation()).contains("two");
         assertThat(scope.agentInvocations().stream().map(invocation -> String.valueOf(invocation.output())))
                 .containsExactlyElementsOf(invocations);
-        assertThat(scope.checkpoints()).extracting(AgenticScopeCheckpoint::event).containsExactlyElementsOf(history);
+        assertThat(scope.history()).extracting(AgenticScopeCheckpoint::event).containsExactlyElementsOf(history);
         assertThat(store.load(new AgenticScopeKey(Conversation.class.getName(), MEMORY_ID))
                         .orElseThrow()
                         .readState("answer"))
@@ -360,7 +360,7 @@ class AgenticScopeRollbackChatMemoryTest {
 
         // the scope is rolled back, in memory and in the store, and says so in its history: only the chat memory of
         // its agent is not the one of the checkpoint yet
-        AgenticScopeCheckpoint last = scope.checkpoints().get(scope.checkpoints().size() - 1);
+        AgenticScopeCheckpoint last = scope.checkpoints().get(0);
         assertThat(last.event()).isEqualTo(Event.ROLLED_BACK);
         assertThat(last.source().checkpointId()).isEqualTo(endOfTheFirstCall);
         assertThat(scope.readState("answer")).isEqualTo("answer to one");
@@ -443,7 +443,7 @@ class AgenticScopeRollbackChatMemoryTest {
 
         // and the same fork goes through once the chat memory store is back
         AgenticScope fork = scope.fork(endOfTheFirstCall(scope), "fork");
-        assertThat(fork.checkpoints()).extracting(AgenticScopeCheckpoint::event).containsExactly(Event.FORKED);
+        assertThat(fork.history()).extracting(AgenticScopeCheckpoint::event).containsExactly(Event.FORKED);
         assertThat(texts(chatMemoryStoreOfTheFirst.getMessages("fork"))).containsExactly("one", "answer to one");
         assertThat(texts(chatMemoryStoreOfTheSecond.getMessages("fork"))).containsExactly("one", "answer to one");
     }
@@ -505,7 +505,7 @@ class AgenticScopeRollbackChatMemoryTest {
         conversation.ask(MEMORY_ID, "one");
         conversation.ask(MEMORY_ID, "two");
         AgenticScope scope = conversation.getAgenticScope(MEMORY_ID);
-        long endOfTheSecondCall = scope.checkpoints().get(scope.checkpoints().size() - 1).id();
+        long endOfTheSecondCall = scope.checkpoints().get(0).id();
         scope.rollback(endOfTheFirstCall(scope));
 
         scope.rollback(endOfTheSecondCall);
@@ -638,7 +638,7 @@ class AgenticScopeRollbackChatMemoryTest {
         conversation.ask(MEMORY_ID, "one");
         assertThatThrownBy(() -> conversation.ask(MEMORY_ID, "fail")).hasRootCauseMessage("the model failed");
         AgenticScope scope = conversation.getAgenticScope(MEMORY_ID);
-        AgenticScopeCheckpoint failure = scope.checkpoints().get(scope.checkpoints().size() - 1);
+        AgenticScopeCheckpoint failure = scope.checkpoints().get(0);
         assertThat(failure.event()).isEqualTo(Event.CALL_FAILED);
 
         scope.rollback(failure.id());
@@ -667,7 +667,7 @@ class AgenticScopeRollbackChatMemoryTest {
                 .contains("\"chatMemories\"")
                 .contains("answer to one"));
         AgenticScope scope = conversation.getAgenticScope(MEMORY_ID);
-        long afterTheFirstAnswer = scope.checkpoints().get(scope.checkpoints().size() - 1).id();
+        long afterTheFirstAnswer = scope.checkpoints().get(0).id();
         conversation.ask(MEMORY_ID, "two");
         await().atMost(10, SECONDS).untilAsserted(() -> assertThat(
                         AgenticScopeSerializer.toJson(store.load(key).orElseThrow()))
@@ -738,7 +738,7 @@ class AgenticScopeRollbackChatMemoryTest {
     }
 
     private static long checkpointAfter(AgenticScope scope, String agentName) {
-        return scope.checkpoints().stream()
+        return scope.history().stream()
                 .filter(checkpoint -> checkpoint.event() == Event.AGENT_COMPLETED
                         && agentName.equals(checkpoint.agentName()))
                 .findFirst()

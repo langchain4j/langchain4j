@@ -80,7 +80,7 @@ class ForkWhatIfIT {
         AgenticScope origin = storyWriter.getAgenticScope("comedy");
         AgenticScopeCheckpoint afterTheDraft = checkpointAfter(origin, "writer");
         Map<String, Object> stateOfTheOrigin = Map.copyOf(origin.state());
-        List<AgenticScopeCheckpoint> historyOfTheOrigin = origin.checkpoints();
+        List<AgenticScopeCheckpoint> historyOfTheOrigin = origin.history();
 
         // three forks of the checkpoint after the draft, each going on in its own style
         List<String> styles = List.of("horror", "noir", "fairy tale");
@@ -113,7 +113,7 @@ class ForkWhatIfIT {
             // each fork has the draft of the origin, and a history of its own that starts from the fork
             AgenticScope fork = storyWriter.getAgenticScope(style);
             assertThat(fork.readState("style")).isEqualTo(style);
-            List<AgenticScopeCheckpoint> history = fork.checkpoints();
+            List<AgenticScopeCheckpoint> history = fork.history();
             assertThat(history.get(0).event()).isEqualTo(Event.FORKED);
             assertThat(history.get(0).source())
                     .isEqualTo(AgenticScopeCheckpoint.Source.from("comedy", afterTheDraft.id()));
@@ -124,6 +124,6 @@ class ForkWhatIfIT {
 
         // the origin is what it was
         assertThat(origin.state()).isEqualTo(stateOfTheOrigin);
-        assertThat(origin.checkpoints()).isEqualTo(historyOfTheOrigin);
+        assertThat(origin.history()).isEqualTo(historyOfTheOrigin);
     }
 }

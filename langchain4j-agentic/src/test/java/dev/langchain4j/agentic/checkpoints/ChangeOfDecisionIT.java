@@ -3,7 +3,7 @@ package dev.langchain4j.agentic.checkpoints;
 import static dev.langchain4j.agentic.Models.baseModel;
 import static dev.langchain4j.agentic.checkpoints.CheckpointITSupport.agentsOf;
 import static dev.langchain4j.agentic.checkpoints.CheckpointITSupport.described;
-import static dev.langchain4j.agentic.checkpoints.CheckpointITSupport.first;
+import static dev.langchain4j.agentic.checkpoints.CheckpointITSupport.last;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -122,7 +122,7 @@ class ChangeOfDecisionIT {
         assertThat(confirmation).containsIgnoringCase("confirmed");
 
         // the approval is overruled: back to where the workflow was waiting for it
-        AgenticScopeCheckpoint suspension = first(scope, Event.SUSPENDED);
+        AgenticScopeCheckpoint suspension = last(scope, Event.SUSPENDED);
         scope.rollback(suspension.id());
 
         assertThat(scope.pendingResponseIds()).containsExactly("decision-of-the-manager");
@@ -140,9 +140,9 @@ class ChangeOfDecisionIT {
         assertThat(agentsOf(executions.get(1))).contains("rejection").doesNotContain("assessor", "fulfilment");
 
         // the history has both decisions, the first one before the rollback
-        List<AgenticScopeCheckpoint> history = scope.checkpoints();
+        List<AgenticScopeCheckpoint> history = scope.history();
         System.out.println("History: " + described(history));
-        AgenticScopeCheckpoint rollback = first(scope, Event.ROLLED_BACK);
+        AgenticScopeCheckpoint rollback = last(scope, Event.ROLLED_BACK);
         assertThat(rollback.source()).isEqualTo(AgenticScopeCheckpoint.Source.from("order-42", suspension.id()));
         int rolledBackAt = history.indexOf(rollback);
         assertThat(history.subList(0, rolledBackAt))

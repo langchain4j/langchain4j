@@ -96,7 +96,7 @@ class TimeTravelIT {
                 + ", of the one after the rollback: " + tokensOf(executions.get(1)));
 
         // the history keeps what was discarded, then the rollback and the steps that followed it
-        List<AgenticScopeCheckpoint> history = scope.checkpoints();
+        List<AgenticScopeCheckpoint> history = scope.history();
         System.out.println("History: " + described(history));
         AgenticScopeCheckpoint rollback = history.stream()
                 .filter(checkpoint -> checkpoint.event() == Event.ROLLED_BACK)
@@ -106,5 +106,14 @@ class TimeTravelIT {
         List<AgenticScopeCheckpoint> afterTheRollback = history.subList(history.indexOf(rollback) + 1, history.size());
         assertThat(afterTheRollback).extracting(AgenticScopeCheckpoint::agentName).contains("scorer").doesNotContain("writer");
         assertThat(afterTheRollback).last().extracting(AgenticScopeCheckpoint::event).isEqualTo(Event.CALL_ENDED);
+
+        // the checkpoints are the ones that led to the reviewed story, from the last: nothing of what was discarded
+        System.out.println("Checkpoints: " + described(scope.checkpoints()));
+        assertThat(scope.checkpoints()).first().isEqualTo(history.get(history.size() - 1));
+        assertThat(scope.checkpoints())
+                .contains(rollback, afterTheDraft)
+                .containsAll(afterTheRollback)
+                .doesNotContainAnyElementsOf(
+                        history.subList(history.indexOf(afterTheDraft) + 1, history.indexOf(rollback)));
     }
 }

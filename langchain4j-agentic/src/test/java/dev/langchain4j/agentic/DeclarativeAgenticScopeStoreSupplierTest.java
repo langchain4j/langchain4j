@@ -194,7 +194,7 @@ class DeclarativeAgenticScopeStoreSupplierTest {
         system.run("m1", "one");
         AgenticScope scope = system.getAgenticScope("m1");
         AgenticScopeCheckpoint endOfTheFirstCall =
-                scope.checkpoints().get(scope.checkpoints().size() - 1);
+                scope.checkpoints().get(0);
         assertThat(endOfTheFirstCall.event()).isEqualTo(Event.CALL_ENDED);
         system.run("m1", "two");
         assertThat(scope.readState("shouted")).isEqualTo("TWO");

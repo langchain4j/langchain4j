@@ -9,6 +9,8 @@ import dev.langchain4j.Internal;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -166,13 +168,41 @@ public class AgenticScopeRegistry {
     }
 
     /**
-     * @return the checkpoints that the store holds for the given scope, oldest first, or an empty list when the
+     * @return all the checkpoints that the store holds for the given scope, oldest first, or an empty list when the
      *         scope has no history
      */
-    List<AgenticScopeCheckpoint> checkpoints(DefaultAgenticScope agenticScope) {
+    List<AgenticScopeCheckpoint> history(DefaultAgenticScope agenticScope) {
         return store instanceof AgenticScopeCheckpointStore checkpointStore && agenticScope.isPersistent()
-                ? checkpointStore.checkpoints(new AgenticScopeKey(agentId, agenticScope.memoryId()))
+                ? checkpointStore.checkpoints(new AgenticScopeKey(agentId, agenticScope.memoryId())).stream()
+                        .sorted(Comparator.comparingLong(AgenticScopeCheckpoint::id))
+                        .toList()
                 : List.of();
+    }
+
+    /**
+     * Walks the history of the given scope back from its last checkpoint. One recording a rollback holds the content of
+     * its source, so what led to it is what led to that source, and the checkpoints between the two were discarded.
+     *
+     * @return the checkpoints that led to what the given scope holds now and that it can be rolled back to, newest
+     *         first, or an empty list when the scope has no history
+     */
+    List<AgenticScopeCheckpoint> checkpoints(DefaultAgenticScope agenticScope) {
+        List<AgenticScopeCheckpoint> history = history(agenticScope);
+        List<AgenticScopeCheckpoint> checkpoints = new ArrayList<>();
+        long lastNotDiscarded = Long.MAX_VALUE;
+        for (int i = history.size() - 1; i >= 0; i--) {
+            AgenticScopeCheckpoint checkpoint = history.get(i);
+            if (checkpoint.id() > lastNotDiscarded) {
+                continue;
+            }
+            if (compensatedBy(history, checkpoint.id()) == null) {
+                checkpoints.add(checkpoint);
+            }
+            if (checkpoint.event() == Event.ROLLED_BACK && checkpoint.source() != null) {
+                lastNotDiscarded = checkpoint.source().checkpointId();
+            }
+        }
+        return List.copyOf(checkpoints);
     }
 
     /**
@@ -264,32 +294,42 @@ public class AgenticScopeRegistry {
                 .loadCheckpoint(key, checkpointId)
                 .orElseThrow(() -> new IllegalArgumentException("The AgenticScope '" + agenticScope.memoryId()
                         + "' has no checkpoint with id " + checkpointId + ": its store holds the checkpoints "
-                        + checkpointStore.checkpoints(key).stream()
+                        + history(agenticScope).stream()
                                 .map(AgenticScopeCheckpoint::id)
                                 .toList()));
-        checkNotCompensated(checkpointStore.checkpoints(key), checkpointId, operation);
+        checkNotCompensated(history(agenticScope), checkpointId, operation);
         content.attach(this);
         return content;
     }
 
     /**
-     * Refuses a checkpoint of a call that failed and compensated the tools of its agents, when it can hold the result
-     * of one of those agents: the call that goes on from there would not invoke that agent again, while what its
-     * tools did was undone.
+     * Refuses a checkpoint holding the result of an agent whose tools were compensated: the call that goes on from
+     * there would not invoke that agent again, while what its tools did was undone.
      */
     private static void checkNotCompensated(
-            List<AgenticScopeCheckpoint> checkpoints, long checkpointId, String operation) {
-        for (AgenticScopeCheckpoint failure : checkpoints) {
-            Long compensatedSince = failure.compensatedSince();
-            if (compensatedSince != null && compensatedSince < checkpointId && checkpointId < failure.id()) {
-                throw new IllegalArgumentException("Cannot " + operation + ": the call that it belongs to failed, at"
-                        + " the checkpoint " + failure.id() + ", and the tools that its agents had called after the"
-                        + " checkpoint " + compensatedSince + " were compensated. The agents that had completed would"
-                        + " not be invoked again, while what their tools did was undone. Use the checkpoint "
-                        + compensatedSince + ", saved before those tools were called, or the checkpoint "
-                        + failure.id() + ", to start a new call.");
-            }
+            List<AgenticScopeCheckpoint> history, long checkpointId, String operation) {
+        AgenticScopeCheckpoint failure = compensatedBy(history, checkpointId);
+        if (failure != null) {
+            throw new IllegalArgumentException("Cannot " + operation + ": the call that it belongs to failed, at the"
+                    + " checkpoint " + failure.id() + ", and the tools that its agents had called after the checkpoint "
+                    + failure.compensatedSince() + " were compensated. The agents that had completed would not be"
+                    + " invoked again, while what their tools did was undone. Use the checkpoint "
+                    + failure.compensatedSince() + ", saved before those tools were called, or the checkpoint "
+                    + failure.id() + ", to start a new call.");
         }
+    }
+
+    /**
+     * @return the checkpoint of the failure that compensated the tools of an agent whose result the given checkpoint
+     *         can hold, or {@code null} when there is none
+     */
+    private static AgenticScopeCheckpoint compensatedBy(List<AgenticScopeCheckpoint> history, long checkpointId) {
+        return history.stream()
+                .filter(failure -> failure.compensatedSince() != null
+                        && failure.compensatedSince() < checkpointId
+                        && checkpointId < failure.id())
+                .findFirst()
+                .orElse(null);
     }
 
     private void restoreChatMemories(DefaultAgenticScope agenticScope) {

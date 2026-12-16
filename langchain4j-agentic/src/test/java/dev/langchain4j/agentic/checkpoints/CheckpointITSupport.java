@@ -54,7 +54,7 @@ final class CheckpointITSupport {
                         .sum();
     }
 
-    /** The first checkpoint taken after the agent with the given name completed. */
+    /** The last checkpoint taken after the agent with the given name completed. */
     static AgenticScopeCheckpoint checkpointAfter(AgenticScope scope, String agentName) {
         return scope.checkpoints().stream()
                 .filter(checkpoint -> checkpoint.event() == Event.AGENT_COMPLETED
@@ -63,9 +63,18 @@ final class CheckpointITSupport {
                 .orElseThrow();
     }
 
-    static AgenticScopeCheckpoint first(AgenticScope scope, Event event) {
+    static AgenticScopeCheckpoint last(AgenticScope scope, Event event) {
         return scope.checkpoints().stream()
                 .filter(checkpoint -> checkpoint.event() == event)
+                .findFirst()
+                .orElseThrow();
+    }
+
+    /** The checkpoint that ended the call before the last one. */
+    static AgenticScopeCheckpoint endOfThePreviousCall(AgenticScope scope) {
+        return scope.checkpoints().stream()
+                .filter(checkpoint -> checkpoint.event() == Event.CALL_ENDED)
+                .skip(1)
                 .findFirst()
                 .orElseThrow();
     }

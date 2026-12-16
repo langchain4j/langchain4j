@@ -102,7 +102,7 @@ class AgenticScopeRollbackTest {
     }
 
     private static AgenticScopeCheckpoint last(AgenticScope scope, Event event, String agentName) {
-        return scope.checkpoints().stream()
+        return scope.history().stream()
                 .filter(checkpoint -> checkpoint.event() == event
                         && (agentName == null || agentName.equals(checkpoint.agentName())))
                 .reduce((first, second) -> second)
@@ -197,7 +197,7 @@ class AgenticScopeRollbackTest {
         workflow.run(MEMORY_ID, "one");
         workflow.run(MEMORY_ID, "two");
         AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
-        long endOfTheFirstCall = scope.checkpoints().stream()
+        long endOfTheFirstCall = scope.history().stream()
                 .filter(checkpoint -> checkpoint.event() == Event.CALL_ENDED)
                 .findFirst()
                 .orElseThrow()
@@ -238,7 +238,7 @@ class AgenticScopeRollbackTest {
         AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
         assertThat(runs).containsExactly("a", "b", "a", "b", "a", "b");
         // the checkpoint after the agent a of the second iteration
-        long middle = scope.checkpoints().stream()
+        long middle = scope.history().stream()
                 .filter(checkpoint -> "a".equals(checkpoint.agentName()))
                 .skip(1)
                 .findFirst()
@@ -304,7 +304,7 @@ class AgenticScopeRollbackTest {
         workflow.run(MEMORY_ID, "in");
         AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
         assertThat(runs).containsExactly("a", "b", "c", "b", "c");
-        long firstIteration = scope.checkpoints().stream()
+        long firstIteration = scope.history().stream()
                 .filter(checkpoint -> "b".equals(checkpoint.agentName()))
                 .findFirst()
                 .orElseThrow()
@@ -362,7 +362,7 @@ class AgenticScopeRollbackTest {
 
         scope.rollback(2);
 
-        assertThat(described(scope.checkpoints()))
+        assertThat(described(scope.history()))
                 .containsExactly(
                         "1 CREATED",
                         "2 AGENT_COMPLETED a",
@@ -370,7 +370,7 @@ class AgenticScopeRollbackTest {
                         "4 AGENT_COMPLETED c",
                         "5 CALL_ENDED",
                         "6 ROLLED_BACK");
-        assertThat(scope.checkpoints().get(5).source())
+        assertThat(scope.history().get(5).source())
                 .isEqualTo(AgenticScopeCheckpoint.Source.from(MEMORY_ID, 2));
         assertThat(scope.hasState("c")).isFalse();
 
@@ -378,11 +378,95 @@ class AgenticScopeRollbackTest {
         scope.rollback(5);
 
         assertThat(scope.readState("c")).isEqualTo("c(b(a(in)))");
-        assertThat(scope.checkpoints()).last().satisfies(checkpoint -> {
+        assertThat(scope.history()).last().satisfies(checkpoint -> {
             assertThat(checkpoint.id()).isEqualTo(7);
             assertThat(checkpoint.event()).isEqualTo(Event.ROLLED_BACK);
             assertThat(checkpoint.source()).isEqualTo(AgenticScopeCheckpoint.Source.from(MEMORY_ID, 5));
         });
+    }
+
+    @Test
+    void checkpoints_are_listed_from_the_newest_without_the_steps_that_a_rollback_discarded() {
+        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore());
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        assertThat(described(scope.checkpoints()))
+                .containsExactly(
+                        "5 CALL_ENDED", "4 AGENT_COMPLETED c", "3 AGENT_COMPLETED b", "2 AGENT_COMPLETED a", "1 CREATED");
+
+        scope.rollback(2);
+        assertThat(described(scope.checkpoints()))
+                .containsExactly("6 ROLLED_BACK", "2 AGENT_COMPLETED a", "1 CREATED");
+
+        workflow.run(MEMORY_ID, "in");
+        assertThat(described(scope.checkpoints()))
+                .containsExactly(
+                        "9 CALL_ENDED",
+                        "8 AGENT_COMPLETED c",
+                        "7 AGENT_COMPLETED b",
+                        "6 ROLLED_BACK",
+                        "2 AGENT_COMPLETED a",
+                        "1 CREATED");
+        assertThat(scope.history())
+                .extracting(AgenticScopeCheckpoint::id)
+                .containsExactly(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L);
+
+        // undoing the rollback gives the discarded steps back, and discards the ones that followed it
+        scope.rollback(5);
+        assertThat(described(scope.checkpoints()))
+                .containsExactly(
+                        "10 ROLLED_BACK",
+                        "5 CALL_ENDED",
+                        "4 AGENT_COMPLETED c",
+                        "3 AGENT_COMPLETED b",
+                        "2 AGENT_COMPLETED a",
+                        "1 CREATED");
+
+        // also through another rollback: what led to it is what led to its source
+        scope.rollback(7);
+        assertThat(described(scope.checkpoints()))
+                .containsExactly(
+                        "11 ROLLED_BACK",
+                        "7 AGENT_COMPLETED b",
+                        "6 ROLLED_BACK",
+                        "2 AGENT_COMPLETED a",
+                        "1 CREATED");
+    }
+
+    @Test
+    void end_of_the_previous_call_is_never_the_one_of_a_discarded_call() {
+        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore());
+        workflow.run(MEMORY_ID, "one");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        for (String second : List.of("two", "another two", "yet another two")) {
+            assertThat(workflow.run(MEMORY_ID, second)).isEqualTo("c(b(a(" + second + ")))");
+
+            scope.rollback(scope.checkpoints().stream()
+                    .filter(checkpoint -> checkpoint.event() == Event.CALL_ENDED)
+                    .skip(1)
+                    .findFirst()
+                    .orElseThrow()
+                    .id());
+
+            assertThat(scope.readState("c")).isEqualTo("c(b(a(one)))");
+        }
+    }
+
+    @Test
+    void discarded_steps_are_not_listed_also_when_the_store_discarded_the_checkpoint_rolled_back_to() {
+        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore(4));
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        scope.rollback(3);
+        assertThat(described(scope.checkpoints()))
+                .containsExactly("6 ROLLED_BACK", "3 AGENT_COMPLETED b", "1 CREATED");
+
+        workflow.run(MEMORY_ID, "in");
+
+        assertThat(described(scope.history()))
+                .containsExactly("1 CREATED", "5 CALL_ENDED", "6 ROLLED_BACK", "8 CALL_ENDED");
+        assertThat(described(scope.checkpoints())).containsExactly("8 CALL_ENDED", "6 ROLLED_BACK", "1 CREATED");
     }
 
     @Test
@@ -397,7 +481,7 @@ class AgenticScopeRollbackTest {
                 .hasMessageContaining("[1, 2, 3, 4, 5]");
 
         assertThat(scope.readState("c")).isEqualTo("c(b(a(in)))");
-        assertThat(scope.checkpoints()).hasSize(5);
+        assertThat(scope.history()).hasSize(5);
     }
 
     @Test
@@ -405,7 +489,7 @@ class AgenticScopeRollbackTest {
         Workflow workflow = threeSteps(new InMemoryAgenticScopeStore(3));
         workflow.run(MEMORY_ID, "in");
         AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
-        assertThat(scope.checkpoints()).extracting(AgenticScopeCheckpoint::id).doesNotContain(2L);
+        assertThat(scope.history()).extracting(AgenticScopeCheckpoint::id).doesNotContain(2L);
 
         assertThatThrownBy(() -> scope.rollback(2))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -468,7 +552,7 @@ class AgenticScopeRollbackTest {
         assertThat(refusal.get())
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("while a call of the root agent is running on it");
-        assertThat(workflow.getAgenticScope(MEMORY_ID).checkpoints())
+        assertThat(workflow.getAgenticScope(MEMORY_ID).history())
                 .extracting(AgenticScopeCheckpoint::event)
                 .doesNotContain(Event.ROLLED_BACK);
     }
@@ -580,13 +664,13 @@ class AgenticScopeRollbackTest {
     }
 
     private static void assertRollbackRefused(AgenticScope scope, long checkpointId) {
-        List<AgenticScopeCheckpoint> history = scope.checkpoints();
+        List<AgenticScopeCheckpoint> history = scope.history();
         assertThatThrownBy(() -> scope.rollback(checkpointId))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Cannot roll back the AgenticScope '" + MEMORY_ID + "' to its checkpoint "
                         + checkpointId + ":")
                 .hasMessageContaining("compensated");
-        assertThat(scope.checkpoints()).as("nothing changed").isEqualTo(history);
+        assertThat(scope.history()).as("nothing changed").isEqualTo(history);
     }
 
     /**
@@ -601,16 +685,19 @@ class AgenticScopeRollbackTest {
         assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).hasRootCauseMessage("the bank is closed");
         AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
         assertThat(effects).as("the withdrawal was compensated").isEmpty();
-        assertThat(described(scope.checkpoints()))
+        assertThat(described(scope.history()))
                 .containsExactly(
                         "1 CREATED",
                         "2 AGENT_COMPLETED check",
                         "3 AGENT_COMPLETED withdraw",
                         "4 AGENT_COMPLETED notify",
                         "5 CALL_FAILED");
-        assertThat(scope.checkpoints())
+        assertThat(scope.history())
                 .extracting(AgenticScopeCheckpoint::compensatedSince)
                 .containsExactly(null, null, null, null, 2L);
+        assertThat(described(scope.checkpoints()))
+                .containsExactly("5 CALL_FAILED", "2 AGENT_COMPLETED check", "1 CREATED");
+        assertThat(lastGoodStep(scope)).isEqualTo(2);
 
         assertRollbackRefused(scope, 3);
         assertRollbackRefused(scope, 4);
@@ -631,6 +718,42 @@ class AgenticScopeRollbackTest {
         runs.clear();
         assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("deposit");
         assertThat(runs).containsExactly("deposit");
+    }
+
+    /** The checkpoint listed right after the one of the failure, as in the tutorial. */
+    private static long lastGoodStep(AgenticScope scope) {
+        return scope.checkpoints().stream()
+                .dropWhile(checkpoint -> checkpoint.event() != Event.CALL_FAILED)
+                .skip(1)
+                .findFirst()
+                .orElseThrow()
+                .id();
+    }
+
+    @Test
+    void last_good_step_is_the_end_of_the_previous_call_when_the_first_agent_of_the_failed_one_was_compensated() {
+        Workflow workflow = compensating(
+                new InMemoryAgenticScopeStore(), "deposit", stepWithTool("withdraw"), failingStep("deposit"));
+        failing.set(false);
+        workflow.run(MEMORY_ID, "first");
+        failing.set(true);
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "second")).hasRootCauseMessage("the bank is closed");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        assertThat(described(scope.checkpoints()))
+                .containsExactly(
+                        "6 CALL_FAILED",
+                        "4 CALL_ENDED",
+                        "3 AGENT_COMPLETED deposit",
+                        "2 AGENT_COMPLETED withdraw",
+                        "1 CREATED");
+        failing.set(false);
+        runs.clear();
+
+        assertThat(lastGoodStep(scope)).isEqualTo(4);
+        scope.rollback(4);
+
+        assertThat(workflow.run(MEMORY_ID, "second")).isEqualTo("deposit");
+        assertThat(runs).containsExactly("withdraw", "deposit");
     }
 
     @Test
@@ -673,6 +796,7 @@ class AgenticScopeRollbackTest {
         assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).hasRootCauseMessage("the bank is closed");
         AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
         assertThat(last(scope, Event.CALL_FAILED, null).compensatedSince()).isNull();
+        assertThat(lastGoodStep(scope)).isEqualTo(checkpointAfter(scope, "check"));
         failing.set(false);
         runs.clear();
 
@@ -811,7 +935,7 @@ class AgenticScopeRollbackTest {
         assertThat(restarted.getAgenticScope(MEMORY_ID).hasState("b")).isFalse();
         assertThat(restarted.run(MEMORY_ID, "in")).isEqualTo("c(b(a(in)))");
         assertThat(runs).containsExactly("b", "c");
-        assertThat(described(restarted.getAgenticScope(MEMORY_ID).checkpoints()))
+        assertThat(described(restarted.getAgenticScope(MEMORY_ID).history()))
                 .endsWith("6 ROLLED_BACK", "7 AGENT_COMPLETED b", "8 AGENT_COMPLETED c", "9 CALL_ENDED");
     }
 
@@ -907,7 +1031,7 @@ class AgenticScopeRollbackTest {
                         step("a", "input"),
                         AgenticServices.<Object>nonAiAgentBuilder(scope -> {
                                     runs.add("b");
-                                    if (scope.checkpoints().stream().noneMatch(checkpoint -> checkpoint.event() == Event.NAMED)) {
+                                    if (scope.history().stream().noneMatch(checkpoint -> checkpoint.event() == Event.NAMED)) {
                                         scope.checkpoint("inside b");
                                     }
                                     return "b(" + scope.readState("a") + ")";
@@ -921,7 +1045,7 @@ class AgenticScopeRollbackTest {
                 .build();
         workflow.run(MEMORY_ID, "in");
         AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
-        assertThat(described(scope.checkpoints()))
+        assertThat(described(scope.history()))
                 .containsExactly(
                         "1 CREATED",
                         "2 AGENT_COMPLETED a",
@@ -929,7 +1053,7 @@ class AgenticScopeRollbackTest {
                         "4 AGENT_COMPLETED b",
                         "5 AGENT_COMPLETED c",
                         "6 CALL_ENDED");
-        assertThat(scope.checkpoints().get(2).name()).isEqualTo("inside b");
+        assertThat(scope.history().get(2).name()).isEqualTo("inside b");
         runs.clear();
 
         scope.rollback(3);
@@ -952,7 +1076,7 @@ class AgenticScopeRollbackTest {
         assertThat(checkpoint.event()).isEqualTo(Event.NAMED);
         assertThat(checkpoint.name()).isEqualTo("with a note");
         assertThat(checkpoint.source()).isNull();
-        assertThat(scope.checkpoints()).last().isEqualTo(checkpoint);
+        assertThat(scope.history()).last().isEqualTo(checkpoint);
         assertThat(threeSteps(store).getAgenticScope(MEMORY_ID).readState("note")).isEqualTo("edited");
     }
 
@@ -966,7 +1090,7 @@ class AgenticScopeRollbackTest {
         AgenticScopeCheckpoint second = scope.checkpoint("same");
 
         assertThat(first.id()).isNotEqualTo(second.id());
-        assertThat(scope.checkpoints()).filteredOn(checkpoint -> "same".equals(checkpoint.name())).hasSize(2);
+        assertThat(scope.history()).filteredOn(checkpoint -> "same".equals(checkpoint.name())).hasSize(2);
         assertThatThrownBy(() -> scope.checkpoint(null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("cannot be null or blank");
@@ -1002,7 +1126,7 @@ class AgenticScopeRollbackTest {
         long whileRunning = checkpointAfter(scope, "b");
         release.countDown();
         await().atMost(10, SECONDS)
-                .until(() -> scope.checkpoints().stream().anyMatch(checkpoint -> checkpoint.event() == Event.ASYNC_COMPLETED));
+                .until(() -> scope.history().stream().anyMatch(checkpoint -> checkpoint.event() == Event.ASYNC_COMPLETED));
         // the asynchronous agent runs on its own thread, so it can start after b
         assertThat(runs).containsExactlyInAnyOrder("late", "b");
 

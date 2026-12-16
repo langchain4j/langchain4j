@@ -4123,9 +4123,10 @@ approval fails when it is invoked.
 
 ### Checkpoints, rollback and fork
 
-The copy of the `AgenticScope` that is saved after each agent, as described in the previous section, is replaced by the next one: an `AgenticScopeStore` holds the latest copy only. A store that also implements the `AgenticScopeCheckpointStore` interface keeps each of those copies instead, and is also given one after each agent of the nested agentic systems. Each of them is a **checkpoint** of the scope. The checkpoints of an `AgenticScope` are its history, and the scope offers four operations on it:
+The copy of the `AgenticScope` that is saved after each agent, as described in the previous section, is replaced by the next one: an `AgenticScopeStore` holds the latest copy only. A store that also implements the `AgenticScopeCheckpointStore` interface keeps each of those copies instead, and is also given one after each agent of the nested agentic systems. Each of them is a **checkpoint** of the scope. The checkpoints of an `AgenticScope` are its history, and the scope offers five operations on it:
 
-- `checkpoints()` lists them;
+- `history()` lists them all, from the oldest: what happened to the scope;
+- `checkpoints()` lists the ones that led to what the scope holds now, from the newest: where it can go back to;
 - `checkpoint(name)` saves one on request, in addition to the ones saved by the framework;
 - `rollback(checkpointId)` gives the scope the content it had at a checkpoint, so that the next call goes on from there;
 - `fork(checkpointId, newMemoryId)` creates another `AgenticScope` of the same agentic system from a checkpoint, under another memory id, and leaves the first one as it is.
@@ -4168,7 +4169,7 @@ StyledWriter styledWriter = AgenticServices.sequenceBuilder(StyledWriter.class)
         .build();
 ```
 
-Only such a scope has a history. For a scope without one, or whose store keeps no checkpoints, `checkpoints()` returns an empty list and the other three operations throw an `IllegalStateException`.
+Only such a scope has a history. For a scope without one, or whose store keeps no checkpoints, `history()` and `checkpoints()` return an empty list and the other three operations throw an `IllegalStateException`.
 
 #### The history of an AgenticScope
 
@@ -4178,7 +4179,7 @@ After a call, the history of its scope tells what happened, step by step:
 String story = styledWriter.writeStoryWithStyle("story-1", "dragons and wizards", "comedy");
 
 AgenticScope scope = styledWriter.getAgenticScope("story-1");
-for (AgenticScopeCheckpoint checkpoint : scope.checkpoints()) {
+for (AgenticScopeCheckpoint checkpoint : scope.history()) {
     System.out.println(checkpoint.id() + " " + checkpoint.event() + " " + checkpoint.agentName());
 }
 ```
@@ -4222,7 +4223,7 @@ public interface AgenticScopeCheckpointStore extends AgenticScopeStore {
 }
 ```
 
-`saveCheckpoint` is called in place of `save`: it has to make the given scope the one that `load` returns, and to keep it as that checkpoint. The scope goes on changing after the call, so the store keeps a copy of it, like the JSON returned by `AgenticScopeSerializer.toJson`, and `loadCheckpoint` returns a new instance read from that copy. How many checkpoints are kept, and for how long, is up to the store, which should not discard the one that a scope is being rolled back to, the `source` of the `ROLLED_BACK` checkpoint it is saving. Its `delete` method has to delete them with the scope. The store creates again the checkpoints it lists from what it saved of them:
+`saveCheckpoint` is called in place of `save`: it has to make the given scope the one that `load` returns, and to keep it as that checkpoint. The scope goes on changing after the call, so the store keeps a copy of it, like the JSON returned by `AgenticScopeSerializer.toJson`, and `loadCheckpoint` returns a new instance read from that copy. How many checkpoints are kept, and for how long, is up to the store, which should not discard the one that a scope is being rolled back to, the `source` of the `ROLLED_BACK` checkpoint it is saving, nor a `ROLLED_BACK` checkpoint before the steps that this rollback discarded, which `checkpoints()` would list again. Its `delete` method has to delete them with the scope. Its `checkpoints` method can return them in any order, since `history()` and `checkpoints()` of the scope sort them by their id. The store creates again the checkpoints it lists from what it saved of them:
 
 ```java
 AgenticScopeCheckpoint checkpoint = AgenticScopeCheckpoint.builder()
@@ -4230,6 +4231,8 @@ AgenticScopeCheckpoint checkpoint = AgenticScopeCheckpoint.builder()
         .event(AgenticScopeCheckpoint.Event.valueOf(row.getString("event")))
         .agentName(row.getString("agent_name"))
         .agentId(row.getString("agent_id"))
+        .name(row.getString("name"))
+        .source(sourceOf(row)) // AgenticScopeCheckpoint.Source.from(memoryId, checkpointId), or null
         .compensatedSince(row.getObject("compensated_since", Long.class))
         .createdAt(row.getTimestamp("created_at").toInstant())
         .build();
@@ -4266,6 +4269,8 @@ The second call does not invoke the writer: it resumes inside the sequence, with
 11 CALL_ENDED null
 ```
 
+`checkpoints()` is the list to choose a checkpoint from, as in the example above. It starts from the newest one, so the first checkpoint that matches a condition is the last time that it happened: the last draft also when the story was written by several calls. And it leaves out the discarded steps, so it lists 11, 10, 9, 8, 2 and 1 here: what led to the story that the scope holds now. After rolling back to the number 7 it lists the steps from 3 to 7 again, and no longer the ones from 8 to 11. A discarded step can still be rolled back to with its id, taken from `history()`.
+
 What the call after a rollback does depends on the checkpoint:
 
 - a checkpoint taken in the middle of a call, like the ones of an agent, makes the next call resume that call. What each pattern does then is in the table of the section on [recoverability](#agenticscope-and-agentic-systems-recoverability), and it holds at any depth: a rollback to a checkpoint taken inside the review loop resumes inside it, in the same iteration;
@@ -4278,17 +4283,17 @@ A rollback is refused with an `IllegalStateException` while a call of the root a
 
 A rollback does not undo what the discarded steps did outside the `AgenticScope`: the effects of the tools they called stay, and their [compensating actions](#cross-agent-compensation) are not run. What a remote agent remembers on its server, like an A2A agent, is not reached either.
 
-The opposite case needs the same care. The checkpoints of a call that failed stay in the history like the others, and a rollback to one of them resumes that call from there, which is how a call is tried again from its last good step. When the agentic system has `compensateOnError(true)`, though, the compensating actions of the tools that the agents of that call had called were run. A checkpoint taken after those agents still holds their results, and the resumed call would not invoke them again, while what their tools did was undone: a transfer whose withdrawal was compensated would be resumed with the deposit only. So a rollback to such a checkpoint is refused with an `IllegalArgumentException`, and a fork of it too. The `CALL_FAILED` checkpoint tells where the refused ones start: its `compensatedSince()` is the id of the last checkpoint saved before the first of the compensated tools was called, or `null` when no tool was compensated, in which case nothing is refused. Roll back to that one, or to an earlier one, for those agents to run again:
+The opposite case needs the same care. The checkpoints of a call that failed stay in the history like the others, and a rollback to one of them resumes that call from there, which is how a call is tried again from its last good step. When the agentic system has `compensateOnError(true)`, though, the compensating actions of the tools that the agents of that call had called were run. A checkpoint taken after those agents still holds their results, and the resumed call would not invoke them again, while what their tools did was undone: a transfer whose withdrawal was compensated would be resumed with the deposit only. So a rollback to such a checkpoint is refused with an `IllegalArgumentException`, and a fork of it too. The `CALL_FAILED` checkpoint tells where the refused ones start: its `compensatedSince()` is the id of the last checkpoint saved before the first of the compensated tools was called, or `null` when no tool was compensated, in which case nothing is refused. `checkpoints()` leaves the refused ones out, so the one that it lists right after the failure is the last good step, whether or not something was compensated:
 
 ```java
-AgenticScopeCheckpoint failure = scope.checkpoints().stream()
-        .filter(checkpoint -> checkpoint.event() == AgenticScopeCheckpoint.Event.CALL_FAILED)
-        .reduce((first, second) -> second).orElseThrow();
-
-if (failure.compensatedSince() != null) {
-    scope.rollback(failure.compensatedSince());
-}
+AgenticScopeCheckpoint lastGoodStep = scope.checkpoints().stream()
+        .dropWhile(checkpoint -> checkpoint.event() != AgenticScopeCheckpoint.Event.CALL_FAILED)
+        .skip(1) // the failure
+        .findFirst().orElseThrow();
+scope.rollback(lastGoodStep.id());
 ```
+
+When nothing of the failed call can be kept, this is the end of the previous call, or the creation of the scope, and the next call is a new one.
 
 Only a call that failed is protected in this way. The tools of its agents are also compensated when a tool fails and the call goes on, because the LLM is sent the error or an error handler recovers. When such a call then ends with a result, its checkpoints are not refused, so one taken before the tool that failed still holds the results of agents whose tools were compensated.
 
@@ -4306,12 +4311,13 @@ This makes it possible to regenerate the last answer of a conversation. With the
 expertRouterAgent.ask("Mario", "I broke my leg, what should I do?");
 expertRouterAgent.ask("Mario", "Should I sue my neighbor who caused this damage?");
 
-// back to the end of the first turn: the second one never happened
+// back to the end of the previous turn: the last one never happened
 AgenticScope scope = expertRouterAgent.getAgenticScope("Mario");
-AgenticScopeCheckpoint endOfTheFirstTurn = scope.checkpoints().stream()
+AgenticScopeCheckpoint endOfThePreviousTurn = scope.checkpoints().stream()
         .filter(checkpoint -> checkpoint.event() == AgenticScopeCheckpoint.Event.CALL_ENDED)
+        .skip(1) // the end of the last turn
         .findFirst().orElseThrow();
-scope.rollback(endOfTheFirstTurn.id());
+scope.rollback(endOfThePreviousTurn.id());
 
 String answer = expertRouterAgent.ask("Mario", "How long does it usually take for the bone to heal?");
 ```
@@ -4377,7 +4383,7 @@ scope.completePendingResponse("rejected");
 String rejectionLetter = orders.processOrder("order-42", order);
 ```
 
-The assessment, made before the suspension, is not made again, and the history shows both decisions, the first one before the `ROLLED_BACK` checkpoint.
+The assessment, made before the suspension, is not made again, and `history()` shows both decisions, the first one before the `ROLLED_BACK` checkpoint, while `checkpoints()` shows the second one only.
 
 #### Named checkpoints
 

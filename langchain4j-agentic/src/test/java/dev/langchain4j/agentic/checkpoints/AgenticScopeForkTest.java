@@ -98,7 +98,7 @@ class AgenticScopeForkTest {
     }
 
     private static long checkpointAfter(AgenticScope scope, String agentName) {
-        return scope.checkpoints().stream()
+        return scope.history().stream()
                 .filter(checkpoint -> checkpoint.event() == Event.AGENT_COMPLETED
                         && agentName.equals(checkpoint.agentName()))
                 .findFirst()
@@ -119,7 +119,7 @@ class AgenticScopeForkTest {
         assertThat(workflow.run(MEMORY_ID, "in", "comedy")).isEqualTo("edit(draft(in), comedy)");
         AgenticScope origin = workflow.getAgenticScope(MEMORY_ID);
         Map<String, Object> stateOfTheOrigin = Map.copyOf(origin.state());
-        List<AgenticScopeCheckpoint> historyOfTheOrigin = origin.checkpoints();
+        List<AgenticScopeCheckpoint> historyOfTheOrigin = origin.history();
         runs.clear();
 
         AgenticScope fork = origin.fork(checkpointAfter(origin, "draft"), "fork");
@@ -131,7 +131,7 @@ class AgenticScopeForkTest {
         assertThat(fork.hasState("edit")).isFalse();
         // the memory id that the call wrote in the state is the one of the fork
         assertThat(fork.state().values()).contains("fork").doesNotContain(MEMORY_ID);
-        assertThat(fork.checkpoints()).singleElement().satisfies(checkpoint -> {
+        assertThat(fork.history()).singleElement().satisfies(checkpoint -> {
             assertThat(checkpoint.id()).isEqualTo(1);
             assertThat(checkpoint.event()).isEqualTo(Event.FORKED);
             assertThat(checkpoint.source())
@@ -141,9 +141,9 @@ class AgenticScopeForkTest {
         assertThat(workflow.run("fork", "in", "tragedy")).isEqualTo("edit(draft(in), tragedy)");
 
         assertThat(runs).containsExactly("edit@fork");
-        assertThat(described(fork.checkpoints())).containsExactly("1 FORKED", "2 AGENT_COMPLETED edit", "3 CALL_ENDED");
+        assertThat(described(fork.history())).containsExactly("1 FORKED", "2 AGENT_COMPLETED edit", "3 CALL_ENDED");
         assertThat(origin.state()).isEqualTo(stateOfTheOrigin);
-        assertThat(origin.checkpoints()).isEqualTo(historyOfTheOrigin);
+        assertThat(origin.history()).isEqualTo(historyOfTheOrigin);
         assertThat(workflow.run(MEMORY_ID, "in", "comedy")).isEqualTo("edit(draft(in), comedy)");
     }
 
@@ -160,7 +160,7 @@ class AgenticScopeForkTest {
 
         assertThat(workflow.run("fork", "in", "satire")).isEqualTo("edit(draft(in), satire)");
         assertThat(workflow.run("fork of the fork", "in", "epic")).isEqualTo("edit(draft(in), epic)");
-        assertThat(forkOfTheFork.checkpoints().get(0).source())
+        assertThat(forkOfTheFork.history().get(0).source())
                 .isEqualTo(AgenticScopeCheckpoint.Source.from("fork", 1));
         assertThat(runs).filteredOn(run -> run.startsWith("draft")).containsExactly("draft@" + MEMORY_ID);
     }
@@ -224,7 +224,7 @@ class AgenticScopeForkTest {
         assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in", "comedy"))
                 .isInstanceOf(AgenticSystemSuspendedException.class);
         AgenticScope origin = workflow.getAgenticScope(MEMORY_ID);
-        long suspension = origin.checkpoints().get(origin.checkpoints().size() - 1).id();
+        long suspension = origin.checkpoints().get(0).id();
 
         AgenticScope fork = origin.fork(suspension, "fork");
 
@@ -247,7 +247,7 @@ class AgenticScopeForkTest {
         workflow.evictAgenticScope(MEMORY_ID);
 
         assertThat(workflow.getAgenticScope(MEMORY_ID)).isNull();
-        assertThat(fork.checkpoints()).hasSize(1);
+        assertThat(fork.history()).hasSize(1);
         assertThat(workflow.run("fork", "in", "tragedy")).isEqualTo("edit(draft(in), tragedy)");
         assertThat(draftThenStyle(store, null).getAgenticScope("fork").readState("edit"))
                 .isEqualTo("edit(draft(in), tragedy)");
@@ -394,7 +394,7 @@ class AgenticScopeForkTest {
     }
 
     private static long endOfTheFirstCall(AgenticScope scope) {
-        return scope.checkpoints().stream()
+        return scope.history().stream()
                 .filter(checkpoint -> checkpoint.event() == Event.CALL_ENDED)
                 .findFirst()
                 .orElseThrow()

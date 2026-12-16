@@ -6,7 +6,7 @@ import java.util.Optional;
 /**
  * An {@link AgenticScopeStore} that keeps the copies of a scope it is given, as its
  * {@link AgenticScopeCheckpoint checkpoints}, instead of only the latest one. A scope saved in such a store has a
- * history, which {@link AgenticScope#checkpoints()} lists, and can be rolled back to a checkpoint or forked from one.
+ * history, which {@link AgenticScope#history()} lists, and can be rolled back to a checkpoint or forked from one.
  * <p>
  * For a store of this kind the framework calls {@link #saveCheckpoint} wherever it calls
  * {@link AgenticScopeStore#save} for another one, so each step of an agentic system is one write. When the store
@@ -20,7 +20,9 @@ import java.util.Optional;
  * {@link AgenticScopeCheckpoint.Event#NAMED named} ones last. When it saves a
  * {@link AgenticScopeCheckpoint.Event#ROLLED_BACK} checkpoint it should not discard the one that its
  * {@link AgenticScopeCheckpoint#source() source} names: the scope is rolled back to that one again when a chat memory
- * could not be written the first time.
+ * could not be written the first time. And it should not discard a {@code ROLLED_BACK} checkpoint before the ones
+ * saved between its source and itself: without it nothing tells that the rollback discarded those steps, and
+ * {@link AgenticScope#checkpoints()} lists them again.
  * <p>
  * The ids of the checkpoints are counted by each instance of a scope. Two instances of an application working on the
  * same scope at once can give the same id to different checkpoints, unless the store
@@ -98,14 +100,15 @@ public interface AgenticScopeCheckpointStore extends AgenticScopeStore {
     }
 
     /**
-     * Lists the checkpoints of a scope, with all the values they were saved with. That includes
-     * {@link AgenticScopeCheckpoint#compensatedSince()}, which is what makes a rollback or a fork refuse the
-     * checkpoints holding the results of agents whose tools were compensated: without it, or once the store
-     * discarded the {@link AgenticScopeCheckpoint.Event#CALL_FAILED} checkpoint having it, they are not refused.
+     * Lists all the checkpoints of a scope, with all the values they were saved with. Two of them matter to the
+     * framework: the {@link AgenticScopeCheckpoint#source()} of a rollback tells which steps it discarded, and
+     * {@link AgenticScopeCheckpoint#compensatedSince()} is what makes a rollback or a fork refuse the checkpoints
+     * holding the results of agents whose tools were compensated: without it, or once the store discarded the
+     * {@link AgenticScopeCheckpoint.Event#CALL_FAILED} checkpoint having it, they are not refused.
      *
      * @param key the key of a scope
-     * @return the checkpoints that the store still holds for that scope, oldest first, or an empty list when it
-     *         holds none
+     * @return the checkpoints that the store still holds for that scope, in any order, since the framework sorts them
+     *         by their id, or an empty list when it holds none
      */
     List<AgenticScopeCheckpoint> checkpoints(AgenticScopeKey key);
 

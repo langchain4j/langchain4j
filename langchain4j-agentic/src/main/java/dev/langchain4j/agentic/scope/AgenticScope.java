@@ -221,17 +221,41 @@ public interface AgenticScope extends LangChain4jManaged {
     }
 
     /**
-     * Returns the history of this scope: the copies of it that its store kept, one for each time it was saved, which
-     * is after each agent of its agentic system completed, was skipped or suspended the system, when a call of its
-     * root agent ended, and whenever one was asked for with {@link #checkpoint(String)}.
+     * Returns the checkpoints that led to what this scope holds now, newest first: where to look for one to
+     * {@link #rollback(long) roll back} to or to {@link #fork(long, Object) fork}. The first one matching a condition
+     * is the last time that it happened.
+     * <p>
+     * It leaves out, of the whole {@link #history()} of this scope:
+     * <ul>
+     * <li>the steps discarded by a rollback: the checkpoints saved after the one that the scope was rolled back to, up
+     * to the {@link AgenticScopeCheckpoint.Event#ROLLED_BACK} one that records it, which is listed. They are listed
+     * again when that rollback is undone, by rolling back to one of them;</li>
+     * <li>the checkpoints that a rollback refuses, because the tools of the agents whose results they hold were
+     * compensated.</li>
+     * </ul>
+     *
+     * @return the checkpoints of this scope that its store still holds, without the ones above, newest first, or an
+     *         empty list when the scope has no history
+     */
+    default List<AgenticScopeCheckpoint> checkpoints() {
+        return List.of();
+    }
+
+    /**
+     * Returns the history of this scope, which is what happened to it in the order it did: the copies of it that its
+     * store kept, one for each time it was saved. That is after each agent of its agentic system completed, was
+     * skipped or suspended the system, when a call of its root agent ended, and whenever one was asked for with
+     * {@link #checkpoint(String)}. The steps discarded by a rollback are in it too, before the
+     * {@link AgenticScopeCheckpoint.Event#ROLLED_BACK} checkpoint that records it. {@link #checkpoints()} lists only
+     * the ones that led to what the scope holds now.
      * <p>
      * A scope has a history when it has a memory id and the store of its agentic system keeps checkpoints, as an
      * {@link AgenticScopeCheckpointStore} does, for instance the {@link InMemoryAgenticScopeStore}.
      *
-     * @return the checkpoints of this scope that its store still holds, oldest first, or an empty list when the
+     * @return all the checkpoints of this scope that its store still holds, oldest first, or an empty list when the
      *         scope has no history
      */
-    default List<AgenticScopeCheckpoint> checkpoints() {
+    default List<AgenticScopeCheckpoint> history() {
         return List.of();
     }
 
@@ -245,7 +269,7 @@ public interface AgenticScope extends LangChain4jManaged {
      *        apart by their {@link AgenticScopeCheckpoint#id() id}
      * @return the checkpoint that was saved
      * @throws IllegalArgumentException if the name is {@code null} or blank
-     * @throws IllegalStateException if this scope has no history, see {@link #checkpoints()}, or was evicted
+     * @throws IllegalStateException if this scope has no history, see {@link #history()}, or was evicted
      * @throws UnsupportedOperationException if this implementation of {@code AgenticScope} has no checkpoints at all,
      *         which is what this default method throws
      */
@@ -265,7 +289,7 @@ public interface AgenticScope extends LangChain4jManaged {
      * <p>
      * The checkpoints saved after the one rolled back to are kept, and the rollback is itself recorded as a
      * {@link AgenticScopeCheckpoint.Event#ROLLED_BACK} checkpoint, so that it can be undone by rolling back to the
-     * checkpoint before it.
+     * checkpoint before it in the {@link #history()}.
      * <p>
      * A rollback does not undo what the agents did outside the scope and their chat memories, like the effects of
      * their tools, and does not run the compensating actions of those tools. It does not rewind either a chat
@@ -295,7 +319,7 @@ public interface AgenticScope extends LangChain4jManaged {
      * @param checkpointId the {@link AgenticScopeCheckpoint#id() id} of the checkpoint to roll back to
      * @throws IllegalArgumentException if the store of this scope holds no checkpoint with that id, or if it was
      *         saved by a call that failed, after the first of the tools that were then compensated
-     * @throws IllegalStateException if this scope has no history, see {@link #checkpoints()}, was evicted, or has a
+     * @throws IllegalStateException if this scope has no history, see {@link #history()}, was evicted, or has a
      *         call of its root agent running
      * @throws UnsupportedOperationException if this implementation of {@code AgenticScope} has no checkpoints at all,
      *         which is what this default method throws
@@ -332,7 +356,7 @@ public interface AgenticScope extends LangChain4jManaged {
      * @throws IllegalArgumentException if the store of this scope holds no checkpoint with that id, it was saved by
      *         a call that failed, after the first of the tools that were then compensated, the new memory id is
      *         {@code null}, or the agentic system already has a scope with it
-     * @throws IllegalStateException if this scope has no history, see {@link #checkpoints()}, or was evicted
+     * @throws IllegalStateException if this scope has no history, see {@link #history()}, or was evicted
      * @throws UnsupportedOperationException if this implementation of {@code AgenticScope} has no checkpoints at all,
      *         which is what this default method throws
      */

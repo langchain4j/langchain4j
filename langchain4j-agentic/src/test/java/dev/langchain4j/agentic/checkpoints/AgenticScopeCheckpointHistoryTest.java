@@ -21,7 +21,10 @@ import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -81,7 +84,7 @@ class AgenticScopeCheckpointHistoryTest {
         assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("c-done");
 
         List<AgenticScopeCheckpoint> checkpoints =
-                workflow.getAgenticScope(MEMORY_ID).checkpoints();
+                workflow.getAgenticScope(MEMORY_ID).history();
         assertThat(described(checkpoints))
                 .containsExactly(
                         "1 CREATED", "2 AGENT_COMPLETED a", "3 AGENT_COMPLETED b", "4 AGENT_COMPLETED c", "5 CALL_ENDED");
@@ -100,7 +103,7 @@ class AgenticScopeCheckpointHistoryTest {
 
         workflow.run(MEMORY_ID, "two");
 
-        assertThat(described(workflow.getAgenticScope(MEMORY_ID).checkpoints()))
+        assertThat(described(workflow.getAgenticScope(MEMORY_ID).history()))
                 .hasSize(9)
                 .endsWith("6 AGENT_COMPLETED a", "7 AGENT_COMPLETED b", "8 AGENT_COMPLETED c", "9 CALL_ENDED");
     }
@@ -113,7 +116,7 @@ class AgenticScopeCheckpointHistoryTest {
         Workflow restarted = threeSteps(store);
         restarted.run(MEMORY_ID, "two");
 
-        assertThat(restarted.getAgenticScope(MEMORY_ID).checkpoints())
+        assertThat(restarted.getAgenticScope(MEMORY_ID).history())
                 .extracting(AgenticScopeCheckpoint::id)
                 .containsExactly(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L);
     }
@@ -134,7 +137,7 @@ class AgenticScopeCheckpointHistoryTest {
 
         workflow.run(MEMORY_ID, "in");
 
-        assertThat(described(workflow.getAgenticScope(MEMORY_ID).checkpoints()))
+        assertThat(described(workflow.getAgenticScope(MEMORY_ID).history()))
                 .containsExactly("1 CREATED", "2 AGENT_COMPLETED a", "3 AGENT_SKIPPED skipped", "4 CALL_ENDED");
     }
 
@@ -156,7 +159,7 @@ class AgenticScopeCheckpointHistoryTest {
 
         // the last checkpoint is the one of the step that suspended, holding its pending response: the call did not end
         List<AgenticScopeCheckpoint> checkpoints =
-                workflow.getAgenticScope(MEMORY_ID).checkpoints();
+                workflow.getAgenticScope(MEMORY_ID).history();
         assertThat(checkpoints)
                 .extracting(AgenticScopeCheckpoint::event)
                 .containsExactly(Event.CREATED, Event.AGENT_COMPLETED, Event.SUSPENDED);
@@ -178,7 +181,7 @@ class AgenticScopeCheckpointHistoryTest {
 
         assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).hasRootCauseMessage("b failed");
 
-        assertThat(described(workflow.getAgenticScope(MEMORY_ID).checkpoints()))
+        assertThat(described(workflow.getAgenticScope(MEMORY_ID).history()))
                 .containsExactly("1 CREATED", "2 AGENT_COMPLETED a", "3 CALL_FAILED");
     }
 
@@ -204,13 +207,13 @@ class AgenticScopeCheckpointHistoryTest {
                 .build();
         workflow.run(MEMORY_ID, "in");
         AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
-        assertThat(scope.checkpoints()).last().extracting(AgenticScopeCheckpoint::event).isEqualTo(Event.CALL_ENDED);
+        assertThat(scope.history()).last().extracting(AgenticScopeCheckpoint::event).isEqualTo(Event.CALL_ENDED);
 
         release.countDown();
 
         await().atMost(10, SECONDS)
-                .until(() -> scope.checkpoints().get(scope.checkpoints().size() - 1).event() == Event.ASYNC_COMPLETED);
-        assertThat(scope.checkpoints()).last().extracting(AgenticScopeCheckpoint::agentName).isEqualTo("late");
+                .until(() -> scope.checkpoints().get(0).event() == Event.ASYNC_COMPLETED);
+        assertThat(scope.history()).last().extracting(AgenticScopeCheckpoint::agentName).isEqualTo("late");
     }
 
     @Test
@@ -230,7 +233,7 @@ class AgenticScopeCheckpointHistoryTest {
 
         workflow.run(MEMORY_ID, "in");
 
-        assertThat(described(workflow.getAgenticScope(MEMORY_ID).checkpoints()))
+        assertThat(described(workflow.getAgenticScope(MEMORY_ID).history()))
                 .containsExactly(
                         "1 CREATED",
                         "2 AGENT_COMPLETED a",
@@ -253,7 +256,7 @@ class AgenticScopeCheckpointHistoryTest {
         workflow.run(MEMORY_ID, "in");
 
         List<AgenticScopeCheckpoint> checkpoints =
-                workflow.getAgenticScope(MEMORY_ID).checkpoints();
+                workflow.getAgenticScope(MEMORY_ID).history();
         assertThat(checkpoints).extracting(AgenticScopeCheckpoint::id).containsExactly(1L, 2L, 3L, 4L, 5L, 6L);
         assertThat(checkpoints)
                 .filteredOn(checkpoint -> checkpoint.event() == Event.AGENT_COMPLETED)
@@ -268,6 +271,7 @@ class AgenticScopeCheckpointHistoryTest {
 
         workflow.run(MEMORY_ID, "in");
 
+        assertThat(workflow.getAgenticScope(MEMORY_ID).history()).isEmpty();
         assertThat(workflow.getAgenticScope(MEMORY_ID).checkpoints()).isEmpty();
         assertThat(store.getJson(new AgenticScopeKey(Workflow.class.getName(), MEMORY_ID)))
                 .doesNotContain("lastCheckpointId");
@@ -279,6 +283,7 @@ class AgenticScopeCheckpointHistoryTest {
 
         workflow.run(MEMORY_ID, "in");
 
+        assertThat(workflow.getAgenticScope(MEMORY_ID).history()).isEmpty();
         assertThat(workflow.getAgenticScope(MEMORY_ID).checkpoints()).isEmpty();
     }
 
@@ -294,8 +299,30 @@ class AgenticScopeCheckpointHistoryTest {
         ResultWithAgenticScope<String> result = workflow.run("in");
 
         assertThat(result.result()).isEqualTo("b-done");
+        assertThat(result.agenticScope().history()).isEmpty();
         assertThat(result.agenticScope().checkpoints()).isEmpty();
         assertThat(store.getAllKeys()).isEmpty();
+    }
+
+    @Test
+    void checkpoints_are_sorted_by_their_id_whatever_the_order_the_store_returns_them_in() {
+        InMemoryAgenticScopeStore shuffling = new InMemoryAgenticScopeStore() {
+            @Override
+            public List<AgenticScopeCheckpoint> checkpoints(AgenticScopeKey key) {
+                List<AgenticScopeCheckpoint> shuffled = new ArrayList<>(super.checkpoints(key));
+                Collections.shuffle(shuffled, new Random(42));
+                return shuffled;
+            }
+        };
+        Workflow workflow = threeSteps(shuffling);
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        assertThat(shuffling.checkpoints(new AgenticScopeKey(Workflow.class.getName(), MEMORY_ID)))
+                .as("the store does not return them in order")
+                .isNotEqualTo(scope.history());
+
+        assertThat(scope.history()).extracting(AgenticScopeCheckpoint::id).containsExactly(1L, 2L, 3L, 4L, 5L);
+        assertThat(scope.checkpoints()).extracting(AgenticScopeCheckpoint::id).containsExactly(5L, 4L, 3L, 2L, 1L);
     }
 
     @Test
@@ -333,6 +360,7 @@ class AgenticScopeCheckpointHistoryTest {
         AgenticScope loaded = AgenticScopeSerializer.fromJson(savedBefore);
 
         assertThat(loaded.readState("a")).isEqualTo("a-done");
+        assertThat(loaded.history()).isEmpty();
         assertThat(loaded.checkpoints()).isEmpty();
     }
 }

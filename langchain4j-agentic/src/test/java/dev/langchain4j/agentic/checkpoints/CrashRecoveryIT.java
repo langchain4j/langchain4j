@@ -158,7 +158,7 @@ class CrashRecoveryIT {
         System.out.println("First request of the planner agent after the crash:\n"
                 + conversationOf(plannerRequests.requests().get(0)));
         System.out.println("History: "
-                + described(restarted.getAgenticScope("transfer-1").checkpoints()));
+                + described(restarted.getAgenticScope("transfer-1").history()));
     }
 
     public interface StyledWriter extends AgenticScopeAccess {
@@ -222,6 +222,6 @@ class CrashRecoveryIT {
         assertThat(agentsAfterTheCrash).doesNotContain("writer", "scorer");
         assertThat(agentsAfterTheCrash).filteredOn("editor"::equals).hasSize(1);
         System.out.println("History: "
-                + described(restarted.getAgenticScope("story-1").checkpoints()));
+                + described(restarted.getAgenticScope("story-1").history()));
     }
 }

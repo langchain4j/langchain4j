@@ -117,7 +117,7 @@ class AgenticScopeChatMemoryRecordTest {
 
     /** The id of the checkpoint that ended the call with the given number, starting from one. */
     private static long endOfCall(int number, AgenticScope scope) {
-        return scope.checkpoints().stream()
+        return scope.history().stream()
                 .filter(checkpoint -> checkpoint.event() == Event.CALL_ENDED)
                 .skip(number - 1L)
                 .findFirst()
@@ -451,7 +451,7 @@ class AgenticScopeChatMemoryRecordTest {
         conversation.ask(MEMORY_ID, "one");
         conversation.ask(MEMORY_ID, "two");
         AgenticScope scope = conversation.getAgenticScope(MEMORY_ID);
-        for (AgenticScopeCheckpoint checkpoint : scope.checkpoints()) {
+        for (AgenticScopeCheckpoint checkpoint : scope.history()) {
             assertThat(store.loadCheckpoint(key(MEMORY_ID), checkpoint.id())
                             .orElseThrow()
                             .recordedChatMemory("assistant$0"))

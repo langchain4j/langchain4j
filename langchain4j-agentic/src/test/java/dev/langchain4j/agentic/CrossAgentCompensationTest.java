@@ -1065,14 +1065,14 @@ public class CrossAgentCompensationTest {
 
         assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
         AgenticScope scope = agent.getAgenticScope("memory");
-        assertThat(scope.checkpoints())
+        assertThat(scope.history())
                 .extracting(AgenticScopeCheckpoint::agentName)
                 .containsExactly(null, "check", "creditAgent", null);
-        AgenticScopeCheckpoint failure = scope.checkpoints().get(3);
+        AgenticScopeCheckpoint failure = scope.history().get(3);
         assertThat(failure.event()).isEqualTo(AgenticScopeCheckpoint.Event.CALL_FAILED);
         assertThat(failure.compensatedSince())
-                .isEqualTo(scope.checkpoints().get(1).id());
-        assertThatThrownBy(() -> scope.rollback(scope.checkpoints().get(2).id()))
+                .isEqualTo(scope.history().get(1).id());
+        assertThatThrownBy(() -> scope.rollback(scope.history().get(2).id()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("were compensated");
 

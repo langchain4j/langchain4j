@@ -857,6 +857,12 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     @Override
+    public List<AgenticScopeCheckpoint> history() {
+        AgenticScopeRegistry registry = this.registry;
+        return registry == null ? List.of() : registry.history(this);
+    }
+
+    @Override
     public AgenticScopeCheckpoint checkpoint(String name) {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("The name of a checkpoint cannot be null or blank");
