@@ -983,6 +983,10 @@ List<ChatMessage> messages = List.of(...);
 int tokenCount = tokenCountEstimator.estimateTokenCountInMessages(messages);
 ```
 
+An `AiMessage` with [thinking](#thinking) is counted the way the chat models send it with the default
+`sendThinking(true)`: with its stored thinking blocks and, for example, web search results.
+For a chat model with `sendThinking(false)`, the estimate is therefore higher than what is sent.
+
 ## Quarkus
 
 See more details [here](https://docs.quarkiverse.io/quarkus-langchain4j/dev/anthropic.html).
