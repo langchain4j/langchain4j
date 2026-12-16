@@ -580,6 +580,7 @@ public class AnthropicStreamingChatModel implements StreamingChatModel {
          * They are taken from the {@code "content_blocks"} attribute (see {@link AiMessage#attributes()})
          * that is set when {@link #returnThinking(Boolean)} is enabled.
          * If the text, thinking or tool calls of the message were changed after it was received,
+         * or a stored thinking block has no signature,
          * the message is sent with its current text and tool calls, but without its thinking,
          * because the API rejects changed thinking.
          * For messages without the {@code "content_blocks"} attribute, {@link AiMessage#thinking()} is sent
@@ -805,6 +806,10 @@ public class AnthropicStreamingChatModel implements StreamingChatModel {
          * Disabled by default to avoid polluting ChatMemory with potentially large data.
          * If enabled, server tool results will be stored as a {@code List<AnthropicServerToolResult>}
          * within the AiMessage attributes.
+         * <p>
+         * Please note that when {@link #returnThinking(Boolean)} is enabled, a response with thinking
+         * also stores its server tool results in the {@code "content_blocks"} attribute,
+         * because they are needed to send the thinking back. This option does not change that.
          *
          * @see #serverTools(List)
          */

@@ -21,6 +21,7 @@ public class AnthropicRawContent extends AnthropicMessageContent {
         super((String) block.get("type"));
         this.fields = new LinkedHashMap<>(block);
         this.fields.remove("type");
+        this.fields.remove("cache_control"); // set only from the "cache_control" attribute of the message
     }
 
     @JsonAnyGetter

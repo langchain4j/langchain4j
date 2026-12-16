@@ -94,7 +94,6 @@ public class AnthropicContent {
         this.data = builder.data;
         this.toolUseId = builder.toolUseId;
         this.content = builder.content;
-        this.additionalProperties.putAll(builder.additionalProperties);
     }
 
     @JsonAnySetter
@@ -170,7 +169,6 @@ public class AnthropicContent {
         private String data;
         private String toolUseId;
         private Object content;
-        private final Map<String, Object> additionalProperties = new LinkedHashMap<>();
 
         /**
          * Sets the content type.
@@ -287,18 +285,6 @@ public class AnthropicContent {
          *
          * @return a new {@link AnthropicContent} instance
          */
-        /**
-         * Sets a field of the block that has no dedicated setter (for example, "citations").
-         *
-         * @param name the field name, as used by the API
-         * @param value the field value
-         * @return this builder for chaining
-         */
-        public Builder additionalProperty(String name, Object value) {
-            this.additionalProperties.put(name, value);
-            return this;
-        }
-
         public AnthropicContent build() {
             return new AnthropicContent(this);
         }

@@ -19,6 +19,7 @@ public class AnthropicDelta {
     public String signature;
     public String data;
     public Map<String, Object> citation;
+    public Object content;
 
     // when AnthropicStreamingData.type = "message_delta"
     public String stopReason;

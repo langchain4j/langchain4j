@@ -252,7 +252,9 @@ public class AnthropicMapper {
             AiMessage message, boolean sendThinking, String cacheTtl) {
         List<AnthropicMessageContent> contents = new ArrayList<>();
 
-        List<?> contentBlocks = message.attributes().get(CONTENT_BLOCKS_KEY) instanceof List<?> list ? list : null;
+        List<?> contentBlocks = message.attributes().get(CONTENT_BLOCKS_KEY) instanceof List<?> list
+                ? (List<?>) toUnmodifiable(list) // a snapshot, so that the checked blocks are the sent blocks
+                : null;
         boolean sendStoredContentBlocks = sendThinking && contentBlocks != null && isUnchanged(message, contentBlocks);
         if (sendStoredContentBlocks) {
             for (Object contentBlock : contentBlocks) {
@@ -297,14 +299,15 @@ public class AnthropicMapper {
      * that is, the message was not changed after it was received.
      */
     private static boolean isUnchanged(AiMessage message, List<?> contentBlocks) {
-        if (contentBlocks.isEmpty()) {
-            return false;
-        }
         List<AnthropicContent> contents = new ArrayList<>();
+        boolean hasThinking = false;
         for (Object block : contentBlocks) {
-            if (!(block instanceof Map<?, ?> map) || !(map.get("type") instanceof String type)) {
+            if (!(block instanceof Map<?, ?> map)
+                    || !(map.get("type") instanceof String type)
+                    || hasNonStringValue(map, "text", "thinking", "id", "name")) {
                 return false;
             }
+            hasThinking |= "thinking".equals(type) || REDACTED_THINKING_KEY.equals(type);
             AnthropicContent content = AnthropicContent.builder()
                     .type(type)
                     .text(map.get("text") instanceof String text ? text : null)
@@ -320,9 +323,20 @@ public class AnthropicMapper {
             }
             contents.add(content);
         }
-        return Objects.equals(emptyToNull(toText(contents)), emptyToNull(message.text()))
+        // the attribute is written only for responses with thinking, so other values are not ours
+        return hasThinking
+                && Objects.equals(emptyToNull(toText(contents)), emptyToNull(message.text()))
                 && Objects.equals(toThinking(contents), emptyToNull(message.thinking()))
                 && haveSameToolExecutionRequests(contents, message.toolExecutionRequests());
+    }
+
+    private static boolean hasNonStringValue(Map<?, ?> map, String... keys) {
+        for (String key : keys) {
+            if (map.get(key) != null && !(map.get(key) instanceof String)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean haveSameToolExecutionRequests(

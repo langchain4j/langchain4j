@@ -326,7 +326,9 @@ public class DefaultAnthropicClient extends AnthropicClient {
         private final StringBuffer data = new StringBuffer();
         private final StringBuffer partialJson = new StringBuffer();
         private final List<Map<String, Object>> citations = synchronizedList(new ArrayList<>());
+        private volatile Object content;
         private volatile String id;
+        private volatile boolean hasToolArgumentDeltas;
 
         private ContentBlockBuilder(AnthropicContent start) {
             this.start = start;
@@ -348,7 +350,10 @@ public class DefaultAnthropicClient extends AnthropicClient {
                 content.data = data.toString();
             }
             if (!partialJson.isEmpty()) {
-                content.input = fromJson(partialJson.toString(), Map.class);
+                content.input = parseInput(partialJson.toString());
+            }
+            if (this.content != null) {
+                content.content = this.content;
             }
             if (id != null) {
                 content.id = id;
@@ -362,6 +367,18 @@ public class DefaultAnthropicClient extends AnthropicClient {
                 content.additionalProperty("citations", allCitations);
             }
             return content;
+        }
+    }
+
+    /**
+     * Returns {@code null} for incomplete JSON (for example, when the response was cut off by "max_tokens").
+     * The stored block then differs from the tool call, so the message is sent back without its thinking.
+     */
+    private static Map<String, Object> parseInput(String json) {
+        try {
+            return fromJson(json, Map.class);
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 
@@ -393,7 +410,8 @@ public class DefaultAnthropicClient extends AnthropicClient {
 
             final ConcurrentHashMap<Integer, ToolCallBuilder> toolCallBuilders = new ConcurrentHashMap<>();
             final AtomicInteger toolCallIndex = new AtomicInteger(-1);
-            final Queue<ToolExecutionRequest> completedToolExecutionRequests = new ConcurrentLinkedQueue<>();
+            final ConcurrentSkipListMap<Integer, ToolExecutionRequest> completedToolExecutionRequests =
+                    new ConcurrentSkipListMap<>();
             final List<AnthropicServerToolResult> serverToolResults = synchronizedList(new ArrayList<>());
 
             final AtomicInteger inputTokenCount = new AtomicInteger();
@@ -562,9 +580,15 @@ public class DefaultAnthropicClient extends AnthropicClient {
                 }
                 String blockType = contentBlock.type;
 
-                appendIfNotEmpty(contentBlock.partialJson, data.delta.partialJson);
-                if (data.delta.citation != null) {
-                    contentBlock.citations.add(data.delta.citation);
+                if (options.returnThinking()) {
+                    // only needed for the "content_blocks" attribute, see AnthropicMapper.toThinkingAttributes()
+                    appendIfNotEmpty(contentBlock.partialJson, data.delta.partialJson);
+                    if (data.delta.citation != null) {
+                        contentBlock.citations.add(data.delta.citation);
+                    }
+                    if (data.delta.content != null) {
+                        contentBlock.content = data.delta.content;
+                    }
                 }
 
                 if (CONTENT_BLOCK_TEXT.equals(blockType)) {
@@ -576,6 +600,7 @@ public class DefaultAnthropicClient extends AnthropicClient {
                 } else if (CONTENT_BLOCK_TOOL_USE.equals(blockType)) {
                     String partialJson = data.delta.partialJson;
                     if (isNotNullOrEmpty(partialJson)) {
+                        contentBlock.hasToolArgumentDeltas = true;
                         ToolCallBuilder toolCallBuilder = toolCallBuilders.get(data.index);
                         toolCallBuilder.appendArguments(partialJson);
 
@@ -617,11 +642,18 @@ public class DefaultAnthropicClient extends AnthropicClient {
 
                 if (CONTENT_BLOCK_TOOL_USE.equals(contentBlock.type)) {
                     ToolCallBuilder toolCallBuilder = toolCallBuilders.remove(data.index);
+                    Map<String, Object> startInput = contentBlock.start.input;
+                    boolean argumentsFromStart = !contentBlock.hasToolArgumentDeltas && !isNullOrEmpty(startInput);
+                    if (argumentsFromStart) {
+                        // the API can send the complete arguments in "content_block_start", without deltas
+                        toolCallBuilder.appendArguments(toJson(startInput));
+                    }
                     CompleteToolCall completeToolCall = toolCallBuilder.buildAndReset();
-                    completedToolExecutionRequests.add(completeToolCall.toolExecutionRequest());
+                    completedToolExecutionRequests.put(data.index, completeToolCall.toolExecutionRequest());
                     contentBlock.id = completeToolCall.toolExecutionRequest().id();
 
-                    if (completeToolCall.toolExecutionRequest().arguments().equals("{}")) {
+                    if (argumentsFromStart
+                            || completeToolCall.toolExecutionRequest().arguments().equals("{}")) {
                         PartialToolCall partialToolRequest = PartialToolCall.builder()
                                 .index(completeToolCall.index())
                                 .id(completeToolCall.toolExecutionRequest().id())
@@ -671,7 +703,8 @@ public class DefaultAnthropicClient extends AnthropicClient {
                     attributes.put(SERVER_TOOL_RESULTS_KEY, serverToolResults);
                 }
 
-                List<ToolExecutionRequest> toolExecutionRequests = new ArrayList<>(completedToolExecutionRequests);
+                List<ToolExecutionRequest> toolExecutionRequests =
+                        new ArrayList<>(completedToolExecutionRequests.values());
 
                 AnthropicTokenUsage tokenUsage = AnthropicTokenUsage.builder()
                         .inputTokenCount(inputTokenCount.get())
