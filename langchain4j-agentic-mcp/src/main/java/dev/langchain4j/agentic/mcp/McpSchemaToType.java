@@ -25,7 +25,17 @@ import java.util.stream.Collectors;
 
 final class McpSchemaToType {
 
-    private McpSchemaToType() {}
+    private static final int MAX_VISITS_INSIDE_REFERENCES = 100_000;
+    private static final int MAX_NESTED_REFERENCES = 64;
+    private static final int MAX_DEPTH_INSIDE_REFERENCES = 500;
+
+    private final Map<String, JsonSchemaElement> definitions;
+    private int visitsInsideReferences;
+    private int depth;
+
+    private McpSchemaToType(Map<String, JsonSchemaElement> definitions) {
+        this.definitions = definitions;
+    }
 
     static List<AgentArgument> arguments(JsonObjectSchema parameters, String[] inputKeys) {
         if (inputKeys == null || inputKeys.length == 0) {
@@ -38,10 +48,11 @@ final class McpSchemaToType {
         Map<String, JsonSchemaElement> definitions =
                 parameters == null || parameters.definitions() == null ? Map.of() : parameters.definitions();
 
+        McpSchemaToType mapper = new McpSchemaToType(definitions);
         return Arrays.stream(inputKeys)
                 .map(name -> {
                     JsonSchemaElement schema = properties.get(name);
-                    MappedType mappedType = typeOf(schema, definitions, Set.of());
+                    MappedType mappedType = mapper.typeOf(schema, Set.of());
                     boolean optional = schema != null && !required.contains(name) || mappedType.nullable();
                     String description = schema == null ? null : schema.description();
                     if (description != null && description.isBlank()) {
@@ -74,8 +85,27 @@ final class McpSchemaToType {
                 .toList();
     }
 
-    private static MappedType typeOf(
-            JsonSchemaElement schema, Map<String, JsonSchemaElement> definitions, Set<String> resolvingReferences) {
+    /**
+     * Each path through 'anyOf' resolves its references again, so a few definitions that each reference
+     * the next one twice would take exponential time, and nested references can overflow the stack.
+     * Inside references, after {@value #MAX_VISITS_INSIDE_REFERENCES} visited schemas, deeper than
+     * {@value #MAX_DEPTH_INSIDE_REFERENCES} levels or {@value #MAX_NESTED_REFERENCES} nested references,
+     * a schema maps to {@code Object}, like a cyclic reference.
+     */
+    private MappedType typeOf(JsonSchemaElement schema, Set<String> resolvingReferences) {
+        if (!resolvingReferences.isEmpty()
+                && (++visitsInsideReferences > MAX_VISITS_INSIDE_REFERENCES || depth >= MAX_DEPTH_INSIDE_REFERENCES)) {
+            return new MappedType(Object.class, false);
+        }
+        depth++;
+        try {
+            return mapType(schema, resolvingReferences);
+        } finally {
+            depth--;
+        }
+    }
+
+    private MappedType mapType(JsonSchemaElement schema, Set<String> resolvingReferences) {
         if (schema == null) {
             return new MappedType(Object.class, false);
         }
@@ -95,27 +125,26 @@ final class McpSchemaToType {
             return new MappedType(
                     parameterizedType(
                             List.class,
-                            typeOf(arraySchema.items(), definitions, resolvingReferences)
-                                    .type()),
+                            typeOf(arraySchema.items(), resolvingReferences).type()),
                     false);
         }
         if (schema instanceof JsonObjectSchema) {
             return new MappedType(parameterizedType(Map.class, String.class, Object.class), false);
         }
         if (schema instanceof JsonAnyOfSchema anyOfSchema) {
-            return typeOfAnyOf(anyOfSchema, definitions, resolvingReferences);
+            return typeOfAnyOf(anyOfSchema, resolvingReferences);
         }
         if (schema instanceof JsonReferenceSchema referenceSchema) {
-            JsonSchemaElement referencedSchema = resolve(referenceSchema, definitions);
+            JsonSchemaElement referencedSchema = resolve(referenceSchema);
             if (referencedSchema == null) {
                 return new MappedType(Object.class, false);
             }
 
             Set<String> nextReferences = new HashSet<>(resolvingReferences);
-            if (!nextReferences.add(referenceSchema.reference())) {
+            if (!nextReferences.add(referenceSchema.reference()) || nextReferences.size() > MAX_NESTED_REFERENCES) {
                 return new MappedType(Object.class, false);
             }
-            return typeOf(referencedSchema, definitions, nextReferences);
+            return typeOf(referencedSchema, nextReferences);
         }
         if (schema instanceof JsonNullSchema || schema instanceof JsonRawSchema) {
             return new MappedType(Object.class, schema instanceof JsonNullSchema);
@@ -123,11 +152,10 @@ final class McpSchemaToType {
         return new MappedType(Object.class, false);
     }
 
-    private static MappedType typeOfAnyOf(
-            JsonAnyOfSchema schema, Map<String, JsonSchemaElement> definitions, Set<String> resolvingReferences) {
+    private MappedType typeOfAnyOf(JsonAnyOfSchema schema, Set<String> resolvingReferences) {
         List<MappedType> mappedTypes = schema.anyOf().stream()
                 .filter(option -> !(option instanceof JsonNullSchema))
-                .map(option -> typeOf(option, definitions, resolvingReferences))
+                .map(option -> typeOf(option, resolvingReferences))
                 .toList();
 
         boolean nullable = schema.anyOf().stream().anyMatch(option -> option instanceof JsonNullSchema)
@@ -143,8 +171,7 @@ final class McpSchemaToType {
         return new MappedType(sameType ? firstType : Object.class, nullable);
     }
 
-    private static JsonSchemaElement resolve(
-            JsonReferenceSchema referenceSchema, Map<String, JsonSchemaElement> definitions) {
+    private JsonSchemaElement resolve(JsonReferenceSchema referenceSchema) {
         if (definitions.isEmpty() || referenceSchema.reference() == null) {
             return null;
         }

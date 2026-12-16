@@ -22,7 +22,7 @@ This integration is experimental and may change in future releases.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.24.0</version>
+    <version>1.25.0</version>
 </dependency>
 ```
 
@@ -32,7 +32,7 @@ or, for the official SDK:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-official</artifactId>
-    <version>1.24.0-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -154,7 +154,7 @@ Add the starter of the module you use:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.24.0-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -179,6 +179,7 @@ langchain4j.open-ai.decision-model.log-requests=...
 langchain4j.open-ai.decision-model.log-responses=...
 langchain4j.open-ai.decision-model.custom-headers...=...
 langchain4j.open-ai.decision-model.custom-query-params...=...
+langchain4j.open-ai.decision-model.custom-parameters...=...
 ```
 
 With the official SDK starter, an `OpenAiOfficialDecisionModel` bean is created instead:
@@ -194,7 +195,13 @@ langchain4j.open-ai-official.decision-model.organization-id=...
 langchain4j.open-ai-official.decision-model.timeout=...
 langchain4j.open-ai-official.decision-model.max-retries=...
 langchain4j.open-ai-official.decision-model.custom-headers...=...
+langchain4j.open-ai-official.decision-model.custom-parameters...=...
 ```
+
+Custom parameters set in properties (see [Custom parameters](#custom-parameters)) are always sent as JSON strings.
+A dot in the key creates a nested JSON object: `custom-parameters.parameter_name.key=value` is sent as
+`"parameter_name": {"key": "value"}`. To send a number or a boolean, do not set the `decision-model` properties:
+create the decision model bean yourself and set `customParameters(...)` on its builder.
 
 `DecisionModelListener` beans are registered on the decision model automatically.
 

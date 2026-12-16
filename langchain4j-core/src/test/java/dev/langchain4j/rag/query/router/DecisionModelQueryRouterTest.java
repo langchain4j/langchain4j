@@ -30,10 +30,20 @@ import dev.langchain4j.rag.query.Query;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
+import java.util.Collection;
 import dev.langchain4j.data.message.ChatMessage;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import dev.langchain4j.exception.AuthenticationException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import java.util.stream.Stream;
+import dev.langchain4j.rag.query.router.DecisionModelQueryRouter.FallbackStrategy;
+import java.util.concurrent.ExecutionException;
+import static dev.langchain4j.rag.query.router.DecisionModelQueryRouter.FallbackStrategy.DO_NOT_ROUTE;
 
 class DecisionModelQueryRouterTest {
 
@@ -379,5 +389,53 @@ class DecisionModelQueryRouterTest {
                 .when(withoutAsync)
                 .doDecideAsync(any());
         return withoutAsync;
+    }
+
+    static Stream<RuntimeException> configurationErrors() {
+        return Stream.of(
+                new AuthenticationException("invalid API key"),
+                new ModelNotFoundException("unknown model"),
+                new UnsupportedFeatureException("conversations are not supported"),
+                new IllegalArgumentException("model name must be set"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("configurationErrors")
+    void should_fail_on_a_configuration_error_whatever_the_fallback_strategy(RuntimeException failure) {
+
+        for (FallbackStrategy strategy : List.of(DO_NOT_ROUTE, ROUTE_TO_ALL)) {
+            QueryRouter router = DecisionModelQueryRouter.builder()
+                    .decisionModel(MockDecisionModel.thatFails(failure).thenRepeats())
+                    .retrieverToDescription(retrievers)
+                    .fallbackStrategy(strategy)
+                    .build();
+
+            assertThatThrownBy(() -> router.route(Query.from("query"))).isSameAs(failure);
+            assertThat(router.routeAsync(Query.from("query")))
+                    .failsWithin(Duration.ofSeconds(1))
+                    .withThrowableOfType(ExecutionException.class)
+                    .havingCause()
+                    .isSameAs(failure);
+        }
+    }
+
+    @Test
+    void an_overridden_fallback_also_handles_configuration_errors() {
+        AuthenticationException failure = new AuthenticationException("invalid API key");
+        List<Exception> handled = new ArrayList<>();
+        QueryRouter router =
+                new DecisionModelQueryRouter(DecisionModelQueryRouter.builder()
+                        .decisionModel(MockDecisionModel.thatFails(failure).thenRepeats())
+                        .retrieverToDescription(retrievers)) {
+                    @Override
+                    protected Collection<ContentRetriever> fallback(Query query, Exception e) {
+                        handled.add(e);
+                        return List.of(hr);
+                    }
+                };
+
+        assertThat(router.route(Query.from("query"))).containsExactly(hr);
+        assertThat(router.routeAsync(Query.from("query"))).succeedsWithin(Duration.ofSeconds(1));
+        assertThat(handled).containsExactly(failure, failure);
     }
 }

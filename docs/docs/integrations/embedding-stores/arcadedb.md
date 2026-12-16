@@ -19,7 +19,7 @@ The langchain4j integration supports two operation modes:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-arcadedb</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 

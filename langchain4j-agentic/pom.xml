@@ -4,7 +4,7 @@
     <parent>
         <groupId>dev.langchain4j</groupId>
         <artifactId>langchain4j-parent</artifactId>
-        <version>1.25.0-beta35-SNAPSHOT</version>
+        <version>1.26.0-beta36-SNAPSHOT</version>
         <relativePath>../langchain4j-parent/pom.xml</relativePath>
     </parent>
 
@@ -23,31 +23,31 @@
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j</artifactId>
-            <version>1.25.0-SNAPSHOT</version>
+            <version>1.26.0-SNAPSHOT</version>
         </dependency>
 
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-ollama</artifactId>
-            <version>1.25.0-SNAPSHOT</version>
+            <version>1.26.0-SNAPSHOT</version>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-open-ai</artifactId>
-            <version>1.25.0-SNAPSHOT</version>
+            <version>1.26.0-SNAPSHOT</version>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-google-ai-gemini</artifactId>
-            <version>1.25.0-SNAPSHOT</version>
+            <version>1.26.0-SNAPSHOT</version>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-typesafe</artifactId>
-            <version>1.25.0-beta35-SNAPSHOT</version>
+            <version>1.26.0-beta36-SNAPSHOT</version>
             <scope>test</scope>
         </dependency>
 
@@ -143,6 +143,33 @@
                 </plugin>
             </plugins>
         </pluginManagement>
+
+        <plugins>
+            <!-- The test-jar lets the tests of the modules that provide planners, like langchain4j-agentic-patterns, -->
+            <!-- use the test classes of this module, starting from the resume conformance kit, which checks that a -->
+            <!-- planner resumes from every saved copy of its scope -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>test-jar</goal>
+                        </goals>
+                        <configuration>
+                            <!-- the service providers registered for the tests of this module must not become the -->
+                            <!-- ones of the modules that depend on this test-jar, which don't need the files read by -->
+                            <!-- its tests either -->
+                            <excludes>
+                                <exclude>META-INF/services/**</exclude>
+                                <exclude>*.png</exclude>
+                                <exclude>*.pdf</exclude>
+                            </excludes>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
     </build>
 
     <profiles>
