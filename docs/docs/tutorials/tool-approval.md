@@ -2090,10 +2090,15 @@ conflict for the other user (409), the answer (200), and a conflict for the seco
 - Agents built with `langchain4j-agentic` do not support tool approval: an agent with a `@Tool` method that requires
   approval fails when it is built, and an agent whose tool provider gives a tool that requires approval fails when it
   is invoked, with an `IllegalConfigurationException`.
-- In Spring Boot, `@AiService` cannot set a tool call policy or a tool call approver yet: build such an AI Service with
-  `AiServices.builder()` in a `@Bean` method. With the `AUTOMATIC` wiring mode, every `@AiService` gets every tool, so
-  a tool that requires approval makes every `@AiService` need what a suspension needs: use the `EXPLICIT` wiring mode to
-  give the tools only to the AI Services that can suspend.
+- In Spring Boot, since version `1.26.0-beta36` of the starters, wire a tool call policy with
+  `@AiService(..., toolCallPolicy = "<beanName>")` and a tool call approver with
+  `@AiService(..., toolCallApprover = "<beanName>")`, in the `EXPLICIT` wiring mode (see
+  [Spring Boot integration](/tutorials/spring-boot-integration#approving-tool-calls)). Setting them with the `AUTOMATIC`
+  wiring mode fails at startup. A policy applies only to the AI Service that it is wired to: with the `AUTOMATIC` wiring
+  mode, every `@AiService` gets every tool, so another `@AiService` runs the same tool without the policy. Mark a tool
+  that must always be approved with `@Tool(requiresApproval = true)`: with the `AUTOMATIC` wiring mode, such a tool
+  makes every `@AiService` need what a suspension needs, so use the `EXPLICIT` wiring mode to give it only to the AI
+  Services that can suspend.
 
 ## Observability
 
