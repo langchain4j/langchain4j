@@ -6,7 +6,6 @@ import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.invocation.LangChain4jManaged;
-import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -83,8 +82,8 @@ public class MapperAgentInvoker extends AbstractAgentInvoker {
     }
 
     /**
-     * Whether this copy runs {@code agent}: the delegate chain ends at the invoker of that agent, whose
-     * agent is the agent itself or the proxy backed by it. This is a structural check on purpose, agent ids
+     * Whether this copy runs {@code agent}: the delegate chain ends at the invoker of that agent, which is the
+     * same subagent of the same agentic system. This is a structural check on purpose, agent ids
      * are user-chosen names, so an id like {@code report_2} can be a sibling agent and not a copy of
      * {@code report}.
      */
@@ -95,13 +94,12 @@ public class MapperAgentInvoker extends AbstractAgentInvoker {
         return delegate instanceof AbstractAgentInvoker invoker && isSameAgent(invoker.agent, agent);
     }
 
-    private static boolean isSameAgent(Object candidate, AgentInstance agent) {
-        if (candidate == agent) {
-            return true;
-        }
-        if (candidate != null && Proxy.isProxyClass(candidate.getClass())) {
-            return Proxy.getInvocationHandler(candidate) == agent;
-        }
-        return Proxy.isProxyClass(agent.getClass()) && Proxy.getInvocationHandler(agent) == candidate;
+    /**
+     * Two objects stand for the same agent when they have the same id under the same parent. They are not always
+     * the same object: an agent can be the proxy, or the object created by an integration, of the one that reports
+     * the tool executions, or be built again for each scope.
+     */
+    private static boolean isSameAgent(AgentInstance candidate, AgentInstance agent) {
+        return candidate.agentId().equals(agent.agentId()) && candidate.parent() == agent.parent();
     }
 }
