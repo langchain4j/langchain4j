@@ -2,6 +2,8 @@ package dev.langchain4j.service.tool.loop;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -18,9 +20,16 @@ import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class ToolLoopResultTest {
 
@@ -37,11 +46,25 @@ class ToolLoopResultTest {
             .id("answer")
             .tokenUsage(new TokenUsage(4, 5))
             .build();
-    private final ToolExecution execution = ToolExecution.builder()
-            .request(call)
-            .result(ToolExecutionResult.builder().resultText("Rain").build())
-            .invocationContext(context)
-            .build();
+    private final ToolExecution execution = createWeatherExecution(call, context);
+
+    private static ToolExecution createWeatherExecution(
+            ToolExecutionRequest weatherCall, InvocationContext invocation) {
+        return ToolExecution.builder()
+                .request(weatherCall)
+                .result(ToolExecutionResult.builder().resultText("Rain").build())
+                .invocationContext(invocation)
+                .build();
+    }
+
+    private static ToolApprovalRequest createApprovalRequest(ToolExecutionRequest weatherCall) {
+        return ToolApprovalRequest.builder()
+                .suspendedMethodKey("weather")
+                .toolCalls(List.of(PendingToolCall.builder()
+                        .toolExecutionRequest(weatherCall)
+                        .build()))
+                .build();
+    }
 
     @Test
     void requires_the_fields_specific_to_each_ending() {
@@ -51,15 +74,99 @@ class ToolLoopResultTest {
         assertThatIllegalArgumentException()
                 .isThrownBy(ToolLoopResult.ReturnedImmediately.builder()::build)
                 .withMessageContaining("finalResponse");
+        var immediate = ToolLoopResult.ReturnedImmediately.builder().finalResponse(tools);
         assertThatIllegalArgumentException()
-                .isThrownBy(ToolLoopResult.ReturnedImmediately.builder().finalResponse(tools)::build)
+                .isThrownBy(immediate::build)
                 .withMessageContaining("lastRoundToolExecutions");
+        var emptyLastRound = ToolLoopResult.ReturnedImmediately.builder()
+                .finalResponse(tools)
+                .lastRoundToolExecutions(List.of());
+        assertThatIllegalArgumentException().isThrownBy(emptyLastRound::build).withMessageContaining("empty");
         assertThatIllegalArgumentException()
                 .isThrownBy(ToolLoopResult.Suspended.builder()::build)
                 .withMessageContaining("suspendedResponse");
         assertThatIllegalArgumentException()
                 .isThrownBy(ToolLoopResult.Suspended.builder().suspendedResponse(tools)::build)
                 .withMessageContaining("toolApprovalRequest");
+    }
+
+    private static Stream<Arguments> nullResultEntries() {
+        var weatherCall = ScriptedModel.toolCall("1", "weather");
+        var toolResponse = ScriptedModel.responseWithToolCalls(weatherCall);
+        var weatherExecution =
+                createWeatherExecution(weatherCall, InvocationContext.builder().build());
+        var approval = createApprovalRequest(weatherCall);
+        var completed = ToolLoopResult.Completed.builder()
+                .finalResponse(ScriptedModel.ANSWER)
+                .build();
+        var immediate = ToolLoopResult.ReturnedImmediately.builder()
+                .finalResponse(toolResponse)
+                .lastRoundToolExecutions(List.of(weatherExecution))
+                .build();
+        var suspended = ToolLoopResult.Suspended.builder()
+                .suspendedResponse(toolResponse)
+                .toolApprovalRequest(approval)
+                .build();
+        var nullKey = new HashMap<String, ReturnBehavior>();
+        nullKey.put(null, ReturnBehavior.IMMEDIATE);
+        var nullValue = new HashMap<String, ReturnBehavior>();
+        nullValue.put("weather", null);
+
+        return Stream.of(
+                createNullEntryCase(
+                        "intermediateResponses",
+                        "completed with a null intermediate response",
+                        completed.toBuilder().intermediateResponses(Collections.singletonList(null))::build),
+                createNullEntryCase(
+                        "toolExecutions",
+                        "completed with a null tool execution",
+                        completed.toBuilder().toolExecutions(Collections.singletonList(null))::build),
+                createNullEntryCase(
+                        "messages",
+                        "completed with a null message",
+                        completed.toBuilder().messages(Collections.singletonList(null))::build),
+                createNullEntryCase(
+                        "intermediateResponses",
+                        "returned immediately with a null intermediate response",
+                        immediate.toBuilder().intermediateResponses(Collections.singletonList(null))::build),
+                createNullEntryCase(
+                        "toolExecutions",
+                        "returned immediately with a null tool execution",
+                        immediate.toBuilder().toolExecutions(Collections.singletonList(null))::build),
+                createNullEntryCase(
+                        "lastRoundToolExecutions",
+                        "returned immediately with a null last-round execution",
+                        immediate.toBuilder().lastRoundToolExecutions(Collections.singletonList(null))::build),
+                createNullEntryCase(
+                        "intermediateResponses",
+                        "suspended with a null intermediate response",
+                        suspended.toBuilder().intermediateResponses(Collections.singletonList(null))::build),
+                createNullEntryCase(
+                        "toolExecutions",
+                        "suspended with a null tool execution",
+                        suspended.toBuilder().toolExecutions(Collections.singletonList(null))::build),
+                createNullEntryCase(
+                        "messages",
+                        "suspended with a null message",
+                        suspended.toBuilder().messages(Collections.singletonList(null))::build),
+                createNullEntryCase(
+                        "returnBehaviors",
+                        "completed with a null tool name",
+                        completed.toBuilder().returnBehaviors(nullKey)::build),
+                createNullEntryCase(
+                        "returnBehaviors",
+                        "completed with a null return behavior",
+                        completed.toBuilder().returnBehaviors(nullValue)::build));
+    }
+
+    private static Arguments createNullEntryCase(String field, String description, ThrowingCallable buildResult) {
+        return arguments(field, named(description, buildResult));
+    }
+
+    @ParameterizedTest(name = "{1}")
+    @MethodSource("nullResultEntries")
+    void rejects_a_null_list_element_or_map_entry(String field, ThrowingCallable buildResult) {
+        assertThatIllegalArgumentException().isThrownBy(buildResult).withMessageContaining(field);
     }
 
     @Test
@@ -102,11 +209,7 @@ class ToolLoopResultTest {
 
     @Test
     void keeps_the_suspended_response_and_the_approval_request() {
-        var approval = ToolApprovalRequest.builder()
-                .suspendedMethodKey("weather")
-                .toolCalls(List.of(
-                        PendingToolCall.builder().toolExecutionRequest(call).build()))
-                .build();
+        var approval = createApprovalRequest(call);
         var result = ToolLoopResult.Suspended.builder()
                 .suspendedResponse(tools)
                 .toolApprovalRequest(approval)

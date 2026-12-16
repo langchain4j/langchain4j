@@ -30,6 +30,7 @@ import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
 import dev.langchain4j.service.tool.ToolExecution;
+import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedInput;
 import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedOutput;
 import java.util.ArrayList;
@@ -125,6 +126,44 @@ class ToolLoopExecutionTest {
                 .isInstanceOfSatisfying(
                         ToolExecutionResultMessage.class,
                         message -> assertThat(message.text()).isEqualTo("sanitized"));
+    }
+
+    @ParameterizedTest(name = "dynamic provider = {0}")
+    @ValueSource(booleans = {true, false})
+    void without_a_guardrail_service_the_runner_skips_the_output_guardrail_and_sends_the_raw_result(boolean isDynamic) {
+        var response = responseWithToolCalls(toolCall("1", "weather"));
+        var model = new ScriptedModel(response, ANSWER);
+        var guardrailCalls = new AtomicInteger();
+        var guarded = WEATHER.toBuilder()
+                .toolOutputGuardrails((ScriptedOutput) output -> {
+                    guardrailCalls.incrementAndGet();
+                    return ToolOutputGuardrailResult.successWith("sanitized");
+                })
+                .build();
+        var requestBuilder =
+                model.requestBuilder(config.toolGuardrailService(null).build(), profile);
+        if (isDynamic) {
+            requestBuilder
+                    .staticToolResolver(List::of)
+                    .dynamicToolProviders(List.of(input -> new ToolProviderResult(List.of(guarded))));
+        } else {
+            requestBuilder.staticToolResolver(() -> List.of(guarded));
+        }
+
+        var result = runner.run(requestBuilder.build()).join();
+
+        assertThat(guardrailCalls).hasValue(0);
+        assertThat(events).singleElement().returns("rain", ToolExecutedEvent::resultText);
+        assertThat(result.toolExecutions())
+                .singleElement()
+                .returns("rain", ToolExecution::result)
+                .returns(false, ToolExecution::isResultReplaced);
+        assertThat(model.requests.get(1).messages())
+                .startsWith(USER, response.aiMessage())
+                .last()
+                .isInstanceOfSatisfying(
+                        ToolExecutionResultMessage.class,
+                        message -> assertThat(message.text()).isEqualTo("rain"));
     }
 
     @ParameterizedTest

@@ -7,6 +7,7 @@ import static dev.langchain4j.service.tool.loop.ScriptedModel.ANSWER;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.FIRST;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.USER;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.WEATHER;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.createMemoryWithUserMessage;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.responseWithToolCalls;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.scriptedTool;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.toolCall;
@@ -108,8 +109,7 @@ class ToolLoopRunnerTest {
 
     @Test
     void completion_keeps_the_whole_turn_in_chat_memory_in_call_order() {
-        var memory = MessageWindowChatMemory.withMaxMessages(10);
-        memory.add(USER);
+        var memory = createMemoryWithUserMessage();
         var response = responseWithToolCalls(toolCall("1", "weather"), toolCall("2", "weather"));
         var model = new ScriptedModel(response, ANSWER);
         var request = model.requestBuilder(defaults, profile).chatMemory(memory).build();
@@ -144,7 +144,7 @@ class ToolLoopRunnerTest {
                 .returns(ANSWER, ToolLoopResult.Completed::finalResponse)
                 .returns(List.of(USER, ANSWER.aiMessage()), ToolLoopResult.Completed::messages)
                 .returns(List.of(), ToolLoopResult::toolExecutions);
-        assertThat(((RunnerResult) result).initialTools().map(InitialTools::context))
+        assertThat(RunnerResult.initialToolsOf(result).map(InitialTools::context))
                 .containsSame(ToolServiceContext.Empty.INSTANCE);
     }
 
@@ -240,8 +240,7 @@ class ToolLoopRunnerTest {
         var finish = scriptedTool("finish", (call, id) -> "done").toBuilder()
                 .returnBehavior(IMMEDIATE_IF_LAST)
                 .build();
-        var memory = MessageWindowChatMemory.withMaxMessages(10);
-        memory.add(USER);
+        var memory = createMemoryWithUserMessage();
         var refreshes = new ArrayList<ToolProviderRequest>();
         var notifications = new ArrayList<ChatResponse>();
         var request = model.requestBuilder(defaults, profile)
@@ -286,12 +285,8 @@ class ToolLoopRunnerTest {
         assertThat(result.lastRoundToolExecutions())
                 .extracting(ToolExecution::result)
                 .containsExactly("rain", "done");
-        assertThat(((RunnerResult) result.toBuilder().build()).initialTools()).isEmpty();
-        assertThat(((RunnerResult) result)
-                        .initialTools()
-                        .orElseThrow()
-                        .context()
-                        .tools())
+        assertThat(RunnerResult.initialToolsOf(result.toBuilder().build())).isEmpty();
+        assertThat(RunnerResult.initialToolsOf(result).orElseThrow().context().tools())
                 .containsOnlyKeys("weather");
         assertThat(memory.messages())
                 .hasSize(6)
@@ -421,7 +416,9 @@ class ToolLoopRunnerTest {
         var reprompt = request.toBuilder()
                 .firstRequest(null)
                 .firstResponse(second)
+                .messages(List.of(UserMessage.from("Try again")))
                 .staticToolResolver(null)
+                .dynamicToolProviders(List.of())
                 .reusingToolsOf(previous)
                 .build();
 
@@ -432,7 +429,31 @@ class ToolLoopRunnerTest {
     }
 
     @Test
-    void search_exposes_found_tools_only_on_subsequent_requests() {
+    void a_reprompt_cannot_enable_search_when_reusing_tools_from_a_run_without_search() {
+        var model = new ScriptedModel(ANSWER, ANSWER);
+        var original = model.requestBuilder(defaults, profile).build();
+        var previous = runner.run(original).join();
+        var repromptConfig = defaults.toBuilder()
+                .toolSearchStrategy(new SimpleToolSearchStrategy())
+                .build();
+        var reprompt = model.requestBuilder(repromptConfig, profile)
+                .firstRequest(null)
+                .firstResponse(first)
+                .staticToolResolver(null)
+                .reusingToolsOf(previous)
+                .build();
+
+        var result = runner.run(reprompt).join();
+
+        var tools = List.of(WEATHER.toolSpecification());
+        assertThat(result.toolExecutions()).singleElement().returns("rain", ToolExecution::result);
+        assertThat(model.requests).extracting(ChatRequest::toolSpecifications).containsExactly(tools, tools);
+    }
+
+    @ParameterizedTest(name = "search configured on reprompt = {0}")
+    @ValueSource(booleans = {true, false})
+    void search_exposes_found_tools_on_later_requests_and_a_reprompt_keeps_only_the_search_tool(
+            boolean hasSearchStrategy) {
         var search = ToolSpecification.builder().name("search").build();
         var strategy = new ToolSearchStrategy() {
             @Override
@@ -459,7 +480,11 @@ class ToolLoopRunnerTest {
         var request =
                 model.requestBuilder(config, profile).methodKey("forecast").build();
         var result = runner.run(request).join();
-        var reprompt = request.toBuilder()
+        var repromptConfig = hasSearchStrategy
+                ? config
+                : config.toBuilder().toolSearchStrategy(null).build();
+        var reprompt = model.requestBuilder(repromptConfig, profile)
+                .methodKey("forecast")
                 .staticToolResolver(null)
                 .reusingToolsOf(result)
                 .build();
@@ -471,11 +496,7 @@ class ToolLoopRunnerTest {
                 .extracting(ChatRequest::toolSpecifications)
                 .containsExactly(List.of(search), discovered, discovered, List.of(search), discovered);
         assertThat(reused.toolExecutions()).singleElement().returns("found", ToolExecution::result);
-        assertThat(((RunnerResult) result)
-                        .initialTools()
-                        .orElseThrow()
-                        .context()
-                        .effectiveTools())
+        assertThat(RunnerResult.initialToolsOf(result).orElseThrow().context().effectiveTools())
                 .containsExactly(search);
         assertThat(result.toolExecutions()).extracting(ToolExecution::result).containsExactly("found", "rain");
     }
@@ -483,8 +504,7 @@ class ToolLoopRunnerTest {
     @Test
     void delivers_model_and_tool_events_in_order_with_the_service_observer_first() {
         var events = new ArrayList<Object>();
-        var memory = MessageWindowChatMemory.withMaxMessages(10);
-        memory.add(USER);
+        var memory = createMemoryWithUserMessage();
         var registrar = AiServiceListenerRegistrar.newInstance();
         registrar.register((AiServiceRequestIssuedListener) event -> events.add(event.request()));
         registrar.register((AiServiceResponseReceivedListener) event -> events.add(event.response()));

@@ -2,6 +2,7 @@ package dev.langchain4j.service.tool.loop;
 
 import static dev.langchain4j.service.tool.loop.ScriptedModel.ANSWER;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.USER;
+import static dev.langchain4j.service.tool.loop.ScriptedModel.createMemoryWithUserMessage;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.responseWithToolCalls;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.scriptedTool;
 import static dev.langchain4j.service.tool.loop.ScriptedModel.toolCall;
@@ -16,7 +17,6 @@ import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolInputGuardrailResult;
 import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.invocation.InvocationContext;
-import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.tool.CompensatedToolExecution;
@@ -303,8 +303,7 @@ class ToolLoopAsyncTest {
                 .toolGuardrailService(
                         ToolGuardrailService.builder(ToolLoopAsyncTest.class).build())
                 .build();
-        var memory = MessageWindowChatMemory.withMaxMessages(10);
-        memory.add(USER);
+        var memory = createMemoryWithUserMessage();
         var call = toolCall("1", "credit");
         var response = responseWithToolCalls(call);
         var model = new ScriptedModel(response);

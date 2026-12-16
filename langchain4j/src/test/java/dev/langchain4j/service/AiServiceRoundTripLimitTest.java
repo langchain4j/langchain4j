@@ -401,8 +401,8 @@ class AiServiceRoundTripLimitTest {
 
     /**
      * Streams scripted responses, each on a new thread: a {@link CompleteToolCall} per tool call, then the complete
-     * response. For the response at {@code gatedResponse}, it reports {@link #toolCallsAnnounced()} once its tool calls are
-     * announced, and holds the complete response back until {@link #releaseResponse()}.
+     * response. For the response at {@code gatedResponse}, it reports {@link #toolCallsAnnounced()} once its tool
+     * calls are announced, and holds the complete response back until {@link #releaseResponse()}.
      */
     private static final class GatedStreamingChatModel implements StreamingChatModel {
 

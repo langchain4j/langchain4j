@@ -2,6 +2,8 @@ package dev.langchain4j.service.tool.loop;
 
 import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNullAndNoNullElements;
+import static dev.langchain4j.internal.ValidationUtils.ensureTrue;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ReturnBehavior;
@@ -9,6 +11,7 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.TokenUsage;
+import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
@@ -225,6 +228,8 @@ public interface ToolLoopResult {
             /**
              * Validates the required fields and creates the result.
              *
+             * @throws IllegalArgumentException if a required input is missing or invalid
+             *
              * @since 1.26.0
              */
             public Completed build() {
@@ -386,6 +391,8 @@ public interface ToolLoopResult {
 
             /**
              * Validates the required fields and creates the result.
+             *
+             * @throws IllegalArgumentException if a required input is missing or invalid
              *
              * @since 1.26.0
              */
@@ -559,6 +566,8 @@ public interface ToolLoopResult {
             /**
              * Validates the required fields and creates the result.
              *
+             * @throws IllegalArgumentException if a required input is missing or invalid
+             *
              * @since 1.26.0
              */
             public Suspended build() {
@@ -572,12 +581,22 @@ public interface ToolLoopResult {
     }
 }
 
-record InitialTools(ToolServiceContext context, Optional<ToolSearchService> search) {}
+record InitialTools(ToolServiceContext context, Optional<ToolSearchService> search) {
+
+    boolean acceptsGuardrailService(Optional<ToolGuardrailService> service) {
+        return (context instanceof ToolServiceContext.Empty)
+                || (context.toolGuardrailService().orElse(null) == service.orElse(null));
+    }
+}
 
 sealed interface RunnerResult extends ToolLoopResult
         permits DefaultCompleted, DefaultReturnedImmediately, DefaultSuspended {
 
     Optional<InitialTools> initialTools();
+
+    static Optional<InitialTools> initialToolsOf(ToolLoopResult result) {
+        return (result instanceof RunnerResult runnerResult) ? runnerResult.initialTools() : Optional.empty();
+    }
 
     static Optional<TokenUsage> sumTokenUsage(List<ChatResponse> intermediate, ChatResponse last) {
         return Stream.concat(intermediate.stream(), Stream.of(last))
@@ -585,6 +604,15 @@ sealed interface RunnerResult extends ToolLoopResult
                 .map(ChatResponse::tokenUsage)
                 .filter(Objects::nonNull)
                 .reduce(TokenUsage::sum);
+    }
+
+    static Map<String, ReturnBehavior> copyReturnBehaviors(Map<String, ReturnBehavior> returnBehaviors) {
+        ensureNotNull(returnBehaviors, "returnBehaviors");
+        ensureTrue(
+                returnBehaviors.entrySet().stream()
+                        .noneMatch(entry -> (entry.getKey() == null) || (entry.getValue() == null)),
+                "returnBehaviors cannot contain null keys or values");
+        return Map.copyOf(returnBehaviors);
     }
 
     Map<String, ReturnBehavior> returnBehaviors();
@@ -608,14 +636,14 @@ record DefaultCompleted(
 
     DefaultCompleted(ToolLoopResult.Completed.Builder builder, Optional<InitialTools> initialTools) {
         this(
-                List.copyOf(ensureNotNull(builder.intermediateResponses, "intermediateResponses")),
-                List.copyOf(ensureNotNull(builder.toolExecutions, "toolExecutions")),
+                List.copyOf(ensureNotNullAndNoNullElements(builder.intermediateResponses, "intermediateResponses")),
+                List.copyOf(ensureNotNullAndNoNullElements(builder.toolExecutions, "toolExecutions")),
                 Optional.ofNullable(builder.aggregateTokenUsage)
                         .or(() -> RunnerResult.sumTokenUsage(builder.intermediateResponses, builder.finalResponse)),
                 Optional.ofNullable(builder.lastChatRequest),
-                Map.copyOf(ensureNotNull(builder.returnBehaviors, "returnBehaviors")),
+                RunnerResult.copyReturnBehaviors(builder.returnBehaviors),
                 ensureNotNull(builder.finalResponse, "finalResponse"),
-                List.copyOf(ensureNotNull(builder.messages, "messages")),
+                List.copyOf(ensureNotNullAndNoNullElements(builder.messages, "messages")),
                 initialTools);
     }
 }
@@ -634,14 +662,16 @@ record DefaultReturnedImmediately(
     DefaultReturnedImmediately(
             ToolLoopResult.ReturnedImmediately.Builder builder, Optional<InitialTools> initialTools) {
         this(
-                List.copyOf(ensureNotNull(builder.intermediateResponses, "intermediateResponses")),
-                List.copyOf(ensureNotNull(builder.toolExecutions, "toolExecutions")),
+                List.copyOf(ensureNotNullAndNoNullElements(builder.intermediateResponses, "intermediateResponses")),
+                List.copyOf(ensureNotNullAndNoNullElements(builder.toolExecutions, "toolExecutions")),
                 Optional.ofNullable(builder.aggregateTokenUsage)
                         .or(() -> RunnerResult.sumTokenUsage(builder.intermediateResponses, builder.finalResponse)),
                 Optional.ofNullable(builder.lastChatRequest),
-                Map.copyOf(ensureNotNull(builder.returnBehaviors, "returnBehaviors")),
+                RunnerResult.copyReturnBehaviors(builder.returnBehaviors),
                 ensureNotNull(builder.finalResponse, "finalResponse"),
-                List.copyOf(ensureNotEmpty(builder.lastRoundToolExecutions, "lastRoundToolExecutions")),
+                List.copyOf(ensureNotEmpty(
+                        ensureNotNullAndNoNullElements(builder.lastRoundToolExecutions, "lastRoundToolExecutions"),
+                        "lastRoundToolExecutions")),
                 initialTools);
     }
 }
@@ -660,15 +690,15 @@ record DefaultSuspended(
 
     DefaultSuspended(ToolLoopResult.Suspended.Builder builder, Optional<InitialTools> initialTools) {
         this(
-                List.copyOf(ensureNotNull(builder.intermediateResponses, "intermediateResponses")),
-                List.copyOf(ensureNotNull(builder.toolExecutions, "toolExecutions")),
+                List.copyOf(ensureNotNullAndNoNullElements(builder.intermediateResponses, "intermediateResponses")),
+                List.copyOf(ensureNotNullAndNoNullElements(builder.toolExecutions, "toolExecutions")),
                 Optional.ofNullable(builder.aggregateTokenUsage)
                         .or(() -> RunnerResult.sumTokenUsage(builder.intermediateResponses, builder.suspendedResponse)),
                 Optional.ofNullable(builder.lastChatRequest),
-                Map.copyOf(ensureNotNull(builder.returnBehaviors, "returnBehaviors")),
+                RunnerResult.copyReturnBehaviors(builder.returnBehaviors),
                 ensureNotNull(builder.suspendedResponse, "suspendedResponse"),
                 ensureNotNull(builder.toolApprovalRequest, "toolApprovalRequest"),
-                List.copyOf(ensureNotNull(builder.messages, "messages")),
+                List.copyOf(ensureNotNullAndNoNullElements(builder.messages, "messages")),
                 initialTools);
     }
 }
