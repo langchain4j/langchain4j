@@ -530,7 +530,7 @@ class ChatModelToolCallPolicyTest {
         assertThat(policy.decideAsync(request(call("1", "getBalance", "{}"))))
                 .failsWithin(Duration.ofSeconds(5))
                 .withThrowableOfType(ExecutionException.class)
-                .havingRootCause()
+                .havingCause()
                 .isSameAs(failure);
     }
 }

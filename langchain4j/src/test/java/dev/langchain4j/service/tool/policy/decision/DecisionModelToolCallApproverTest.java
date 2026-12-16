@@ -468,14 +468,24 @@ class DecisionModelToolCallApproverTest {
     @MethodSource("configurationErrors")
     void a_configuration_error_of_the_decision_model_fails_the_approver_instead_of_escalating(
             RuntimeException failure) {
-        PolicyAndApproverRound approver = policyThenApprover(
-                new DecisionModelToolCallApprover(MockDecisionModel.thatFails(failure).thenRepeats()));
+        DecisionModelToolCallApprover approver =
+                new DecisionModelToolCallApprover(MockDecisionModel.thatFails(failure).thenRepeats());
+        ToolExecutionRequest transfer = call("1", "transferMoney", "{}");
+        ToolCallApproverRequest request = ToolCallApproverRequest.builder()
+                .toolCalls(List.of(PendingToolCall.builder()
+                        .toolExecutionRequest(transfer)
+                        .build()))
+                .tools(TOOLS)
+                .aiMessage(AiMessage.from(transfer))
+                .messages(CONVERSATION)
+                .invocationContext(INVOCATION_CONTEXT)
+                .build();
 
-        assertThatThrownBy(() -> approver.decide(request(call("1", "transferMoney", "{}")))).isSameAs(failure);
-        assertThat(approver.decideAsync(request(call("1", "transferMoney", "{}"))))
+        assertThatThrownBy(() -> approver.decide(request)).isSameAs(failure);
+        assertThat(approver.decideAsync(request))
                 .failsWithin(Duration.ofSeconds(5))
                 .withThrowableOfType(ExecutionException.class)
-                .havingRootCause()
+                .havingCause()
                 .isSameAs(failure);
     }
 }

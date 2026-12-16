@@ -837,7 +837,7 @@ class DecisionModelToolCallPolicyTest {
         assertThat(policy.decideAsync(request(CONVERSATION, call("1", "transferMoney", "{}"))))
                 .failsWithin(Duration.ofSeconds(5))
                 .withThrowableOfType(ExecutionException.class)
-                .havingRootCause()
+                .havingCause()
                 .isSameAs(failure);
     }
 }

@@ -63,7 +63,8 @@ import org.slf4j.LoggerFactory;
  *         .build();
  * }</pre>
  * If the decision model fails or refuses to answer, the {@link FallbackStrategy} applies: by default, no content is
- * retrieved and a warning is logged.
+ * retrieved and a warning is logged. An error in the configuration of the decision model, such as an invalid API key, fails the call whatever
+ * the strategy (see {@link FallbackStrategy}).
  *
  * @since 1.21.0
  */
@@ -253,13 +254,11 @@ public class DecisionModelQueryRouter implements QueryRouter {
     /**
      * Called when the decision model fails or refuses to answer: rethrows an error in the configuration of the
      * decision model (see {@link FallbackStrategy}), and applies the {@link FallbackStrategy} otherwise. Override it to
-     * handle these failures in another way.
+     * handle these failures in another way. It is not called when an asynchronous call is cancelled, or when it meets a
+     * decision model without asynchronous support: the returned future fails then.
      */
     protected Collection<ContentRetriever> fallback(Query query, Exception e) {
-        if (isConfigurationError(e)) {
-            throw e instanceof RuntimeException re ? re : new RuntimeException(e);
-        }
-        return switch (fallbackStrategy) {
+        return switch (isConfigurationError(e) ? FallbackStrategy.FAIL : fallbackStrategy) {
             case DO_NOT_ROUTE -> {
                 log.warn("Failed to route the query, no content will be retrieved", e);
                 yield emptyList();
@@ -327,7 +326,8 @@ public class DecisionModelQueryRouter implements QueryRouter {
         /**
          * Sets what happens when the decision model fails.
          * <p>
-         * Default value is {@link FallbackStrategy#DO_NOT_ROUTE}.
+         * Default value is {@link FallbackStrategy#DO_NOT_ROUTE}. An error in the configuration of the decision model fails
+         * the call whatever the strategy (see {@link FallbackStrategy}).
          */
         public Builder fallbackStrategy(FallbackStrategy fallbackStrategy) {
             this.fallbackStrategy = fallbackStrategy;

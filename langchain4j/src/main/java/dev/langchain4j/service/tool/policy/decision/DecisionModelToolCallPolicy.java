@@ -64,7 +64,8 @@ import org.slf4j.LoggerFactory;
  * {@link Builder#denyThreshold(Double)}.
  * <p>
  * If the decision model fails or refuses to answer, the {@link FallbackStrategy} applies: by default, every call of
- * the LLM response waits for approval and a warning is logged.
+ * the LLM response waits for approval and a warning is logged. An error in the configuration of the decision model, such as an invalid API key,
+ * fails the AI Service invocation whatever the strategy (see {@link FallbackStrategy}).
  * <p>
  * This policy works with every kind of AI Service; asynchronous, streaming and reactive AI Services call the decision
  * model without blocking, which the decision model must support. It is a filter that reduces how often a person is
@@ -366,8 +367,9 @@ public class DecisionModelToolCallPolicy implements ToolCallPolicy {
         /**
          * Sets what the policy does when the decision model fails or refuses to answer.
          * <p>
-         * Default value is {@link FallbackStrategy#REQUIRE_APPROVAL}. A decision model that does not support
-         * asynchronous calls always fails asynchronous, streaming and reactive AI Services, whatever the strategy.
+         * Default value is {@link FallbackStrategy#REQUIRE_APPROVAL}. An error in the configuration of the decision model (see {@link FallbackStrategy}),
+         * and a decision model that does not support asynchronous calls in asynchronous, streaming and reactive AI
+         * Services, fail the invocation whatever the strategy.
          */
         public Builder fallbackStrategy(FallbackStrategy fallbackStrategy) {
             this.fallbackStrategy = fallbackStrategy;

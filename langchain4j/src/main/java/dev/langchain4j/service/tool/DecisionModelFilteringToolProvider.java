@@ -71,7 +71,8 @@ import org.slf4j.LoggerFactory;
  * as they are stored in the chat memory, which by default includes the retrieved content.
  * <p>
  * If the user message has no text, all tools are passed on. If the decision model fails or refuses to answer, the
- * {@link FallbackStrategy} applies: by default, all tools are passed on and a warning is logged.
+ * {@link FallbackStrategy} applies: by default, all tools are passed on and a warning is logged. An error in the configuration of the decision model, such as an invalid API key, fails the call whatever
+ * the strategy (see {@link FallbackStrategy}).
  *
  * @see dev.langchain4j.service.tool.search.decision.DecisionModelToolSearchStrategy
  * @since 1.21.0
@@ -187,10 +188,7 @@ public class DecisionModelFilteringToolProvider implements ToolProvider {
         try {
             return Set.copyOf(selector.select(input, candidates));
         } catch (RuntimeException e) {
-            if (isConfigurationError(e)) {
-                throw e;
-            }
-            return switch (fallbackStrategy) {
+            return switch (isConfigurationError(e) ? FallbackStrategy.FAIL : fallbackStrategy) {
                 case ALL_TOOLS -> {
                     log.warn("Failed to select tools, all tools will be passed on", e);
                     yield null;
@@ -422,7 +420,8 @@ public class DecisionModelFilteringToolProvider implements ToolProvider {
         /**
          * Sets what happens when the decision model fails.
          * <p>
-         * Default value is {@link FallbackStrategy#ALL_TOOLS}.
+         * Default value is {@link FallbackStrategy#ALL_TOOLS}. An error in the configuration of the decision model fails
+         * the call whatever the strategy (see {@link FallbackStrategy}).
          */
         public Builder fallbackStrategy(FallbackStrategy fallbackStrategy) {
             this.fallbackStrategy = fallbackStrategy;

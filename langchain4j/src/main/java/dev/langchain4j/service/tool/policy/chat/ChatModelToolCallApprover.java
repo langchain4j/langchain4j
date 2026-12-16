@@ -65,7 +65,8 @@ import org.slf4j.LoggerFactory;
  * the chat model supports JSON schemas, the answer is requested with one.
  * <p>
  * If the reviewer fails or its answer cannot be read, the {@link FallbackStrategy} applies: by default, the calls wait
- * for a person and a warning is logged.
+ * for a person and a warning is logged. An error in the configuration of the chat model, such as an invalid API key,
+ * fails the AI Service invocation whatever the strategy (see {@link FallbackStrategy}).
  * <p>
  * Use a capable model, other than the one of the AI Service if you can. A review by a model is never as safe as a
  * review by a person: approve automatically only calls whose mistakes you can afford, and keep the permissions of your
@@ -391,8 +392,9 @@ public class ChatModelToolCallApprover implements ToolCallApprover {
         /**
          * Sets what the approver does when the reviewer fails or its answer cannot be read.
          * <p>
-         * Default value is {@link FallbackStrategy#ESCALATE}. A chat model that does not support
-         * asynchronous calls always fails asynchronous, streaming and reactive AI Services, whatever the strategy.
+         * Default value is {@link FallbackStrategy#ESCALATE}. An error in the configuration of the chat model (see {@link FallbackStrategy}),
+         * and a chat model that does not support asynchronous calls in asynchronous, streaming and reactive AI
+         * Services, fail the invocation whatever the strategy.
          */
         public Builder fallbackStrategy(FallbackStrategy fallbackStrategy) {
             this.fallbackStrategy = fallbackStrategy;

@@ -57,7 +57,8 @@ the chosen route is below `minProbability`, which is useful to send the requests
 about to the larger model. `minProbability` requires a decision model that reports probabilities; otherwise the call
 fails. When the decision model fails, the default route is used and a warning is logged; set
 `fallbackStrategy(FAIL)` to fail the request instead. An error in the configuration of the decision model, such as an
-invalid API key, an unknown model or a missing model name, always fails the request, so that it does not go unnoticed.
+invalid API key, an unknown model or a missing model name, always fails the request, so that it does not go unnoticed
+(see [which errors](/tutorials/decision-models#when-the-decision-model-fails)).
 
 ```java
 ChatModelRouter router = DecisionModelChatModelRouter.builder()

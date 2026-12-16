@@ -66,7 +66,8 @@ import org.slf4j.LoggerFactory;
  * model lets it run.
  * <p>
  * If the chat model fails or its answer cannot be read, the {@link FallbackStrategy} applies: by default, every call
- * of the LLM response waits for approval and a warning is logged.
+ * of the LLM response waits for approval and a warning is logged. An error in the configuration of the chat model, such as an invalid API key,
+ * fails the AI Service invocation whatever the strategy (see {@link FallbackStrategy}).
  * <p>
  * This policy works with every kind of AI Service; asynchronous, streaming and reactive AI Services call the chat
  * model without blocking, which the chat model must support. It is a filter that reduces how often a person is asked,
@@ -389,8 +390,9 @@ public class ChatModelToolCallPolicy implements ToolCallPolicy {
          * Sets what the policy does when the chat model fails or its answer cannot be read.
          * <p>
          * Default value is {@link FallbackStrategy#REQUIRE_APPROVAL}: every call of the LLM response waits for
-         * approval. A chat model that does not support asynchronous calls always fails asynchronous, streaming and
-         * reactive AI Services, whatever the strategy.
+         * approval. An error in the configuration of the chat model (see {@link FallbackStrategy}),
+         * and a chat model that does not support asynchronous calls in asynchronous, streaming and reactive AI
+         * Services, fail the invocation whatever the strategy.
          */
         public Builder fallbackStrategy(FallbackStrategy fallbackStrategy) {
             this.fallbackStrategy = fallbackStrategy;

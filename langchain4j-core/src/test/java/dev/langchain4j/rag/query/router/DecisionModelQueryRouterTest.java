@@ -30,6 +30,7 @@ import dev.langchain4j.rag.query.Query;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
+import java.util.Collection;
 import dev.langchain4j.data.message.ChatMessage;
 import java.util.List;
 import java.util.Map;
@@ -413,8 +414,28 @@ class DecisionModelQueryRouterTest {
             assertThat(router.routeAsync(Query.from("query")))
                     .failsWithin(Duration.ofSeconds(1))
                     .withThrowableOfType(ExecutionException.class)
-                    .havingRootCause()
+                    .havingCause()
                     .isSameAs(failure);
         }
+    }
+
+    @Test
+    void an_overridden_fallback_also_handles_configuration_errors() {
+        AuthenticationException failure = new AuthenticationException("invalid API key");
+        List<Exception> handled = new ArrayList<>();
+        QueryRouter router =
+                new DecisionModelQueryRouter(DecisionModelQueryRouter.builder()
+                        .decisionModel(MockDecisionModel.thatFails(failure).thenRepeats())
+                        .retrieverToDescription(retrievers)) {
+                    @Override
+                    protected Collection<ContentRetriever> fallback(Query query, Exception e) {
+                        handled.add(e);
+                        return List.of(hr);
+                    }
+                };
+
+        assertThat(router.route(Query.from("query"))).containsExactly(hr);
+        assertThat(router.routeAsync(Query.from("query"))).succeedsWithin(Duration.ofSeconds(1));
+        assertThat(handled).containsExactly(failure, failure);
     }
 }

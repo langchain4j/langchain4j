@@ -63,11 +63,12 @@ import org.slf4j.LoggerFactory;
  * A minimum probability requires a decision model that reports probabilities: otherwise the call fails with an
  * {@link IllegalStateException}, whatever the {@link FallbackStrategy}. When the decision model fails or refuses to
  * choose a route, the {@link FallbackStrategy} applies: by default, the default route is used and a warning is
- * logged. When only one route can handle the request (for example, the only route supporting a JSON schema response format), that route is
+ * logged. An error in the configuration of the decision model, such as an invalid API key, fails the call whatever
+ * the strategy (see {@link FallbackStrategy}). When only one route can handle the request (for example, the only route supporting a JSON schema response format), that route is
  * selected without calling the decision model.
  * <p>
  * {@link #routeAsync(ChatModelRoutingRequest)} uses {@link DecisionModel#decideAsync(DecisionRequest)}, so it fails
- * with an {@link dev.langchain4j.exception.AsyncNotSupportedException} if the decision model does not support
+ * with an {@link AsyncNotSupportedException} if the decision model does not support
  * asynchronous calls.
  *
  * @since 1.21.0
@@ -179,9 +180,7 @@ public class DecisionModelChatModelRouter implements ChatModelRouter {
                     return selectOrFallBack(response, request);
                 }
                 Throwable cause = unwrapCompletionException(error);
-                if (cause instanceof CancellationException
-                        || cause instanceof AsyncNotSupportedException
-                        || !(cause instanceof RuntimeException)) {
+                if (cause instanceof CancellationException || !(cause instanceof RuntimeException)) {
                     throw cause instanceof RuntimeException re ? re : new CompletionException(cause);
                 }
                 return fallback((RuntimeException) cause);
@@ -338,7 +337,8 @@ public class DecisionModelChatModelRouter implements ChatModelRouter {
         /**
          * Sets what happens when the decision model fails.
          * <p>
-         * Default value is {@link FallbackStrategy#DEFAULT_ROUTE}.
+         * Default value is {@link FallbackStrategy#DEFAULT_ROUTE}. An error in the configuration of the decision model fails
+         * the call whatever the strategy (see {@link FallbackStrategy}).
          */
         public Builder fallbackStrategy(FallbackStrategy fallbackStrategy) {
             this.fallbackStrategy = fallbackStrategy;

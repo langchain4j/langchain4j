@@ -725,6 +725,9 @@ No fallback strategy applies to errors that would happen again for every request
 model does not support (`UnsupportedFeatureException`), or an invalid argument, such as a missing model name
 (`IllegalArgumentException`). They fail the request whatever the strategy, so that a wrong configuration does not
 go unnoticed. This applies to every component above with a `fallbackStrategy`.
+The rule depends on the type of the exception, and not every provider reports a wrong configuration with one of
+these types. For example, Gemini rejects a wrong API key with an `InvalidRequestException` (HTTP 400), so the
+fallback strategy still applies to it. Use the `FAIL` strategy if no failure of the decision model may be hidden.
 
 The routers, the tool call policy and the approver do not fall back when the call is cancelled, or when an asynchronous
 call meets a decision model without asynchronous support (`AsyncNotSupportedException`): the call fails.
@@ -763,7 +766,7 @@ Configure a short timeout and few retries on the decision model, so that the fal
   Implementations usually retry transient errors (see their `maxRetries` setting), so a call can take several times
   the configured timeout. For decisions on a synchronous path, consider a shorter timeout and fewer retries.
 
-All of these exceptions extend `LangChain4jException`. Decide what should happen when the model cannot answer:
+All of these exceptions, except `IllegalArgumentException`, extend `LangChain4jException`. Decide what should happen when the model cannot answer:
 a gate protecting against abuse or fraud should usually fail closed (reject or hold the input when a
 `LangChain4jException` is thrown), while routing can fall back to a default.
 

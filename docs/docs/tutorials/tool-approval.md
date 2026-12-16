@@ -920,7 +920,8 @@ is stored in the chat memory, with the retrieved content not marked; a `retrieve
 used, so building the policy fails when it is set. If the decision model fails, every call
 of the response waits for approval; with `fallbackStrategy(DecisionModelToolCallPolicy.FallbackStrategy.FAIL)`, the invocation fails instead. An
 error in the configuration of the decision model, such as an invalid API key, an unknown model or a missing model
-name, always fails the invocation, so that it does not go unnoticed. The
+name, always fails the invocation, so that it does not go unnoticed
+(see [which errors](/tutorials/decision-models#when-the-decision-model-fails)). The
 policy can also deny calls that go against what the user asked, with a second question: set a `denyThreshold(...)`
 (the question and the text the LLM gets can be changed too).
 

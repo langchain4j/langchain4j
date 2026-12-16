@@ -487,7 +487,7 @@ class DecisionModelChatModelRouterTest {
         assertThat(router.routeAsync(request(UserMessage.from("Hi!"))))
                 .failsWithin(Duration.ofSeconds(1))
                 .withThrowableOfType(ExecutionException.class)
-                .havingRootCause()
+                .havingCause()
                 .isSameAs(failure);
     }
 }
