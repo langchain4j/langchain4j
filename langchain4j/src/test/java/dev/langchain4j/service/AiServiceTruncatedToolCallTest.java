@@ -10,7 +10,7 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.exception.LangChain4jException;
+import dev.langchain4j.exception.ResponseTruncatedException;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -161,8 +161,10 @@ class AiServiceTruncatedToolCallTest {
                 .build();
 
         assertThatThrownBy(() -> assistant.chat("Clean up the temp directory"))
-                .isInstanceOf(LangChain4jException.class)
-                .hasMessageContaining(REFUSAL);
+                .isInstanceOf(ResponseTruncatedException.class)
+                .hasMessageContaining(REFUSAL)
+                .extracting(e -> ((ResponseTruncatedException) e).chatResponse())
+                .isEqualTo(cutOffInToolCall());
 
         assertThat(tools.invocations).isEmpty();
         assertOnlyTheUserMessageIsInMemory(memory);
@@ -180,7 +182,7 @@ class AiServiceTruncatedToolCallTest {
                 .build();
 
         assertThatThrownBy(() -> assistant.chat("Clean up the temp directory"))
-                .isInstanceOf(LangChain4jException.class)
+                .isInstanceOf(ResponseTruncatedException.class)
                 .hasMessageContaining(REFUSAL);
 
         assertThat(tools.invocations).isEmpty();
@@ -200,7 +202,7 @@ class AiServiceTruncatedToolCallTest {
                 .build();
 
         assertThatThrownBy(() -> assistant.chat("Clean up the temp directory"))
-                .isInstanceOf(LangChain4jException.class)
+                .isInstanceOf(ResponseTruncatedException.class)
                 .hasMessageContaining(REFUSAL);
 
         assertThat(tools.invocations).containsExactly("purge(/tmp)");
@@ -256,7 +258,7 @@ class AiServiceTruncatedToolCallTest {
         assertThat(assistant.chat("Clean up the temp directory"))
                 .failsWithin(10, SECONDS)
                 .withThrowableThat()
-                .withCauseInstanceOf(LangChain4jException.class)
+                .withCauseInstanceOf(ResponseTruncatedException.class)
                 .withMessageContaining(REFUSAL);
 
         assertThat(tools.invocations).isEmpty();
@@ -279,7 +281,7 @@ class AiServiceTruncatedToolCallTest {
         assertThat(assistant.chat("Clean up the temp directory"))
                 .failsWithin(10, SECONDS)
                 .withThrowableThat()
-                .withCauseInstanceOf(LangChain4jException.class)
+                .withCauseInstanceOf(ResponseTruncatedException.class)
                 .withMessageContaining(REFUSAL);
 
         assertThat(tools.invocations).containsExactly("purge(/tmp)");
@@ -302,7 +304,7 @@ class AiServiceTruncatedToolCallTest {
         assertThat(start(assistant.chat("Clean up the temp directory")))
                 .failsWithin(10, SECONDS)
                 .withThrowableThat()
-                .withCauseInstanceOf(LangChain4jException.class)
+                .withCauseInstanceOf(ResponseTruncatedException.class)
                 .withMessageContaining(REFUSAL);
 
         assertThat(tools.invocations).isEmpty();
@@ -325,7 +327,7 @@ class AiServiceTruncatedToolCallTest {
         assertThat(start(assistant.chat("Clean up the temp directory")))
                 .failsWithin(10, SECONDS)
                 .withThrowableThat()
-                .withCauseInstanceOf(LangChain4jException.class)
+                .withCauseInstanceOf(ResponseTruncatedException.class)
                 .withMessageContaining(REFUSAL);
 
         assertThat(tools.invocations).containsExactly("purge(/tmp)");
@@ -333,8 +335,8 @@ class AiServiceTruncatedToolCallTest {
     }
 
     // Scenario: TokenStream service with concurrent tools, the first response is cut off inside a tool call.
-    // Expected: the stream fails and memory holds only the user message. A tool the model completed before the cut
-    // may already have started, so the tool invocations are not asserted.
+    // Expected: the stream fails, the cut-off tool call does not run (the latest announced call is held back until the
+    // response shows that it was not cut off), and memory holds only the user message.
     @Test
     void token_stream_service_with_concurrent_tools_should_refuse_a_cut_off_response() {
 
@@ -344,22 +346,22 @@ class AiServiceTruncatedToolCallTest {
                 .streamingChatModel(MockStreamingChatModel.thatResponds(cutOffInToolCall()))
                 .chatMemory(memory)
                 .tools(tools)
-                .executeToolsConcurrently()
+                .executeToolsConcurrently(Runnable::run)
                 .build();
 
         assertThat(start(assistant.chat("Clean up the temp directory")))
                 .failsWithin(10, SECONDS)
                 .withThrowableThat()
-                .withCauseInstanceOf(LangChain4jException.class)
+                .withCauseInstanceOf(ResponseTruncatedException.class)
                 .withMessageContaining(REFUSAL);
 
+        assertThat(tools.invocations).isEmpty();
         assertOnlyTheUserMessageIsInMemory(memory);
     }
 
     // Scenario: reactive service, the first response is cut off inside a tool call.
-    // Expected: the publisher terminates with the exception and memory holds only the user message. The reactive mode
-    // starts a tool as soon as the model completes its call, before the finish reason is known, so the tool
-    // invocations are not asserted.
+    // Expected: the publisher terminates with the exception, the cut-off tool call does not run (the latest announced
+    // call is held back until the response shows that it was not cut off), and memory holds only the user message.
     @Test
     void reactive_service_should_refuse_a_cut_off_response() {
 
@@ -369,6 +371,7 @@ class AiServiceTruncatedToolCallTest {
                 .streamingChatModel(MockStreamingChatModel.thatResponds(cutOffInToolCall()))
                 .chatMemory(memory)
                 .tools(tools)
+                .executeToolsConcurrently(Runnable::run)
                 .build();
 
         EventCollector collector = new EventCollector();
@@ -377,15 +380,16 @@ class AiServiceTruncatedToolCallTest {
         assertThat(collector.terminated)
                 .failsWithin(10, SECONDS)
                 .withThrowableThat()
-                .withCauseInstanceOf(LangChain4jException.class)
+                .withCauseInstanceOf(ResponseTruncatedException.class)
                 .withMessageContaining(REFUSAL);
 
+        assertThat(tools.invocations).isEmpty();
         assertOnlyTheUserMessageIsInMemory(memory);
     }
 
     // Scenario: reactive service, round 2 is cut off inside a tool call.
     // Expected: the publisher terminates with the exception and memory ends with the result of round 1, without the
-    // unanswered tool call of round 2. The tool of round 2 may have been started, see the test above.
+    // unanswered tool call of round 2. The cut-off tool call of round 2 does not run.
     @Test
     void reactive_service_should_refuse_a_cut_off_second_round() {
 
@@ -403,10 +407,123 @@ class AiServiceTruncatedToolCallTest {
         assertThat(collector.terminated)
                 .failsWithin(10, SECONDS)
                 .withThrowableThat()
-                .withCauseInstanceOf(LangChain4jException.class)
+                .withCauseInstanceOf(ResponseTruncatedException.class)
                 .withMessageContaining(REFUSAL);
 
         assertThat(tools.invocations).contains("purge(/tmp)");
         assertOnlyTheFirstToolRoundIsInMemory(memory);
+    }
+
+    private static ChatResponse completeCallThenCutOffCall() {
+        return cutOff(AiMessage.from(PURGE_TMP, PURGE_CUT_OFF));
+    }
+
+    // Scenario: TokenStream service with concurrent tools, the response holds a complete tool call and then a tool call
+    // cut off by the output token limit.
+    // Expected: the complete call started while the response was streaming, so it ran and the message says so; the
+    // cut-off call never runs.
+    @Test
+    void token_stream_service_with_concurrent_tools_should_never_run_the_cut_off_call_of_several() {
+
+        FileTools tools = new FileTools();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        TokenStreamAssistant assistant = AiServices.builder(TokenStreamAssistant.class)
+                .streamingChatModel(MockStreamingChatModel.thatResponds(completeCallThenCutOffCall()))
+                .chatMemory(memory)
+                .tools(tools)
+                .executeToolsConcurrently(Runnable::run)
+                .build();
+
+        assertThat(start(assistant.chat("Clean up the temp directory")))
+                .failsWithin(10, SECONDS)
+                .withThrowableThat()
+                .withCauseInstanceOf(ResponseTruncatedException.class)
+                .withMessageContaining(REFUSAL)
+                .withMessageContaining("may have run");
+
+        assertThat(tools.invocations).containsExactly("purge(/tmp)");
+        assertOnlyTheUserMessageIsInMemory(memory);
+    }
+
+    // Scenario: reactive service, the response holds a complete tool call and then a tool call cut off by the output
+    // token limit.
+    // Expected: the complete call started while the response was streaming, so it ran and the message says so; the
+    // cut-off call never runs.
+    @Test
+    void reactive_service_should_never_run_the_cut_off_call_of_several() {
+
+        FileTools tools = new FileTools();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        ReactiveAssistant assistant = AiServices.builder(ReactiveAssistant.class)
+                .streamingChatModel(MockStreamingChatModel.thatResponds(completeCallThenCutOffCall()))
+                .chatMemory(memory)
+                .tools(tools)
+                .executeToolsConcurrently(Runnable::run)
+                .build();
+
+        EventCollector collector = new EventCollector();
+        assistant.chat("Clean up the temp directory").subscribe(collector);
+
+        assertThat(collector.terminated)
+                .failsWithin(10, SECONDS)
+                .withThrowableThat()
+                .withCauseInstanceOf(ResponseTruncatedException.class)
+                .withMessageContaining(REFUSAL)
+                .withMessageContaining("may have run");
+
+        assertThat(tools.invocations).containsExactly("purge(/tmp)");
+        assertOnlyTheUserMessageIsInMemory(memory);
+    }
+
+    // Scenario: TokenStream service with concurrent tools, the response is not cut off and holds two tool calls.
+    // Expected: both calls run, also the latest announced one that was held back until the response arrived.
+    @Test
+    void token_stream_service_with_concurrent_tools_should_run_the_held_back_call_of_a_complete_response() {
+
+        FileTools tools = new FileTools();
+        ToolExecutionRequest purgeVar = ToolExecutionRequest.builder()
+                .id("call-3")
+                .name("purge")
+                .arguments("{\"arg0\": \"/var\"}")
+                .build();
+        TokenStreamAssistant assistant = AiServices.builder(TokenStreamAssistant.class)
+                .streamingChatModel(
+                        MockStreamingChatModel.thatResponds(AiMessage.from(PURGE_TMP, purgeVar)).thenResponds("done"))
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
+                .tools(tools)
+                .executeToolsConcurrently(Runnable::run)
+                .build();
+
+        assertThat(start(assistant.chat("Clean up the temp directories")))
+                .succeedsWithin(10, SECONDS)
+                .extracting(response -> response.aiMessage().text())
+                .isEqualTo("done");
+
+        assertThat(tools.invocations).containsExactlyInAnyOrder("purge(/tmp)", "purge(/var)");
+    }
+
+    // Scenario: reactive service, the response is not cut off and holds two tool calls.
+    // Expected: both calls run, also the latest announced one that was held back until the response arrived.
+    @Test
+    void reactive_service_should_run_the_held_back_call_of_a_complete_response() {
+
+        FileTools tools = new FileTools();
+        ToolExecutionRequest purgeVar = ToolExecutionRequest.builder()
+                .id("call-3")
+                .name("purge")
+                .arguments("{\"arg0\": \"/var\"}")
+                .build();
+        ReactiveAssistant assistant = AiServices.builder(ReactiveAssistant.class)
+                .streamingChatModel(
+                        MockStreamingChatModel.thatResponds(AiMessage.from(PURGE_TMP, purgeVar)).thenResponds("done"))
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
+                .tools(tools)
+                .build();
+
+        EventCollector collector = new EventCollector();
+        assistant.chat("Clean up the temp directories").subscribe(collector);
+
+        assertThat(collector.terminated).succeedsWithin(10, SECONDS);
+        assertThat(tools.invocations).containsExactlyInAnyOrder("purge(/tmp)", "purge(/var)");
     }
 }

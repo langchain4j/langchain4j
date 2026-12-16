@@ -23,7 +23,7 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.exception.LangChain4jException;
+import dev.langchain4j.exception.ResponseTruncatedException;
 import dev.langchain4j.guardrail.ChatExecutor;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.guardrail.OutputGuardrailRequest;
@@ -91,7 +91,9 @@ import org.slf4j.LoggerFactory;
  * publisher round by round, mapping each low-level {@link ChatModelStreamingEvent} to the corresponding high-level
  * {@link AiServiceStreamingEvent} as it arrives ({@link PartialThinkingEvent}, {@link PartialResponseEvent},
  * {@link PartialToolCallEvent}, {@link CompleteToolCallEvent}). When a round requests tools, each tool is started
- * <b>eagerly</b> as soon as its {@link CompleteToolCallEvent} is emitted - executed without blocking via
+ * <b>eagerly</b>, while the round is still streaming: once the {@link CompleteToolCallEvent} of the next tool call is
+ * emitted, or, for the last tool call, once the round's response is complete and was not cut off by the output token
+ * limit - executed without blocking via
  * {@link dev.langchain4j.service.tool.ToolExecutor#executeAsync(ToolExecutionRequest, InvocationContext)}
  * (emitting {@link BeforeToolExecutionEvent} and {@link AfterToolExecutionEvent} as they happen) - and the round's
  * {@link ChatResponse} is emitted as an {@link IntermediateResponseEvent} once the round's stream completes, after
@@ -105,7 +107,7 @@ import org.slf4j.LoggerFactory;
  * {@link FinalResponseEvent} carries it. Consumers must therefore rely on {@link FinalResponseEvent} for the
  * answer whenever output guardrails may be present, rather than concatenating {@link PartialResponseEvent}s.
  * <p>
- * <b>Event ordering.</b> Because tools start eagerly on their {@link CompleteToolCallEvent} (a latency
+ * <b>Event ordering.</b> Because tools start eagerly, before the round's stream completes (a latency
  * optimization: a tool overlaps the streaming of the round's remaining tokens and of any later tool calls), a
  * round's {@link BeforeToolExecutionEvent} / {@link AfterToolExecutionEvent} may be emitted <i>before</i> that
  * round's {@link IntermediateResponseEvent}. Treat {@link IntermediateResponseEvent} as a per-round marker
@@ -401,7 +403,8 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
             StartedRound startedRound = new StartedRound(
                     context.toolService.startRound(
                             currentToolContext, invocationContext, context.eventListenerRegistrar, cancellation),
-                    startedTools);
+                    startedTools,
+                    new AtomicReference<>());
             underAccumulatorLock(() -> {
                 startedRoundTools.set(startedRound);
                 return null;
@@ -446,29 +449,11 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                         if (decidesToolCalls) {
                             return;
                         }
-                        ToolExecutionRequest toolRequest = completeToolCall.toolExecutionRequest();
-                        int index = completeToolCall.index();
-                        // registered before it starts, so that a cancellation waits for it, also when the
-                        // executor runs it inline; a position announced twice is started once
-                        CompletableFuture<Void> start = new CompletableFuture<>();
-                        CompletableFuture<ToolExecutionResult> startedTool =
-                                start.thenCompose(ignored -> startedRound
-                                        .round()
-                                        .startTool(
-                                                index,
-                                                toolRequest,
-                                                Loop.this::emitBeforeToolExecution,
-                                                Loop.this::emitAfterToolExecution,
-                                                toolExecutor));
-                        boolean registered = underAccumulatorLock(() -> {
-                            boolean isCurrentRound =
-                                    !tube.cancelled() && (startedRoundTools.get() == startedRound);
-                            return isCurrentRound
-                                    && startedTools.putIfAbsent(index, new StartedCall(index, toolRequest, startedTool))
-                                            == null;
-                        });
-                        if (registered) {
-                            start.complete(null);
+                        // the latest announced call may have been cut off by the output token limit: it starts once
+                        // the next call is announced, or once the response shows that it was not cut off
+                        CompleteToolCall previous = startedRound.heldBackCall().getAndSet(completeToolCall);
+                        if (previous != null) {
+                            startEagerly(previous, startedRound);
                         }
                     } else if (event instanceof RawStreamingEvent rawStreamingEvent) {
                         tube.send(new RawEvent(rawStreamingEvent, invocationContext));
@@ -515,9 +500,14 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                         context.toolService.maxToolCallingRoundTrips());
             }
 
-            LangChain4jException truncatedToolCalls = ToolService.truncatedToolCallsError(chatResponse);
+            ResponseTruncatedException truncatedToolCalls =
+                    ToolService.truncatedToolCallsError(chatResponse, !startedRound.tools().isEmpty());
             if (truncatedToolCalls != null) {
                 throw truncatedToolCalls;
+            }
+            CompleteToolCall heldBackCall = startedRound.heldBackCall().getAndSet(null);
+            if (heldBackCall != null) {
+                startEagerly(heldBackCall, startedRound);
             }
 
             Optional<ToolCallPolicy> policy = aiMessage.hasToolExecutionRequests()
@@ -694,7 +684,8 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                                             invocationContext,
                                             context.eventListenerRegistrar,
                                             cancellation),
-                                    Map.of());
+                                    Map.of(),
+                                    new AtomicReference<>());
                             underAccumulatorLock(() -> {
                                 startedRoundTools.set(startedRound);
                                 return null;
@@ -890,15 +881,45 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
          * The round of a model response, and the tools started for it as their {@code CompleteToolCall} arrived, by
          * the position of their tool call in the response.
          */
-        private record StartedRound(ToolExecutionRound round, Map<Integer, StartedCall> tools) {}
+        private record StartedRound(
+                ToolExecutionRound round,
+                Map<Integer, StartedCall> tools,
+                AtomicReference<CompleteToolCall> heldBackCall) {}
+
+        /**
+         * Starts the tool of an announced call without waiting for it. It is registered before it starts, so that a
+         * cancellation waits for it, also when the executor runs it inline; a position announced twice is started once.
+         */
+        private void startEagerly(CompleteToolCall completeToolCall, StartedRound startedRound) {
+            ToolExecutionRequest toolRequest = completeToolCall.toolExecutionRequest();
+            int index = completeToolCall.index();
+            CompletableFuture<Void> start = new CompletableFuture<>();
+            CompletableFuture<ToolExecutionResult> startedTool = start.thenCompose(ignored -> startedRound
+                    .round()
+                    .startTool(
+                            index,
+                            toolRequest,
+                            this::emitBeforeToolExecution,
+                            this::emitAfterToolExecution,
+                            toolExecutor));
+            boolean registered = underAccumulatorLock(() -> {
+                boolean isCurrentRound = !tube.cancelled() && (startedRoundTools.get() == startedRound);
+                return isCurrentRound
+                        && startedRound.tools().putIfAbsent(index, new StartedCall(index, toolRequest, startedTool))
+                                == null;
+            });
+            if (registered) {
+                start.complete(null);
+            }
+        }
 
         /** A tool started for the call announced at {@code index}, which is the position the round executes it at. */
         private record StartedCall(
                 int index, ToolExecutionRequest request, CompletableFuture<ToolExecutionResult> future) {}
 
         /**
-         * Completes the round of {@code toolRequests} once the tools that were already started eagerly (on their
-         * CompleteToolCall) have ended, reporting them in request order, with the requests of the final response, which
+         * Completes the round of {@code toolRequests} once the tools that were already started eagerly (while the round
+         * was streaming) have ended, reporting them in request order, with the requests of the final response, which
          * the chat memory keeps. When every call was announced, the calls are matched to the final response in the
          * order of their announced positions, which then do not need to start from 0. Otherwise, any requested tool
          * that was not started eagerly (e.g. a provider emitted no matching CompleteToolCall, or a tool call policy

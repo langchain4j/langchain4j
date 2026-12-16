@@ -18,7 +18,7 @@ import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.exception.LangChain4jException;
+import dev.langchain4j.exception.ResponseTruncatedException;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.guardrail.ChatExecutor;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
@@ -131,6 +131,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     private static final StreamingHandle CANCELLATION_UNSUPPORTED = new CancellationUnsupportedStreamingHandle();
 
     private final Queue<StartedTool> startedTools = new ConcurrentLinkedQueue<>();
+    private volatile @Nullable CompleteToolCall heldBackCall;
     private final Set<Integer> announcedPositions = ConcurrentHashMap.newKeySet();
     private final ToolExecutionRound toolRound;
     private final @Nullable List<CompensableToolExecution> compensableExecutions;
@@ -318,7 +319,21 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     @Override
     public void onCompleteToolCall(CompleteToolCall completeToolCall) {
         if ((toolExecutor != null) && !decidesToolCalls) {
-            startConcurrently(completeToolCall.index(), completeToolCall.toolExecutionRequest());
+            // the latest announced call may have been cut off by the output token limit: it starts once the next call
+            // is announced, or once the response shows that it was not cut off
+            CompleteToolCall previous = heldBackCall;
+            heldBackCall = completeToolCall;
+            if (previous != null) {
+                startConcurrently(previous.index(), previous.toolExecutionRequest());
+            }
+        }
+    }
+
+    private void startHeldBackCall() {
+        CompleteToolCall held = heldBackCall;
+        if (held != null) {
+            heldBackCall = null;
+            startConcurrently(held.index(), held.toolExecutionRequest());
         }
     }
 
@@ -588,10 +603,12 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         }
 
         if (!resumed) {
-            LangChain4jException truncatedToolCalls = ToolService.truncatedToolCallsError(chatResponse);
+            ResponseTruncatedException truncatedToolCalls =
+                    ToolService.truncatedToolCallsError(chatResponse, !startedTools.isEmpty());
             if (truncatedToolCalls != null) {
                 throw truncatedToolCalls;
             }
+            startHeldBackCall();
         }
 
         boolean decided = resumed;

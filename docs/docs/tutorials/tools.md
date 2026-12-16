@@ -1068,8 +1068,11 @@ the `Executor` is **_not_** used to avoid wasting resources.
 #### When using `StreamingChatModel`:
 - When the LLM calls multiple tools, they are executed concurrently in separate threads
 using the `Executor`.
-Each tool is executed as soon as `StreamingChatResponseHandler.onCompleteToolCall(CompleteToolCall)`
-is called, without waiting for other tools or for the response streaming to complete.
+Each tool is executed without waiting for other tools or for the response streaming to complete:
+once `StreamingChatResponseHandler.onCompleteToolCall(CompleteToolCall)` is called for the next tool call,
+or, for the last tool call, once the response is complete.
+The last tool call waits for the complete response because the output token limit can still cut it off
+(see [Responses Cut Off by the Output Token Limit](#responses-cut-off-by-the-output-token-limit)).
 - When the LLM calls a single tool, it is executed in a separate thread using the `Executor`.
 We cannot execute it in the same thread because, at that point,
 we do not yet know how many tools the LLM will call.
@@ -2170,12 +2173,16 @@ conversation.
 If the response of the LLM is cut off by the output token limit (finish reason `LENGTH`) while it requests tool calls,
 the arguments of those calls can be missing or incomplete, and calls the LLM meant to make can be missing.
 The AI Service does not execute the tool calls of such a response.
-It fails with a `LangChain4jException` instead, and the tool calls are not added to the chat memory.
-To avoid it, give the chat model a higher output token limit.
+It fails with a `ResponseTruncatedException` instead, and the tool calls are not added to the chat memory.
+The exception carries the cut-off response, which you get with `chatResponse()`.
+To avoid it, give the chat model a higher output token limit (for example, `maxOutputTokens`).
 
-In the reactive mode, and in the `TokenStream` mode with `executeToolsConcurrently()`, a tool is started
-as soon as the LLM completes its call, before the finish reason is known.
-So a tool whose call was completed before the response was cut off can already be running when the AI Service fails.
+In the reactive mode, and in the `TokenStream` mode with `executeToolsConcurrently()`, tools start
+while the response is still streaming, before the finish reason is known.
+The AI Service holds back the latest tool call until the LLM completes the next one or the response is complete,
+so a tool call that was cut off is never executed.
+But tool calls that the LLM completed before the response was cut off can already have run when the AI Service fails.
+In this case, the message of the exception says so.
 
 ### Compensating Tool Actions
 

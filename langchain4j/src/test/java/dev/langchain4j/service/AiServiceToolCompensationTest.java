@@ -2664,13 +2664,14 @@ class AiServiceToolCompensationTest {
         // everything runs on the calling thread, so the invocation is over once start() returns; the rest of the
         // response still arrives after the cancellation
         MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
-                AiMessage.from("Crediting", List.of(CREDIT)), AiMessage.from("done"));
+                AiMessage.from("Crediting", List.of(CREDIT, WITHDRAW)), AiMessage.from("done"));
 
         TokenStreamAssistant assistant = AiServices.builder(TokenStreamAssistant.class)
                 .streamingChatModel(StreamingTestModels.streamingOnCallingThreadEvenAfterCancellation(model))
                 .chatMemory(memory)
                 .tools(bank)
-                // the tool is started on its complete tool call, and runs on the thread that streams the response
+                // credit is started once the next tool call is announced, and runs on the thread that streams the
+                // response
                 .executeToolsConcurrently(Runnable::run)
                 .compensateOnToolErrors(true)
                 .registerListener((ToolCompensatedEventListener) compensatedEvents::add)

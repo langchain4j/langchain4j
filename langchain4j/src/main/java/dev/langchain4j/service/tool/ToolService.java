@@ -62,7 +62,7 @@ import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.AsyncNotSupportedException;
-import dev.langchain4j.exception.LangChain4jException;
+import dev.langchain4j.exception.ResponseTruncatedException;
 import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.exception.ToolExecutionException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
@@ -1476,7 +1476,7 @@ public class ToolService {
             AiMessage aiMessage = chatResponse.aiMessage();
 
             if (roundToResume == null) {
-                LangChain4jException truncatedToolCalls = truncatedToolCallsError(chatResponse);
+                ResponseTruncatedException truncatedToolCalls = truncatedToolCallsError(chatResponse, false);
                 if (truncatedToolCalls != null) {
                     throw truncatedToolCalls;
                 }
@@ -1887,7 +1887,7 @@ public class ToolService {
                         messages);
             }
 
-            LangChain4jException truncatedToolCalls = truncatedToolCallsError(chatResponse);
+            ResponseTruncatedException truncatedToolCalls = truncatedToolCallsError(chatResponse, false);
             if (truncatedToolCalls != null) {
                 return CompletableFuture.failedFuture(truncatedToolCalls);
             }
@@ -3825,17 +3825,24 @@ public class ToolService {
      * <p>
      * Call this before the model's message is added to the chat memory, so that no tool call is left without a result.
      *
-     * @param chatResponse the response of the model
-     * @return the exception to throw instead of executing the tools, or {@code null} if the response may be acted on
+     * @param chatResponse     the response of the model
+     * @param someToolsStarted whether tools of this response were already started while it was streaming
+     * @return the exception to fail with instead of executing the tools, or {@code null} if the response may be acted on
      */
-    public static @Nullable LangChain4jException truncatedToolCallsError(ChatResponse chatResponse) {
+    public static @Nullable ResponseTruncatedException truncatedToolCallsError(
+            ChatResponse chatResponse, boolean someToolsStarted) {
         if (chatResponse.finishReason() != FinishReason.LENGTH
                 || !chatResponse.aiMessage().hasToolExecutionRequests()) {
             return null;
         }
-        return new LangChain4jException("The model's response was cut off by the output token limit "
-                + "(finish reason: LENGTH) while it was requesting tool calls, so the tools were not executed. "
-                + "Give the chat model a higher output token limit.");
+        String message = "The model's response was cut off by the output token limit (finish reason: LENGTH) while it"
+                + " was requesting tool calls, so its tool calls were refused. ";
+        if (someToolsStarted) {
+            message += "Tool calls that were complete were started while the response was streaming, before it was cut"
+                    + " off, so they may have run. ";
+        }
+        return new ResponseTruncatedException(
+                message + "Give the chat model a higher output token limit.", chatResponse);
     }
 
     public static boolean shouldReturnImmediately(boolean anyToolErrored, List<ReturnBehavior> returnBehaviors) {
