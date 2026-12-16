@@ -1,5 +1,9 @@
 package dev.langchain4j.mcp.client.transport;
 
+import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+
+import dev.langchain4j.Internal;
 import dev.langchain4j.mcp.client.McpRoot;
 import dev.langchain4j.mcp.client.McpServerMessageContext;
 import dev.langchain4j.mcp.client.logging.McpLogMessage;
@@ -12,10 +16,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -25,7 +29,11 @@ import org.slf4j.LoggerFactory;
  * <p>A transport calls {@link #onMessage(String)} for every message it receives, and
  * {@link #expectResponse(Long, java.util.concurrent.CompletableFuture)} before sending a request,
  * to register the id whose response it is waiting for.
+ *
+ * <p>Create it with {@link #builder()}. Only the transport is required; every callback that is
+ * not set does nothing.
  */
+@Internal
 public class McpOperationHandler {
 
     private final Map<Long, CompletableFuture<String>> pendingOperations;
@@ -44,69 +52,29 @@ public class McpOperationHandler {
     private final BiConsumer<Long, Map<String, Object>> onSubscriptionAcknowledged;
     private final Consumer<McpServerMessageContext> onServerMessage;
 
-    public McpOperationHandler(
-            Map<Long, CompletableFuture<String>> pendingOperations,
-            Supplier<List<McpRoot>> roots,
-            McpTransport transport,
-            Consumer<McpLogMessage> logMessageConsumer,
-            Runnable onToolListUpdate,
-            Runnable onResourceListUpdate,
-            Runnable onPromptListUpdate,
-            Consumer<String> onResourceUpdate,
-            McpProgressHandler progressHandler,
-            Runnable onServerPing,
-            Runnable onServerRootsList,
-            BiConsumer<Long, String> onServerCancelled,
-            BiConsumer<Long, Map<String, Object>> onSubscriptionAcknowledged) {
-        this(
-                pendingOperations,
-                roots,
-                transport,
-                logMessageConsumer,
-                onToolListUpdate,
-                onResourceListUpdate,
-                onPromptListUpdate,
-                onResourceUpdate,
-                progressHandler,
-                onServerPing,
-                onServerRootsList,
-                onServerCancelled,
-                onSubscriptionAcknowledged,
-                null);
+    /**
+     * For subclasses; everyone else uses {@link #builder()}.
+     */
+    protected McpOperationHandler(Builder builder) {
+        this.pendingOperations = getOrDefault(builder.pendingOperations, ConcurrentHashMap::new);
+        this.transport = ensureNotNull(builder.transport, "transport");
+        this.roots = builder.roots != null ? builder.roots : List::of;
+        this.logMessageConsumer = getOrDefault(builder.onLogMessage, message -> {});
+        this.onToolListUpdate = getOrDefault(builder.onToolListUpdate, () -> {});
+        this.onResourceListUpdate = getOrDefault(builder.onResourceListUpdate, () -> {});
+        this.onPromptListUpdate = getOrDefault(builder.onPromptListUpdate, () -> {});
+        this.onResourceUpdate = getOrDefault(builder.onResourceUpdate, uri -> {});
+        this.progressHandler = getOrDefault(builder.progressHandler, notification -> {});
+        this.onServerPing = getOrDefault(builder.onServerPing, () -> {});
+        this.onServerRootsList = getOrDefault(builder.onServerRootsList, () -> {});
+        this.onServerCancelled = getOrDefault(builder.onServerCancelled, (requestId, reason) -> {});
+        this.onSubscriptionAcknowledged =
+                getOrDefault(builder.onSubscriptionAcknowledged, (subscriptionId, message) -> {});
+        this.onServerMessage = getOrDefault(builder.onServerMessage, context -> {});
     }
 
-    /**
-     * @param onServerMessage called with every request and notification from the server, before it's handled
-     */
-    public McpOperationHandler(
-            Map<Long, CompletableFuture<String>> pendingOperations,
-            Supplier<List<McpRoot>> roots,
-            McpTransport transport,
-            Consumer<McpLogMessage> logMessageConsumer,
-            Runnable onToolListUpdate,
-            Runnable onResourceListUpdate,
-            Runnable onPromptListUpdate,
-            Consumer<String> onResourceUpdate,
-            McpProgressHandler progressHandler,
-            Runnable onServerPing,
-            Runnable onServerRootsList,
-            BiConsumer<Long, String> onServerCancelled,
-            BiConsumer<Long, Map<String, Object>> onSubscriptionAcknowledged,
-            @Nullable Consumer<McpServerMessageContext> onServerMessage) {
-        this.onServerMessage = onServerMessage;
-        this.pendingOperations = pendingOperations;
-        this.transport = transport;
-        this.logMessageConsumer = logMessageConsumer;
-        this.onToolListUpdate = onToolListUpdate;
-        this.onResourceListUpdate = onResourceListUpdate;
-        this.onPromptListUpdate = onPromptListUpdate;
-        this.onResourceUpdate = onResourceUpdate;
-        this.roots = roots;
-        this.progressHandler = progressHandler;
-        this.onServerPing = onServerPing;
-        this.onServerRootsList = onServerRootsList;
-        this.onServerCancelled = onServerCancelled;
-        this.onSubscriptionAcknowledged = onSubscriptionAcknowledged;
+    public static Builder builder() {
+        return new Builder();
     }
 
     /**
@@ -146,8 +114,7 @@ public class McpOperationHandler {
      */
     @SuppressWarnings("unchecked")
     private void notifyServerMessage(Map<String, Object> message) {
-        if (onServerMessage == null
-                || !(message.get("method") instanceof String method)
+        if (!(message.get("method") instanceof String method)
                 || message.containsKey("result")
                 || message.containsKey("error")) {
             return;
@@ -189,15 +156,11 @@ public class McpOperationHandler {
             switch (method) {
                 case PING:
                     transport.sendMessage(new McpPingResponse(messageId));
-                    if (onServerPing != null) {
-                        onServerPing.run();
-                    }
+                    onServerPing.run();
                     break;
                 case ROOTS_LIST:
                     transport.sendMessage(new McpRootsListResponse(messageId, roots.get()));
-                    if (onServerRootsList != null) {
-                        onServerRootsList.run();
-                    }
+                    onServerRootsList.run();
                     break;
                 default:
                     log.warn("Received response for unknown message id: {}", messageId);
@@ -221,14 +184,10 @@ public class McpOperationHandler {
                 onToolListUpdate.run();
                 break;
             case NOTIFICATION_RESOURCES_LIST_CHANGED:
-                if (onResourceListUpdate != null) {
-                    onResourceListUpdate.run();
-                }
+                onResourceListUpdate.run();
                 break;
             case NOTIFICATION_PROMPTS_LIST_CHANGED:
-                if (onPromptListUpdate != null) {
-                    onPromptListUpdate.run();
-                }
+                onPromptListUpdate.run();
                 break;
             case NOTIFICATION_RESOURCES_UPDATED:
                 handleResourceUpdatedNotification(message);
@@ -268,17 +227,13 @@ public class McpOperationHandler {
                     requestId,
                     reason);
         }
-        if (onServerCancelled != null) {
-            onServerCancelled.accept(requestId, reason);
-        }
+        onServerCancelled.accept(requestId, reason);
     }
 
     private void handleLogMessage(Map<String, Object> message) {
         Map<String, Object> params = params(message);
         if (params != null) {
-            if (logMessageConsumer != null) {
-                logMessageConsumer.accept(McpLogMessage.fromMap(params));
-            }
+            logMessageConsumer.accept(McpLogMessage.fromMap(params));
         } else {
             log.warn("Received log message without params: {}", message);
         }
@@ -292,7 +247,7 @@ public class McpOperationHandler {
         Object uri = params.get("uri");
         if (uri == null) {
             log.warn("Received resource updated notification without uri: {}", message);
-        } else if (onResourceUpdate != null) {
+        } else {
             onResourceUpdate.accept(String.valueOf(uri));
         }
     }
@@ -306,14 +261,12 @@ public class McpOperationHandler {
             log.warn("Received subscriptions acknowledged notification without a subscription ID: {}", message);
             return;
         }
-        if (onSubscriptionAcknowledged != null) {
-            onSubscriptionAcknowledged.accept(subscriptionId, message);
-        }
+        onSubscriptionAcknowledged.accept(subscriptionId, message);
     }
 
     private void handleProgressNotification(Map<String, Object> message) {
         Map<String, Object> params = params(message);
-        if (progressHandler != null && params != null) {
+        if (params != null) {
             progressHandler.onProgress(McpProgressNotification.fromMap(params));
         }
     }
@@ -362,5 +315,142 @@ public class McpOperationHandler {
                     new IllegalStateException("Operation cancelled due to transport failure: " + reason));
         }
         pendingOperations.clear();
+    }
+
+    public static class Builder {
+
+        private Map<Long, CompletableFuture<String>> pendingOperations;
+        private McpTransport transport;
+        private Supplier<List<McpRoot>> roots;
+        private Consumer<McpLogMessage> onLogMessage;
+        private Runnable onToolListUpdate;
+        private Runnable onResourceListUpdate;
+        private Runnable onPromptListUpdate;
+        private Consumer<String> onResourceUpdate;
+        private McpProgressHandler progressHandler;
+        private Runnable onServerPing;
+        private Runnable onServerRootsList;
+        private BiConsumer<Long, String> onServerCancelled;
+        private BiConsumer<Long, Map<String, Object>> onSubscriptionAcknowledged;
+        private Consumer<McpServerMessageContext> onServerMessage;
+
+        /**
+         * The map of client-initiated requests awaiting a response, keyed by request id. Pass one
+         * when something else also needs to see the pending requests. Defaults to a new, empty map.
+         */
+        public Builder pendingOperations(Map<Long, CompletableFuture<String>> pendingOperations) {
+            this.pendingOperations = pendingOperations;
+            return this;
+        }
+
+        /**
+         * The transport used to answer requests from the server. Required.
+         */
+        public Builder transport(McpTransport transport) {
+            this.transport = transport;
+            return this;
+        }
+
+        /**
+         * The roots returned to a {@code roots/list} request. Defaults to no roots.
+         */
+        public Builder roots(Supplier<List<McpRoot>> roots) {
+            this.roots = roots;
+            return this;
+        }
+
+        /**
+         * Called with every log message from the server.
+         */
+        public Builder onLogMessage(Consumer<McpLogMessage> onLogMessage) {
+            this.onLogMessage = onLogMessage;
+            return this;
+        }
+
+        /**
+         * Called when the server reports that its list of tools changed.
+         */
+        public Builder onToolListUpdate(Runnable onToolListUpdate) {
+            this.onToolListUpdate = onToolListUpdate;
+            return this;
+        }
+
+        /**
+         * Called when the server reports that its list of resources changed.
+         */
+        public Builder onResourceListUpdate(Runnable onResourceListUpdate) {
+            this.onResourceListUpdate = onResourceListUpdate;
+            return this;
+        }
+
+        /**
+         * Called when the server reports that its list of prompts changed.
+         */
+        public Builder onPromptListUpdate(Runnable onPromptListUpdate) {
+            this.onPromptListUpdate = onPromptListUpdate;
+            return this;
+        }
+
+        /**
+         * Called with the URI of a resource the server reports as updated.
+         */
+        public Builder onResourceUpdate(Consumer<String> onResourceUpdate) {
+            this.onResourceUpdate = onResourceUpdate;
+            return this;
+        }
+
+        /**
+         * Called with every progress notification from the server.
+         */
+        public Builder progressHandler(McpProgressHandler progressHandler) {
+            this.progressHandler = progressHandler;
+            return this;
+        }
+
+        /**
+         * Called after the handler answered a ping from the server.
+         */
+        public Builder onServerPing(Runnable onServerPing) {
+            this.onServerPing = onServerPing;
+            return this;
+        }
+
+        /**
+         * Called after the handler answered a {@code roots/list} request from the server.
+         */
+        public Builder onServerRootsList(Runnable onServerRootsList) {
+            this.onServerRootsList = onServerRootsList;
+            return this;
+        }
+
+        /**
+         * Called with the request id and the reason, which may be null, when the server cancels a
+         * request.
+         */
+        public Builder onServerCancelled(BiConsumer<Long, String> onServerCancelled) {
+            this.onServerCancelled = onServerCancelled;
+            return this;
+        }
+
+        /**
+         * Called with the subscription id and the whole notification when the server acknowledges
+         * a subscription.
+         */
+        public Builder onSubscriptionAcknowledged(BiConsumer<Long, Map<String, Object>> onSubscriptionAcknowledged) {
+            this.onSubscriptionAcknowledged = onSubscriptionAcknowledged;
+            return this;
+        }
+
+        /**
+         * Called with every request and notification from the server, before it is handled.
+         */
+        public Builder onServerMessage(Consumer<McpServerMessageContext> onServerMessage) {
+            this.onServerMessage = onServerMessage;
+            return this;
+        }
+
+        public McpOperationHandler build() {
+            return new McpOperationHandler(this);
+        }
     }
 }

@@ -6,6 +6,12 @@
       "differences": [
         {
           "ignore": true,
+          "code": "java.class.removed",
+          "old": "class dev.langchain4j.mcp.client.transport.McpOperationHandler",
+          "justification": "McpOperationHandler is now annotated @Internal: it is plumbing between DefaultMcpClient and the transports, which only receive it through McpTransport.start(...) and never construct it. Its two positional constructors (13 and 14 callbacks) are replaced by McpOperationHandler.builder()."
+        },
+        {
+          "ignore": true,
           "code": "java.annotation.removed",
           "old": "method void dev.langchain4j.mcp.client.McpPrompt::<init>(java.lang.String, java.lang.String, java.util.List<dev.langchain4j.mcp.client.McpPromptArgument>)",
           "new": "method void dev.langchain4j.mcp.client.McpPrompt::<init>(java.lang.String, java.lang.String, java.util.List<dev.langchain4j.mcp.client.McpPromptArgument>)",
