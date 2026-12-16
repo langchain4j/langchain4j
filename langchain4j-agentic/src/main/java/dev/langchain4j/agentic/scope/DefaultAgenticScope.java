@@ -121,7 +121,8 @@ public class DefaultAgenticScope implements AgenticScope {
 
     /**
      * The id of the last checkpoint saved before the first tool that was compensated during the current root call was
-     * executed, {@code null} when none was: see {@link AgenticScopeCheckpoint#compensatedSince()}.
+     * executed, 0 when there was no checkpoint yet, {@code null} when no tool was compensated: see
+     * {@link AgenticScopeCheckpoint#compensatedSince()}.
      */
     private transient volatile Long compensatedSince;
 
@@ -1229,10 +1230,10 @@ public class DefaultAgenticScope implements AgenticScope {
 
     /**
      * @param lastCheckpointId the id of the last checkpoint of the scope when the tool was executed, which does not
-     *        hold the result of the agent that called the tool, or {@code null} when the scope has no history
+     *        hold the result of the agent that called the tool, or 0 when the scope had none
      */
     private record CompensableExecution(
-            ToolExecution toolExecution, Consumer<ToolExecution> compensatingAction, Long lastCheckpointId) {
+            ToolExecution toolExecution, Consumer<ToolExecution> compensatingAction, long lastCheckpointId) {
 
         public void compensate() {
             try {
@@ -1248,7 +1249,8 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     public void registerCompensableExecution(ToolExecution toolExecution, Consumer<ToolExecution> compensatingAction) {
-        compensableExecutions.add(new CompensableExecution(toolExecution, compensatingAction, lastCheckpointId));
+        compensableExecutions.add(new CompensableExecution(
+                toolExecution, compensatingAction, lastCheckpointId == null ? 0 : lastCheckpointId));
     }
 
     public void compensateAll() {

@@ -22,7 +22,9 @@ import java.util.Optional;
  * {@link AgenticScopeCheckpoint#source() source} names: the scope is rolled back to that one again when a chat memory
  * could not be written the first time. And it should not discard a {@code ROLLED_BACK} checkpoint before the ones
  * saved between its source and itself: without it nothing tells that the rollback discarded those steps, and
- * {@link AgenticScope#checkpoints()} lists them again.
+ * {@link AgenticScope#checkpoints()} lists them again. The same goes for a
+ * {@link AgenticScopeCheckpoint.Event#CALL_FAILED} checkpoint and the ones saved between its
+ * {@link AgenticScopeCheckpoint#compensatedSince()} and itself: without it the scope can be rolled back to them.
  * <p>
  * The ids of the checkpoints are counted by each instance of a scope. Two instances of an application working on the
  * same scope at once can give the same id to different checkpoints, unless the store

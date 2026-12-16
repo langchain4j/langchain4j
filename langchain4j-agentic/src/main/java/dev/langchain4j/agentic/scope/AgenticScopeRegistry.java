@@ -310,12 +310,20 @@ public class AgenticScopeRegistry {
             List<AgenticScopeCheckpoint> history, long checkpointId, String operation) {
         AgenticScopeCheckpoint failure = compensatedBy(history, checkpointId);
         if (failure != null) {
+            long compensatedSince = failure.compensatedSince();
+            // the scope may have had none, and the store may have discarded it
+            boolean hasOneBeforeTheTools =
+                    history.stream().anyMatch(checkpoint -> checkpoint.id() == compensatedSince);
             throw new IllegalArgumentException("Cannot " + operation + ": the call that it belongs to failed, at the"
-                    + " checkpoint " + failure.id() + ", and the tools that its agents had called after the checkpoint "
-                    + failure.compensatedSince() + " were compensated. The agents that had completed would not be"
+                    + " checkpoint " + failure.id() + ", and the tools that its agents had called"
+                    + (hasOneBeforeTheTools ? " after the checkpoint " + compensatedSince : "")
+                    + " were compensated. The agents that had completed would not be"
                     + " invoked again, while what their tools did was undone. Use the checkpoint "
-                    + failure.compensatedSince() + ", saved before those tools were called, or the checkpoint "
-                    + failure.id() + ", to start a new call.");
+                    + (hasOneBeforeTheTools
+                            ? compensatedSince + ", saved before those tools were called, or the checkpoint "
+                                    + failure.id() + ","
+                            : failure.id())
+                    + " to start a new call.");
         }
     }
 

@@ -470,6 +470,28 @@ class AgenticScopeRollbackTest {
     }
 
     @Test
+    void discarded_named_checkpoint_is_not_listed_again_when_the_store_is_full() {
+        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore(3));
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        long kept = scope.checkpoint("n1").id();
+        long discarded = scope.checkpoint("n2").id();
+        scope.rollback(kept);
+
+        for (String name : List.of("n3", "n4", "n5", "n6")) {
+            scope.checkpoint(name);
+
+            assertThat(scope.history()).hasSize(3);
+            assertThat(scope.checkpoints())
+                    .extracting(AgenticScopeCheckpoint::id)
+                    .doesNotContain(discarded);
+        }
+        assertThat(scope.history())
+                .extracting(AgenticScopeCheckpoint::name)
+                .containsExactly("n4", "n5", "n6");
+    }
+
+    @Test
     void rollback_to_a_checkpoint_that_does_not_exist_is_refused_and_changes_nothing() {
         Workflow workflow = threeSteps(new InMemoryAgenticScopeStore());
         workflow.run(MEMORY_ID, "in");
@@ -890,6 +912,87 @@ class AgenticScopeRollbackTest {
         runs.clear();
         assertThat(workflow.run(MEMORY_ID, "second")).isEqualTo("deposit");
         assertThat(runs).containsExactly("withdraw", "deposit");
+    }
+
+    @Test
+    void named_checkpoint_of_a_compensated_call_is_refused_also_when_the_store_is_full() {
+        Object naming = AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                    scope.checkpoint("after the withdrawal");
+                    return "named";
+                })
+                .name("naming")
+                .outputKey("naming")
+                .build();
+        Workflow workflow = compensating(
+                new InMemoryAgenticScopeStore(3), "deposit", stepWithTool("withdraw"), naming, failingStep("deposit"));
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).hasRootCauseMessage("the bank is closed");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        long named = last(scope, Event.NAMED, null).id();
+
+        scope.checkpoint("after the failure");
+        assertRollbackRefused(scope, named);
+
+        scope.checkpoint("later");
+        assertThat(scope.history()).extracting(AgenticScopeCheckpoint::id).doesNotContain(named);
+    }
+
+    /**
+     * A scope saved by a store that did not keep checkpoints has none when it is loaded, so the first agent of the
+     * next call can call a tool before there is one.
+     */
+    @Test
+    void whole_call_is_refused_when_the_scope_had_no_checkpoint_before_the_compensated_tools() {
+        JsonInMemoryAgenticScopeStore withoutCheckpoints = new JsonInMemoryAgenticScopeStore();
+        failing.set(false);
+        compensating(withoutCheckpoints, "deposit", stepWithTool("withdraw"), failingStep("deposit"))
+                .run(MEMORY_ID, "first");
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+        withoutCheckpoints
+                .getAllKeys()
+                .forEach(key -> store.save(key, withoutCheckpoints.load(key).orElseThrow()));
+        Workflow workflow = compensating(
+                store, "deposit", stepWithTool("withdraw"), step("notify", "withdraw"), failingStep("deposit"));
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        assertThat(scope.history()).isEmpty();
+        failing.set(true);
+
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "second")).hasRootCauseMessage("the bank is closed");
+
+        assertThat(described(scope.history()))
+                .containsExactly("1 AGENT_COMPLETED withdraw", "2 AGENT_COMPLETED notify", "3 CALL_FAILED");
+        assertThat(last(scope, Event.CALL_FAILED, null).compensatedSince()).isZero();
+        assertThat(described(scope.checkpoints())).containsExactly("3 CALL_FAILED");
+        assertRollbackRefused(scope, 1);
+        assertRollbackRefused(scope, 2);
+        assertThatThrownBy(() -> scope.rollback(1))
+                .hasMessageContaining("Use the checkpoint 3 to start a new call.")
+                .hasMessageNotContaining("checkpoint 0");
+
+        scope.rollback(3);
+        failing.set(false);
+        runs.clear();
+        assertThat(workflow.run(MEMORY_ID, "second")).isEqualTo("deposit");
+        assertThat(runs).containsExactly("withdraw", "notify", "deposit");
+    }
+
+    @Test
+    void refused_rollback_suggests_only_checkpoints_that_the_store_still_holds() {
+        Workflow workflow = transfer(new InMemoryAgenticScopeStore());
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).hasRootCauseMessage("the bank is closed");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        assertThatThrownBy(() -> scope.rollback(4))
+                .hasMessageContaining("Use the checkpoint 2, saved before those tools were called, or the checkpoint 5,"
+                        + " to start a new call.");
+
+        Workflow limited = transfer(new InMemoryAgenticScopeStore(3));
+        assertThatThrownBy(() -> limited.run(MEMORY_ID, "in")).hasRootCauseMessage("the bank is closed");
+        AgenticScope limitedScope = limited.getAgenticScope(MEMORY_ID);
+        assertThat(limitedScope.history())
+                .extracting(AgenticScopeCheckpoint::id)
+                .containsExactly(1L, 4L, 5L);
+        assertThatThrownBy(() -> limitedScope.rollback(4))
+                .hasMessageContaining("Use the checkpoint 5 to start a new call.")
+                .hasMessageNotContaining("checkpoint 2");
     }
 
     /** The tools called before a suspension are not compensated by a failure after it, so their effects are there. */

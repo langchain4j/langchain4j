@@ -22,8 +22,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * It keeps at most a given number of checkpoints for each scope, {@value #DEFAULT_MAX_CHECKPOINTS_PER_SCOPE} by
  * default. When a scope has more, it discards the oldest one saved for an agent, then the oldest one saved for a
  * call of the root agent or for the scope itself (when it was created, suspended, rolled back or forked), and a
- * {@link Event#NAMED named} one only when no other is left. The checkpoint that a scope is being rolled back to is
- * discarded last of all.
+ * {@link Event#NAMED named} one only when no other is left. A checkpoint that records a rollback is kept as long as one
+ * of the steps that the rollback discarded, and the one of a call that failed and compensated the tools of its agents as
+ * long as one of those that cannot be rolled back to because of it. The checkpoint that a scope is being rolled back to
+ * is discarded last of all.
  * <p>
  * The number of scopes is not limited: a scope is kept, with its checkpoints, until it is evicted.
  */
@@ -174,15 +176,33 @@ public class InMemoryAgenticScopeStore implements AgenticScopeCheckpointStore {
 
         /**
          * The oldest checkpoint of the kind that is discarded first, among the kinds that the list has. The last
-         * one, which was just saved, is not a candidate: it is the state of the scope. When it records a rollback,
-         * the checkpoint that the scope was rolled back to is kept as long as there is another one to discard.
+         * one, which was just saved, is not a candidate: it is the state of the scope. Neither is one that guards
+         * another one of the list. When the last one records a rollback, the checkpoint that the scope was rolled
+         * back to is kept as long as there is another one to discard. The others can then all be guards, of it and of
+         * each other: the newest one goes, since the rollback just saved guards the rest.
          */
         private static SavedCheckpoint firstToDiscard(List<SavedCheckpoint> checkpoints) {
             AgenticScopeCheckpoint saved = checkpoints.get(checkpoints.size() - 1).checkpoint();
-            return checkpoints.subList(0, checkpoints.size() - 1).stream()
-                    .min(Comparator.comparing((SavedCheckpoint checkpoint) -> isSourceOf(saved, checkpoint.checkpoint()))
-                            .thenComparingInt(SavedScope::retention))
-                    .orElseThrow();
+            List<SavedCheckpoint> candidates = checkpoints.subList(0, checkpoints.size() - 1);
+            return candidates.stream()
+                    .filter(candidate -> !isSourceOf(saved, candidate.checkpoint())
+                            && candidates.stream()
+                                    .noneMatch(other -> guards(candidate.checkpoint(), other.checkpoint())))
+                    .min(Comparator.comparingInt(SavedScope::retention))
+                    .orElseGet(() -> candidates.get(candidates.size() - 1));
+        }
+
+        /**
+         * Whether the first checkpoint is what tells that the second one was discarded by a rollback, or that it
+         * cannot be rolled back to since it can hold the result of an agent whose tools were compensated. Without the
+         * first one, the scope would list the second one again, and roll back to it.
+         */
+        private static boolean guards(AgenticScopeCheckpoint guard, AgenticScopeCheckpoint checkpoint) {
+            Long since = guard.compensatedSince();
+            if (guard.event() == Event.ROLLED_BACK && guard.source() != null) {
+                since = guard.source().checkpointId();
+            }
+            return since != null && since < checkpoint.id() && checkpoint.id() < guard.id();
         }
 
         private static boolean isSourceOf(AgenticScopeCheckpoint rollback, AgenticScopeCheckpoint checkpoint) {

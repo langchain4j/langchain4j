@@ -176,6 +176,78 @@ class InMemoryAgenticScopeStoreTest {
                 .containsExactly("4 CALL_ENDED", "5 ROLLED_BACK", "6 ROLLED_BACK", "7 AGENT_COMPLETED");
     }
 
+    private static AgenticScopeCheckpoint compensatingFailure(long id, long compensatedSince) {
+        return AgenticScopeCheckpoint.builder()
+                .id(id)
+                .event(Event.CALL_FAILED)
+                .compensatedSince(compensatedSince)
+                .createdAt(Instant.now())
+                .build();
+    }
+
+    @Test
+    void rollback_is_kept_as_long_as_one_of_the_steps_it_discarded() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore(3);
+        store.saveCheckpoint(KEY, checkpoint(1, Event.NAMED), scopeHolding("1"));
+        store.saveCheckpoint(KEY, checkpoint(2, Event.NAMED), scopeHolding("2"));
+        store.saveCheckpoint(KEY, rollback(3, 1), scopeHolding("1"));
+
+        store.saveCheckpoint(KEY, checkpoint(4, Event.NAMED), scopeHolding("4"));
+        assertThat(described(store.checkpoints(KEY))).containsExactly("2 NAMED", "3 ROLLED_BACK", "4 NAMED");
+
+        store.saveCheckpoint(KEY, checkpoint(5, Event.NAMED), scopeHolding("5"));
+        assertThat(described(store.checkpoints(KEY))).containsExactly("3 ROLLED_BACK", "4 NAMED", "5 NAMED");
+
+        // it discarded nothing that is left, so it goes as any other one of the scope
+        store.saveCheckpoint(KEY, checkpoint(6, Event.NAMED), scopeHolding("6"));
+        assertThat(described(store.checkpoints(KEY))).containsExactly("4 NAMED", "5 NAMED", "6 NAMED");
+    }
+
+    @Test
+    void failure_that_compensated_tools_is_kept_as_long_as_a_checkpoint_refused_because_of_it() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore(3);
+        store.saveCheckpoint(KEY, checkpoint(1, Event.CREATED), scopeHolding("1"));
+        store.saveCheckpoint(KEY, checkpoint(2, Event.NAMED), scopeHolding("2"));
+        store.saveCheckpoint(KEY, compensatingFailure(3, 1), scopeHolding("3"));
+
+        store.saveCheckpoint(KEY, checkpoint(4, Event.NAMED), scopeHolding("4"));
+        assertThat(described(store.checkpoints(KEY))).containsExactly("2 NAMED", "3 CALL_FAILED", "4 NAMED");
+
+        store.saveCheckpoint(KEY, checkpoint(5, Event.NAMED), scopeHolding("5"));
+        assertThat(described(store.checkpoints(KEY))).containsExactly("3 CALL_FAILED", "4 NAMED", "5 NAMED");
+
+        store.saveCheckpoint(KEY, checkpoint(6, Event.NAMED), scopeHolding("6"));
+        assertThat(described(store.checkpoints(KEY))).containsExactly("4 NAMED", "5 NAMED", "6 NAMED");
+    }
+
+    @Test
+    void failure_that_compensated_tools_is_kept_no_longer_than_another_one_for_the_checkpoints_before_those_tools() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore(3);
+        store.saveCheckpoint(KEY, checkpoint(1, Event.NAMED), scopeHolding("1"));
+        store.saveCheckpoint(KEY, checkpoint(2, Event.NAMED), scopeHolding("2"));
+        store.saveCheckpoint(KEY, compensatingFailure(3, 2), scopeHolding("3"));
+
+        store.saveCheckpoint(KEY, checkpoint(4, Event.NAMED), scopeHolding("4"));
+
+        assertThat(described(store.checkpoints(KEY))).containsExactly("1 NAMED", "2 NAMED", "4 NAMED");
+    }
+
+    /** The scope is rolled back to a step that an earlier rollback discarded: that step is not discarded anymore. */
+    @Test
+    void checkpoint_that_a_scope_is_rolled_back_to_is_kept_longer_than_the_rollback_that_discarded_it() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore(2);
+        store.saveCheckpoint(KEY, checkpoint(1, Event.NAMED), scopeHolding("1"));
+        store.saveCheckpoint(KEY, checkpoint(2, Event.NAMED), scopeHolding("2"));
+        store.saveCheckpoint(KEY, rollback(3, 1), scopeHolding("1"));
+        assertThat(described(store.checkpoints(KEY))).containsExactly("1 NAMED", "3 ROLLED_BACK");
+
+        store = new InMemoryAgenticScopeStore(2);
+        store.saveCheckpoint(KEY, checkpoint(2, Event.NAMED), scopeHolding("2"));
+        store.saveCheckpoint(KEY, rollback(3, 1), scopeHolding("1"));
+        store.saveCheckpoint(KEY, rollback(4, 2), scopeHolding("2"));
+        assertThat(described(store.checkpoints(KEY))).containsExactly("2 NAMED", "4 ROLLED_BACK");
+    }
+
     @Test
     void maximum_is_respected_also_when_only_the_source_of_a_rollback_can_be_discarded() {
         InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore(1);

@@ -90,8 +90,9 @@ public final class AgenticScopeCheckpoint {
      * results of those agents, whose effects were undone, so the scope is neither rolled back to them nor forked from
      * them: see {@link AgenticScope#rollback(long)}.
      *
-     * @return the id of the last checkpoint saved before the first of those tools was executed, or {@code null} when
-     *         no tool was compensated and for the other events
+     * @return the id of the last checkpoint saved before the first of those tools was executed, 0 when the scope had
+     *         none, because it was last saved before its store kept checkpoints, or {@code null} when no tool was
+     *         compensated and for the other events
      */
     public @Nullable Long compensatedSince() {
         return compensatedSince;
