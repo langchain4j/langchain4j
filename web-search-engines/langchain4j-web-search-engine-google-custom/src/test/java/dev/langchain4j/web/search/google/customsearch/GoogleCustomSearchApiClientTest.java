@@ -96,6 +96,36 @@ class GoogleCustomSearchApiClientTest {
         assertThat(url.build()).contains(API_KEY);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void should_start_page_based_on_requested_page_size(boolean siteRestrict) {
+        MockHttpTransport transport = transportResponding(new MockLowLevelHttpResponse()
+                .setContentType(Json.MEDIA_TYPE)
+                .setContent("{\"kind\": \"customsearch#search\"}"));
+
+        Search.Queries.Request request = request();
+        request.setCount(5);
+        request.setStartPage(2);
+        client(transport, siteRestrict).searchResults(request);
+
+        // page 2 of 5 results per page starts at result 6, not 11
+        assertThat(transport.getLowLevelHttpRequest().getUrl()).contains("num=5").contains("start=6");
+    }
+
+    @Test
+    void should_start_page_based_on_maximum_page_size_when_count_exceeds_it() {
+        MockHttpTransport transport = transportResponding(new MockLowLevelHttpResponse()
+                .setContentType(Json.MEDIA_TYPE)
+                .setContent("{\"kind\": \"customsearch#search\"}"));
+
+        Search.Queries.Request request = request();
+        request.setCount(20);
+        request.setStartPage(2);
+        client(transport, false).searchResults(request);
+
+        assertThat(transport.getLowLevelHttpRequest().getUrl()).contains("num=10").contains("start=11");
+    }
+
     private static MockHttpTransport transportResponding(MockLowLevelHttpResponse response) {
         return new MockHttpTransport.Builder().setLowLevelHttpResponse(response).build();
     }
