@@ -20,9 +20,11 @@ import dev.langchain4j.http.client.sse.HttpErrorResponseReceived;
 import dev.langchain4j.http.client.sse.HttpResponseReceived;
 import dev.langchain4j.http.client.sse.HttpStreamingEvent;
 import dev.langchain4j.http.client.sse.ServerSentEvent;
+import dev.langchain4j.http.client.sse.ServerSentEventContext;
 import dev.langchain4j.http.client.sse.ServerSentEventListener;
 import dev.langchain4j.http.client.sse.ServerSentEventParser;
 import java.io.ByteArrayOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -56,6 +58,7 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
     private final Duration readTimeout;
     private final int streamingBufferSize;
     private final boolean streamingBackpressure;
+    private final Duration streamingIdleTimeout;
 
     public JdkHttpClient(JdkHttpClientBuilder builder) {
         java.net.http.HttpClient.Builder httpClientBuilder =
@@ -73,6 +76,11 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
             throw new IllegalArgumentException(
                     "streamingBufferSize cannot be combined with streamingBackpressure(true), which does not buffer events");
         }
+        Duration idleTimeout = builder.streamingIdleTimeout();
+        if (idleTimeout != null && idleTimeout.isNegative()) {
+            throw new IllegalArgumentException("streamingIdleTimeout cannot be negative");
+        }
+        this.streamingIdleTimeout = idleTimeout == null || idleTimeout.isZero() ? null : idleTimeout;
     }
 
     public static JdkHttpClientBuilder builder() {
@@ -180,8 +188,14 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
                     SuccessfulHttpResponse response = fromJdkResponse(jdkResponse, null);
                     ignoringExceptions(() -> listener.onOpen(response));
 
-                    try (InputStream inputStream = jdkResponse.body()) {
-                        parser.parse(inputStream, listener);
+                    InputStream body = jdkResponse.body();
+                    ServerSentEventListener parserListener = listener;
+                    if (streamingIdleTimeout != null) {
+                        body = new IdleTimeoutInputStream(body, streamingIdleTimeout);
+                        parserListener = new TimeoutMappingListener(listener);
+                    }
+                    try (InputStream inputStream = body) {
+                        parser.parse(inputStream, parserListener);
                         ignoringExceptions(listener::onClose);
                     } catch (IOException e) {
                         throw new RuntimeException(e);
@@ -202,9 +216,10 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
         return failPublisherOnThrow(() -> {
             java.net.http.HttpRequest jdkRequest = toJdkRequest(request);
             if (streamingBackpressure) {
-                return new BackpressuredHttpStreamingEventPublisher(delegate, jdkRequest, parser);
+                return new BackpressuredHttpStreamingEventPublisher(delegate, jdkRequest, parser, streamingIdleTimeout);
             }
-            return new HttpStreamingEventPublisher(delegate, jdkRequest, parser, streamingBufferSize);
+            return new HttpStreamingEventPublisher(
+                    delegate, jdkRequest, parser, streamingBufferSize, streamingIdleTimeout);
         });
     }
 
@@ -268,11 +283,120 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
         return statusCode >= 200 && statusCode < 300;
     }
 
+    private static void closeQuietly(InputStream inputStream) {
+        try {
+            inputStream.close();
+        } catch (IOException ignored) {
+        }
+    }
+
     private static String readBody(java.net.http.HttpResponse<InputStream> response) {
         try (InputStream inputStream = response.body()) {
             return new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException e) {
             return "Cannot read error response body: " + e.getMessage();
+        }
+    }
+
+    /**
+     * Response body whose pending read fails with an {@link HttpTimeoutException} when the server sends nothing
+     * within the idle timeout.
+     */
+    private static final class IdleTimeoutInputStream extends FilterInputStream {
+
+        private final StreamingIdleWatch idleWatch;
+
+        private IdleTimeoutInputStream(InputStream body, Duration idleTimeout) {
+            super(body);
+            // a read blocked on the response body cannot be interrupted, only closing the body ends it
+            this.idleWatch = new StreamingIdleWatch(idleTimeout, timeout -> closeQuietly(body));
+            idleWatch.start();
+        }
+
+        @Override
+        public int read() throws IOException {
+            int read;
+            idleWatch.readStarted();
+            try {
+                read = in.read();
+            } catch (IOException e) {
+                throw idleWatch.timedOut() ? timeoutException(e) : e;
+            } finally {
+                idleWatch.readCompleted();
+            }
+            return checkNotEndedByTimeout(read);
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            int read;
+            idleWatch.readStarted();
+            try {
+                read = in.read(buffer, offset, length);
+            } catch (IOException e) {
+                throw idleWatch.timedOut() ? timeoutException(e) : e;
+            } finally {
+                idleWatch.readCompleted();
+            }
+            return checkNotEndedByTimeout(read);
+        }
+
+        @Override
+        public void close() throws IOException {
+            idleWatch.stop();
+            super.close();
+        }
+
+        // the closed body may report the end of the stream instead of failing the read
+        private int checkNotEndedByTimeout(int read) throws HttpTimeoutException {
+            if (read == -1 && idleWatch.timedOut()) {
+                throw idleWatch.timeoutException();
+            }
+            return read;
+        }
+
+        private IOException timeoutException(IOException cause) {
+            HttpTimeoutException timeout = idleWatch.timeoutException();
+            timeout.initCause(cause);
+            return timeout;
+        }
+    }
+
+    /**
+     * Passes the {@link HttpTimeoutException} with which an {@link IdleTimeoutInputStream} fails a read on to the
+     * listener as a {@link TimeoutException}, like the other timeouts of this client.
+     */
+    private static final class TimeoutMappingListener implements ServerSentEventListener {
+
+        private final ServerSentEventListener delegate;
+
+        private TimeoutMappingListener(ServerSentEventListener delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public void onOpen(SuccessfulHttpResponse response) {
+            delegate.onOpen(response);
+        }
+
+        @Override
+        public void onEvent(ServerSentEvent event, ServerSentEventContext context) {
+            delegate.onEvent(event, context);
+        }
+
+        @Override
+        public void onEvent(ServerSentEvent event) {
+            delegate.onEvent(event);
+        }
+
+        @Override
+        public void onError(Throwable throwable) {
+            delegate.onError(throwable instanceof HttpTimeoutException ? new TimeoutException(throwable) : throwable);
+        }
+
+        @Override
+        public void onClose() {
+            delegate.onClose();
         }
     }
 
@@ -290,16 +414,19 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
         private final java.net.http.HttpRequest request;
         private final ServerSentEventParser parser;
         private final int bufferSize;
+        private final Duration idleTimeout;
 
         HttpStreamingEventPublisher(
                 java.net.http.HttpClient client,
                 java.net.http.HttpRequest request,
                 ServerSentEventParser parser,
-                int bufferSize) {
+                int bufferSize,
+                Duration idleTimeout) {
             this.client = ensureNotNull(client, "client");
             this.request = ensureNotNull(request, "request");
             this.parser = ensureNotNull(parser, "parser");
             this.bufferSize = bufferSize;
+            this.idleTimeout = idleTimeout;
         }
 
         @Override
@@ -327,6 +454,11 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
                 AtomicReference<Subscription> bodySubRef = new AtomicReference<>();
                 AtomicReference<Publisher<List<ByteBuffer>>> bodyPublisherRef = new AtomicReference<>();
                 AtomicBoolean bodySubscribed = new AtomicBoolean();
+                StreamingIdleWatch idleWatch = new StreamingIdleWatch(idleTimeout, timeout -> {
+                    if (!tube.cancelled()) {
+                        tube.fail(new TimeoutException(timeout));
+                    }
+                });
                 Runnable cancelBody = () -> {
                     Subscription bodySub = bodySubRef.get();
                     if (bodySub != null) {
@@ -339,12 +471,14 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
                     }
                 };
                 tube.whenTerminates(() -> {
+                    idleWatch.stop();
                     future.cancel(true);
                     cancelBody.run();
                 });
                 // Cancellation may have won after sendAsync started but before the termination
                 // action was registered. Tube does not replay termination to late listeners.
                 if (tube.cancelled()) {
+                    idleWatch.stop();
                     future.cancel(true);
                     cancelBody.run();
                 }
@@ -390,6 +524,8 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
                                         subscription.cancel();
                                         return;
                                     }
+                                    idleWatch.readStarted();
+                                    idleWatch.start();
                                     // Unbounded demand on purpose. The JDK client's demand maps to TCP / HTTP-2 flow
                                     // control, so we *could* throttle the socket — but it is pointless here: it cannot
                                     // slow token generation (already produced and billed server-side), and stalling the
@@ -404,6 +540,9 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
                                     if (tube.cancelled()) {
                                         return;
                                     }
+                                    // The subscriber may receive the events on this thread, and the next batch
+                                    // cannot arrive before this method returns, so only then does the wait begin.
+                                    idleWatch.readCompleted();
                                     try {
                                         for (ByteBuffer buf : buffers) {
                                             for (ServerSentEvent event : incremental.feed(buf)) {
@@ -415,6 +554,7 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
                                         if (bodySub != null) bodySub.cancel();
                                         if (!tube.cancelled()) tube.fail(e);
                                     }
+                                    idleWatch.readStarted();
                                 }
 
                                 @Override
@@ -426,6 +566,8 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
 
                                 @Override
                                 public void onComplete() {
+                                    // the tube terminates only once the subscriber has taken all buffered events
+                                    idleWatch.stop();
                                     if (tube.cancelled()) {
                                         return;
                                     }

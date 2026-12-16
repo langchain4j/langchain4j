@@ -97,6 +97,23 @@ JdkHttpClientBuilder jdkHttpClientBuilder = JdkHttpClient.builder()
 Conversely, if your plain-HTTP server supports the `Upgrade: h2c` request and you want to use HTTP/2 with it,
 provide a builder with `.version(HttpClient.Version.HTTP_2)`.
 
+### Idle timeout for streamed responses
+
+The read timeout of `JdkHttpClient` does not limit how long a streamed response, such as the response of a
+`StreamingChatModel`, may stay silent. Up to JDK 25, it only limits the wait for the response headers: if the server
+stops sending in the middle of the response but keeps the connection open, the response stays pending indefinitely.
+Since JDK 26, it limits the total time of the response, including the body. To fail a response that goes silent,
+set a streaming idle timeout:
+
+```java
+JdkHttpClientBuilder jdkHttpClientBuilder = JdkHttpClient.builder()
+        .streamingIdleTimeout(Duration.ofSeconds(30));
+```
+
+When the server sends no data for longer than the idle timeout, the response fails with a `TimeoutException`.
+Any data counts, including the keep-alive comments some servers send, and the time your code spends handling
+events does not. The streaming idle timeout is not set by default.
+
 :::note
 An `HttpClient` implementation can also provide non-blocking counterparts: `executeAsync(...)` for a single
 response and `stream(...)` for a cold `Flow.Publisher` of parsed server-sent events. The bundled JDK, OkHttp and

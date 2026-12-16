@@ -11,6 +11,7 @@ public class JdkHttpClientBuilder implements HttpClientBuilder {
     private Duration readTimeout;
     private Integer streamingBufferSize;
     private boolean streamingBackpressure;
+    private Duration streamingIdleTimeout;
 
     public java.net.http.HttpClient.Builder httpClientBuilder() {
         return httpClientBuilder;
@@ -113,6 +114,44 @@ public class JdkHttpClientBuilder implements HttpClientBuilder {
     @Experimental
     public JdkHttpClientBuilder streamingBackpressure(boolean streamingBackpressure) {
         this.streamingBackpressure = streamingBackpressure;
+        return this;
+    }
+
+    /**
+     * @return the longest time a streamed response may stay silent, or {@code null} if it is not limited
+     * @since 1.26.0
+     */
+    @Experimental
+    public Duration streamingIdleTimeout() {
+        return streamingIdleTimeout;
+    }
+
+    /**
+     * Sets the longest time the server may stay silent while a streamed response is being read.
+     * When the server sends nothing for longer than this, the response fails with a
+     * {@link dev.langchain4j.exception.TimeoutException}: the listener's {@code onError} is called for
+     * {@code execute(request, parser, listener)}, and the subscriber's {@code onError} for {@code stream(...)}.
+     * <p>
+     * The {@link #readTimeout(Duration) read timeout} of this client does not limit this silence. Up to JDK 25, it
+     * only limits the wait for the response headers, so without this option, a server that stops sending in the middle
+     * of a streamed response while keeping the connection open leaves the response pending indefinitely. Since JDK 26,
+     * it limits the total time of the response, including the body.
+     * <p>
+     * Any data received counts, including server-sent event comments that some servers send to keep the
+     * connection alive. Only the time during which the client waits for data counts: time the listener or
+     * subscriber spends processing events, or time during which {@link #streamingBackpressure(boolean) back-pressure}
+     * pauses body reads, does not. This option applies only to the body of successful (2xx) streamed responses.
+     * <p>
+     * Not set by default: a streamed response may then stay silent for any time. {@link Duration#ZERO} also means
+     * no limit.
+     *
+     * @param streamingIdleTimeout the longest time the server may stay silent; must not be negative
+     * @return this builder
+     * @since 1.26.0
+     */
+    @Experimental
+    public JdkHttpClientBuilder streamingIdleTimeout(Duration streamingIdleTimeout) {
+        this.streamingIdleTimeout = streamingIdleTimeout;
         return this;
     }
 

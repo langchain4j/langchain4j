@@ -11,6 +11,6 @@ public class HttpStreamingEventPublisherTckTest extends AbstractHttpStreamingEve
     @Override
     protected Flow.Publisher<HttpStreamingEvent> createHttpPublisher(
             HttpClient client, HttpRequest request, ServerSentEventParser parser) {
-        return new JdkHttpClient.HttpStreamingEventPublisher(client, request, parser, 1024);
+        return new JdkHttpClient.HttpStreamingEventPublisher(client, request, parser, 1024, null);
     }
 }
