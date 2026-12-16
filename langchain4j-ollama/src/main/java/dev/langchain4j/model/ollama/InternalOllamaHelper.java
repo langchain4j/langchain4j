@@ -8,8 +8,6 @@ import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.model.ollama.OllamaJsonUtils.fromJson;
 import static dev.langchain4j.model.ollama.OllamaJsonUtils.toJsonWithoutIdent;
 
-import java.lang.reflect.Type;
-import dev.langchain4j.internal.Types;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -25,6 +23,7 @@ import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.internal.Types;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.request.ResponseFormat;
@@ -33,6 +32,8 @@ import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.model.output.TokenUsage;
+import java.lang.reflect.Type;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -155,6 +156,7 @@ class InternalOllamaHelper {
 
     static ChatResponseMetadata chatResponseMetadataFrom(OllamaChatResponse ollamaChatResponse) {
         return chatResponseMetadataFrom(
+                ollamaChatResponse,
                 ollamaChatResponse.getModel(),
                 toFinishReason(ollamaChatResponse),
                 new TokenUsage(ollamaChatResponse.getPromptEvalCount(), ollamaChatResponse.getEvalCount()));
@@ -198,12 +200,22 @@ class InternalOllamaHelper {
     }
 
     static ChatResponseMetadata chatResponseMetadataFrom(
-            String modelName, FinishReason finishReason, TokenUsage tokenUsage) {
-        return ChatResponseMetadata.builder()
+            OllamaChatResponse response, String modelName, FinishReason finishReason, TokenUsage tokenUsage) {
+        return OllamaChatResponseMetadata.builder()
                 .modelName(modelName)
                 .finishReason(finishReason)
                 .tokenUsage(tokenUsage)
+                .createdAt(response.getCreatedAt())
+                .totalDuration(duration(response.getTotalDuration()))
+                .loadDuration(duration(response.getLoadDuration()))
+                .promptEvalCachedCount(response.getPromptEvalCachedCount())
+                .promptEvalDuration(duration(response.getPromptEvalDuration()))
+                .evalDuration(duration(response.getEvalDuration()))
                 .build();
+    }
+
+    private static Duration duration(Long nanos) {
+        return nanos == null ? null : Duration.ofNanos(nanos);
     }
 
     private static Message messagesWithImageSupport(UserMessage userMessage) {
