@@ -180,8 +180,9 @@ future or publisher fails with an `AsyncNotSupportedException` naming the compon
 `AsyncNotSupportedException` is an `UnsupportedFeatureException`, so one catch clause covers both flavours of
 "not supported", and it is never retried.
 
-The asynchronous methods never throw: every failure, including an invalid request and a configuration error of the
-AI Service method, completes the returned future exceptionally or reaches the subscriber's `onError`. The one
+The asynchronous methods never throw: every failure, including an invalid request, a configuration error of the
+AI Service method and an `Error` such as an `AssertionError`, completes the returned future exceptionally or reaches
+the subscriber's `onError`. Only a `VirtualMachineError`, such as an `OutOfMemoryError`, is thrown. The other
 exception is a `Flow.Publisher` method whose element type is not supported: no such publisher can be built, so the
 call throws an `IllegalConfigurationException`. So handle errors on the future (for example with
 `exceptionally(...)` or `whenComplete(...)`) or in `onError`, not with a `try`/`catch` around the call.

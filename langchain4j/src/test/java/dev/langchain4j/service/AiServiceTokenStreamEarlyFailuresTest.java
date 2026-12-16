@@ -1,5 +1,6 @@
 package dev.langchain4j.service;
 
+import static dev.langchain4j.service.StreamingTestModels.streamingOnCallingThread;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -15,9 +16,11 @@ import dev.langchain4j.observability.api.event.AiServiceErrorEvent;
 import dev.langchain4j.observability.api.listener.AiServiceCancelledListener;
 import dev.langchain4j.observability.api.listener.AiServiceErrorListener;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -178,7 +181,7 @@ class AiServiceTokenStreamEarlyFailuresTest {
     }
 
     @Test
-    void should_not_throw_when_the_error_handler_throws_for_a_failure_of_start() {
+    void should_throw_from_start_what_the_error_handler_throws_for_a_failure_of_start() {
         Assistant assistant = AiServices.builder(Assistant.class)
                 .streamingChatModel(model)
                 .chatRequestTransformer(chatRequest -> {
@@ -191,8 +194,148 @@ class AiServiceTokenStreamEarlyFailuresTest {
             throw new IllegalStateException("the error handler failed");
         });
 
-        assertThatCode(tokenStream::start).doesNotThrowAnyException();
+        assertThatThrownBy(tokenStream::start).hasMessage("the error handler failed");
         assertThat(errors).singleElement().satisfies(error -> assertThat(error).hasMessage("transformer failed"));
+        assertThat(model.requests()).isEmpty();
+    }
+
+    @Test
+    void should_throw_from_start_what_the_error_handler_throws_for_a_failure_from_before_the_stream() {
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(model)
+                .inputGuardrails(new RejectingInputGuardrail())
+                .build();
+
+        TokenStream tokenStream = assistant.chat("Hello").onPartialResponse(token -> {}).onError(error -> {
+            errors.add(error);
+            throw new IllegalStateException("the error handler failed");
+        });
+
+        assertThatThrownBy(tokenStream::start).hasMessage("the error handler failed");
+        assertThat(errors).singleElement().isInstanceOf(InputGuardrailException.class);
+        assertThat(model.requests()).isEmpty();
+    }
+
+    @Test
+    void should_throw_from_start_what_the_error_handler_throws_when_the_model_fails_on_the_calling_thread() {
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(
+                        streamingOnCallingThread(MockStreamingChatModel.thatFails(new RuntimeException("model failed"))))
+                .build();
+
+        TokenStream tokenStream = assistant.chat("Hello").onPartialResponse(token -> {}).onError(error -> {
+            errors.add(error);
+            throw new IllegalStateException("the error handler failed");
+        });
+
+        assertThatThrownBy(tokenStream::start).hasMessage("the error handler failed");
+        assertThat(errors).singleElement().satisfies(error -> assertThat(error).hasMessage("model failed"));
+    }
+
+    @Test
+    void should_not_throw_from_start_what_the_error_handler_throws_when_the_model_fails_on_another_thread() {
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(MockStreamingChatModel.thatFails(new RuntimeException("model failed")))
+                .build();
+        CompletableFuture<Throwable> handled = new CompletableFuture<>();
+
+        TokenStream tokenStream = assistant.chat("Hello").onPartialResponse(token -> {}).onError(error -> {
+            handled.complete(error);
+            throw new IllegalStateException("the error handler failed");
+        });
+
+        // the model reports on its own thread: what the error handler throws there is logged
+        assertThatCode(tokenStream::start).doesNotThrowAnyException();
+        assertThat(handled)
+                .succeedsWithin(Duration.ofSeconds(5))
+                .satisfies(error -> assertThat(error).hasMessage("model failed"));
+    }
+
+    @Test
+    void should_pass_an_error_of_the_method_call_to_on_error() {
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(model)
+                .systemMessageProvider(memoryId -> {
+                    throw new AssertionError("system message provider failed");
+                })
+                .build();
+
+        TokenStream tokenStream = assistant.chat("Hello");
+        tokenStream.onPartialResponse(token -> {}).onError(errors::add).start();
+
+        assertThat(errors)
+                .singleElement()
+                .isExactlyInstanceOf(AssertionError.class)
+                .satisfies(error -> assertThat(error).hasMessage("system message provider failed"));
+        assertThat(model.requests()).isEmpty();
+    }
+
+    @Test
+    void should_pass_an_interruption_of_the_method_call_to_on_error_and_keep_the_thread_interrupted() {
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(model)
+                .systemMessageProvider(memoryId -> {
+                    throw sneakyThrow(new InterruptedException("interrupted"));
+                })
+                .build();
+
+        try {
+            TokenStream tokenStream = assistant.chat("Hello");
+            tokenStream.onPartialResponse(token -> {}).onError(errors::add).start();
+
+            assertThat(errors).singleElement().isExactlyInstanceOf(InterruptedException.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void should_pass_an_interruption_of_start_to_on_error_and_keep_the_thread_interrupted() {
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(model)
+                .chatRequestTransformer(chatRequest -> {
+                    throw sneakyThrow(new InterruptedException("interrupted"));
+                })
+                .build();
+
+        try {
+            assistant.chat("Hello").onPartialResponse(token -> {}).onError(errors::add).start();
+
+            assertThat(errors).singleElement().isExactlyInstanceOf(InterruptedException.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+        assertThat(model.requests()).isEmpty();
+    }
+
+    @Test
+    void should_throw_from_start_of_a_failed_invocation_when_not_exactly_one_of_on_error_and_ignore_errors_was_called() {
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(model)
+                .inputGuardrails(new RejectingInputGuardrail())
+                .build();
+
+        TokenStream neither = assistant.chat("Hello").onPartialResponse(token -> {});
+        TokenStream both = assistant.chat("Hello")
+                .onPartialResponse(token -> {})
+                .onError(errors::add)
+                .ignoreErrors();
+        TokenStream onErrorTwice = assistant.chat("Hello")
+                .onPartialResponse(token -> {})
+                .onError(errors::add)
+                .onError(errors::add);
+
+        for (TokenStream tokenStream : List.of(neither, both, onErrorTwice)) {
+            assertThatThrownBy(tokenStream::start)
+                    .isExactlyInstanceOf(IllegalConfigurationException.class)
+                    .hasMessage("One of [onError, ignoreErrors] must be invoked on TokenStream exactly 1 time")
+                    .satisfies(error ->
+                            assertThat(error.getSuppressed()).singleElement().isInstanceOf(InputGuardrailException.class));
+        }
+        assertThat(errors).isEmpty();
+        assertThat(model.requests()).isEmpty();
     }
 
     @Test
@@ -252,5 +395,10 @@ class AiServiceTokenStreamEarlyFailuresTest {
         assertThat(errors).isEmpty();
         assertThat(errorEvents).isEmpty();
         assertThat(model.requests()).isEmpty();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> RuntimeException sneakyThrow(Throwable throwable) throws E {
+        throw (E) throwable; // like a checked exception thrown from Kotlin, which does not declare it
     }
 }

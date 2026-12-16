@@ -270,9 +270,9 @@ public interface TokenStream {
      * while tool calls wait for approval. The AI Service method does not throw it. If {@link #start()} is never
      * called, the application does not receive it.
      * <p>
-     * If this consumer throws an {@link Exception}, it is logged and not thrown from {@link #start()}. An
-     * {@link Error} that it throws on the calling thread before {@link #start()} returns comes out of
-     * {@link #start()}.
+     * If this consumer throws on the thread that calls {@link #start()}, before {@link #start()} returns, the exception
+     * comes out of {@link #start()} (a checked exception wrapped in a {@link RuntimeException}). If it throws later, or
+     * on another thread, the exception is logged.
      *
      * @param errorHandler lambda that will be invoked when an error occurs
      * @return token stream instance used to configure or start stream processing

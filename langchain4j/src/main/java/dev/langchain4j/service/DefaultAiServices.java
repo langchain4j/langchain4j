@@ -6,6 +6,7 @@ import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE_IF_LAST;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.illegalArgument;
+import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
@@ -257,8 +258,10 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     .managedParameters(LangChain4jManaged.current())
                                     .timestampNow()
                                     .build();
-                        } catch (RuntimeException e) {
-                            return asNonBlockingFailure(method, e).orElseThrow(() -> e);
+                        } catch (VirtualMachineError e) {
+                            throw e;
+                        } catch (Throwable t) {
+                            return asNonBlockingFailure(method, t).orElseThrow(() -> t);
                         }
                         try {
                             InvocationContext withCapturedContext =
@@ -271,13 +274,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 TerminalEvents.fireError(context.eventListenerRegistrar, invocationContext, t);
                                 return null;
                             });
-                            if (t instanceof Exception e) {
-                                Optional<Object> nonBlockingFailure = asNonBlockingFailure(method, e);
-                                if (nonBlockingFailure.isPresent()) {
-                                    return nonBlockingFailure.get();
-                                }
-                            }
-                            throw t;
+                            return asNonBlockingFailure(method, t).orElseThrow(() -> t);
                         }
                     }
 
@@ -291,7 +288,15 @@ class DefaultAiServices<T> extends AiServices<T> {
                      * caller then rethrows) and for a reactive stream of an unsupported element type: no publisher of
                      * that type can be built, so this configuration error surfaces synchronously.
                      */
-                    private Optional<Object> asNonBlockingFailure(Method method, Exception error) {
+                    private Optional<Object> asNonBlockingFailure(Method method, Throwable error) {
+                        Optional<Object> failure = nonBlockingFailure(method, error);
+                        if (failure.isPresent()) {
+                            restoreInterruptIfInterrupted(error);
+                        }
+                        return failure;
+                    }
+
+                    private Optional<Object> nonBlockingFailure(Method method, Throwable error) {
                         Type declaredReturnType =
                                 context.returnType != null ? context.returnType : method.getGenericReturnType();
                         CompletableFutureAdapter completableFutureAdapter =
@@ -331,9 +336,8 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     publisherAdapter != null ? publisherAdapter.fromPublisher(returnType, mapped) : mapped);
                         }
 
-                        if (error instanceof RuntimeException runtimeError
-                                && (returnType == TokenStream.class || canAdaptTokenStreamTo(returnType))) {
-                            TokenStream failed = new FailedTokenStream(runtimeError);
+                        if (returnType == TokenStream.class || canAdaptTokenStreamTo(returnType)) {
+                            TokenStream failed = new FailedTokenStream(error);
                             return Optional.of(returnType == TokenStream.class ? failed : adapt(failed, returnType));
                         }
 

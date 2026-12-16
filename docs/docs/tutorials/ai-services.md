@@ -714,8 +714,8 @@ Service method, or an exception thrown by your `onRetrieved` callback or by the 
 So a `try`/`catch` around the call does not see these failures: handle them in `onError`.
 If you send the response to a client (for example through a server-sent events emitter or a reactive sink),
 forward the failure to it in `onError`, otherwise the client waits until it times out.
-If your `onError` callback throws an exception, it is logged and not thrown from `start()`,
-but an `Error` that it throws on the calling thread before `start()` returns comes out of `start()`.
+If your `onError` callback throws an exception on the thread that called `start()`, before `start()` returns,
+the exception comes out of `start()`. If it throws later, or on another thread, the exception is logged.
 
 If you call `ignoreErrors()` instead of `onError(...)`, failures during streaming are only logged,
 and after a failure of the model call no other callback is called,

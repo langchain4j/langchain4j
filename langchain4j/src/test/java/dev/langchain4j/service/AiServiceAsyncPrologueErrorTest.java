@@ -58,6 +58,16 @@ class AiServiceAsyncPrologueErrorTest {
         Flow.Publisher<Integer> numbers(String message);
     }
 
+    interface AsyncAssistantWithMessage {
+
+        CompletableFuture<String> chat(String message);
+    }
+
+    interface ReactiveAssistantWithMessage {
+
+        Flow.Publisher<String> chat(String message);
+    }
+
     interface ReactiveAssistantWithMemory {
 
         Flow.Publisher<String> chat(@MemoryId String memoryId, @UserMessage String message);
@@ -242,6 +252,71 @@ class AiServiceAsyncPrologueErrorTest {
         assertThatThrownBy(() -> assistant.numbers("Hello")).isInstanceOf(IllegalConfigurationException.class);
     }
 
+    @Test
+    void should_fail_the_future_with_an_error_of_the_method_call() {
+        MockChatModel model = MockChatModel.thatResponds("unused");
+        AsyncAssistantWithMessage assistant = AiServices.builder(AsyncAssistantWithMessage.class)
+                .chatModel(model)
+                .systemMessageProvider(memoryId -> {
+                    throw new AssertionError("system message provider failed");
+                })
+                .build();
+
+        CompletableFuture<String> future = assistant.chat("Hello");
+
+        assertThat(future)
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isExactlyInstanceOf(AssertionError.class)
+                .withMessage("system message provider failed");
+        assertThat(model.requests()).isEmpty();
+    }
+
+    @Test
+    void should_fail_the_future_with_an_interruption_of_the_method_call_and_keep_the_thread_interrupted() {
+        AsyncAssistantWithMessage assistant = AiServices.builder(AsyncAssistantWithMessage.class)
+                .chatModel(MockChatModel.thatResponds("unused"))
+                .systemMessageProvider(memoryId -> {
+                    throw sneakyThrow(new InterruptedException("interrupted"));
+                })
+                .build();
+
+        CompletableFuture<String> future;
+        boolean interrupted;
+        try {
+            future = assistant.chat("Hello");
+        } finally {
+            interrupted = Thread.interrupted();
+        }
+
+        assertThat(interrupted).isTrue();
+        assertThat(future)
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isExactlyInstanceOf(InterruptedException.class);
+    }
+
+    @Test
+    void should_fail_the_publisher_with_an_error_of_the_method_call() {
+        MockStreamingChatModel model = MockStreamingChatModel.thatResponds("unused");
+        ReactiveAssistantWithMessage assistant = AiServices.builder(ReactiveAssistantWithMessage.class)
+                .streamingChatModel(model)
+                .systemMessageProvider(memoryId -> {
+                    throw new AssertionError("system message provider failed");
+                })
+                .build();
+
+        List<Throwable> errors = errorsOf(assistant.chat("Hello"));
+
+        assertThat(errors)
+                .singleElement()
+                .isExactlyInstanceOf(AssertionError.class)
+                .satisfies(error -> assertThat(error).hasMessage("system message provider failed"));
+        assertThat(model.requests()).isEmpty();
+    }
+
     private static List<Throwable> errorsOf(Flow.Publisher<String> publisher) {
         List<Throwable> errors = new CopyOnWriteArrayList<>();
         publisher.subscribe(new Flow.Subscriber<>() {
@@ -277,5 +352,10 @@ class AiServiceAsyncPrologueErrorTest {
                 new java.util.concurrent.atomic.AtomicReference<>();
         assertThatCode(() -> ref.set(assistant.chat())).doesNotThrowAnyException();
         return ref.get();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> RuntimeException sneakyThrow(Throwable throwable) throws E {
+        throw (E) throwable; // like a checked exception thrown from Kotlin, which does not declare it
     }
 }

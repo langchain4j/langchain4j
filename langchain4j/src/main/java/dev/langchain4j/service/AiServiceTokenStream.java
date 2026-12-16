@@ -1,5 +1,6 @@
 package dev.langchain4j.service;
 
+import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
@@ -270,6 +271,17 @@ public class AiServiceTokenStream implements TokenStream {
         if (startedAgain) {
             cancellation = run;
         }
+        run.startsOnCurrentThread();
+        try {
+            startRun(run, runContext, startedAgain);
+        } catch (Throwable t) {
+            run.startReturns(t);
+            throw t;
+        }
+        run.startReturns(null);
+    }
+
+    private void startRun(TokenStreamCancellation run, InvocationContext runContext, boolean startedAgain) {
         boolean configured = false;
         try {
             if (startedAgain) {
@@ -298,9 +310,11 @@ public class AiServiceTokenStream implements TokenStream {
                     // the handlers are set in a wrong way, or errors are ignored: nothing can take the failure
                     throw t;
                 }
-                AiServiceStreamingResponseHandler.notifyError(errorHandler, t);
+                restoreInterruptIfInterrupted(t);
+                AiServiceStreamingResponseHandler.notifyError(errorHandler, t, run);
             } else {
-                // the run ended before, and the application was told how: for example, its own error handler threw
+                // the run ended before, and the application was told how: for example, a model reported a failure to
+                // the handler and then threw it
                 throw t;
             }
         }
