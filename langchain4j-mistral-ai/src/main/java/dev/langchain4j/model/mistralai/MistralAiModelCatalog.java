@@ -1,20 +1,21 @@
 package dev.langchain4j.model.mistralai;
 
+import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.model.ModelProvider.MISTRAL_AI;
+
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.catalog.ModelCatalog;
 import dev.langchain4j.model.catalog.ModelDescription;
+import dev.langchain4j.model.catalog.ModelType;
+import dev.langchain4j.model.mistralai.internal.api.MistralAiModelCapabilities;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiModelCard;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiModelResponse;
 import dev.langchain4j.model.mistralai.internal.client.MistralAiClient;
-import org.slf4j.Logger;
-
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-
-import static dev.langchain4j.internal.Utils.getOrDefault;
-import static dev.langchain4j.model.ModelProvider.MISTRAL_AI;
+import org.slf4j.Logger;
 
 /**
  * Mistral AI implementation of {@link ModelCatalog}.
@@ -53,9 +54,8 @@ public class MistralAiModelCatalog implements ModelCatalog {
     @Override
     public List<ModelDescription> listModels() {
         MistralAiModelResponse response = client.listModels();
-        List<ModelDescription> models = response.getData().stream()
-                .map(this::mapFromMistralAiModelCard)
-                .toList();
+        List<ModelDescription> models =
+                response.getData().stream().map(this::mapFromMistralAiModelCard).toList();
         return models;
     }
 
@@ -67,10 +67,21 @@ public class MistralAiModelCatalog implements ModelCatalog {
     private ModelDescription mapFromMistralAiModelCard(MistralAiModelCard card) {
         return ModelDescription.builder()
                 .name(card.getId())
+                .displayName(card.getName())
+                .description(card.getDescription())
                 .provider(MISTRAL_AI)
+                .type(typeFrom(card.getCapabilities()))
+                .maxInputTokens(card.getMaxContextLength())
                 .owner(card.getOwnerBy())
                 .createdAt(card.getCreated() != null ? Instant.ofEpochSecond(card.getCreated()) : null)
                 .build();
+    }
+
+    private static ModelType typeFrom(MistralAiModelCapabilities capabilities) {
+        if (capabilities != null && Boolean.TRUE.equals(capabilities.getCompletionChat())) {
+            return ModelType.CHAT;
+        }
+        return null;
     }
 
     public static class Builder {
