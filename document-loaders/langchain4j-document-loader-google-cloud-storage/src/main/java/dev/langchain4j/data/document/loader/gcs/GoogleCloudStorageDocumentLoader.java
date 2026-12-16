@@ -69,16 +69,17 @@ public class GoogleCloudStorageDocumentLoader {
      */
     public List<Document> loadDocuments(String bucket, String globPattern, DocumentParser parser) {
         Page<Blob> blobs = globPattern != null
-                ? storage.list(
-                        bucket,
-                        Storage.BlobListOption.currentDirectory(),
-                        Storage.BlobListOption.matchGlob(globPattern))
-                : storage.list(bucket, Storage.BlobListOption.currentDirectory());
+                ? storage.list(bucket, Storage.BlobListOption.matchGlob(globPattern))
+                : storage.list(bucket);
 
         List<Document> documents = new ArrayList<>();
         int failed = 0;
 
         for (Blob blob : blobs.iterateAll()) {
+            // Skip folder marker objects, such as "reports/", which are not real files
+            if (blob.getName().endsWith("/")) {
+                continue;
+            }
             try {
                 GcsSource gcsSource = new GcsSource(blob);
                 documents.add(DocumentLoader.load(gcsSource, ensureNotNull(parser, "parser")));
