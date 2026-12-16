@@ -195,18 +195,16 @@ public class MyEmbeddingEntity {
 The builder will then look for these annotations and derive the attribute names.
 
 ```java
-HibernateEmbeddingStore embeddingStore = HibernateEmbeddingStore.builder()
+HibernateEmbeddingStore embeddingStore = HibernateEmbeddingStore.builder(MyEmbeddingEntity.class)
         .sessionFactory(sessionFactory)         // Required: The SessionFactory containing your entity class
-        .entityClass(MyEmbeddingEntity.class)   // Required: The embedding entity class
         .build();
 ```
 
 Alternatively, if annotating the entity model is not desired, the attribute names can also be provided explicitly.
 
 ```java
-HibernateEmbeddingStore embeddingStore = HibernateEmbeddingStore.builder()
+HibernateEmbeddingStore embeddingStore = HibernateEmbeddingStore.builder(MyEmbeddingEntity.class)
         .sessionFactory(sessionFactory)
-        .entityClass(MyEmbeddingEntity.class)
         .embeddingAttributeName("embedding")
         .embeddedTextAttributeName("text")
         .unmappedMetadataAttributeName("metadata")
