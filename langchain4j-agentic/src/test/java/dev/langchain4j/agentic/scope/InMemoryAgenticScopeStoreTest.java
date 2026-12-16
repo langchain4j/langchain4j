@@ -190,7 +190,29 @@ class InMemoryAgenticScopeStoreTest {
     void chat_memories_are_recorded_unless_the_store_is_told_not_to() {
         assertThat(new InMemoryAgenticScopeStore().recordsChatMemories()).isTrue();
         assertThat(new InMemoryAgenticScopeStore(10).recordsChatMemories()).isTrue();
-        assertThat(new InMemoryAgenticScopeStore(10, false).recordsChatMemories()).isFalse();
+        assertThat(InMemoryAgenticScopeStore.builder().build().recordsChatMemories())
+                .isTrue();
+        assertThat(InMemoryAgenticScopeStore.builder()
+                        .recordsChatMemories(false)
+                        .build()
+                        .recordsChatMemories())
+                .isFalse();
+    }
+
+    @Test
+    void built_store_keeps_the_given_number_of_checkpoints_or_a_hundred() {
+        InMemoryAgenticScopeStore byDefault =
+                InMemoryAgenticScopeStore.builder().recordsChatMemories(false).build();
+        InMemoryAgenticScopeStore limited =
+                InMemoryAgenticScopeStore.builder().maxCheckpointsPerScope(2).build();
+
+        IntStream.rangeClosed(1, 120).forEach(id -> {
+            byDefault.saveCheckpoint(KEY, checkpoint(id, Event.AGENT_COMPLETED), scopeHolding("" + id));
+            limited.saveCheckpoint(KEY, checkpoint(id, Event.AGENT_COMPLETED), scopeHolding("" + id));
+        });
+
+        assertThat(byDefault.checkpoints(KEY)).hasSize(InMemoryAgenticScopeStore.DEFAULT_MAX_CHECKPOINTS_PER_SCOPE);
+        assertThat(described(limited.checkpoints(KEY))).containsExactly("119 AGENT_COMPLETED", "120 AGENT_COMPLETED");
     }
 
     @Test
@@ -207,6 +229,11 @@ class InMemoryAgenticScopeStoreTest {
     @Test
     void maximum_number_of_checkpoints_has_to_be_positive() {
         assertThatThrownBy(() -> new InMemoryAgenticScopeStore(0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("maxCheckpointsPerScope");
+        assertThatThrownBy(() -> InMemoryAgenticScopeStore.builder()
+                        .maxCheckpointsPerScope(0)
+                        .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("maxCheckpointsPerScope");
     }

@@ -15,6 +15,10 @@ import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.declarative.ChatModelSupplier;
 import dev.langchain4j.agentic.declarative.SequenceAgent;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
+import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.TextContent;
@@ -26,6 +30,7 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.service.IllegalConfigurationException;
+import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
 import dev.langchain4j.service.tool.AiServiceTool;
@@ -1031,6 +1036,51 @@ public class CrossAgentCompensationTest {
         assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
 
         assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+    }
+
+    // ----- Checkpoints of a call that compensated -----
+
+    interface CheckpointedAgent extends AgenticScopeAccess {
+        String run(@MemoryId String memoryId, @V("request") String request);
+    }
+
+    @Test
+    void should_refuse_a_rollback_to_the_result_of_an_agent_whose_tool_was_compensated() {
+        compensationLog.clear();
+        UntypedAgent compensating = AgenticServices.sequenceBuilder()
+                .subAgents(creditAgentBuilder().build(), failingAgent())
+                .compensateOnError(true)
+                .build();
+        CheckpointedAgent agent = AgenticServices.<CheckpointedAgent>sequenceBuilder(CheckpointedAgent.class)
+                .subAgents(
+                        AgenticServices.nonAiAgentBuilder(scope -> "checked")
+                                .name("check")
+                                .outputKey("check")
+                                .build(),
+                        compensating)
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+
+        assertThrows(AgentInvocationException.class, () -> agent.run("memory", "test"));
+
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+        AgenticScope scope = agent.getAgenticScope("memory");
+        assertThat(scope.checkpoints())
+                .extracting(AgenticScopeCheckpoint::agentName)
+                .containsExactly(null, "check", "creditAgent", null);
+        AgenticScopeCheckpoint failure = scope.checkpoints().get(3);
+        assertThat(failure.event()).isEqualTo(AgenticScopeCheckpoint.Event.CALL_FAILED);
+        assertThat(failure.compensatedSince())
+                .isEqualTo(scope.checkpoints().get(1).id());
+        assertThatThrownBy(() -> scope.rollback(scope.checkpoints().get(2).id()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("were compensated");
+
+        scope.rollback(failure.compensatedSince());
+        assertThrows(AgentInvocationException.class, () -> agent.run("memory", "test"));
+        assertThat(compensationLog)
+                .as("the credit is made again")
+                .containsExactly("credit:100", "uncredit:100", "credit:100", "uncredit:100");
     }
 
     // ----- Declarative annotation test -----

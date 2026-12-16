@@ -94,9 +94,10 @@ public class DefaultAgenticScope implements AgenticScope {
     /**
      * The id of the last checkpoint of this scope, in a store that keeps checkpoints: the ids of a scope are a
      * sequence, saved with it so that it goes on after the scope is loaded from the store. It stays {@code null},
-     * and so absent from the saved scope, when the scope has no history.
+     * and so absent from the saved scope, when the scope has no history. It changes under the write lock, and is read
+     * without it by the agents executing a tool that can be compensated.
      */
-    private Long lastCheckpointId;
+    private volatile Long lastCheckpointId;
 
     /**
      * The chat memory of each agent as it was when its last invocation completed, by agent id: see
@@ -117,6 +118,12 @@ public class DefaultAgenticScope implements AgenticScope {
     private final transient Map<String, Object> executionContexts = new ConcurrentHashMap<>();
     private final transient List<CompensableExecution> compensableExecutions =
             Collections.synchronizedList(new ArrayList<>());
+
+    /**
+     * The id of the last checkpoint saved before the first tool that was compensated during the current root call was
+     * executed, {@code null} when none was: see {@link AgenticScopeCheckpoint#compensatedSince()}.
+     */
+    private transient volatile Long compensatedSince;
 
     private static final Function<ErrorContext, ErrorRecoveryResult> DEFAULT_ERROR_RECOVERY =
             errorContext -> ErrorRecoveryResult.throwException();
@@ -523,7 +530,7 @@ public class DefaultAgenticScope implements AgenticScope {
     public void rootCallStarted(AgenticScopeRegistry registry) {
         rootCallRunning = true;
         awaitRunningAsyncAgents();
-        compensableExecutions.clear();
+        forgetCompensations();
         dropFailedAsyncResponses();
         registryAfterRootCall = null;
     }
@@ -587,7 +594,7 @@ public class DefaultAgenticScope implements AgenticScope {
                 }
             }
         });
-        compensableExecutions.clear();
+        forgetCompensations();
         dropFailedAsyncResponses();
     }
 
@@ -685,7 +692,7 @@ public class DefaultAgenticScope implements AgenticScope {
             flush(registry, failed ? Event.CALL_FAILED : Event.CALL_ENDED, null, null, null, null);
         }
 
-        compensableExecutions.clear();
+        forgetCompensations();
     }
 
     /**
@@ -1214,7 +1221,12 @@ public class DefaultAgenticScope implements AgenticScope {
         return errorHandler.apply(new ErrorContext(agentName, this, exception));
     }
 
-    private record CompensableExecution(ToolExecution toolExecution, Consumer<ToolExecution> compensatingAction) {
+    /**
+     * @param lastCheckpointId the id of the last checkpoint of the scope when the tool was executed, which does not
+     *        hold the result of the agent that called the tool, or {@code null} when the scope has no history
+     */
+    private record CompensableExecution(
+            ToolExecution toolExecution, Consumer<ToolExecution> compensatingAction, Long lastCheckpointId) {
 
         public void compensate() {
             try {
@@ -1230,7 +1242,7 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     public void registerCompensableExecution(ToolExecution toolExecution, Consumer<ToolExecution> compensatingAction) {
-        compensableExecutions.add(new CompensableExecution(toolExecution, compensatingAction));
+        compensableExecutions.add(new CompensableExecution(toolExecution, compensatingAction, lastCheckpointId));
     }
 
     public void compensateAll() {
@@ -1238,11 +1250,24 @@ public class DefaultAgenticScope implements AgenticScope {
         synchronized (compensableExecutions) {
             snapshot = new ArrayList<>(compensableExecutions);
             compensableExecutions.clear();
+            if (compensatedSince == null && !snapshot.isEmpty()) {
+                // the tools compensated later during the same root call are executed later
+                compensatedSince = snapshot.get(0).lastCheckpointId();
+            }
         }
 
         for (int i = snapshot.size() - 1; i >= 0; i--) {
             snapshot.get(i).compensate();
         }
+    }
+
+    Long compensatedSince() {
+        return compensatedSince;
+    }
+
+    private void forgetCompensations() {
+        compensableExecutions.clear();
+        compensatedSince = null;
     }
 
     /**

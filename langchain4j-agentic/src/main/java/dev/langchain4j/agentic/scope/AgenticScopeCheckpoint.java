@@ -24,6 +24,7 @@ public final class AgenticScopeCheckpoint {
     private final @Nullable String agentName;
     private final @Nullable String agentId;
     private final @Nullable Source source;
+    private final @Nullable Long compensatedSince;
     private final Instant createdAt;
 
     private AgenticScopeCheckpoint(Builder builder) {
@@ -33,6 +34,7 @@ public final class AgenticScopeCheckpoint {
         this.agentName = builder.agentName;
         this.agentId = builder.agentId;
         this.source = builder.source;
+        this.compensatedSince = builder.compensatedSince;
         this.createdAt = ensureNotNull(builder.createdAt, "createdAt");
     }
 
@@ -82,6 +84,19 @@ public final class AgenticScopeCheckpoint {
     }
 
     /**
+     * Tells, for a {@link Event#CALL_FAILED} checkpoint, that the compensating actions of tools that the agents of
+     * that call had executed were run. The checkpoints saved after the returned one and before this one can hold the
+     * results of those agents, whose effects were undone, so the scope is neither rolled back to them nor forked from
+     * them: see {@link AgenticScope#rollback(long)}.
+     *
+     * @return the id of the last checkpoint saved before the first of those tools was executed, or {@code null} when
+     *         no tool was compensated and for the other events
+     */
+    public @Nullable Long compensatedSince() {
+        return compensatedSince;
+    }
+
+    /**
      * @return when the checkpoint was saved
      */
     public Instant createdAt() {
@@ -100,18 +115,20 @@ public final class AgenticScopeCheckpoint {
                 && Objects.equals(agentName, that.agentName)
                 && Objects.equals(agentId, that.agentId)
                 && Objects.equals(source, that.source)
+                && Objects.equals(compensatedSince, that.compensatedSince)
                 && createdAt.equals(that.createdAt);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, event, name, agentName, agentId, source, createdAt);
+        return Objects.hash(id, event, name, agentName, agentId, source, compensatedSince, createdAt);
     }
 
     @Override
     public String toString() {
         return "AgenticScopeCheckpoint{id=" + id + ", event=" + event + ", name=" + name + ", agentName=" + agentName
-                + ", agentId=" + agentId + ", source=" + source + ", createdAt=" + createdAt + "}";
+                + ", agentId=" + agentId + ", source=" + source + ", compensatedSince=" + compensatedSince
+                + ", createdAt=" + createdAt + "}";
     }
 
     public static Builder builder() {
@@ -129,6 +146,7 @@ public final class AgenticScopeCheckpoint {
         private String agentName;
         private String agentId;
         private Source source;
+        private Long compensatedSince;
         private Instant createdAt;
 
         private Builder() {}
@@ -160,6 +178,11 @@ public final class AgenticScopeCheckpoint {
 
         public Builder source(@Nullable Source source) {
             this.source = source;
+            return this;
+        }
+
+        public Builder compensatedSince(@Nullable Long compensatedSince) {
+            this.compensatedSince = compensatedSince;
             return this;
         }
 

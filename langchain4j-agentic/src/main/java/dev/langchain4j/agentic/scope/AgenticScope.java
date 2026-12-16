@@ -273,11 +273,12 @@ public interface AgenticScope extends LangChain4jManaged {
      * {@code @MemoryId} parameter, which is shared by all the scopes.
      * <p>
      * The checkpoints of a call that failed are kept like the others, and a rollback to one of them goes on with
-     * that call from there. When the failure ran the compensating actions of the tools of that call, what the agents
-     * that had completed did through those tools was undone, while the checkpoint still holds their results and they
-     * are not invoked again: roll back to a checkpoint taken before those agents instead, like the one where the
-     * previous call ended, so that they run again. The scope does not know which tools were compensated, so it does
-     * not refuse the other checkpoints.
+     * that call from there. When the compensating actions of the tools of that call were run, what the agents that
+     * had completed did through those tools was undone, while the checkpoint still holds their results and they would
+     * not be invoked again: so the checkpoints of that call saved after the first of those tools was executed are
+     * refused. {@link AgenticScopeCheckpoint#compensatedSince()} of the {@link AgenticScopeCheckpoint.Event#CALL_FAILED}
+     * one is the last that can be rolled back to for those agents to run again. The checkpoints of a call that ended
+     * with a result are not refused, also when a tool that failed made it compensate the others before it went on.
      * <p>
      * The rolled back scope is saved before the chat memories are written back. When its store fails to save it, or
      * refuses it, the failure is thrown and nothing has changed: neither this scope, nor its copy in the store, nor
@@ -292,7 +293,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * restored chat memory when it completes: consume it first.
      *
      * @param checkpointId the {@link AgenticScopeCheckpoint#id() id} of the checkpoint to roll back to
-     * @throws IllegalArgumentException if the store of this scope holds no checkpoint with that id
+     * @throws IllegalArgumentException if the store of this scope holds no checkpoint with that id, or if it was
+     *         saved by a call that failed, after the first of the tools that were then compensated
      * @throws IllegalStateException if this scope has no history, see {@link #checkpoints()}, was evicted, or has a
      *         call of its root agent running
      * @throws UnsupportedOperationException if this implementation of {@code AgenticScope} has no checkpoints at all,
@@ -311,7 +313,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * A call of the root agent with the new memory id goes on from the checkpoint, as described for
      * {@link #rollback(long)}, independently from this scope: the two can then be given different inputs and their
      * results compared. The new scope has its own history, which starts with a
-     * {@link AgenticScopeCheckpoint.Event#FORKED} checkpoint.
+     * {@link AgenticScopeCheckpoint.Event#FORKED} checkpoint. A checkpoint that a rollback refuses, because the tools
+     * of the agents whose results it holds were compensated, is refused here too.
      * <p>
      * What the agents hold outside the scope and their chat memories is not copied: the new scope shares with this
      * one a task waited for on a remote agent, and the chat memory of an agent whose method has no {@code @MemoryId}
@@ -326,8 +329,9 @@ public interface AgenticScope extends LangChain4jManaged {
      * @param checkpointId the {@link AgenticScopeCheckpoint#id() id} of the checkpoint to fork
      * @param newMemoryId the memory id of the new scope
      * @return the new scope
-     * @throws IllegalArgumentException if the store of this scope holds no checkpoint with that id, the new memory
-     *         id is {@code null}, or the agentic system already has a scope with it
+     * @throws IllegalArgumentException if the store of this scope holds no checkpoint with that id, it was saved by
+     *         a call that failed, after the first of the tools that were then compensated, the new memory id is
+     *         {@code null}, or the agentic system already has a scope with it
      * @throws IllegalStateException if this scope has no history, see {@link #checkpoints()}, or was evicted
      * @throws UnsupportedOperationException if this implementation of {@code AgenticScope} has no checkpoints at all,
      *         which is what this default method throws

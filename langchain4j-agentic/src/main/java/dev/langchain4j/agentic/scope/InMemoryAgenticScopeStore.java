@@ -45,17 +45,50 @@ public class InMemoryAgenticScopeStore implements AgenticScopeCheckpointStore {
      * @param maxCheckpointsPerScope how many checkpoints are kept for each scope, at least one
      */
     public InMemoryAgenticScopeStore(int maxCheckpointsPerScope) {
-        this(maxCheckpointsPerScope, true);
+        this(builder().maxCheckpointsPerScope(maxCheckpointsPerScope));
+    }
+
+    private InMemoryAgenticScopeStore(Builder builder) {
+        this.maxCheckpointsPerScope = ensureGreaterThanZero(builder.maxCheckpointsPerScope, "maxCheckpointsPerScope");
+        this.recordsChatMemories = builder.recordsChatMemories;
+    }
+
+    public static Builder builder() {
+        return new Builder();
     }
 
     /**
-     * @param maxCheckpointsPerScope how many checkpoints are kept for each scope, at least one
-     * @param recordsChatMemories whether the chat memories of the agents are saved with the checkpoints, see
-     *        {@link #recordsChatMemories()}
+     * Builds an {@link InMemoryAgenticScopeStore}. What is not set is as in a store created with the constructor
+     * without arguments.
      */
-    public InMemoryAgenticScopeStore(int maxCheckpointsPerScope, boolean recordsChatMemories) {
-        this.maxCheckpointsPerScope = ensureGreaterThanZero(maxCheckpointsPerScope, "maxCheckpointsPerScope");
-        this.recordsChatMemories = recordsChatMemories;
+    public static final class Builder {
+
+        private int maxCheckpointsPerScope = DEFAULT_MAX_CHECKPOINTS_PER_SCOPE;
+        private boolean recordsChatMemories = true;
+
+        private Builder() {}
+
+        /**
+         * @param maxCheckpointsPerScope how many checkpoints are kept for each scope, at least one.
+         *        {@value InMemoryAgenticScopeStore#DEFAULT_MAX_CHECKPOINTS_PER_SCOPE} by default
+         */
+        public Builder maxCheckpointsPerScope(int maxCheckpointsPerScope) {
+            this.maxCheckpointsPerScope = maxCheckpointsPerScope;
+            return this;
+        }
+
+        /**
+         * @param recordsChatMemories whether the chat memories of the agents are saved with the checkpoints, see
+         *        {@link InMemoryAgenticScopeStore#recordsChatMemories()}. True by default
+         */
+        public Builder recordsChatMemories(boolean recordsChatMemories) {
+            this.recordsChatMemories = recordsChatMemories;
+            return this;
+        }
+
+        public InMemoryAgenticScopeStore build() {
+            return new InMemoryAgenticScopeStore(this);
+        }
     }
 
     @Override

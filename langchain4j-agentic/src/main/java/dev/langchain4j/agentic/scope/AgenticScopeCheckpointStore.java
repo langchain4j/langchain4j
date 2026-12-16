@@ -98,6 +98,11 @@ public interface AgenticScopeCheckpointStore extends AgenticScopeStore {
     }
 
     /**
+     * Lists the checkpoints of a scope, with all the values they were saved with. That includes
+     * {@link AgenticScopeCheckpoint#compensatedSince()}, which is what makes a rollback or a fork refuse the
+     * checkpoints holding the results of agents whose tools were compensated: without it, or once the store
+     * discarded the {@link AgenticScopeCheckpoint.Event#CALL_FAILED} checkpoint having it, they are not refused.
+     *
      * @param key the key of a scope
      * @return the checkpoints that the store still holds for that scope, oldest first, or an empty list when it
      *         holds none

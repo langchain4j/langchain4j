@@ -442,7 +442,9 @@ class AgenticScopeChatMemoryRecordTest {
 
     @Test
     void store_that_does_not_want_the_chat_memories_has_none_and_a_rollback_leaves_them_as_they_are() {
-        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore(100, false);
+        InMemoryAgenticScopeStore store = InMemoryAgenticScopeStore.builder()
+                .recordsChatMemories(false)
+                .build();
         InMemoryChatMemoryStore chatMemoryStore = new InMemoryChatMemoryStore();
         MockChatModel model = model();
         Conversation conversation = conversationWith(assistant("assistant", model, backedBy(chatMemoryStore)), store);
@@ -477,7 +479,9 @@ class AgenticScopeChatMemoryRecordTest {
         DefaultAgenticScope saved = recording.load(key(MEMORY_ID)).orElseThrow();
         assertThat(saved.recordedChatMemory("assistant$0")).isNotNull();
 
-        InMemoryAgenticScopeStore notRecording = new InMemoryAgenticScopeStore(100, false);
+        InMemoryAgenticScopeStore notRecording = InMemoryAgenticScopeStore.builder()
+                .recordsChatMemories(false)
+                .build();
         notRecording.save(key(MEMORY_ID), saved);
         Conversation conversation =
                 conversationWith(assistant("assistant", model(), memoryId -> chatMemory), notRecording);

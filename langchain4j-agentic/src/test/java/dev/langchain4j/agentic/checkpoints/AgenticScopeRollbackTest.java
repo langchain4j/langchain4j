@@ -528,63 +528,273 @@ class AgenticScopeRollbackTest {
         assertThat(runs).containsExactly("b", "c");
     }
 
-    /**
-     * What the tutorial warns about: the tools of the agents of a failed call were compensated, and a rollback into
-     * that call does not invoke those agents again. Rolling back to before them does.
-     */
-    @Test
-    void rollback_into_a_call_that_failed_and_was_compensated_does_not_run_its_completed_agents_again() {
-        AtomicBoolean failing = new AtomicBoolean(true);
-        List<String> effects = new CopyOnWriteArrayList<>();
-        Object withdraw = AgenticServices.<Object>nonAiAgentBuilder(scope -> {
-                    runs.add("withdraw");
-                    effects.add("withdrawn");
-                    ((DefaultAgenticScope) scope)
-                            .registerCompensableExecution(null, execution -> effects.remove("withdrawn"));
-                    return "withdrawn";
+    /** What the tools of the agents did outside the scope, and was not compensated. */
+    private final List<String> effects = new CopyOnWriteArrayList<>();
+
+    private final AtomicBoolean failing = new AtomicBoolean(true);
+
+    /** An agent that calls a tool having a compensating action, as an AI agent of a system that compensates does. */
+    private Object stepWithTool(String name) {
+        return AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                    runs.add(name);
+                    effects.add(name);
+                    ((DefaultAgenticScope) scope).registerCompensableExecution(null, execution -> effects.remove(name));
+                    return name;
                 })
-                .name("withdraw")
-                .outputKey("withdrawal")
+                .name(name)
+                .outputKey(name)
                 .build();
-        Object deposit = AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+    }
+
+    /** An agent that fails for as long as the test is {@link #failing}. */
+    private Object failingStep(String name) {
+        return AgenticServices.<Object>nonAiAgentBuilder(scope -> {
                     if (failing.get()) {
                         throw new IllegalStateException("the bank is closed");
                     }
-                    runs.add("deposit");
-                    effects.add("deposited");
-                    return "deposited";
+                    runs.add(name);
+                    return name;
                 })
-                .name("deposit")
-                .outputKey("deposit")
+                .name(name)
+                .outputKey(name)
                 .build();
-        Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
-                .subAgents(withdraw, deposit)
-                .outputKey("deposit")
+    }
+
+    private static Workflow compensating(AgenticScopeStore store, String outputKey, Object... agents) {
+        return AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(agents)
+                .outputKey(outputKey)
                 .compensateOnError(true)
-                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .agenticScopeStore(store)
                 .build();
+    }
+
+    private Workflow transfer(AgenticScopeStore store) {
+        return compensating(
+                store,
+                "deposit",
+                step("check", "input"),
+                stepWithTool("withdraw"),
+                step("notify", "withdraw"),
+                failingStep("deposit"));
+    }
+
+    private static void assertRollbackRefused(AgenticScope scope, long checkpointId) {
+        List<AgenticScopeCheckpoint> history = scope.checkpoints();
+        assertThatThrownBy(() -> scope.rollback(checkpointId))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Cannot roll back the AgenticScope '" + MEMORY_ID + "' to its checkpoint "
+                        + checkpointId + ":")
+                .hasMessageContaining("compensated");
+        assertThat(scope.checkpoints()).as("nothing changed").isEqualTo(history);
+    }
+
+    /**
+     * The tools of the agents of the failed call were compensated, and a call resumed from a checkpoint holding the
+     * results of those agents would not invoke them again: only the checkpoints from before them are left.
+     */
+    @Test
+    void rollback_to_a_checkpoint_holding_the_result_of_an_agent_whose_tool_was_compensated_is_refused() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+        Workflow workflow = transfer(store);
 
         assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).hasRootCauseMessage("the bank is closed");
         AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
         assertThat(effects).as("the withdrawal was compensated").isEmpty();
         assertThat(described(scope.checkpoints()))
-                .containsExactly("1 CREATED", "2 AGENT_COMPLETED withdraw", "3 CALL_FAILED");
+                .containsExactly(
+                        "1 CREATED",
+                        "2 AGENT_COMPLETED check",
+                        "3 AGENT_COMPLETED withdraw",
+                        "4 AGENT_COMPLETED notify",
+                        "5 CALL_FAILED");
+        assertThat(scope.checkpoints())
+                .extracting(AgenticScopeCheckpoint::compensatedSince)
+                .containsExactly(null, null, null, null, 2L);
+
+        assertRollbackRefused(scope, 3);
+        assertRollbackRefused(scope, 4);
+        assertThat(scope.readState("withdraw")).isEqualTo("withdraw");
+        assertRollbackRefused(transfer(store).getAgenticScope(MEMORY_ID), 3);
+
+        // the last good step: the agent whose tool was compensated runs again, and the one before it does not
+        failing.set(false);
+        runs.clear();
+        scope.rollback(2);
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("deposit");
+        assertThat(runs).containsExactly("withdraw", "notify", "deposit");
+        assertThat(effects).containsExactly("withdraw");
+
+        // the call that went well can be gone back to, the failed one still cannot
+        assertRollbackRefused(scope, 4);
+        scope.rollback(checkpointAfter(scope, "notify"));
+        runs.clear();
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("deposit");
+        assertThat(runs).containsExactly("deposit");
+    }
+
+    @Test
+    void rollback_to_where_a_compensated_call_failed_starts_a_new_call() {
+        Workflow workflow = transfer(new InMemoryAgenticScopeStore());
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).hasRootCauseMessage("the bank is closed");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
         failing.set(false);
         runs.clear();
 
-        // into the failed call: the withdrawal is taken as done, while it was compensated
-        scope.rollback(checkpointAfter(scope, "withdraw"));
-        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("deposited");
-        assertThat(runs).containsExactly("deposit");
-        assertThat(effects).containsExactly("deposited");
+        scope.rollback(5);
 
-        // to before the agent whose tool was compensated: it runs again
-        effects.clear();
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("deposit");
+        assertThat(runs).containsExactly("check", "withdraw", "notify", "deposit");
+    }
+
+    @Test
+    void fork_of_a_checkpoint_holding_the_result_of_an_agent_whose_tool_was_compensated_is_refused() {
+        Workflow workflow = transfer(new InMemoryAgenticScopeStore());
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).hasRootCauseMessage("the bank is closed");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        assertThatThrownBy(() -> scope.fork(3, "fork"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Cannot fork the AgenticScope '" + MEMORY_ID + "' from its checkpoint 3:")
+                .hasMessageContaining("compensated");
+        assertThat(workflow.getAgenticScope("fork")).isNull();
+
+        failing.set(false);
         runs.clear();
-        scope.rollback(1);
-        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("deposited");
+        scope.fork(2, "fork");
+        assertThat(workflow.run("fork", "in")).isEqualTo("deposit");
+        assertThat(runs).containsExactly("withdraw", "notify", "deposit");
+    }
+
+    @Test
+    void rollback_into_a_call_that_failed_without_compensating_any_tool_is_not_refused() {
+        Workflow workflow = compensating(
+                new InMemoryAgenticScopeStore(), "deposit", step("check", "input"), failingStep("deposit"));
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).hasRootCauseMessage("the bank is closed");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        assertThat(last(scope, Event.CALL_FAILED, null).compensatedSince()).isNull();
+        failing.set(false);
+        runs.clear();
+
+        scope.rollback(checkpointAfter(scope, "check"));
+
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("deposit");
+        assertThat(runs).containsExactly("deposit");
+    }
+
+    /**
+     * A failing tool compensates at once, and the call can go on and fail later, or compensate again: what counts
+     * is the first tool that was compensated.
+     */
+    @Test
+    void tools_compensated_before_the_failure_of_the_call_count_too() {
+        Object failingTool = AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                    ((DefaultAgenticScope) scope).compensateAll();
+                    return "told of the error of its tool";
+                })
+                .name("failingTool")
+                .outputKey("failingTool")
+                .build();
+        Workflow workflow = compensating(
+                new InMemoryAgenticScopeStore(),
+                "deposit",
+                stepWithTool("withdraw"),
+                failingTool,
+                stepWithTool("refund"),
+                failingStep("deposit"));
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).hasRootCauseMessage("the bank is closed");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        assertThat(last(scope, Event.CALL_FAILED, null).compensatedSince()).isEqualTo(1);
+        assertRollbackRefused(scope, checkpointAfter(scope, "withdraw"));
+        assertRollbackRefused(scope, checkpointAfter(scope, "failingTool"));
+        assertRollbackRefused(scope, checkpointAfter(scope, "refund"));
+
+        // each call has its own
+        long firstFailure = last(scope, Event.CALL_FAILED, null).id();
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).hasRootCauseMessage("the bank is closed");
+        assertThat(last(scope, Event.CALL_FAILED, null).compensatedSince()).isEqualTo(firstFailure);
+    }
+
+    /** A call that went on after one of its tools failed, and compensated the others, can be gone back to. */
+    @Test
+    void rollback_into_a_call_that_ended_with_a_result_is_not_refused() {
+        Object failingTool = AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                    runs.add("failingTool");
+                    ((DefaultAgenticScope) scope).compensateAll();
+                    return "told of the error of its tool";
+                })
+                .name("failingTool")
+                .outputKey("failingTool")
+                .build();
+        Workflow workflow = compensating(
+                new InMemoryAgenticScopeStore(), "failingTool", stepWithTool("withdraw"), failingTool);
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        assertThat(last(scope, Event.CALL_ENDED, null).compensatedSince()).isNull();
+        runs.clear();
+
+        scope.rollback(checkpointAfter(scope, "withdraw"));
+
+        workflow.run(MEMORY_ID, "in");
+        assertThat(runs).containsExactly("failingTool");
+    }
+
+    /** A checkpoint asked for before the call that failed is not one of that call, also when nothing else tells it. */
+    @Test
+    void named_checkpoint_is_refused_only_when_it_holds_the_result_of_a_compensated_agent() {
+        Object naming = AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                    scope.checkpoint("after the withdrawal");
+                    return "named";
+                })
+                .name("naming")
+                .outputKey("naming")
+                .build();
+        Workflow workflow = compensating(
+                new InMemoryAgenticScopeStore(), "deposit", stepWithTool("withdraw"), naming, failingStep("deposit"));
+        failing.set(false);
+        workflow.run(MEMORY_ID, "first");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        long betweenTheCalls = scope.checkpoint("between the calls").id();
+        failing.set(true);
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "second")).hasRootCauseMessage("the bank is closed");
+
+        assertRollbackRefused(scope, last(scope, Event.NAMED, null).id());
+
+        scope.rollback(betweenTheCalls);
+        failing.set(false);
+        runs.clear();
+        assertThat(workflow.run(MEMORY_ID, "second")).isEqualTo("deposit");
         assertThat(runs).containsExactly("withdraw", "deposit");
-        assertThat(effects).containsExactly("withdrawn", "deposited");
+    }
+
+    /** The tools called before a suspension are not compensated by a failure after it, so their effects are there. */
+    @Test
+    void tools_called_before_a_suspension_are_not_compensated_and_its_checkpoints_can_be_rolled_back_to() {
+        Workflow workflow = compensating(
+                new InMemoryAgenticScopeStore(),
+                "deposit",
+                stepWithTool("withdraw"),
+                humanStep(),
+                stepWithTool("convert"),
+                failingStep("deposit"));
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        scope.completePendingResponse("approval", "yes");
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).hasRootCauseMessage("the bank is closed");
+        assertThat(effects).as("only what was done after the suspension was undone").containsExactly("withdraw");
+
+        assertRollbackRefused(scope, checkpointAfter(scope, "convert"));
+        scope.rollback(checkpointAfter(scope, "withdraw"));
+        scope.rollback(last(scope, Event.SUSPENDED, null).id());
+
+        assertThat(scope.pendingResponseIds()).containsExactly("approval");
+        scope.completePendingResponse("approval", "yes");
+        failing.set(false);
+        runs.clear();
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("deposit");
+        assertThat(runs).containsExactly("convert", "deposit");
+        assertThat(effects).containsExactly("withdraw", "convert");
     }
 
     @Test

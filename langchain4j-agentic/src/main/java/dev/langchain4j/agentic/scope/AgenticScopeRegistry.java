@@ -134,6 +134,7 @@ public class AgenticScopeRegistry {
                         .agentName(agentName)
                         .agentId(agentId)
                         .source(source)
+                        .compensatedSince(event == Event.CALL_FAILED ? agenticScope.compensatedSince() : null)
                         .createdAt(Instant.now())
                         .build();
         if (!store.checksVersion()) {
@@ -180,7 +181,10 @@ public class AgenticScopeRegistry {
      * memory that cannot be written afterwards does not undo it.
      */
     void rollback(DefaultAgenticScope agenticScope, long checkpointId) {
-        DefaultAgenticScope content = loadCheckpoint(agenticScope, checkpointId);
+        DefaultAgenticScope content = loadCheckpoint(
+                agenticScope,
+                checkpointId,
+                "roll back the AgenticScope '" + agenticScope.memoryId() + "' to its checkpoint " + checkpointId);
         AgenticScopeCheckpoint checkpoint = agenticScope.rolledBackTo(content, checkpointId, this);
         afterAgenticScopeRolledBack(listener(), agenticScope, checkpoint);
         restoreChatMemories(agenticScope);
@@ -194,8 +198,12 @@ public class AgenticScopeRegistry {
         if (newMemoryId == null) {
             throw new IllegalArgumentException("The memory id of a forked AgenticScope cannot be null");
         }
+        DefaultAgenticScope content = loadCheckpoint(
+                origin,
+                checkpointId,
+                "fork the AgenticScope '" + origin.memoryId() + "' from its checkpoint " + checkpointId);
         DefaultAgenticScope fork = DefaultAgenticScope.forkOf(
-                loadCheckpoint(origin, checkpointId), newMemoryId, owner == null ? Set.of() : owner.memoryIdKeys());
+                content, newMemoryId, owner == null ? Set.of() : owner.memoryIdKeys());
         AgenticScopeKey forkKey = new AgenticScopeKey(agentId, newMemoryId);
         if (store.load(forkKey).isPresent() || inMemoryAgenticScope.putIfAbsent(forkKey, fork) != null) {
             throw new IllegalArgumentException("Cannot fork the AgenticScope '" + origin.memoryId() + "' as '"
@@ -244,7 +252,12 @@ public class AgenticScopeRegistry {
         }
     }
 
-    private DefaultAgenticScope loadCheckpoint(DefaultAgenticScope agenticScope, long checkpointId) {
+    /**
+     * Loads the content of a checkpoint that a call will go on from.
+     *
+     * @param operation what the checkpoint is loaded for, to say what cannot be done when it is refused
+     */
+    private DefaultAgenticScope loadCheckpoint(DefaultAgenticScope agenticScope, long checkpointId, String operation) {
         AgenticScopeCheckpointStore checkpointStore = (AgenticScopeCheckpointStore) store;
         AgenticScopeKey key = new AgenticScopeKey(agentId, agenticScope.memoryId());
         DefaultAgenticScope content = checkpointStore
@@ -254,8 +267,29 @@ public class AgenticScopeRegistry {
                         + checkpointStore.checkpoints(key).stream()
                                 .map(AgenticScopeCheckpoint::id)
                                 .toList()));
+        checkNotCompensated(checkpointStore.checkpoints(key), checkpointId, operation);
         content.attach(this);
         return content;
+    }
+
+    /**
+     * Refuses a checkpoint of a call that failed and compensated the tools of its agents, when it can hold the result
+     * of one of those agents: the call that goes on from there would not invoke that agent again, while what its
+     * tools did was undone.
+     */
+    private static void checkNotCompensated(
+            List<AgenticScopeCheckpoint> checkpoints, long checkpointId, String operation) {
+        for (AgenticScopeCheckpoint failure : checkpoints) {
+            Long compensatedSince = failure.compensatedSince();
+            if (compensatedSince != null && compensatedSince < checkpointId && checkpointId < failure.id()) {
+                throw new IllegalArgumentException("Cannot " + operation + ": the call that it belongs to failed, at"
+                        + " the checkpoint " + failure.id() + ", and the tools that its agents had called after the"
+                        + " checkpoint " + compensatedSince + " were compensated. The agents that had completed would"
+                        + " not be invoked again, while what their tools did was undone. Use the checkpoint "
+                        + compensatedSince + ", saved before those tools were called, or the checkpoint "
+                        + failure.id() + ", to start a new call.");
+            }
+        }
     }
 
     private void restoreChatMemories(DefaultAgenticScope agenticScope) {

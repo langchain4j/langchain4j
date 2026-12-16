@@ -21,6 +21,7 @@ class AgenticScopeCheckpointTest {
                 .agentName("agent")
                 .agentId("agent$0")
                 .source(Source.from("memory", 2))
+                .compensatedSince(4L)
                 .createdAt(CREATED_AT);
     }
 
@@ -35,6 +36,7 @@ class AgenticScopeCheckpointTest {
         assertThat(checkpoint.agentId()).isEqualTo("agent$0");
         assertThat(checkpoint.source().memoryId()).isEqualTo("memory");
         assertThat(checkpoint.source().checkpointId()).isEqualTo(2);
+        assertThat(checkpoint.compensatedSince()).isEqualTo(4);
         assertThat(checkpoint.createdAt()).isEqualTo(CREATED_AT);
     }
 
@@ -44,6 +46,8 @@ class AgenticScopeCheckpointTest {
         assertThat(complete().build()).isNotEqualTo(complete().id(8).build());
         assertThat(complete().build())
                 .isNotEqualTo(complete().source(Source.from("memory", 3)).build());
+        assertThat(complete().build())
+                .isNotEqualTo(complete().compensatedSince(null).build());
         assertThat(complete().build()).hasToString(complete().build().toString());
     }
 
@@ -58,6 +62,7 @@ class AgenticScopeCheckpointTest {
         assertThat(checkpoint.agentName()).isNull();
         assertThat(checkpoint.agentId()).isNull();
         assertThat(checkpoint.source()).isNull();
+        assertThat(checkpoint.compensatedSince()).isNull();
 
         assertThatThrownBy(() -> AgenticScopeCheckpoint.builder()
                         .event(Event.CREATED)
