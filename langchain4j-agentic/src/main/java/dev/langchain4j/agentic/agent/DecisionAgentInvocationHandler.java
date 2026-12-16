@@ -12,6 +12,7 @@ import dev.langchain4j.agentic.internal.AgentModelResponse;
 import dev.langchain4j.agentic.internal.InternalAgent;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
+import dev.langchain4j.agentic.observability.AgentResponse;
 import dev.langchain4j.agentic.observability.ComposedAgentListener;
 import dev.langchain4j.agentic.observability.MonitoredAgent;
 import dev.langchain4j.agentic.planner.AgentArgument;
@@ -36,6 +37,7 @@ import java.lang.reflect.Type;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -152,21 +154,31 @@ public class DecisionAgentInvocationHandler implements InvocationHandler, Intern
                 "Improper invocation of a standalone decision agent outside of an agentic system, consider using DecisionServices instead.");
 
         DefaultAgenticScope agenticScope = ephemeralAgenticScope();
-        AgentModelResponse modelResponse = new AgentModelResponse();
+        UUID invocationId = newInvocationId();
+        AgentModelResponse modelResponse = new AgentModelResponse(invocationId);
         Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> callerParameters = LangChain4jManaged.current();
         LangChain4jManaged.setCurrent(
                 Map.of(AgenticScope.class, agenticScope, AgentModelResponse.class, modelResponse));
         Map<String, Object> namedArgs = namedArgs(args);
-        beforeAgentInvocation(agentListener, agenticScope, this, namedArgs);
+        beforeAgentInvocation(agentListener, agenticScope, this, namedArgs, invocationId);
         try {
             Object result = decide(agenticScope, args);
             afterAgentInvocation(
-                    agentListener, agenticScope, this, namedArgs, result, modelResponse.decisionResponse());
+                    agentListener,
+                    new AgentResponse(
+                            agenticScope,
+                            this,
+                            namedArgs,
+                            result,
+                            null,
+                            null,
+                            modelResponse.decisionResponse(),
+                            invocationId));
             return result;
         } catch (RuntimeException e) {
             AgentInvocationException invocationException =
                     new AgentInvocationException("Failed to invoke agent method: " + builder.agenticMethod, e);
-            agentError(agentListener, agenticScope, this, namedArgs, invocationException);
+            agentError(agentListener, agenticScope, this, namedArgs, invocationException, invocationId);
             throw invocationException;
         } finally {
             LangChain4jManaged.restore(callerParameters);

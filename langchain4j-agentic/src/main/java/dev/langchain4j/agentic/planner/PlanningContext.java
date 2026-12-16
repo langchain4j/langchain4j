@@ -10,6 +10,7 @@ import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.decision.response.DecisionResponse;
+import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -21,14 +22,25 @@ import org.jspecify.annotations.Nullable;
  * @param plannerAgent the agent running the planner, or {@code null} when the context is not created by an agentic
  *                     system, for instance in a unit test of the planner. The model responses reported to a context
  *                     are notified only when this is an agent created by the agentic system.
+ * @param invocationId the {@link dev.langchain4j.agentic.observability.AgentRequest#invocationId() id} of the
+ *                     invocation of the planner agent, carried by the model responses reported to this context, or
+ *                     {@code null}
  */
 public record PlanningContext(
         AgenticScope agenticScope,
         @Nullable AgentInvocation previousAgentInvocation,
-        @Nullable AgentInstance plannerAgent) {
+        @Nullable AgentInstance plannerAgent,
+        @Nullable UUID invocationId) {
 
     public PlanningContext(AgenticScope agenticScope, @Nullable AgentInvocation previousAgentInvocation) {
-        this(agenticScope, previousAgentInvocation, null);
+        this(agenticScope, previousAgentInvocation, null, null);
+    }
+
+    public PlanningContext(
+            AgenticScope agenticScope,
+            @Nullable AgentInvocation previousAgentInvocation,
+            @Nullable AgentInstance plannerAgent) {
+        this(agenticScope, previousAgentInvocation, plannerAgent, null);
     }
 
     /**
@@ -67,7 +79,7 @@ public record PlanningContext(
      */
     public void reportChatModelResponse(@Nullable ChatResponse chatResponse) {
         if (chatResponse != null) {
-            reportModelResponse(new PlannerModelResponse(agenticScope, plannerAgent, chatResponse));
+            reportModelResponse(new PlannerModelResponse(this, chatResponse));
         }
     }
 
@@ -80,7 +92,7 @@ public record PlanningContext(
      */
     public void reportDecisionModelResponse(@Nullable DecisionResponse decisionResponse) {
         if (decisionResponse != null) {
-            reportModelResponse(new PlannerModelResponse(agenticScope, plannerAgent, decisionResponse));
+            reportModelResponse(new PlannerModelResponse(this, decisionResponse));
         }
     }
 

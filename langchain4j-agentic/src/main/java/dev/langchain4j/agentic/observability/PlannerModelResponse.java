@@ -9,6 +9,7 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.decision.response.DecisionResponse;
 import dev.langchain4j.model.output.TokenUsage;
 import java.util.Objects;
+import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -32,6 +33,7 @@ public final class PlannerModelResponse {
     private final @Nullable String modelName;
     private final @Nullable ChatResponse chatResponse;
     private final @Nullable DecisionResponse decisionResponse;
+    private final @Nullable UUID invocationId;
 
     /**
      * Creates a notification with the token usage and the model name only, without the response of the model.
@@ -46,7 +48,7 @@ public final class PlannerModelResponse {
             AgentInstance agent,
             @Nullable TokenUsage tokenUsage,
             @Nullable String modelName) {
-        this(agenticScope, agent, tokenUsage, modelName, null, null);
+        this(agenticScope, agent, tokenUsage, modelName, null, null, null);
     }
 
     /**
@@ -64,7 +66,27 @@ public final class PlannerModelResponse {
                 ensureNotNull(chatResponse, "chatResponse").tokenUsage(),
                 chatResponse.modelName(),
                 chatResponse,
+                null,
                 null);
+    }
+
+    /**
+     * Creates the notification of the response of a chat model reported to the given planning context, with the
+     * scope, the {@link PlanningContext#plannerAgent() planner agent} and the
+     * {@link PlanningContext#invocationId() invocation id} of that context.
+     *
+     * @param planningContext the context to which the planner reported the response
+     * @param chatResponse the response of the chat model called by the planner
+     */
+    public PlannerModelResponse(PlanningContext planningContext, ChatResponse chatResponse) {
+        this(
+                ensureNotNull(planningContext, "planningContext").agenticScope(),
+                planningContext.plannerAgent(),
+                ensureNotNull(chatResponse, "chatResponse").tokenUsage(),
+                chatResponse.modelName(),
+                chatResponse,
+                null,
+                planningContext.invocationId());
     }
 
     /**
@@ -83,7 +105,27 @@ public final class PlannerModelResponse {
                 ensureNotNull(decisionResponse, "decisionResponse").tokenUsage(),
                 decisionResponse.modelName(),
                 null,
-                decisionResponse);
+                decisionResponse,
+                null);
+    }
+
+    /**
+     * Creates the notification of the response of a decision model reported to the given planning context, like
+     * {@link #PlannerModelResponse(PlanningContext, ChatResponse)} does for a chat model.
+     *
+     * @param planningContext the context to which the planner reported the response
+     * @param decisionResponse the response of the decision model called by the planner, with its answers and their
+     *                         probabilities
+     */
+    public PlannerModelResponse(PlanningContext planningContext, DecisionResponse decisionResponse) {
+        this(
+                ensureNotNull(planningContext, "planningContext").agenticScope(),
+                planningContext.plannerAgent(),
+                ensureNotNull(decisionResponse, "decisionResponse").tokenUsage(),
+                decisionResponse.modelName(),
+                null,
+                decisionResponse,
+                planningContext.invocationId());
     }
 
     private PlannerModelResponse(
@@ -92,13 +134,15 @@ public final class PlannerModelResponse {
             @Nullable TokenUsage tokenUsage,
             @Nullable String modelName,
             @Nullable ChatResponse chatResponse,
-            @Nullable DecisionResponse decisionResponse) {
+            @Nullable DecisionResponse decisionResponse,
+            @Nullable UUID invocationId) {
         this.agenticScope = agenticScope;
         this.agent = agent;
         this.tokenUsage = tokenUsage;
         this.modelName = modelName;
         this.chatResponse = chatResponse;
         this.decisionResponse = decisionResponse;
+        this.invocationId = invocationId;
     }
 
     public AgenticScope agenticScope() {
@@ -139,6 +183,14 @@ public final class PlannerModelResponse {
         return decisionResponse;
     }
 
+    /**
+     * Returns the {@link AgentRequest#invocationId() id} of the invocation of the agent whose planner called the
+     * model, or {@code null} if the notification was created without it.
+     */
+    public @Nullable UUID invocationId() {
+        return invocationId;
+    }
+
     public String agentName() {
         return agent.name();
     }
@@ -155,17 +207,18 @@ public final class PlannerModelResponse {
                 && Objects.equals(tokenUsage, that.tokenUsage)
                 && Objects.equals(modelName, that.modelName)
                 && Objects.equals(chatResponse, that.chatResponse)
-                && Objects.equals(decisionResponse, that.decisionResponse);
+                && Objects.equals(decisionResponse, that.decisionResponse)
+                && Objects.equals(invocationId, that.invocationId);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(agenticScope, agent, tokenUsage, modelName, chatResponse, decisionResponse);
+        return Objects.hash(agenticScope, agent, tokenUsage, modelName, chatResponse, decisionResponse, invocationId);
     }
 
     @Override
     public String toString() {
-        return "PlannerModelResponse{agentName='" + (agent == null ? null : agent.name()) + "', modelName='"
-                + modelName + "', tokenUsage=" + tokenUsage + "}";
+        return "PlannerModelResponse{agentName='" + (agent == null ? null : agent.name()) + "', modelName='" + modelName
+                + "', tokenUsage=" + tokenUsage + "}";
     }
 }

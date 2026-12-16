@@ -9,6 +9,7 @@ import dev.langchain4j.observability.api.event.AiServiceEvent;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolExecution;
 import java.util.Map;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -20,9 +21,18 @@ public class ListenerNotifierUtil {
 
     public static void beforeAgentInvocation(
             AgentListener listener, AgenticScope agenticScope, AgentInstance agent, Map<String, Object> inputs) {
+        beforeAgentInvocation(listener, agenticScope, agent, inputs, null);
+    }
+
+    public static void beforeAgentInvocation(
+            AgentListener listener,
+            AgenticScope agenticScope,
+            AgentInstance agent,
+            Map<String, Object> inputs,
+            UUID invocationId) {
         if (listener != null) {
             try {
-                listener.beforeAgentInvocation(new AgentRequest(agenticScope, agent, inputs));
+                listener.beforeAgentInvocation(new AgentRequest(agenticScope, agent, inputs, invocationId));
             } catch (Exception e) {
                 LOG.error("beforeAgentInvocation listener for agent " + agent.name() + " failed: " + e.getMessage(), e);
             }
@@ -79,11 +89,38 @@ public class ListenerNotifierUtil {
             AgentInstance agent,
             Map<String, Object> inputs,
             Throwable error) {
+        agentError(listener, agenticScope, agent, inputs, error, null);
+    }
+
+    public static void agentError(
+            AgentListener listener,
+            AgenticScope agenticScope,
+            AgentInstance agent,
+            Map<String, Object> inputs,
+            Throwable error,
+            UUID invocationId) {
         if (listener != null) {
             try {
-                listener.onAgentInvocationError(new AgentInvocationError(agenticScope, agent, inputs, error));
+                listener.onAgentInvocationError(
+                        new AgentInvocationError(agenticScope, agent, inputs, error, invocationId));
             } catch (Exception e) {
                 LOG.error("agentError listener for agent " + agent.name() + " failed: " + e.getMessage(), e);
+            }
+        }
+    }
+
+    public static void agentSuspended(
+            AgentListener listener,
+            AgenticScope agenticScope,
+            AgentInstance agent,
+            Map<String, Object> inputs,
+            UUID invocationId) {
+        if (listener != null) {
+            try {
+                listener.onAgentInvocationSuspended(
+                        new AgentInvocationSuspended(agenticScope, agent, inputs, invocationId));
+            } catch (Exception e) {
+                LOG.error("agentSuspended listener for agent " + agent.name() + " failed: " + e.getMessage(), e);
             }
         }
     }
@@ -126,9 +163,14 @@ public class ListenerNotifierUtil {
 
     public static void onAgentAiServiceEvent(
             AgentListener listener, AgentInstance agent, AiServiceEvent aiServiceEvent) {
+        onAgentAiServiceEvent(listener, agent, aiServiceEvent, null);
+    }
+
+    public static void onAgentAiServiceEvent(
+            AgentListener listener, AgentInstance agent, AiServiceEvent aiServiceEvent, UUID agentInvocationId) {
         if (listener != null) {
             try {
-                listener.onAgentAiServiceEvent(new AgentAiServiceEvent(agent, aiServiceEvent));
+                listener.onAgentAiServiceEvent(new AgentAiServiceEvent(agent, aiServiceEvent, agentInvocationId));
             } catch (Exception e) {
                 LOG.error("onAgentAiServiceEvent listener for agent " + agent.name() + " failed: " + e.getMessage(), e);
             }

@@ -6,6 +6,7 @@ import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.observability.api.event.AiServiceEvent;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * Notifies an event fired by the AI Service of an LLM-based agent, like a request sent to the model, the response
@@ -15,14 +16,26 @@ public final class AgentAiServiceEvent {
 
     private final AgentInstance agent;
     private final AiServiceEvent aiServiceEvent;
+    private final UUID agentInvocationId;
 
     /**
      * @param agent the agent whose AI Service fired the event
      * @param aiServiceEvent the event fired by the AI Service
      */
     public AgentAiServiceEvent(AgentInstance agent, AiServiceEvent aiServiceEvent) {
+        this(agent, aiServiceEvent, null);
+    }
+
+    /**
+     * @param agent the agent whose AI Service fired the event
+     * @param aiServiceEvent the event fired by the AI Service
+     * @param agentInvocationId the {@link AgentRequest#invocationId() id} of the invocation of the agent that the AI
+     *                          Service runs for, or {@code null}
+     */
+    public AgentAiServiceEvent(AgentInstance agent, AiServiceEvent aiServiceEvent, UUID agentInvocationId) {
         this.agent = agent;
         this.aiServiceEvent = aiServiceEvent;
+        this.agentInvocationId = agentInvocationId;
     }
 
     public AgentInstance agent() {
@@ -31,6 +44,18 @@ public final class AgentAiServiceEvent {
 
     public AiServiceEvent aiServiceEvent() {
         return aiServiceEvent;
+    }
+
+    /**
+     * Returns the {@link AgentRequest#invocationId() id} of the invocation of the agent that the AI Service runs for,
+     * as opposed to the id of the AI Service invocation itself, which is the {@code invocationId()} of the
+     * {@link AiServiceEvent#invocationContext() invocation context} of the event. It is {@code null} when the AI
+     * Service does not run for an invocation of this agent, for instance when the agent is called directly from the
+     * code of another agent rather than invoked by the agentic system. An agent called again from one of its own tools
+     * runs that call on the same handler, so its events carry the id of the outer invocation.
+     */
+    public UUID agentInvocationId() {
+        return agentInvocationId;
     }
 
     public AgenticScope agenticScope() {
@@ -51,12 +76,13 @@ public final class AgentAiServiceEvent {
     public boolean equals(Object o) {
         return o instanceof AgentAiServiceEvent that
                 && Objects.equals(agent, that.agent)
-                && Objects.equals(aiServiceEvent, that.aiServiceEvent);
+                && Objects.equals(aiServiceEvent, that.aiServiceEvent)
+                && Objects.equals(agentInvocationId, that.agentInvocationId);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(agent, aiServiceEvent);
+        return Objects.hash(agent, aiServiceEvent, agentInvocationId);
     }
 
     @Override

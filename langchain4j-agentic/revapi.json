@@ -303,6 +303,15 @@
           "old": "class dev.langchain4j.agentic.workflow.impl.ConditionalPlanner",
           "new": "class dev.langchain4j.agentic.workflow.impl.ConditionalPlanner",
           "justification": "Consequence of converting ConditionalPlanner from a record (which implicitly extends java.lang.Record) to a regular final class in order to keep the agents it selected. The constructor and the accessor are preserved."
+        },
+        {
+          "ignore": true,
+          "code": "java.method.visibilityIncreased",
+          "old": "method void dev.langchain4j.agentic.observability.PlannerModelResponse::<init>(dev.langchain4j.agentic.scope.AgenticScope, dev.langchain4j.agentic.planner.AgentInstance, dev.langchain4j.model.output.TokenUsage, java.lang.String, dev.langchain4j.model.chat.response.ChatResponse, dev.langchain4j.model.decision.response.DecisionResponse)",
+          "new": "method void dev.langchain4j.agentic.observability.PlannerModelResponse::<init>(dev.langchain4j.agentic.planner.PlanningContext, dev.langchain4j.model.chat.response.ChatResponse)",
+          "oldVisibility": "private",
+          "newVisibility": "public",
+          "justification": "The private constructor gained the invocation id, and the new public PlannerModelResponse(PlanningContext, ChatResponse) constructor is matched with it. PlannerModelResponse is final, so no subclass can declare a constructor of lesser visibility. Existing API signatures are unchanged."
         }
       ]
     }
