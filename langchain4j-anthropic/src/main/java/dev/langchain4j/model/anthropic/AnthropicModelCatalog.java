@@ -69,6 +69,10 @@ public class AnthropicModelCatalog implements ModelCatalog {
 
         do {
             AnthropicModelsListResponse response = client.listModels(MAX_PAGE_SIZE, afterId, lifecycles);
+            boolean afterIdIgnored = afterId != null && afterId.equals(response.lastId);
+            if (afterIdIgnored) {
+                break;
+            }
             if (response.data != null) {
                 response.data.stream().map(this::mapToModelDescription).forEach(models::add);
             }

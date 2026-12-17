@@ -91,6 +91,34 @@ class AnthropicModelCatalogTest {
     }
 
     @Test
+    @Timeout(10)
+    void should_stop_when_server_ignores_after_id() {
+        // given
+        wireMockServer.stubFor(get(urlPathEqualTo("/v1/models"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {
+                                  "data": [
+                                    {"id": "claude-a", "type": "model", "display_name": "A", "created_at": "2025-01-01T00:00:00Z"},
+                                    {"id": "claude-b", "type": "model", "display_name": "B", "created_at": "2025-01-02T00:00:00Z"}
+                                  ],
+                                  "first_id": "claude-a",
+                                  "last_id": "claude-b",
+                                  "has_more": true
+                                }
+                                """)));
+
+        // when
+        List<ModelDescription> models = catalogBuilder().build().listModels();
+
+        // then
+        assertThat(models).extracting(ModelDescription::name).containsExactly("claude-a", "claude-b");
+        wireMockServer.verify(2, getRequestedFor(urlPathEqualTo("/v1/models")));
+    }
+
+    @Test
     void should_send_single_lifecycle() {
         // given
         stubSinglePage();
