@@ -9,6 +9,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.exception.HttpException;
 import dev.langchain4j.exception.JsonException;
@@ -16,6 +17,7 @@ import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.exception.ToolExecutionException;
 import dev.langchain4j.internal.DefaultExecutorProvider;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.mcp.McpToolProvider;
 import dev.langchain4j.mcp.client.logging.DefaultMcpLogMessageHandler;
 import dev.langchain4j.mcp.client.logging.McpLogMessageHandler;
 import dev.langchain4j.mcp.client.progress.McpProgressHandler;
@@ -53,7 +55,9 @@ import dev.langchain4j.mcp.protocol.McpSubscribeResourceRequest;
 import dev.langchain4j.mcp.protocol.McpSubscriptionsListenParams;
 import dev.langchain4j.mcp.protocol.McpSubscriptionsListenRequest;
 import dev.langchain4j.mcp.protocol.McpUnsubscribeResourceRequest;
+import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecutionResult;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.spi.CapturedContext;
 import dev.langchain4j.spi.ExecutorProvider;
 import java.time.Duration;
@@ -86,10 +90,6 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import dev.langchain4j.agent.tool.ToolSource;
-import dev.langchain4j.service.tool.AiServiceTool;
-import dev.langchain4j.service.tool.policy.ToolCallPolicy;
-import dev.langchain4j.mcp.McpToolProvider;
 
 public class DefaultMcpClient implements McpClient {
 
@@ -220,53 +220,55 @@ public class DefaultMcpClient implements McpClient {
             subscribeToToolListChanges = getOrDefault(builder.subscribeToToolListChanges, Boolean.TRUE);
             subscribeToPromptListChanges = getOrDefault(builder.subscribeToPromptListChanges, Boolean.TRUE);
             subscribeToResourceListChanges = getOrDefault(builder.subscribeToResourceListChanges, Boolean.TRUE);
-            messageHandler = new McpOperationHandler(
-                    pendingOperations,
-                    mcpRoots::get,
-                    transport,
-                    message -> {
+            messageHandler = McpOperationHandler.builder()
+                    .pendingOperations(pendingOperations)
+                    .roots(mcpRoots::get)
+                    .transport(transport)
+                    .onLogMessage(message -> {
                         logHandler.handleLogMessage(message);
                         notifyListeners(l -> l.onNotificationMessage(message));
-                    },
-                    () -> {
+                    })
+                    .onToolListUpdate(() -> {
                         toolListRefs.set(null);
                         onListChangeSubscriptionLive();
                         notifyListeners(l -> l.onNotificationToolsListChanged());
-                    },
-                    () -> {
+                    })
+                    .onResourceListUpdate(() -> {
                         resourceRefs.set(null);
                         resourceTemplateRefs.set(null);
                         onListChangeSubscriptionLive();
                         notifyListeners(l -> l.onNotificationResourcesListChanged());
-                    },
-                    () -> {
+                    })
+                    .onPromptListUpdate(() -> {
                         promptRefs.set(null);
                         onListChangeSubscriptionLive();
                         notifyListeners(l -> l.onNotificationPromptsListChanged());
-                    },
-                    uri -> {
+                    })
+                    .onResourceUpdate(uri -> {
                         if (onResourceUpdated != null) {
                             onResourceUpdated.accept(this, uri);
                         }
                         notifyListeners(l -> l.onNotificationResourceUpdated(uri));
-                    },
-                    notification -> {
+                    })
+                    .progressHandler(notification -> {
                         if (progressHandler != null) {
                             progressHandler.onProgress(notification);
                         }
                         notifyListeners(l -> l.onNotificationProgress(notification));
-                    },
-                    () -> notifyListeners(l -> l.onServerPing()),
-                    () -> notifyListeners(l -> l.onServerRootsList()),
-                    (requestId, reason) -> notifyListeners(l -> l.onNotificationCancelled(requestId, reason)),
-                    (subscriptionId, message) -> {
+                    })
+                    .onServerPing(() -> notifyListeners(l -> l.onServerPing()))
+                    .onServerRootsList(() -> notifyListeners(l -> l.onServerRootsList()))
+                    .onServerCancelled(
+                            (requestId, reason) -> notifyListeners(l -> l.onNotificationCancelled(requestId, reason)))
+                    .onSubscriptionAcknowledged((subscriptionId, message) -> {
                         CompletableFuture<Map<String, Object>> ackFuture =
                                 pendingSubscriptionAcks.remove(subscriptionId);
                         if (ackFuture != null) {
                             ackFuture.complete(message);
                         }
-                    },
-                    serverMessage -> notifyListeners(l -> l.onServerMessage(serverMessage)));
+                    })
+                    .onServerMessage(serverMessage -> notifyListeners(l -> l.onServerMessage(serverMessage)))
+                    .build();
             transport.onFailure(() -> {
                 if (!closed) {
                     try {
