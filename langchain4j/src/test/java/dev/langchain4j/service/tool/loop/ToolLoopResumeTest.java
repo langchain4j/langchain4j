@@ -142,6 +142,75 @@ class ToolLoopResumeTest {
     }
 
     @Test
+    void a_resume_with_prepared_tools_fails_when_the_approved_source_changed() {
+        var weather = createCountingWeatherTool().toBuilder()
+                .toolSource(ToolSource.mcp("forecast"))
+                .build();
+        var response = suspendRound(first, weather).approveAll();
+        var marked = memory.messages();
+        var replacement = new ToolService().createContextForLoop(List.of(WEATHER), List.of(), marked, model.invocation);
+        var request = ToolLoopContexts.withPreparedTools(
+                        createResumeRequestBuilder(response, model).staticToolResolver(null), replacement, null)
+                .build();
+
+        assertResumeFailure(request, Kind.TOOL_SOURCE_CHANGED);
+        assertThat(memory.messages()).containsExactlyElementsOf(marked);
+    }
+
+    @Test
+    void a_claimed_resume_rechecks_the_source_if_the_framework_replaces_the_approved_tool() {
+        var weather = createCountingWeatherTool().toBuilder()
+                .toolSource(ToolSource.mcp("forecast"))
+                .build();
+        var response = suspendRound(first, weather).approveAll();
+        var service = new ToolService();
+        var start = service.startResume(
+                response,
+                memory.id(),
+                memory,
+                messages -> service.createContextForLoop(List.of(weather), List.of(), messages, model.invocation));
+        var replacement = service.createContextForLoop(List.of(WEATHER), List.of(), start.messages(), model.invocation);
+        var builder = ToolLoopContexts.withPreparedTools(
+                createResumeRequestBuilder(response, model).staticToolResolver(null), replacement, null);
+        var request = ToolLoopContexts.withClaimedSuspension(builder, start.suspendedAiMessage(), start.messages())
+                .build();
+
+        assertResumeFailure(request, Kind.TOOL_SOURCE_CHANGED);
+        assertThat(memory.messages()).containsExactlyElementsOf(start.messages());
+        assertThat(model.requests).isEmpty();
+    }
+
+    @Test
+    void a_resume_with_prepared_tools_refreshes_providers_only_after_the_approved_call() {
+        var weather = createCountingWeatherTool();
+        var response = suspendRound(first, weather).approveAll();
+        var marked = memory.messages();
+        var refreshes = new ArrayList<List<ChatMessage>>();
+        var prepared = new ToolService()
+                .createContextForLoop(
+                        List.of(weather),
+                        List.of(input -> {
+                            refreshes.add(input.messages());
+                            return new ToolProviderResult(List.of());
+                        }),
+                        marked,
+                        model.invocation);
+        var request = ToolLoopContexts.withPreparedTools(
+                        createResumeRequestBuilder(response, model).staticToolResolver(null), prepared, null)
+                .build();
+
+        var result = runner.run(request).join();
+
+        assertThat(request.staticToolResolver()).isEmpty();
+        assertThat(executions).hasValue(1);
+        assertThat(model.requests).hasSize(1);
+        var followUp = model.requests.get(0);
+        assertThat(result.lastChatRequest()).containsSame(followUp);
+        assertThat(refreshes).containsExactly(marked, followUp.messages());
+        assertThat(followUp.messages()).endsWith(buildWeatherResult("1", "rain"));
+    }
+
+    @Test
     void a_resume_can_return_immediately_even_when_the_budget_changed_to_zero() {
         var immediate = WEATHER.toBuilder().returnBehavior(IMMEDIATE).build();
         var approval = suspendRound(first, immediate);

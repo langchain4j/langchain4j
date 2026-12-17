@@ -37,7 +37,8 @@ public interface ToolLoopRunner {
      * Canceling the returned future alone does not stop the run. To stop it, cancel
      * {@link ToolLoopRequest#cancellation()}. The returned future is then canceled
      * and {@link CompletableFuture#join()} throws {@link java.util.concurrent.CancellationException}.
-     * The runner stops starting calls and lets running tools finish. It fills in missing results
+     * The runner cancels pending asynchronous decisions, including a pending approver future.
+     * It stops starting calls and lets running tools finish. It fills in missing results
      * for stored tool calls before rolling back successful compensable tools when enabled.
      * Recorded results, including denials and rejections, are preserved. A call stopped before
      * execution without a result receives a cancellation message. If output validation is interrupted,

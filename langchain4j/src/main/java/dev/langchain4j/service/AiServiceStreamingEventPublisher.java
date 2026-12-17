@@ -1191,7 +1191,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
             ChatExecutor toolAwareRepromptExecutor = ToolAwareRepromptExecutor.wrapAsync(
                     chatExecutor,
                     context,
-                    invocationContext.chatMemoryId(),
+                    null,
                     parameters,
                     invocationContext,
                     currentToolContext,

@@ -7,6 +7,7 @@ import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.guardrail.OutputGuardrail;
 import dev.langchain4j.guardrail.OutputGuardrailRequest;
 import dev.langchain4j.guardrail.OutputGuardrailResult;
@@ -64,6 +65,37 @@ class OutputGuardrailChatRequestTest {
                 .name("lookup")
                 .arguments("{}")
                 .build());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Mode.class, names = {"SYNC", "ASYNC"})
+    void a_tool_call_during_a_reprompt_uses_the_reprompt_conversation_without_storing_it(Mode mode)
+            throws Exception {
+        var memory = MessageWindowChatMemory.withMaxMessages(20);
+        var rejected = AiMessage.from("BAD answer");
+        var question = UserMessage.from("Look it up");
+        var correction = UserMessage.from("Answer better");
+
+        var requests = chatAndCollectRequests(
+                mode,
+                new RecordingGuardrail(),
+                services -> services.chatMemory(memory),
+                rejected,
+                TOOL_CALL,
+                AiMessage.from("good"));
+
+        assertThat(memory.messages()).containsExactly(question, rejected);
+        assertThat(requests).hasSize(3);
+        var retry = requests.get(1);
+        var followUp = requests.get(2);
+        assertThat(retry.messages()).containsExactly(question, rejected, correction);
+        assertThat(followUp.messages())
+                .hasSize(5)
+                .startsWith(question, rejected, correction, TOOL_CALL)
+                .last()
+                .isInstanceOfSatisfying(ToolExecutionResultMessage.class, result -> assertThat(result)
+                        .returns("lookup", ToolExecutionResultMessage::toolName)
+                        .returns("looked up", ToolExecutionResultMessage::text));
     }
 
     @ParameterizedTest

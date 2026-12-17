@@ -2162,9 +2162,57 @@ whose result is the suspended result; the resume is a new invocation, with its o
 
 ## Frameworks with their own tool loop
 
-Tool approval works inside the tool-calling loop of AI Services. A framework that runs this loop itself, through
-`ToolService`, must call the steps of tool approval itself. `ToolService` is an internal class
-(`@Internal`): it can change in any release. Its Javadoc describes each step:
+To delegate the whole loop, build a `ToolLoopRequest` and call the experimental `ToolLoopRunner.run(request)`.
+Share a `ToolLoopConfig` across invocations of the same service. Supply the method key on every request when
+approval is enabled, even if no tools are available. A policy can require approval for an unknown tool.
+When the result is a `ToolLoopResult.Suspended`, return its `toolApprovalRequest()` to the application.
+To resume, supply the application's decision through `resume(response)`, the same chat memory and the
+invocation's `parameters(...)`. The runner claims the suspension before calling the supplied static
+tool resolver. It checks the stored round and the approved tools' sources before running any calls.
+
+The blocking and asynchronous overloads of `ToolService.executeInferenceAndToolsLoop(...)` and
+`executeInferenceAndToolsLoopAsync(...)`, along with `resumeInferenceAndToolsLoop(...)` and
+`resumeInferenceAndToolsLoopAsync(...)`, are deprecated for removal. They remain available while
+frameworks migrate to the runner.
+All six methods use the tools in the supplied `ToolServiceContext`. For a blocking or future resume,
+AI Services check for a stale response before preparing that context. A concurrent resume can still
+lose the claim after its providers have run.
+
+If your framework already calls `startResume(...)` or `startResumeAsync(...)`, you can still pass the
+unmarked reply, messages and tool context from `ResumeStart` to the corresponding deprecated resume method.
+The runner skips the claim. Your framework stores missing results if the resume fails for a reason
+other than cancellation.
+
+To stop an asynchronous resume, cancel the `cancellation` future you passed to the method.
+The runner reports cancellation through the returned future, then stores missing results once
+started tools finish. To avoid duplicate results, skip your own writes for a `CancellationException`,
+even when wrapped in a `CompletionException`. Don't wrap the asynchronous call in
+`ToolApprovalMarker.storeMissingResultsOnFailure(...)`.
+
+To customize an AI Service's loop, decorate `ToolLoopRunner.instance()` on `AiServiceContext.toolLoopRunner`.
+Create the context with `AiServiceContext.create(YourService.class)` and pass it to `AiServices.builder(context)`.
+`AiServiceContext` and this builder overload are internal (`@Internal`) and can change in any release.
+Set the decorator before the first invocation. The service reads the field on every call and requires
+a non-null runner.
+While the deprecated methods remain, blocking and future requests carry the tools the service prepared.
+Decorators can change the configuration, model invoker, parameters and messages, or post-process results.
+The service's model invoker follows the invocation's cancellation. A decorator that replaces the cancellation
+must also replace the model invoker. Use the result's `toBuilder()` to preserve the tools for reprompts
+and immediate returns.
+
+Blocking and future calls use the loop settings captured at `build()`. To change those settings,
+rebuild the service or replace `AiServiceContext.toolLoopConfig` after `build()`. Building again on the
+same context also replaces the configuration for services already built from it.
+Tools, providers and the four tool execution callbacks remain live.
+While the deprecated loop methods remain, blocking and future calls also get tool search and the
+tool guardrail service from the tools `ToolService` prepares on each call. Change those settings
+on `ToolService`. A replacement `toolLoopConfig` must use the same tool guardrail service instance
+as `ToolService` so that guardrail reprompts can reuse the tools.
+
+Tool calls during output guardrail reprompts go directly to the runner and bypass `ToolService` overrides.
+
+A framework that manages individual rounds through `ToolService` still needs to perform the approval steps
+itself. This class is internal (`@Internal`) and can change in any release.
 
 - `startRound(...)` starts a round of tool calls. Then `decideRound(...)` or `decideRoundAsync(...)` runs the tool
   input guardrails and asks the tool call policy and the automatic tool call approver about the calls of the round,
@@ -2173,8 +2221,6 @@ Tool approval works inside the tool-calling loop of AI Services. A framework tha
 - `startResume(...)` or `startResumeAsync(...)` checks the decisions of your application against the suspended
   invocation (with `ensureResumable(...)`), removes the suspension from the chat memory, and returns a `ResumeStart`.
   Then `applyApprovals(...)` sets how each call of the suspended round runs.
-- `executeInferenceAndToolsLoop(...)` runs the whole loop, and `resumeInferenceAndToolsLoop(...)` or
-  `resumeInferenceAndToolsLoopAsync(...)` continues it after a resume.
 - `toolApprovalEnabled(true)`, `toolCallPolicy(...)` and `toolCallApprover(...)` configure tool approval;
   `isToolApprovalEnabled()` and `toolsRequiringApproval()` tell whether an invocation can suspend.
 - `fireEventsOfFailedRound(...)` fires the events of the calls of a round that failed.

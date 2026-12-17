@@ -136,6 +136,9 @@ class AiServiceToolCompensationTest {
     private static final String CREDIT_ROLLED_BACK_ON_CANCELLATION =
             "Tool 'credit' was executed successfully but was rolled back because the invocation was cancelled";
 
+    private static final String RESERVE_ROLLED_BACK_ON_CANCELLATION =
+            "Tool 'reserve' was executed successfully but was rolled back because the invocation was cancelled";
+
     private static final String RESERVE_ROLLED_BACK =
             "Tool 'reserve' was executed successfully but was rolled back because tool 'withdraw' failed";
 
@@ -1679,8 +1682,12 @@ class AiServiceToolCompensationTest {
             }
         });
         assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLBACK_FAILED_ON_CANCELLATION);
-        // the results of the cancelled round are not saved
-        assertThat(toolResultTexts(memory, "reserve")).isEmpty();
+        if (mode == Mode.COMPLETABLE_FUTURE) {
+            assertThat(toolResultTexts(memory, "reserve"))
+                    .containsExactly(RESERVE_ROLLED_BACK_ON_CANCELLATION);
+        } else {
+            assertThat(toolResultTexts(memory, "reserve")).isEmpty();
+        }
     }
 
     static Stream<Arguments> nonBlockingModesAndToolCallIds() {
@@ -1726,8 +1733,13 @@ class AiServiceToolCompensationTest {
         assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "uncredit:Mario");
         assertThat(compensatedEvents).singleElement().satisfies(event -> assertThat(event.reason())
                 .isEqualTo(CompensationReason.INVOCATION_CANCELLED));
-        // the result of the cancelled round was not saved, and the result of the earlier turn is left as it was
-        assertThat(toolResultTexts(memory, "credit")).containsExactly("credited");
+        // The runner saves the canceled round before rollback. The earlier turn must stay untouched.
+        if (mode == Mode.COMPLETABLE_FUTURE) {
+            assertThat(toolResultTexts(memory, "credit"))
+                    .containsExactly("credited", CREDIT_ROLLED_BACK_ON_CANCELLATION);
+        } else {
+            assertThat(toolResultTexts(memory, "credit")).containsExactly("credited");
+        }
     }
 
     static Stream<String> toolCallIds() {

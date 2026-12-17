@@ -5,13 +5,17 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import java.util.List;
 import java.util.Objects;
-import dev.langchain4j.model.chat.request.ChatRequest;
+import java.util.Optional;
 import dev.langchain4j.Internal;
-import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
-import org.jspecify.annotations.Nullable;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.TokenUsage;
+import dev.langchain4j.service.tool.loop.ToolLoopContexts;
+import dev.langchain4j.service.tool.loop.ToolLoopRequest;
+import dev.langchain4j.service.tool.loop.ToolLoopResult;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import org.jspecify.annotations.Nullable;
 
 @Internal
 public class ToolServiceResult {
@@ -26,6 +30,9 @@ public class ToolServiceResult {
     private final ToolApprovalRequest toolApprovalRequest;
     private final List<ToolExecution> lastRoundToolExecutions;
     private final ToolServiceContext toolServiceContext;
+    private final @Nullable RepromptSource repromptSource;
+
+    private record RepromptSource(ToolLoopRequest request, ToolLoopResult result) {}
 
     /**
      * @since 1.2.0
@@ -45,6 +52,7 @@ public class ToolServiceResult {
                 ? copy(builder.lastRoundToolExecutions)
                 : (builder.immediateToolReturn ? copy(this.toolExecutions) : List.of());
         this.toolServiceContext = builder.toolServiceContext;
+        this.repromptSource = builder.repromptSource;
     }
 
     /**
@@ -63,6 +71,7 @@ public class ToolServiceResult {
         this.toolApprovalRequest = null;
         this.lastRoundToolExecutions = List.of();
         this.toolServiceContext = null;
+        this.repromptSource = null;
     }
 
     /**
@@ -221,6 +230,26 @@ public class ToolServiceResult {
                 '}';
     }
 
+    /**
+     * Builds the request for a guardrail reprompt that reuses the original invocation's tools.
+     * Results built by older integrations have no runner state to reuse.
+     *
+     * @since 1.26.0
+     */
+    public Optional<ToolLoopRequest> buildRepromptRequest(ChatResponse response, List<ChatMessage> messages) {
+        return Optional.ofNullable(repromptSource)
+                .map(source -> ToolLoopContexts.withoutBridgeInputs(source.request())
+                        .firstRequest(null)
+                        .resume(null)
+                        .firstResponse(response)
+                        .messages(messages)
+                        .chatMemory(null)
+                        .userMessageForModel(null)
+                        .staticToolResolver(null)
+                        .reusingToolsOf(source.result())
+                        .build());
+    }
+
     public static Builder builder() {
         return new Builder();
     }
@@ -237,6 +266,12 @@ public class ToolServiceResult {
         private ToolApprovalRequest toolApprovalRequest;
         private @Nullable List<ToolExecution> lastRoundToolExecutions;
         private ToolServiceContext toolServiceContext;
+        private @Nullable RepromptSource repromptSource;
+
+        Builder repromptSource(ToolLoopRequest request, ToolLoopResult result) {
+            this.repromptSource = new RepromptSource(request, result);
+            return this;
+        }
 
         public Builder intermediateResponses(List<ChatResponse> intermediateResponses) {
             this.intermediateResponses = intermediateResponses;

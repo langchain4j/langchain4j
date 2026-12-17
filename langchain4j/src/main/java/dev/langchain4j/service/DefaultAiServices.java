@@ -111,7 +111,6 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -217,6 +216,7 @@ class DefaultAiServices<T> extends AiServices<T> {
     public T build() {
         validate();
         context.toolService.toolGuardrailService(context.toolGuardrailService());
+        context.toolLoopConfig = context.toolService.createToolLoopConfig(context);
         ToolErrorHandlingNotice.logOnceIfNeeded(context, this::hasBlockingMethod);
         ToolGuardrailAnnotationCheck.check(context.aiServiceClass);
 
@@ -919,16 +919,13 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                         verifyModerationIfNeeded(moderationFuture);
 
-                        ToolServiceResult toolServiceResult = context.toolService.executeInferenceAndToolsLoop(
-                                context,
-                                memoryId,
+                        var toolServiceResult = dispatchToolLoop(
                                 chatResponse,
                                 parameters,
                                 messages,
                                 chatMemory,
                                 invocationContext,
-                                toolServiceContext,
-                                context.chatModel::chat);
+                                toolServiceContext);
 
                         return processToolServiceResult(
                                 method,
@@ -941,15 +938,54 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 toolServiceResult,
                                 chatExecutor,
                                 chatRequest,
-                                memoryId,
                                 parameters,
                                 commonGuardrailParam);
+                    }
+
+                    @SuppressWarnings("removal")
+                    private ToolServiceResult dispatchToolLoop(
+                            ChatResponse response,
+                            ChatRequestParameters parameters,
+                            List<ChatMessage> messages,
+                            ChatMemory chatMemory,
+                            InvocationContext invocationContext,
+                            ToolServiceContext toolServiceContext) {
+                        return context.toolService.executeInferenceAndToolsLoop(
+                                context,
+                                invocationContext.chatMemoryId(),
+                                response,
+                                parameters,
+                                messages,
+                                chatMemory,
+                                invocationContext,
+                                toolServiceContext,
+                                context.chatModel::chat);
+                    }
+
+                    @SuppressWarnings("removal")
+                    private CompletableFuture<ToolServiceResult> dispatchToolLoopAsync(
+                            ChatResponse response,
+                            ChatRequestParameters parameters,
+                            List<ChatMessage> messages,
+                            ChatMemory chatMemory,
+                            InvocationContext invocationContext,
+                            ToolServiceContext toolServiceContext,
+                            CompletableFuture<?> cancellation) {
+                        return context.toolService.executeInferenceAndToolsLoopAsync(
+                                context,
+                                invocationContext.chatMemoryId(),
+                                response,
+                                parameters,
+                                messages,
+                                chatMemory,
+                                invocationContext,
+                                toolServiceContext,
+                                cancellation);
                     }
 
                     private CompletableFuture<Object> invokeAsync(
                             Method method,
                             InvocationContext invocationContext,
-                            Object memoryId,
                             ChatMemory chatMemory,
                             List<ChatMessage> messages,
                             ChatRequest chatRequest,
@@ -987,9 +1023,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                             : moderationFuture.thenAccept(AiServices::verifyModeration);
 
                                     return moderationVerified.thenCompose(
-                                            ignored -> context.toolService.executeInferenceAndToolsLoopAsync(
-                                                    context,
-                                                    memoryId,
+                                            ignored -> dispatchToolLoopAsync(
                                                     chatResponse,
                                                     parameters,
                                                     messages,
@@ -1009,7 +1043,6 @@ class DefaultAiServices<T> extends AiServices<T> {
                                         toolServiceResult,
                                         chatExecutor,
                                         chatRequest,
-                                        memoryId,
                                         parameters,
                                         commonGuardrailParam))
                                 .whenComplete((value, error) -> {
@@ -1082,7 +1115,6 @@ class DefaultAiServices<T> extends AiServices<T> {
                         CompletableFuture<Object> inner = invokeAsync(
                                 method,
                                 invocationContext,
-                                memoryId,
                                 chatMemory,
                                 messages,
                                 chatRequest,
@@ -1358,7 +1390,6 @@ class DefaultAiServices<T> extends AiServices<T> {
                             ToolServiceResult toolServiceResult,
                             ChatExecutor chatExecutor,
                             ChatRequest chatRequest,
-                            Object memoryId,
                             ChatRequestParameters parameters,
                             GuardrailRequestParams commonGuardrailParam) {
 
@@ -1383,7 +1414,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                         ChatExecutor toolAwareRepromptExecutor = ToolAwareRepromptExecutor.wrap(
                                 chatExecutor,
                                 context,
-                                memoryId,
+                                toolServiceResult,
                                 parameters,
                                 invocationContext,
                                 toolServiceContext,
@@ -1425,7 +1456,6 @@ class DefaultAiServices<T> extends AiServices<T> {
                             ToolServiceResult toolServiceResult,
                             ChatExecutor chatExecutor,
                             ChatRequest chatRequest,
-                            Object memoryId,
                             ChatRequestParameters parameters,
                             GuardrailRequestParams commonGuardrailParam) {
 
@@ -1450,7 +1480,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                         ChatExecutor toolAwareRepromptExecutor = ToolAwareRepromptExecutor.wrapAsync(
                                 chatExecutor,
                                 context,
-                                memoryId,
+                                toolServiceResult,
                                 parameters,
                                 invocationContext,
                                 toolServiceContext,
@@ -1517,37 +1547,15 @@ class DefaultAiServices<T> extends AiServices<T> {
                         Method suspendedMethod = suspendedMethodOf(resumeMethod, args);
                         ChatMemory chatMemory =
                                 context.chatMemoryService.getOrCreateInvocationChatMemory(invocationContext);
-                        AtomicReference<ResumeSetup> prepared = new AtomicReference<>();
-                        ToolService.ResumeStart start = context.toolService.startResume(
-                                resumeArgument(resumeMethod, args),
-                                invocationContext.chatMemoryId(),
+                        var setup = resumeSetup(
+                                resumeMethod,
+                                args,
+                                suspendedMethod,
+                                invocationContext,
                                 chatMemory,
-                                messages -> {
-                                    prepared.set(resumeSetup(
-                                            resumeMethod, args, suspendedMethod, invocationContext, chatMemory, messages));
-                                    return prepared.get().toolServiceContext();
-                                });
-                        ResumeSetup setup = prepared.get().started(start);
-                        ToolServiceResult toolServiceResult;
-                        try {
-                            toolServiceResult = context.toolService.resumeInferenceAndToolsLoop(
-                                    context,
-                                    setup.memoryId(),
-                                    setup.suspendedAiMessage(),
-                                    setup.response(),
-                                    setup.parameters(),
-                                    setup.messages(),
-                                    chatMemory,
-                                    setup.invocationContext(),
-                                    setup.toolServiceContext(),
-                                    context.chatModel::chat);
-                        } catch (Throwable failure) {
-                            if (!(failure instanceof VirtualMachineError)) {
-                                // the suspension is off: no call of the resumed LLM response may stay without a result
-                                ToolApprovalMarker.storeMissingResults(chatMemory, setup.suspendedAiMessage(), failure);
-                            }
-                            throw failure;
-                        }
+                                chatMemory.messages());
+                        var chatRequest = setup.buildChatRequest();
+                        var toolServiceResult = dispatchResumeToolLoop(setup, chatMemory);
                         return processToolServiceResult(
                                 suspendedMethod,
                                 setup.invocationContext(),
@@ -1557,46 +1565,10 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 null,
                                 setup.toolServiceContext(),
                                 toolServiceResult,
-                                chatExecutor(setup),
-                                setup.chatRequest(),
-                                setup.memoryId(),
+                                resumeRepromptExecutor(setup.invocationContext(), chatRequest),
+                                chatRequest,
                                 setup.parameters(),
                                 setup.commonGuardrailParam());
-                    }
-
-                    /**
-                     * Starts the resume (see {@link ToolService#startResumeAsync}): the suspension is checked and taken
-                     * off before any call runs. A resume cancelled before that keeps the suspension, so it can still be
-                     * resumed.
-                     */
-                    private CompletableFuture<ResumeSetup> startResumeAsync(
-                            Method resumeMethod,
-                            Object[] args,
-                            Method suspendedMethod,
-                            InvocationContext invocationContext,
-                            ChatMemory chatMemory,
-                            CompletableFuture<Object> result) {
-                        AtomicReference<ResumeSetup> prepared = new AtomicReference<>();
-                        return context.toolService
-                                .startResumeAsync(
-                                        resumeArgument(resumeMethod, args),
-                                        invocationContext.chatMemoryId(),
-                                        chatMemory,
-                                        messages -> {
-                                            if (result.isCancelled()) {
-                                                // the suspension stays: nothing ran, it can still be resumed
-                                                throw new CancellationException();
-                                            }
-                                            prepared.set(resumeSetup(
-                                                    resumeMethod,
-                                                    args,
-                                                    suspendedMethod,
-                                                    invocationContext,
-                                                    chatMemory,
-                                                    messages));
-                                            return prepared.get().toolServiceContext();
-                                        })
-                                .thenApply(start -> prepared.get().started(start));
                     }
 
                     /**
@@ -1610,39 +1582,24 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     Method suspendedMethod = suspendedMethodOf(resumeMethod, args);
                                     ChatMemory chatMemory = context.chatMemoryService.getOrCreateInvocationChatMemory(
                                             invocationContext);
-                                    CompletableFuture<ResumeSetup> unmarked =
-                                            startResumeAsync(resumeMethod, args, suspendedMethod, invocationContext,
-                                                    chatMemory, result);
-                                    return unmarked.thenCompose(setup -> ToolApprovalMarker
-                                                        .storeMissingResultsOnFailure(
-                                                                chatMemory,
-                                                                setup.suspendedAiMessage(),
-                                                                context.toolService.resumeInferenceAndToolsLoopAsync(
-                                                                        context,
-                                                                        setup.memoryId(),
-                                                                        setup.suspendedAiMessage(),
-                                                                        setup.response(),
-                                                                        setup.parameters(),
-                                                                        setup.messages(),
-                                                                        chatMemory,
-                                                                        setup.invocationContext(),
-                                                                        setup.toolServiceContext(),
-                                                                        result))
-                                                        .thenCompose(toolServiceResult ->
-                                                                processToolServiceResultAsync(
-                                                                        suspendedMethod,
-                                                                        setup.invocationContext(),
-                                                                        setup.returnType(),
-                                                                        setup.returnsImage(),
-                                                                        true,
-                                                                        null,
-                                                                        setup.toolServiceContext(),
-                                                                        toolServiceResult,
-                                                                        chatExecutor(setup),
-                                                                        setup.chatRequest(),
-                                                                        setup.memoryId(),
-                                                                        setup.parameters(),
-                                                                        setup.commonGuardrailParam())));
+                                    // Don't propagate cancellation to the read.
+                                    // The memory may share that future with other callers.
+                                    return chatMemory.messagesAsync()
+                                            .thenCompose(messages -> {
+                                                if (result.isCancelled()) {
+                                                    return CompletableFuture.failedFuture(new CancellationException());
+                                                } else {
+                                                    var setup = resumeSetup(
+                                                            resumeMethod,
+                                                            args,
+                                                            suspendedMethod,
+                                                            invocationContext,
+                                                            chatMemory,
+                                                            messages);
+                                                    return resumeAndProcessResultAsync(
+                                                            setup, chatMemory, suspendedMethod, result);
+                                                }
+                                            });
                                 })
                                 .whenComplete((value, error) -> {
                                     if (error != null) {
@@ -1661,6 +1618,59 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     }
                                 });
                         return result;
+                    }
+
+                    @SuppressWarnings("removal")
+                    private ToolServiceResult dispatchResumeToolLoop(ResumeSetup setup, ChatMemory chatMemory) {
+                        return context.toolService.resumeInferenceAndToolsLoop(
+                                context,
+                                setup.invocationContext().chatMemoryId(),
+                                setup.suspendedAiMessage(),
+                                setup.response(),
+                                setup.parameters(),
+                                setup.messages(),
+                                chatMemory,
+                                setup.invocationContext(),
+                                setup.toolServiceContext(),
+                                context.chatModel::chat);
+                    }
+
+                    @SuppressWarnings("removal")
+                    private CompletableFuture<ToolServiceResult> dispatchResumeToolLoopAsync(
+                            ResumeSetup setup, ChatMemory chatMemory, CompletableFuture<?> cancellation) {
+                        return context.toolService.resumeInferenceAndToolsLoopAsync(
+                                context,
+                                setup.invocationContext().chatMemoryId(),
+                                setup.suspendedAiMessage(),
+                                setup.response(),
+                                setup.parameters(),
+                                setup.messages(),
+                                chatMemory,
+                                setup.invocationContext(),
+                                setup.toolServiceContext(),
+                                cancellation);
+                    }
+
+                    private CompletableFuture<Object> resumeAndProcessResultAsync(
+                            ResumeSetup setup,
+                            ChatMemory chatMemory,
+                            Method suspendedMethod,
+                            CompletableFuture<?> cancellation) {
+                        var chatRequest = setup.buildChatRequest();
+                        return dispatchResumeToolLoopAsync(setup, chatMemory, cancellation)
+                                .thenCompose(result -> processToolServiceResultAsync(
+                                        suspendedMethod,
+                                        setup.invocationContext(),
+                                        setup.returnType(),
+                                        setup.returnsImage(),
+                                        true,
+                                        null,
+                                        setup.toolServiceContext(),
+                                        result,
+                                        resumeRepromptExecutor(setup.invocationContext(), chatRequest),
+                                        chatRequest,
+                                        setup.parameters(),
+                                        setup.commonGuardrailParam()));
                     }
 
                     /**
@@ -1683,30 +1693,22 @@ class DefaultAiServices<T> extends AiServices<T> {
                         return suspendedMethod;
                     }
 
-                    /**
-                     * What a streaming resume needs before its stream starts: checks that the conversation ends with
-                     * the round the response answers and that its calls can still run as approved, and prepares the
-                     * requests like the suspended method would. The stream checks again when it starts the resume.
-                     */
-                    private ResumeSetup checkedResumeSetup(
+                    private ResumeSetup checkedStreamingResumeSetup(
                             Method resumeMethod,
                             Object[] args,
                             Method suspendedMethod,
                             InvocationContext invocationContext,
                             ChatMemory chatMemory,
                             List<ChatMessage> messages) {
-                        ToolApprovalMarker.suspendedReplyAnsweredBy(
-                                resumeArgument(resumeMethod, args), messages, invocationContext.chatMemoryId());
-                        ResumeSetup setup = resumeSetup(
+                        var setup = resumeSetup(
                                 resumeMethod, args, suspendedMethod, invocationContext, chatMemory, messages);
-                        context.toolService.ensureResumable(setup.response(), setup.toolServiceContext());
+                        var toolServiceContext = setup.toolServiceContext();
+                        ToolService.recordCallsOfTheTurn(
+                                toolServiceContext, ToolCallPolicyUtils.callsSinceTheUserMessage(messages));
+                        context.toolService.ensureResumable(setup.response(), toolServiceContext);
                         return setup;
                     }
 
-                    /**
-                     * What a resume needs, once the conversation is read and found to end with the suspended round
-                     * the response answers: prepares the requests like the suspended method would.
-                     */
                     private ResumeSetup resumeSetup(
                             Method resumeMethod,
                             Object[] args,
@@ -1714,9 +1716,10 @@ class DefaultAiServices<T> extends AiServices<T> {
                             InvocationContext invocationContext,
                             ChatMemory chatMemory,
                             List<ChatMessage> messages) {
-                        ToolApprovalResponse response = resumeArgument(resumeMethod, args);
-                        Object memoryId = invocationContext.chatMemoryId();
-                        AiMessage suspendedAiMessage = (AiMessage) messages.get(messages.size() - 1);
+                        // Reject stale approvals before firing the started event or resolving providers.
+                        var response = resumeArgument(resumeMethod, args);
+                        var suspendedAiMessage = ToolApprovalMarker.suspendedReplyAnsweredBy(
+                                response, messages, invocationContext.chatMemoryId());
                         UserMessage userMessage = UserMessage.findLast(messages).orElse(null);
                         InvocationContext resumeContext = invocationContext.toBuilder()
                                 .userMessage(userMessage)
@@ -1753,17 +1756,12 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 .aiServiceListenerRegistrar(context.eventListenerRegistrar)
                                 .variables(Map.of())
                                 .build();
-                        ToolServiceContext toolServiceContext = withMethodKey(
+                        var toolServiceContext = withMethodKey(
                                 context.toolService.createContext(
                                         resumeContext, userMessage, messages, commonGuardrailParam),
                                 suspendedMethod);
-                        ToolService.recordCallsOfTheTurn(
-                                toolServiceContext, ToolCallPolicyUtils.callsSinceTheUserMessage(messages));
-                        ChatRequestParameters parameters =
-                                chatRequestParameters(resumeMethod, args, toolServiceContext, responseFormat);
                         return new ResumeSetup(
                                 response,
-                                memoryId,
                                 resumeContext,
                                 suspendedAiMessage,
                                 messages,
@@ -1771,20 +1769,17 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 returnsImage,
                                 commonGuardrailParam,
                                 toolServiceContext,
-                                parameters,
-                                ChatRequest.builder()
-                                        .messages(messages)
-                                        .parameters(parameters)
-                                        .build());
+                                chatRequestParameters(resumeMethod, args, toolServiceContext, responseFormat));
                     }
 
                     /**
                      * The executor a resume with a {@link ChatModel} gives the output guardrails, to reprompt.
                      */
-                    private ChatExecutor chatExecutor(ResumeSetup setup) {
+                    private ChatExecutor resumeRepromptExecutor(
+                            InvocationContext invocationContext, ChatRequest chatRequest) {
                         return ChatExecutor.builder(context.chatModel)
-                                .chatRequest(setup.chatRequest())
-                                .invocationContext(setup.invocationContext())
+                                .chatRequest(chatRequest)
+                                .invocationContext(invocationContext)
                                 .eventListenerRegistrar(context.eventListenerRegistrar)
                                 .build();
                     }
@@ -1831,8 +1826,13 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     if (readError != null) {
                                         throw unwrapCompletionException(readError);
                                     }
-                                    ResumeSetup setup = checkedResumeSetup(
-                                            resumeMethod, args, suspendedMethod, invocationContext, chatMemory, history);
+                                    ResumeSetup setup = checkedStreamingResumeSetup(
+                                            resumeMethod,
+                                            args,
+                                            suspendedMethod,
+                                            invocationContext,
+                                            chatMemory,
+                                            history);
                                     publisher = new AiServiceStreamingEventPublisher(
                                             AiServiceTokenStreamParameters.builder()
                                                     .messages(setup.messages())
@@ -1903,8 +1903,13 @@ class DefaultAiServices<T> extends AiServices<T> {
                             Method resumeMethod, Object[] args, Method suspendedMethod, InvocationContext invocationContext) {
                         ChatMemory chatMemory =
                                 context.chatMemoryService.getOrCreateInvocationChatMemory(invocationContext);
-                        ResumeSetup setup = checkedResumeSetup(
-                                resumeMethod, args, suspendedMethod, invocationContext, chatMemory, chatMemory.messages());
+                        ResumeSetup setup = checkedStreamingResumeSetup(
+                                resumeMethod,
+                                args,
+                                suspendedMethod,
+                                invocationContext,
+                                chatMemory,
+                                chatMemory.messages());
                         return new AiServiceTokenStream(AiServiceTokenStreamParameters.builder()
                                 .messages(setup.messages())
                                 .toolServiceContext(setup.toolServiceContext())
@@ -2219,7 +2224,6 @@ class DefaultAiServices<T> extends AiServices<T> {
      */
     private record ResumeSetup(
             ToolApprovalResponse response,
-            Object memoryId,
             InvocationContext invocationContext,
             AiMessage suspendedAiMessage,
             List<ChatMessage> messages,
@@ -2227,25 +2231,13 @@ class DefaultAiServices<T> extends AiServices<T> {
             boolean returnsImage,
             GuardrailRequestParams commonGuardrailParam,
             ToolServiceContext toolServiceContext,
-            ChatRequestParameters parameters,
-            ChatRequest chatRequest) {
+            ChatRequestParameters parameters) {
 
-        /**
-         * The setup once the resume started: the suspended LLM response and the conversation without the suspension.
-         */
-        ResumeSetup started(ToolService.ResumeStart start) {
-            return new ResumeSetup(
-                    response,
-                    memoryId,
-                    invocationContext,
-                    start.suspendedAiMessage(),
-                    start.messages(),
-                    returnType,
-                    returnsImage,
-                    commonGuardrailParam,
-                    toolServiceContext,
-                    parameters,
-                    chatRequest);
+        ChatRequest buildChatRequest() {
+            return ChatRequest.builder()
+                    .messages(messages)
+                    .parameters(parameters)
+                    .build();
         }
     }
 

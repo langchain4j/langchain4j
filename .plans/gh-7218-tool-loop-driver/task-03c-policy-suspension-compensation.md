@@ -11,7 +11,7 @@ Complete the `sync()` loop with policy decisions, suspension, compensation on fa
 - Apply the observer failure decisions (4a and 4b) in [PLAN.md](PLAN.md#observer-failures). Fail an already stored round with its calls when the intermediate observer throws. Finish reporting and storing rollback results before propagating compensation observer failures. Preserve the original failure when one exists.
 - Compensate on failure when the config enables it, reporting each undone tool through `onToolCompensated(CompensatedToolExecution)` and the registrar (Events row).
 - Preserve cross-agent registration and error notification through the service's `ToolExecutionObserver`. Report compensable executions with their original results and undo actions before reporting a round error. Keep registration separate from running the actions.
-- Implement `reusingToolsOf(previousResult)`: reuse the start-of-run tool state, never call `resolve()`, and reject a result the runner did not produce (First request and static tools row).
+- Implement `reusingToolsOf(previousResult)`: reuse the start-of-run tool state, never call `resolve()`, and reject results built from scratch. [Task 04 review finding 17](task-04-review.md) extended reuse to copies of runner results (Builder construction row).
 
 ## Tests
 

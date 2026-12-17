@@ -8,6 +8,7 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.guardrail.ToolInputGuardrail;
 import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
@@ -15,9 +16,13 @@ import dev.langchain4j.guardrail.ToolInputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.request.ChatRequestParameters;
+import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
 import dev.langchain4j.observability.api.listener.ToolCallEscalatedListener;
+import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
+import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
@@ -28,6 +33,7 @@ import dev.langchain4j.service.tool.ToolExecutionRound;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
+import dev.langchain4j.service.tool.ToolServiceResult;
 import dev.langchain4j.service.tool.policy.DecidedToolCall;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalDecision;
@@ -42,13 +48,16 @@ import dev.langchain4j.service.tool.policy.ToolCallApproverResult;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyRequest;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
 import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 import dev.langchain4j.store.memory.chat.InMemoryChatMemoryStore;
+import dev.langchain4j.test.mock.MockChatModel;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -59,8 +68,10 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.assertj.core.api.InstanceOfAssertFactories;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -92,6 +103,8 @@ class FrameworkToolLoopTest {
             .build();
 
     private final List<String> executedTools = new CopyOnWriteArrayList<>();
+
+    private final CompletableFuture<Void> transferStarted = new CompletableFuture<>();
 
     private final List<String> route = new CopyOnWriteArrayList<>();
 
@@ -408,6 +421,157 @@ class FrameworkToolLoopTest {
                 .failsWithin(TIMEOUT)
                 .withThrowableOfType(ExecutionException.class)
                 .withCauseInstanceOf(ToolApprovalStateException.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+    void a_framework_can_delegate_the_round_after_claiming_the_suspension(boolean isAsync, boolean hasRecordedCalls) {
+        var serviceContext = createFrameworkServiceContext();
+        var request = suspend(serviceContext.toolService, context(false, true));
+        var chatMemory = suspendedConversation(request);
+        var response = request.approveAll();
+        var events = new CopyOnWriteArrayList<ToolExecutionRequest>();
+        registrar.register((ToolExecutedEventListener) event -> events.add(event.request()));
+        var start = claimSuspension(serviceContext.toolService, response, chatMemory, isAsync);
+        if (hasRecordedCalls) {
+            ToolService.recordCallsOfTheTurn(
+                    start.toolServiceContext(), ToolCallPolicyUtils.callsSinceTheUserMessage(start.messages()));
+        }
+
+        var result = resumeClaimedRound(serviceContext, response, chatMemory, start, isAsync);
+
+        assertThat(result.finalResponse())
+                .returns(AiMessage.from("Done"), ChatResponse::aiMessage);
+        assertThat(executedTools).containsExactlyInAnyOrder("lookup", "transfer");
+        assertThat(route).containsExactly("decided APPROVED by APPLICATION");
+        assertThat(events).containsExactly(LOOKUP_CALL, TRANSFER_CALL);
+        assertThat(start.toolServiceContext().callsOfTheTurn()).containsExactly(LOOKUP_CALL, TRANSFER_CALL);
+        var messages = chatMemory.messages();
+        assertThat(messages)
+                .hasSize(5)
+                .startsWith(UserMessage.from("Look it up and send Bob the money"), start.suspendedAiMessage())
+                .endsWith(AiMessage.from("Done"))
+                .filteredOn(ToolExecutionResultMessage.class::isInstance)
+                .map(ToolExecutionResultMessage.class::cast)
+                .extracting(ToolExecutionResultMessage::id, ToolExecutionResultMessage::text)
+                .containsExactly(tuple("1", "lookup done"), tuple("2", "transfer done"));
+        assertThat(ToolApprovalMarker.suspendedRound(messages.subList(0, start.messages().size()))).isEmpty();
+        assertThat(result.buildRepromptRequest(result.finalResponse(), start.messages()))
+                .hasValueSatisfying(reprompt -> assertThat(reprompt.resume()).isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void a_failed_claimed_resume_leaves_missing_results_to_the_framework(boolean isAsync) {
+        var serviceContext = createFrameworkServiceContext();
+        var request = suspend(serviceContext.toolService, context(false, true));
+        var chatMemory = suspendedConversation(request);
+        var response = request.approveAll();
+        var start = claimSuspension(serviceContext.toolService, response, chatMemory, isAsync);
+        var failure = new IllegalStateException("approval listener failed");
+        registrar.shouldThrowExceptionOnEventError(true);
+        registrar.register((ToolCallDecidedListener) event -> {
+            throw failure;
+        });
+
+        assertThatThrownBy(() -> resumeClaimedRound(serviceContext, response, chatMemory, start, isAsync))
+                .satisfies(thrown -> assertThat(isAsync ? thrown.getCause() : thrown)
+                        .isSameAs(failure));
+        assertThat(executedTools).isEmpty();
+        assertThat(chatMemory.messages()).containsExactlyElementsOf(start.messages());
+    }
+
+    @Test
+    void canceling_a_claimed_resume_during_the_approved_transfer_stores_each_result_once() {
+        var serviceContext = createFrameworkServiceContext();
+        var request = suspend(serviceContext.toolService, context(false, true));
+        var chatMemory = suspendedConversation(request);
+        var response = request.approveAll();
+        var start = claimSuspension(serviceContext.toolService, response, chatMemory, true);
+        var cancellation = new CompletableFuture<Void>();
+        transferStarted.thenRun(() -> cancellation.cancel(false));
+
+        var resume = serviceContext.toolService.resumeInferenceAndToolsLoopAsync(
+                serviceContext,
+                MEMORY_ID,
+                start.suspendedAiMessage(),
+                response,
+                ChatRequestParameters.builder()
+                        .build(),
+                start.messages(),
+                chatMemory,
+                INVOCATION,
+                start.toolServiceContext(),
+                cancellation);
+
+        assertThat(resume)
+                .failsWithin(TIMEOUT)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseInstanceOf(CancellationException.class);
+        Awaitility.await()
+                .atMost(TIMEOUT)
+                .untilAsserted(() -> assertThat(chatMemory.messages())
+                        .filteredOn(ToolExecutionResultMessage.class::isInstance)
+                        .map(ToolExecutionResultMessage.class::cast)
+                        .extracting(ToolExecutionResultMessage::id, ToolExecutionResultMessage::text)
+                        .containsExactly(tuple("1", "lookup done"), tuple("2", "transfer done")));
+        assertThat(executedTools).containsExactly("lookup", "transfer");
+    }
+
+    private AiServiceContext createFrameworkServiceContext() {
+        var serviceContext = AiServiceContext.create(FrameworkToolLoopTest.class);
+        serviceContext.toolService.toolApprovalEnabled(true);
+        serviceContext.eventListenerRegistrar = registrar;
+        serviceContext.chatModel = MockChatModel.thatResponds("Done");
+        return serviceContext;
+    }
+
+    private ToolService.ResumeStart claimSuspension(
+            ToolService service, ToolApprovalResponse response, ChatMemory chatMemory, boolean isAsync) {
+        if (isAsync) {
+            return service
+                    .startResumeAsync(response, MEMORY_ID, chatMemory, messages -> context(false, true))
+                    .join();
+        } else {
+            return service.startResume(response, MEMORY_ID, chatMemory, messages -> context(false, true));
+        }
+    }
+
+    private static ToolServiceResult resumeClaimedRound(
+            AiServiceContext serviceContext,
+            ToolApprovalResponse response,
+            ChatMemory chatMemory,
+            ToolService.ResumeStart start,
+            boolean isAsync) {
+        var parameters = ChatRequestParameters.builder()
+                .build();
+        if (isAsync) {
+            return serviceContext.toolService
+                    .resumeInferenceAndToolsLoopAsync(
+                            serviceContext,
+                            MEMORY_ID,
+                            start.suspendedAiMessage(),
+                            response,
+                            parameters,
+                            start.messages(),
+                            chatMemory,
+                            INVOCATION,
+                            start.toolServiceContext(),
+                            new CompletableFuture<>())
+                    .join();
+        } else {
+            return serviceContext.toolService.resumeInferenceAndToolsLoop(
+                    serviceContext,
+                    MEMORY_ID,
+                    start.suspendedAiMessage(),
+                    response,
+                    parameters,
+                    start.messages(),
+                    chatMemory,
+                    INVOCATION,
+                    start.toolServiceContext(),
+                    serviceContext.chatModel::chat);
+        }
     }
 
     @Test
@@ -913,6 +1077,9 @@ class FrameworkToolLoopTest {
             public CompletableFuture<ToolExecutionResult> executeAsync(
                     ToolExecutionRequest request, InvocationContext context) {
                 executedTools.add(name);
+                if (TRANSFER_CALL.equals(request)) {
+                    transferStarted.complete(null);
+                }
                 return CompletableFuture.completedFuture(
                         ToolExecutionResult.builder().resultText(name + " done").build());
             }

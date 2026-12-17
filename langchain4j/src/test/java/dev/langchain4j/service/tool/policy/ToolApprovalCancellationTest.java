@@ -17,6 +17,7 @@ import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
 import dev.langchain4j.service.AiServiceStreamingEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.ToolApprovalRequestedEvent;
 import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.tool.policy.ToolApprovalChatMemoryReadTest.ChatMemoryWithReplaceableRead;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.AsyncAssistant;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.End;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.ReactiveAssistant;
@@ -262,6 +263,45 @@ class ToolApprovalCancellationTest {
     }
 
     @Test
+    void canceling_an_async_resume_during_the_pre_check_leaves_the_read_and_suspension_available() throws Exception {
+        var memory = new ChatMemoryWithReplaceableRead();
+        var model = MockChatModel.thatResponds(
+                AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))), AiMessage.from("Done."));
+        var assistant = AiServices.builder(AsyncAssistant.class)
+                .chatModel(model)
+                .chatMemoryProvider(id -> memory)
+                .tools(bank)
+                .build();
+        var approval = assistant.chat("default", "Pay Bob", new InvocationParameters())
+                .get(TIMEOUT.toMillis(), MILLISECONDS)
+                .toolApprovalRequest()
+                .approveAll();
+        var suspended = memory.messages();
+        var sharedRead = new CompletableFuture<List<ChatMessage>>();
+        var readStarted = new CompletableFuture<Void>();
+        memory.asyncRead = () -> {
+            readStarted.complete(null);
+            return sharedRead;
+        };
+
+        var resume = assistant.resume("default", approval, new InvocationParameters());
+        assertThat(readStarted).succeedsWithin(TIMEOUT);
+        // The pre-check must leave the claim available even before cancellation.
+        ToolRoundDecider.whileClaimed(approval, () -> resume.cancel(true));
+
+        assertThat(resume).isCancelled();
+        assertThat(sharedRead).isNotDone();
+        assertThat(bank.calls).isEmpty();
+        memory.asyncRead = memory.delegate::messagesAsync;
+        bank.transferMayEnd.countDown();
+        var retry = ToolApprovalHarness.async(() -> assistant.resume("default", approval, new InvocationParameters()));
+        assertThat(retry.answer()).isEqualTo("Done.");
+        sharedRead.complete(suspended);
+        assertThat(bank.calls).containsExactly("transfer Bob");
+        assertThat(model.requests()).hasSize(2);
+    }
+
+    @Test
     void an_async_resume_cancelled_while_it_holds_the_suspension_lets_a_later_resume_run_the_calls() throws Exception {
         MockChatModel model = MockChatModel.thatResponds(
                 AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))), AiMessage.from("Done."));
@@ -271,7 +311,8 @@ class ToolApprovalCancellationTest {
                 .toolApprovalRequest()
                 .approveAll();
         bank.transferMayEnd.countDown();
-        CompletableFuture<Void> release = store.holdRead(0);
+        // The first read rejects stale approvals. The runner holds the claim during the second read.
+        CompletableFuture<Void> release = store.holdRead(1);
 
         CompletableFuture<Result<String>> resume = assistant.resume("default", approval, new InvocationParameters());
         assertThat(store.readHeld.await(TIMEOUT.toMillis(), MILLISECONDS)).isTrue();

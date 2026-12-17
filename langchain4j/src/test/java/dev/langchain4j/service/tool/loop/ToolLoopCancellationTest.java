@@ -35,7 +35,9 @@ import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedApprover;
 import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedInput;
 import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedPolicy;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
 import dev.langchain4j.service.tool.policy.ToolCallApproverDecision;
+import dev.langchain4j.service.tool.policy.ToolCallApproverRequest;
 import dev.langchain4j.service.tool.policy.ToolCallApproverResult;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
@@ -102,6 +104,41 @@ class ToolLoopCancellationTest {
         assertThatThrownBy(result::join)
                 .isInstanceOf(CancellationException.class)
                 .hasNoSuppressedExceptions();
+    }
+
+    @Test
+    void canceling_during_approval_stops_the_run_and_cancels_the_pending_approver_future() {
+        var approval = new CompletableFuture<ToolCallApproverResult>();
+        var approver = new ToolCallApprover() {
+            @Override
+            public ToolCallApproverResult decide(ToolCallApproverRequest request) {
+                cancellation.cancel(true);
+                return ToolCallApproverResult.from(ToolCallApproverDecision.approve());
+            }
+
+            @Override
+            public CompletableFuture<ToolCallApproverResult> decideAsync(ToolCallApproverRequest request) {
+                events.add("approver");
+                return approval;
+            }
+        };
+        config.toolCallPolicy(ToolCallPolicy.requireApprovalFor("credit"));
+        config.toolCallApprover(approver);
+        var request = cancelableRequestBuilder((call, id) -> {
+                    throw new AssertionError("The canceled call must not run");
+                })
+                .methodKey("credit")
+                .build();
+
+        var result = runner.run(request);
+        response.complete(responseWithToolCalls(toolCall("1", "credit")));
+        cancellation.cancel(true);
+
+        var isAsync = profile != ToolLoopExecutionProfile.sync();
+        assertThat(events).containsExactlyElementsOf(isAsync ? List.of("approver") : List.of());
+        assertThat(approval.isCancelled()).isEqualTo(isAsync);
+        assertRunCanceled(result);
+        assertThat(model.requests).isEmpty();
     }
 
     @Test

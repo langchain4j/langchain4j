@@ -29,7 +29,7 @@ import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Inputs for a single run. Start with exactly one of a first request, a reprompt response or
+ * Inputs for a single run. Start with exactly one of a first request, a first response or
  * an approval response. Supply the invocation context, model invoker and execution profile.
  * Use a fresh builder for each invocation so memory and cancellation belong to that invocation.
  *
@@ -88,7 +88,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
     Optional<ChatRequest> firstRequest();
 
     /**
-     * Returns the response already received for a reprompt, if supplied.
+     * Returns the first response already received, if supplied.
      *
      * @since 1.26.0
      */
@@ -131,7 +131,8 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
     ChatRequestParameters parameters();
 
     /**
-     * Returns the resolver for this run, empty when reusing tools.
+     * Returns the resolver for this run. Empty when reusing tools or for a request from the deprecated
+     * {@code ToolService} bridge, which carries its own tools.
      *
      * @since 1.26.0
      */
@@ -145,7 +146,9 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
     Optional<ToolLoopResult> reusingToolsOf();
 
     /**
-     * Returns the dynamic providers refreshed between rounds, empty when reusing tools.
+     * Returns the dynamic providers supplied separately. Empty when reusing tools or for a request from the
+     * deprecated {@code ToolService} bridge. In those cases the runner refreshes the providers of the reused
+     * or bridge tools between rounds.
      *
      * @since 1.26.0
      */
@@ -244,6 +247,8 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         UserMessage userMessageForModel;
         ChatRequestParameters parameters;
         StaticToolResolver staticToolResolver;
+        InitialTools preparedTools;
+        UnmarkedSuspension claimedSuspension;
         ToolLoopResult reusingToolsOf;
         List<ToolProvider> dynamicToolProviders = List.of();
         UserMessage userMessageForReview;
@@ -273,6 +278,9 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
             this.staticToolResolver = source.staticToolResolver()
                     .filter(resolver -> resolver != NO_TOOLS)
                     .orElse(null);
+            var request = (DefaultToolLoopRequest) source;
+            this.preparedTools = request.preparedTools().orElse(null);
+            this.claimedSuspension = request.claimedSuspension().orElse(null);
             this.reusingToolsOf = source.reusingToolsOf().orElse(null);
             this.dynamicToolProviders = source.dynamicToolProviders();
             this.userMessageForReview = source.userMessageForReview().orElse(null);
@@ -327,7 +335,8 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         }
 
         /**
-         * Starts from a response already obtained by a reprompt. Supply the conversation
+         * Starts from a response already obtained by the caller, such as a guardrail reprompt
+         * or the first model call of a blocking or future AI Service. Supply the conversation
          * through {@link #messages(List) messages} and the invocation parameters through
          * {@link #parameters(ChatRequestParameters) parameters}.
          *
@@ -340,8 +349,8 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
 
         /**
          * Resumes a suspended round using the supplied decisions. Requires chat memory and
-         * explicit parameters. The runner claims the suspension before resolving static tools
-         * and reading memory. A stale response can therefore trigger resolution. The memory
+         * explicit parameters. The runner claims the suspension before calling a supplied static
+         * resolver and reading memory. A stale response can therefore trigger resolution. The memory
          * must reflect the removal of the suspension immediately so another resume cannot
          * run the same calls. The runner checks tool sources before removing the mark.
          * The resumed round counts as round one and skips gatekeepers, policy decisions
@@ -394,7 +403,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
 
         /**
          * Sets the invocation parameters for follow-up requests. Defaults to the first request's
-         * parameters or empty parameters for a reprompt. Required when resuming.
+         * parameters or empty parameters for a first response. Required when resuming.
          *
          * @since 1.26.0
          */
@@ -421,7 +430,8 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          * Requires the same tool guardrail service instance as the run that produced the result,
          * or none when that run had none.
          * The service need not match when the previous run had no static tools, dynamic tool providers or tool search.
-         * A result built or copied by a caller has no reusable state, so it is rejected.
+         * A copy of a runner result made with {@code toBuilder()} retains its tools.
+         * A result built from scratch has no reusable state and is rejected.
          * Mutually exclusive with {@link #resume(ToolApprovalResponse) resume},
          * {@link #staticToolResolver(StaticToolResolver) staticToolResolver},
          * a non-empty {@link #dynamicToolProviders(List) dynamicToolProviders} list
@@ -438,7 +448,8 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         /**
          * Sets the dynamic providers refreshed between rounds.
          * A non-empty list is mutually exclusive with {@link #reusingToolsOf(ToolLoopResult) reusingToolsOf},
-         * which keeps the previous run's providers.
+         * which keeps the previous run's providers. Requests from the deprecated {@code ToolService} bridge
+         * also carry their own providers and reject a non-empty list.
          *
          * @since 1.26.0
          */
@@ -531,10 +542,31 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
                     .filter(Objects::nonNull)
                     .count();
             ensureTrue(startModes == 1, "Specify exactly one of firstRequest, firstResponse or resume");
+            ensureNotNullAndNoNullElements(dynamicToolProviders, "dynamicToolProviders");
+            var bridgeMessage = "A request from the deprecated ToolService bridge %s";
+            if (claimedSuspension != null) {
+                ensureTrue(resume != null, bridgeMessage.formatted("with a claimed suspension requires resume"));
+                ensureTrue(
+                        preparedTools != null,
+                        bridgeMessage.formatted("with a claimed suspension requires prepared tools"));
+            }
+            if (preparedTools != null) {
+                ensureTrue(
+                        firstRequest == null,
+                        bridgeMessage.formatted("carries its tools and requires firstResponse or resume"));
+                ensureTrue(
+                        staticToolResolver == null,
+                        bridgeMessage.formatted("carries its tools and cannot specify staticToolResolver"));
+                ensureTrue(
+                        reusingToolsOf == null,
+                        bridgeMessage.formatted("carries its tools and cannot specify reusingToolsOf"));
+                ensureTrue(
+                        dynamicToolProviders.isEmpty(),
+                        bridgeMessage.formatted("carries its tools and cannot specify dynamicToolProviders"));
+            }
             ensureTrue(
                     (staticToolResolver == null) || (reusingToolsOf == null),
                     "staticToolResolver and reusingToolsOf are mutually exclusive");
-            ensureNotNullAndNoNullElements(dynamicToolProviders, "dynamicToolProviders");
             ensureTrue(
                     dynamicToolProviders.isEmpty() || (reusingToolsOf == null),
                     "dynamicToolProviders and reusingToolsOf are mutually exclusive");
@@ -565,7 +597,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         }
 
         Optional<StaticToolResolver> effectiveStaticToolResolver() {
-            return (reusingToolsOf == null)
+            return ((reusingToolsOf == null) && (preparedTools == null))
                     ? Optional.of(Objects.requireNonNullElse(staticToolResolver, NO_TOOLS))
                     : Optional.empty();
         }
@@ -604,6 +636,8 @@ record DefaultToolLoopRequest(
         Optional<UserMessage> userMessageForModel,
         ChatRequestParameters parameters,
         Optional<StaticToolResolver> staticToolResolver,
+        Optional<InitialTools> preparedTools,
+        Optional<UnmarkedSuspension> claimedSuspension,
         Optional<ToolLoopResult> reusingToolsOf,
         List<ToolProvider> dynamicToolProviders,
         Optional<UserMessage> userMessageForReview,
@@ -631,6 +665,8 @@ record DefaultToolLoopRequest(
                 Optional.ofNullable(builder.userMessageForModel),
                 builder.invocationParameters(),
                 builder.effectiveStaticToolResolver(),
+                Optional.ofNullable(builder.preparedTools),
+                Optional.ofNullable(builder.claimedSuspension),
                 Optional.ofNullable(builder.reusingToolsOf),
                 List.copyOf(builder.dynamicToolProviders),
                 Optional.ofNullable(builder.userMessageForReview),

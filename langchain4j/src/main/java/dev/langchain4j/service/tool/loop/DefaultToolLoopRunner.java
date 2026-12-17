@@ -42,6 +42,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 final class DefaultToolLoopRunner implements ToolLoopRunner {
@@ -53,11 +54,11 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
     public CompletableFuture<ToolLoopResult> run(ToolLoopRequest request) {
         return failOnThrow(() -> request.cancellation().isCancelled()
                 ? failedFuture(new CancellationException())
-                : new Run(request).startRun());
+                : new Run((DefaultToolLoopRequest) request).startRun());
     }
 
     private static final class Run {
-        private final ToolLoopRequest request;
+        private final DefaultToolLoopRequest request;
         private final ToolLoopConfig config;
         private final ToolLoopOperations operations;
         private final InvocationContext invocation;
@@ -73,7 +74,7 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
         // ToolService reports sequentially inside the rollback stage. The run awaits it before reading failures.
         private final List<Throwable> compensationObserverFailures = new ArrayList<>();
 
-        // The constructor sets both fields except on resume, when initializeResumedTools sets them before round one.
+        // A resume initializes both fields when it checks the approved tools, before round one.
         private InitialTools initialTools;
         private ToolServiceContext tools;
         private ChatRequest lastRequest;
@@ -82,7 +83,7 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
         private volatile boolean isRoundCollected;
         private volatile @Nullable StoredToolCalls unanswered;
 
-        private Run(ToolLoopRequest request) {
+        private Run(DefaultToolLoopRequest request) {
             this.request = request;
             this.config = request.config();
             this.invocation = request.invocationContext();
@@ -90,15 +91,19 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
             this.history = new ArrayList<>(request.messages());
             this.operations = ToolLoopOperations.from(request.executionProfile());
 
-            var reused = request.reusingToolsOf().flatMap(RunnerResult::initialToolsOf);
+            var suppliedTools = request.reusingToolsOf()
+                    .flatMap(RunnerResult::initialToolsOf)
+                    .or(request::preparedTools);
             // Reuse the original run's tool search, even if it had none. Only fresh runs use the configured strategy.
-            this.search = reused.map(InitialTools::search)
+            this.search = suppliedTools
+                    .map(InitialTools::search)
                     .orElseGet(() -> config.toolSearchStrategy().map(ToolSearchService::new))
                     .orElse(null);
             this.service = createToolService();
             this.compensableExecutions = service.newCompensableExecutionsAccumulator();
             if (request.resume().isEmpty()) {
-                initializeTools(reused.orElseGet(() -> buildInitialTools(resolveStaticTools(), request.messages())));
+                initializeTools(
+                        suppliedTools.orElseGet(() -> buildInitialTools(resolveStaticTools(), request.messages())));
             }
         }
 
@@ -232,15 +237,40 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
         }
 
         private CompletableFuture<ToolLoopResult> resumeLoop(ToolApprovalResponse response) {
+            return request.claimedSuspension()
+                    .map(suspension -> resumeAfterFrameworkClaim(response, suspension))
+                    .orElseGet(() -> claimAndResume(response))
+                    .thenCompose(this::continueAfterRound);
+        }
+
+        private CompletableFuture<LoopStep> resumeAfterFrameworkClaim(
+                ToolApprovalResponse response, UnmarkedSuspension suspension) {
+            // The framework already removed the mark and owns missing results on failure.
+            initializeTools(request.preparedTools().orElseThrow());
+            service.ensureResumable(response, tools);
+            return executeResumedRound(response, suspension);
+        }
+
+        private CompletableFuture<LoopStep> claimAndResume(ToolApprovalResponse response) {
             return ToolRoundDecider.whileClaimedAsync(response, () -> {
-                        // Resolve on the caller's thread. The memory read can complete on another thread.
-                        var resolved = resolveStaticTools();
+                        var toolSource = request.preparedTools()
+                                .map(this::usePreparedTools)
+                                .orElseGet(this::resolveStaticToolsUnderClaim);
                         checkCancellation();
-                        return readHistory().thenCompose(messages -> removeSuspension(response, resolved, messages));
+                        return readHistory().thenCompose(messages -> removeSuspension(response, toolSource, messages));
                     })
                     .thenCompose(suspension -> executeResumedRound(response, suspension))
-                    .exceptionallyCompose(this::failResume)
-                    .thenCompose(this::continueAfterRound);
+                    .exceptionallyCompose(this::failResume);
+        }
+
+        private Function<List<ChatMessage>, InitialTools> usePreparedTools(InitialTools prepared) {
+            return ignored -> prepared;
+        }
+
+        private Function<List<ChatMessage>, InitialTools> resolveStaticToolsUnderClaim() {
+            // Resolve under the claim on the caller's thread, before the async read.
+            var resolved = resolveStaticTools();
+            return messages -> buildInitialTools(resolved, messages);
         }
 
         private ChatMemory requireChatMemory() {
@@ -249,34 +279,34 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
         }
 
         private CompletableFuture<UnmarkedSuspension> removeSuspension(
-                ToolApprovalResponse response, List<AiServiceTool> resolved, List<ChatMessage> messages) {
+                ToolApprovalResponse response,
+                Function<List<ChatMessage>, InitialTools> toolSource,
+                List<ChatMessage> messages) {
             checkCancellation();
             ToolApprovalMarker.suspendedReplyAnsweredBy(response, messages, invocation.chatMemoryId());
-            initializeResumedTools(response, resolved, messages);
+            initializeTools(toolSource.apply(messages));
+            service.ensureResumable(response, tools);
             var unmarked = ToolApprovalMarker.withoutMark(messages);
             var reply = (AiMessage) unmarked.get(unmarked.size() - 1);
             var memory = requireChatMemory();
             checkCancellation();
             // Keep the claim until the write settles, even when the caller cancels during the write.
             return CurrentInvocation.callWith(invocation, () -> operations.replaceMessages(memory, unmarked))
-                    .thenApply(ignored -> new UnmarkedSuspension(unmarked, reply));
-        }
-
-        private void initializeResumedTools(
-                ToolApprovalResponse response, List<AiServiceTool> resolved, List<ChatMessage> messages) {
-            initializeTools(buildInitialTools(resolved, messages));
-            service.ensureResumable(response, tools);
+                    .thenApply(ignored -> new UnmarkedSuspension(reply, unmarked));
         }
 
         private CompletableFuture<LoopStep> executeResumedRound(
                 ToolApprovalResponse response, UnmarkedSuspension suspension) {
             var message = suspension.reply();
-            // From mark removal until execution starts, failure or cancellation must fill in missing results.
+            // Cancellation needs the unanswered calls even when the framework removed the mark.
             unanswered = new StoredToolCalls(message, MissingResults.NOT_COMPLETED_TEXT);
             startRound();
             checkCancellation();
-            ToolService.recordCallsOfTheTurn(
-                    tools, ToolCallPolicyUtils.callsSinceTheUserMessage(suspension.messages()));
+            // A framework can record the turn itself before handing off the claimed round.
+            if (request.claimedSuspension().isEmpty() || tools.callsOfTheTurn().isEmpty()) {
+                ToolService.recordCallsOfTheTurn(
+                        tools, ToolCallPolicyUtils.callsSinceTheUserMessage(suspension.messages()));
+            }
             var context = requireCurrentRound().context();
             service.applyApprovals(context.round(), message.toolExecutionRequests(), response, invocation, registrar);
             checkCancellation();
@@ -440,7 +470,12 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
             return failOnThrow(this::readHistory)
                     .thenCompose(messages -> {
                         checkCancellation();
-                        return awaitUnlessCanceled(operations.decideRound(context, policy, message, messages));
+                        var decision = operations.decideRound(context, policy, message, messages);
+                        // The round owns the decision and propagates cancellation to guards, policy and approver.
+                        if (!decision.isDone()) {
+                            propagateCancellation(request.cancellation(), decision);
+                        }
+                        return decision;
                     })
                     .thenApply(calls -> ToolService.toolApprovalRequest(calls, tools))
                     .exceptionallyCompose(error -> {
@@ -638,7 +673,7 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
                     .lastChatRequest(lastRequest)
                     .returnBehaviors(tools.returnBehaviors())
                     .messages(request.chatMemory().isPresent() ? List.of() : history)
-                    .build(initialTools);
+                    .build(initialTools, tools);
         }
 
         private ToolLoopResult.Completed buildCompletedResult(ChatResponse response) {
@@ -649,7 +684,7 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
                     .lastChatRequest(lastRequest)
                     .returnBehaviors(tools.returnBehaviors())
                     .messages(request.chatMemory().isPresent() ? List.of() : history)
-                    .build(initialTools);
+                    .build(initialTools, tools);
         }
 
         private ToolLoopResult.ReturnedImmediately buildImmediateReturnResult(ChatResponse response, int before) {
@@ -660,10 +695,8 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
                     .lastRoundToolExecutions(executions.subList(before, executions.size()))
                     .lastChatRequest(lastRequest)
                     .returnBehaviors(tools.returnBehaviors())
-                    .build(initialTools);
+                    .build(initialTools, tools);
         }
-
-        private record UnmarkedSuspension(List<ChatMessage> messages, AiMessage reply) {}
 
         private sealed interface LoopStep permits NextModelResponse, RunEnding {}
 
