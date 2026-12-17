@@ -45,6 +45,15 @@ public class ToolSearchService {
         this.strategy = ensureNotNull(toolSearchStrategy, "toolSearchStrategy");
     }
 
+    /**
+     * Returns the strategy this service uses to select and search tools.
+     *
+     * @since 1.26.0
+     */
+    public ToolSearchStrategy strategy() {
+        return strategy;
+    }
+
     public ToolServiceContext adjust(
             ToolServiceContext toolServiceContext, List<ChatMessage> messages, InvocationContext invocationContext) {
         List<ToolSpecification> toolSearchTools = strategy.getToolSearchTools(invocationContext);

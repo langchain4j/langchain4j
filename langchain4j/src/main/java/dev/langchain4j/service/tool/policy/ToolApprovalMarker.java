@@ -271,6 +271,8 @@ public final class ToolApprovalMarker {
      * Returns {@code resume}, but when it fails (also when it is cancelled), it fails only once the results of the
      * calls of {@code resumedReply} that have none are stored (see
      * {@link #storeMissingResults(ChatMemory, AiMessage, Throwable)}).
+     * Do not wrap {@code ToolService.resumeInferenceAndToolsLoopAsync} in this helper.
+     * The runner stores missing results after reporting cancellation, so this helper could duplicate them.
      */
     public static <T> CompletableFuture<T> storeMissingResultsOnFailure(
             ChatMemory chatMemory, AiMessage resumedReply, CompletableFuture<T> resume) {

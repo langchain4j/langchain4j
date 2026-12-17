@@ -18,6 +18,7 @@ import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
@@ -65,6 +66,93 @@ class ToolLoopRequestTest {
                 .executionProfile(ToolLoopExecutionProfile.sync())
                 .invocationContext(context)
                 .modelInvoker(request -> CompletableFuture.completedFuture(answer));
+    }
+
+    @Test
+    void prepared_tools_can_be_copied_for_a_first_response_or_resume_only() {
+        var tools = ToolServiceContext.Empty.INSTANCE;
+        var firstRound = ToolLoopContexts.withPreparedTools(requestBuilder(), tools, null)
+                .firstResponse(answer)
+                .build();
+        var resume = firstRound.toBuilder()
+                .firstResponse(null)
+                .resume(approval)
+                .parameters(first.parameters())
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(5))
+                .build();
+
+        assertThat(List.of(firstRound, resume)).allSatisfy(request -> {
+            assertThat(request.staticToolResolver()).isEmpty();
+            assertThat(((DefaultToolLoopRequest) request).preparedTools())
+                    .map(InitialTools::context)
+                    .containsSame(tools);
+        });
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> firstRound.toBuilder()
+                        .firstResponse(null)
+                        .firstRequest(first)
+                        .build())
+                .withMessageContainingAll("deprecated ToolService bridge", "requires firstResponse or resume");
+    }
+
+    @Test
+    void a_claimed_suspension_requires_a_resume_with_prepared_tools() {
+        var reply =
+                AiMessage.from(ToolExecutionRequest.builder().name("weather").build());
+        var messages = List.of(UserMessage.from("Weather?"), reply);
+        var builder = ToolLoopContexts.withClaimedSuspension(requestBuilder(), reply, messages)
+                .resume(approval)
+                .parameters(first.parameters())
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(5));
+
+        assertThatIllegalArgumentException()
+                .isThrownBy(builder::build)
+                .withMessageContainingAll(
+                        "deprecated ToolService bridge", "claimed suspension", "requires prepared tools");
+
+        var request = ToolLoopContexts.withPreparedTools(builder, ToolServiceContext.Empty.INSTANCE, null)
+                .build();
+        var copy = (DefaultToolLoopRequest) request.toBuilder().build();
+        assertThat(copy.claimedSuspension()).contains(new UnmarkedSuspension(reply, messages));
+        assertThatIllegalArgumentException()
+                .isThrownBy(copy.toBuilder().resume(null).firstResponse(answer)::build)
+                .withMessageContainingAll("deprecated ToolService bridge", "claimed suspension", "requires resume");
+    }
+
+    @Test
+    void a_claimed_suspension_requires_both_the_reply_and_the_messages() {
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> ToolLoopContexts.withClaimedSuspension(requestBuilder(), null, first.messages()))
+                .withMessageContaining("reply");
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> ToolLoopContexts.withClaimedSuspension(requestBuilder(), answer.aiMessage(), null))
+                .withMessageContaining("messages");
+    }
+
+    @Test
+    void prepared_tools_require_a_context() {
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> ToolLoopContexts.withPreparedTools(requestBuilder(), null, null))
+                .withMessageContaining("context");
+    }
+
+    @Test
+    void prepared_tools_exclude_other_tool_sources() {
+        var prepared = ToolLoopContexts.withPreparedTools(requestBuilder(), ToolServiceContext.Empty.INSTANCE, null)
+                .firstResponse(answer)
+                .build();
+        var previous = runWithWeatherTool(config);
+
+        assertThatIllegalArgumentException()
+                .isThrownBy(prepared.toBuilder().staticToolResolver(List::of)::build)
+                .withMessageContainingAll("deprecated ToolService bridge", "cannot specify staticToolResolver");
+        assertThatIllegalArgumentException()
+                .isThrownBy(prepared.toBuilder()
+                        .dynamicToolProviders(List.of(input -> new ToolProviderResult(List.of())))::build)
+                .withMessageContainingAll("deprecated ToolService bridge", "cannot specify dynamicToolProviders");
+        assertThatIllegalArgumentException()
+                .isThrownBy(prepared.toBuilder().reusingToolsOf(previous)::build)
+                .withMessageContainingAll("deprecated ToolService bridge", "cannot specify reusingToolsOf");
     }
 
     @Test
@@ -154,32 +242,31 @@ class ToolLoopRequestTest {
     }
 
     @Test
-    void rejects_a_hand_built_result_and_a_copy_of_a_runner_result() {
-        var original = requestBuilder().firstResponse(answer).build();
-        var previous = (ToolLoopResult.Completed)
-                ToolLoopRunner.instance().run(original).join();
-        var reprompt = original.toBuilder().reusingToolsOf(previous).build();
+    void rejects_reusing_tools_of_a_hand_built_result() {
+        var result = ToolLoopResult.Completed.builder().finalResponse(answer).build();
+
+        assertThatIllegalArgumentException()
+                .isThrownBy(requestBuilder().firstResponse(answer).reusingToolsOf(result)::build)
+                .withMessageContainingAll("reusingToolsOf", "produced by the runner");
+    }
+
+    @Test
+    void copying_a_request_keeps_the_result_that_supplies_its_tools() {
+        var previous = runWithWeatherTool(config);
+        var reprompt =
+                requestBuilder().firstResponse(answer).reusingToolsOf(previous).build();
 
         assertThat(reprompt.staticToolResolver()).isEmpty();
-        var copy = reprompt.toBuilder().build();
-        assertThat(copy.reusingToolsOf()).containsSame(previous);
-        for (var result : List.of(
-                ToolLoopResult.Completed.builder().finalResponse(answer).build(),
-                previous.toBuilder().build())) {
-            assertThatIllegalArgumentException()
-                    .isThrownBy(() -> requestBuilder()
-                            .firstResponse(answer)
-                            .reusingToolsOf(result)
-                            .build())
-                    .withMessageContainingAll("reusingToolsOf", "produced by the runner");
-        }
+        assertThat(reprompt.toBuilder().build().reusingToolsOf()).containsSame(previous);
     }
 
     @Test
     void reusing_tools_rejects_a_different_guardrail_service_instance() {
-        var previous = runWithWeatherTool(createConfigWithGuardrailService());
+        var previous = (ToolLoopResult.Completed) runWithWeatherTool(createConfigWithGuardrailService());
+        var differentService = createConfigWithGuardrailService();
 
-        assertGuardrailServiceMismatch(previous, createConfigWithGuardrailService());
+        assertGuardrailServiceMismatch(previous, differentService);
+        assertGuardrailServiceMismatch(previous.toBuilder().build(), differentService);
     }
 
     @Test

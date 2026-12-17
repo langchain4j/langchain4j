@@ -28,8 +28,8 @@ import org.jspecify.annotations.Nullable;
  * {@link Suspended} with {@code instanceof} and include a fallback for unknown endings.
  * Additional endings may be introduced in the future.
  * <p>
- * Use the builders for tests or custom runners. Only an original result from the shared
- * runner can supply tools to a reprompt. A builder never copies that private state.
+ * A result from the shared runner and its {@code toBuilder()} copies can supply tools to a reprompt.
+ * Results built from scratch for tests or custom runners have no reusable tool state.
  *
  * @since 1.26.0
  */
@@ -119,7 +119,7 @@ public interface ToolLoopResult {
         }
 
         /**
-         * Copies the public result values into a builder without reusable tool state.
+         * Copies the result into a builder, including any tool state supplied by the runner.
          *
          * @since 1.26.0
          */
@@ -128,7 +128,7 @@ public interface ToolLoopResult {
         }
 
         /**
-         * Builds a {@link Completed} result without reusable tool state.
+         * Builds a {@link Completed} result.
          *
          * @since 1.26.0
          */
@@ -140,6 +140,10 @@ public interface ToolLoopResult {
             TokenUsage aggregateTokenUsage;
             ChatRequest lastChatRequest;
             Map<String, ReturnBehavior> returnBehaviors = Map.of();
+
+            @Nullable
+            ToolLoopContexts toolLoopContexts;
+
             ChatResponse finalResponse;
             List<ChatMessage> messages = List.of();
 
@@ -151,6 +155,7 @@ public interface ToolLoopResult {
                 this.aggregateTokenUsage = source.aggregateTokenUsage().orElse(null);
                 this.lastChatRequest = source.lastChatRequest().orElse(null);
                 this.returnBehaviors = ((RunnerResult) source).returnBehaviors();
+                this.toolLoopContexts = ToolLoopContexts.of(source).orElse(null);
                 this.finalResponse = source.finalResponse();
                 this.messages = source.messages();
             }
@@ -226,18 +231,19 @@ public interface ToolLoopResult {
             }
 
             /**
-             * Validates the required fields and creates the result.
+             * Validates the required fields and creates the result. A builder from {@code toBuilder()}
+             * preserves the runner's tool state, if present. A fresh builder has none.
              *
              * @throws IllegalArgumentException if a required input is missing or invalid
              *
              * @since 1.26.0
              */
             public Completed build() {
-                return new DefaultCompleted(this, Optional.empty());
+                return new DefaultCompleted(this, Optional.ofNullable(toolLoopContexts));
             }
 
-            Completed build(InitialTools initialTools) {
-                return new DefaultCompleted(this, Optional.of(initialTools));
+            Completed build(InitialTools initialTools, ToolServiceContext finalContext) {
+                return new DefaultCompleted(this, Optional.of(new ToolLoopContexts(initialTools, finalContext)));
             }
         }
     }
@@ -283,7 +289,7 @@ public interface ToolLoopResult {
         }
 
         /**
-         * Copies the public result values into a builder without reusable tool state.
+         * Copies the result into a builder, including any tool state supplied by the runner.
          *
          * @since 1.26.0
          */
@@ -292,7 +298,7 @@ public interface ToolLoopResult {
         }
 
         /**
-         * Builds a {@link ReturnedImmediately} result without reusable tool state.
+         * Builds a {@link ReturnedImmediately} result.
          *
          * @since 1.26.0
          */
@@ -304,6 +310,10 @@ public interface ToolLoopResult {
             TokenUsage aggregateTokenUsage;
             ChatRequest lastChatRequest;
             Map<String, ReturnBehavior> returnBehaviors = Map.of();
+
+            @Nullable
+            ToolLoopContexts toolLoopContexts;
+
             ChatResponse finalResponse;
             List<ToolExecution> lastRoundToolExecutions;
 
@@ -315,6 +325,7 @@ public interface ToolLoopResult {
                 this.aggregateTokenUsage = source.aggregateTokenUsage().orElse(null);
                 this.lastChatRequest = source.lastChatRequest().orElse(null);
                 this.returnBehaviors = ((RunnerResult) source).returnBehaviors();
+                this.toolLoopContexts = ToolLoopContexts.of(source).orElse(null);
                 this.finalResponse = source.finalResponse();
                 this.lastRoundToolExecutions = source.lastRoundToolExecutions();
             }
@@ -390,18 +401,20 @@ public interface ToolLoopResult {
             }
 
             /**
-             * Validates the required fields and creates the result.
+             * Validates the required fields and creates the result. A builder from {@code toBuilder()}
+             * preserves the runner's tool state, if present. A fresh builder has none.
              *
              * @throws IllegalArgumentException if a required input is missing or invalid
              *
              * @since 1.26.0
              */
             public ReturnedImmediately build() {
-                return new DefaultReturnedImmediately(this, Optional.empty());
+                return new DefaultReturnedImmediately(this, Optional.ofNullable(toolLoopContexts));
             }
 
-            ReturnedImmediately build(InitialTools initialTools) {
-                return new DefaultReturnedImmediately(this, Optional.of(initialTools));
+            ReturnedImmediately build(InitialTools initialTools, ToolServiceContext finalContext) {
+                return new DefaultReturnedImmediately(
+                        this, Optional.of(new ToolLoopContexts(initialTools, finalContext)));
             }
         }
     }
@@ -445,7 +458,7 @@ public interface ToolLoopResult {
         }
 
         /**
-         * Copies the public result values into a builder without reusable tool state.
+         * Copies the result into a builder, including any tool state supplied by the runner.
          *
          * @since 1.26.0
          */
@@ -454,7 +467,7 @@ public interface ToolLoopResult {
         }
 
         /**
-         * Builds a {@link Suspended} result without reusable tool state.
+         * Builds a {@link Suspended} result.
          *
          * @since 1.26.0
          */
@@ -466,6 +479,10 @@ public interface ToolLoopResult {
             TokenUsage aggregateTokenUsage;
             ChatRequest lastChatRequest;
             Map<String, ReturnBehavior> returnBehaviors = Map.of();
+
+            @Nullable
+            ToolLoopContexts toolLoopContexts;
+
             ChatResponse suspendedResponse;
             ToolApprovalRequest toolApprovalRequest;
             List<ChatMessage> messages = List.of();
@@ -478,6 +495,7 @@ public interface ToolLoopResult {
                 this.aggregateTokenUsage = source.aggregateTokenUsage().orElse(null);
                 this.lastChatRequest = source.lastChatRequest().orElse(null);
                 this.returnBehaviors = ((RunnerResult) source).returnBehaviors();
+                this.toolLoopContexts = ToolLoopContexts.of(source).orElse(null);
                 this.suspendedResponse = source.suspendedResponse();
                 this.toolApprovalRequest = source.toolApprovalRequest();
                 this.messages = source.messages();
@@ -564,18 +582,19 @@ public interface ToolLoopResult {
             }
 
             /**
-             * Validates the required fields and creates the result.
+             * Validates the required fields and creates the result. A builder from {@code toBuilder()}
+             * preserves the runner's tool state, if present. A fresh builder has none.
              *
              * @throws IllegalArgumentException if a required input is missing or invalid
              *
              * @since 1.26.0
              */
             public Suspended build() {
-                return new DefaultSuspended(this, Optional.empty());
+                return new DefaultSuspended(this, Optional.ofNullable(toolLoopContexts));
             }
 
-            Suspended build(InitialTools initialTools) {
-                return new DefaultSuspended(this, Optional.of(initialTools));
+            Suspended build(InitialTools initialTools, ToolServiceContext finalContext) {
+                return new DefaultSuspended(this, Optional.of(new ToolLoopContexts(initialTools, finalContext)));
             }
         }
     }
@@ -592,10 +611,10 @@ record InitialTools(ToolServiceContext context, Optional<ToolSearchService> sear
 sealed interface RunnerResult extends ToolLoopResult
         permits DefaultCompleted, DefaultReturnedImmediately, DefaultSuspended {
 
-    Optional<InitialTools> initialTools();
+    Optional<ToolLoopContexts> toolLoopContexts();
 
     static Optional<InitialTools> initialToolsOf(ToolLoopResult result) {
-        return (result instanceof RunnerResult runnerResult) ? runnerResult.initialTools() : Optional.empty();
+        return ToolLoopContexts.of(result).map(ToolLoopContexts::initialTools);
     }
 
     static Optional<TokenUsage> sumTokenUsage(List<ChatResponse> intermediate, ChatResponse last) {
@@ -631,10 +650,10 @@ record DefaultCompleted(
         Map<String, ReturnBehavior> returnBehaviors,
         ChatResponse finalResponse,
         List<ChatMessage> messages,
-        Optional<InitialTools> initialTools)
+        Optional<ToolLoopContexts> toolLoopContexts)
         implements ToolLoopResult.Completed, RunnerResult {
 
-    DefaultCompleted(ToolLoopResult.Completed.Builder builder, Optional<InitialTools> initialTools) {
+    DefaultCompleted(ToolLoopResult.Completed.Builder builder, Optional<ToolLoopContexts> toolLoopContexts) {
         this(
                 List.copyOf(ensureNotNullAndNoNullElements(builder.intermediateResponses, "intermediateResponses")),
                 List.copyOf(ensureNotNullAndNoNullElements(builder.toolExecutions, "toolExecutions")),
@@ -644,7 +663,7 @@ record DefaultCompleted(
                 RunnerResult.copyReturnBehaviors(builder.returnBehaviors),
                 ensureNotNull(builder.finalResponse, "finalResponse"),
                 List.copyOf(ensureNotNullAndNoNullElements(builder.messages, "messages")),
-                initialTools);
+                toolLoopContexts);
     }
 }
 
@@ -656,11 +675,11 @@ record DefaultReturnedImmediately(
         Map<String, ReturnBehavior> returnBehaviors,
         ChatResponse finalResponse,
         List<ToolExecution> lastRoundToolExecutions,
-        Optional<InitialTools> initialTools)
+        Optional<ToolLoopContexts> toolLoopContexts)
         implements ToolLoopResult.ReturnedImmediately, RunnerResult {
 
     DefaultReturnedImmediately(
-            ToolLoopResult.ReturnedImmediately.Builder builder, Optional<InitialTools> initialTools) {
+            ToolLoopResult.ReturnedImmediately.Builder builder, Optional<ToolLoopContexts> toolLoopContexts) {
         this(
                 List.copyOf(ensureNotNullAndNoNullElements(builder.intermediateResponses, "intermediateResponses")),
                 List.copyOf(ensureNotNullAndNoNullElements(builder.toolExecutions, "toolExecutions")),
@@ -672,7 +691,7 @@ record DefaultReturnedImmediately(
                 List.copyOf(ensureNotEmpty(
                         ensureNotNullAndNoNullElements(builder.lastRoundToolExecutions, "lastRoundToolExecutions"),
                         "lastRoundToolExecutions")),
-                initialTools);
+                toolLoopContexts);
     }
 }
 
@@ -685,10 +704,10 @@ record DefaultSuspended(
         ChatResponse suspendedResponse,
         ToolApprovalRequest toolApprovalRequest,
         List<ChatMessage> messages,
-        Optional<InitialTools> initialTools)
+        Optional<ToolLoopContexts> toolLoopContexts)
         implements ToolLoopResult.Suspended, RunnerResult {
 
-    DefaultSuspended(ToolLoopResult.Suspended.Builder builder, Optional<InitialTools> initialTools) {
+    DefaultSuspended(ToolLoopResult.Suspended.Builder builder, Optional<ToolLoopContexts> toolLoopContexts) {
         this(
                 List.copyOf(ensureNotNullAndNoNullElements(builder.intermediateResponses, "intermediateResponses")),
                 List.copyOf(ensureNotNullAndNoNullElements(builder.toolExecutions, "toolExecutions")),
@@ -699,6 +718,6 @@ record DefaultSuspended(
                 ensureNotNull(builder.suspendedResponse, "suspendedResponse"),
                 ensureNotNull(builder.toolApprovalRequest, "toolApprovalRequest"),
                 List.copyOf(ensureNotNullAndNoNullElements(builder.messages, "messages")),
-                initialTools);
+                toolLoopContexts);
     }
 }

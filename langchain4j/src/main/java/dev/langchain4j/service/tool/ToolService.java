@@ -6,7 +6,6 @@ import static dev.langchain4j.agent.tool.ToolSpecifications.toolSpecificationFro
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
-import static dev.langchain4j.internal.Exceptions.runtime;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.allConcreteMethods;
 import static dev.langchain4j.internal.Utils.copy;
@@ -14,6 +13,7 @@ import static dev.langchain4j.internal.Utils.getAnnotatedMethod;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.IllegalConfigurationException.illegalConfiguration;
+import static java.util.function.Predicate.not;
 
 import dev.langchain4j.service.tool.policy.DecidedToolCall;
 import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
@@ -38,9 +38,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -78,10 +76,8 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.FinishReason;
-import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.event.AiServiceRequestIssuedEvent;
-import dev.langchain4j.observability.api.event.AiServiceResponseReceivedEvent;
 import dev.langchain4j.observability.api.event.CompensationReason;
 import dev.langchain4j.observability.api.event.ToolCompensatedEvent;
 import dev.langchain4j.observability.api.event.ToolExecutedEvent;
@@ -93,6 +89,16 @@ import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
 import dev.langchain4j.observability.api.event.ToolCallEscalatedEvent;
 import dev.langchain4j.service.guardrail.ToolGuardrailStage;
 import dev.langchain4j.service.guardrail.GuardedToolInput;
+import dev.langchain4j.service.tool.loop.ChatRequestTransformer;
+import dev.langchain4j.service.tool.loop.ToolExecutionObserver;
+import dev.langchain4j.service.tool.loop.ToolLoopConfig;
+import dev.langchain4j.service.tool.loop.ToolLoopContexts;
+import dev.langchain4j.service.tool.loop.ToolLoopExecutionProfile;
+import dev.langchain4j.service.tool.loop.ToolLoopModelInvoker;
+import dev.langchain4j.service.tool.loop.ToolLoopRequest;
+import dev.langchain4j.service.tool.loop.ToolLoopResult;
+import dev.langchain4j.service.tool.loop.ToolLoopRunner;
+import dev.langchain4j.service.tool.loop.UnknownToolHandler;
 import dev.langchain4j.service.tool.policy.PendingToolCall;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
@@ -106,6 +112,7 @@ import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
 import dev.langchain4j.service.tool.policy.ToolRoundDecider;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.guardrail.ToolGuardrailService.ToolKey;
 import dev.langchain4j.service.tool.search.ToolSearchService;
@@ -156,7 +163,7 @@ public class ToolService {
     /**
      * The tools registered with this service, kept so that they can be bound again when the guardrail service changes.
      */
-    private final Map<String, AiServiceTool> guardedTools = new HashMap<>();
+    private final Map<String, AiServiceTool> guardedTools = new LinkedHashMap<>();
     private final Map<String, ToolKey> toolGuardrailKeys = new HashMap<>();
     private ToolGuardrailService toolGuardrailService;
     private final Map<String, BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>>>
@@ -228,7 +235,15 @@ public class ToolService {
             List<AiServiceTool> tools = findTools(objectWithTools);
             addTools(tools, this.toolExecutors, this.toolSpecifications, this.returnBehaviors);
             tools.forEach(this::registerGuardedTool);
-            this.compensatingExecutors.putAll(findCompensatingActions(objectWithTools));
+            var actions = findCompensatingActions(objectWithTools);
+            this.compensatingExecutors.putAll(actions);
+            // The runner uses a per-run ToolService, so annotated actions travel with the resolved tools.
+            for (var entry : actions.entrySet()) {
+                var action = entry.getValue();
+                guardedTools.computeIfPresent(entry.getKey(), (name, tool) -> tool.toBuilder()
+                        .compensatingAction(execution -> action.apply(execution, execution.invocationContext()))
+                        .build());
+            }
         }
     }
 
@@ -939,41 +954,6 @@ public class ToolService {
                 .build());
     }
 
-    /**
-     * Adds a message to the chat memory, or, without one, to a copy of {@code messages}, which is returned.
-     */
-    private static List<ChatMessage> addToHistory(
-            ChatMessage message, ChatMemory chatMemory, List<ChatMessage> messages) {
-        if (chatMemory != null) {
-            chatMemory.add(message);
-            return messages;
-        }
-        List<ChatMessage> history = new ArrayList<>(messages);
-        history.add(message);
-        return history;
-    }
-
-    private static ToolServiceResult suspendedToolServiceResult(
-            ChatResponse chatResponse,
-            List<ChatResponse> intermediateResponses,
-            List<ToolExecution> toolExecutions,
-            TokenUsage aggregateTokenUsage,
-            ToolApprovalRequest toolApprovalRequest,
-            List<ChatMessage> messages,
-            ChatRequest lastChatRequest,
-            ToolServiceContext toolServiceContext) {
-        return ToolServiceResult.builder()
-                .intermediateResponses(intermediateResponses)
-                .finalResponse(chatResponse)
-                .toolExecutions(toolExecutions)
-                .aggregateTokenUsage(aggregateTokenUsage)
-                .messages(messages)
-                .lastChatRequest(lastChatRequest)
-                .toolApprovalRequest(toolApprovalRequest)
-                .toolServiceContext(toolServiceContext)
-                .build();
-    }
-
     public void compensateOnToolErrors(boolean compensateOnToolErrors) {
         this.compensateOnToolErrors = compensateOnToolErrors;
         if (compensateOnToolErrors && compensatingToolMisconfiguration != null) {
@@ -1279,9 +1259,8 @@ public class ToolService {
     public ToolServiceContext createContext(
             InvocationContext invocationContext, UserMessage userMessage, List<ChatMessage> messages) {
         return CurrentInvocation.callWith(invocationContext, () -> {
-            ToolServiceContext context =
-                    createContextFromStaticToolsAndProviders(invocationContext, userMessage, messages);
-            return prepareInitialTools(context, messages, invocationContext);
+            var tools = resolveStaticTools(invocationContext, userMessage, messages);
+            return createContextForLoop(tools, dynamicProviders(), messages, invocationContext);
         });
     }
 
@@ -1297,7 +1276,9 @@ public class ToolService {
             List<ToolProvider> dynamicProviders,
             List<ChatMessage> messages,
             InvocationContext invocationContext) {
-        var hasNoTools = resolvedTools.isEmpty() && dynamicProviders.isEmpty() && (toolSearchService == null);
+        // Approval needs a per-invocation method key, review inputs and call history even for unknown tools.
+        var hasNoTools = resolvedTools.isEmpty() && dynamicProviders.isEmpty() && (toolSearchService == null)
+                && !isToolApprovalEnabled();
         var context = hasNoTools
                 ? ToolServiceContext.Empty.INSTANCE
                 : bindResolvedTools(resolvedTools, dynamicProviders);
@@ -1313,7 +1294,14 @@ public class ToolService {
         var keys = new HashMap<String, ToolKey>();
         var tools = new HashMap<String, AiServiceTool>();
         for (var tool : resolvedTools) {
-            bindTool(toolGuardrailService, tool, keys);
+            var key = toolGuardrailKeys.get(tool.name());
+            // Only the registered instance owns this key. A provider can supply different guardrails under
+            // the same tool name.
+            if ((key != null) && (guardedTools.get(tool.name()) == tool)) {
+                keys.put(tool.name(), key);
+            } else {
+                bindTool(toolGuardrailService, tool, keys);
+            }
             tools.put(tool.name(), tool);
         }
         return ToolServiceContext.builder()
@@ -1340,8 +1328,8 @@ public class ToolService {
 
     /**
      * Creates the context of an AI service invocation, carrying the invocation's {@link GuardrailRequestParams}, which
-     * the tool guardrails receive in their requests. A context without tools (so, without tool guardrails) is
-     * returned as is.
+     * the tool guardrails receive in their requests. A service with approval enabled keeps the parameters
+     * even when no tools were resolved.
      *
      * @since 1.25.0
      */
@@ -1358,62 +1346,93 @@ public class ToolService {
                         .build();
     }
 
-    private ToolServiceContext createContextFromStaticToolsAndProviders(
+    private List<AiServiceTool> resolveStaticTools(
             InvocationContext invocationContext, UserMessage userMessage, List<ChatMessage> messages) {
-        if (this.toolProviders.isEmpty()) {
-            // with a tool search strategy, the context gets the tool search tool, which is bound on demand
-            if (this.toolSpecifications.isEmpty() && (this.toolSearchService == null)) {
-                return ToolServiceContext.Empty.INSTANCE;
-            }
-
-            return ToolServiceContext.builder()
-                    .effectiveTools(this.toolSpecifications)
-                    .availableTools(this.toolSpecifications)
-                    .toolExecutors(this.toolExecutors)
-                    .returnBehaviors(this.returnBehaviors)
-                    .toolGuardrailKeys(this.toolGuardrailKeys)
-                    .toolGuardrailService(this.toolGuardrailService)
-                    .tools(this.guardedTools)
+        if (toolProviders.isEmpty()) {
+            return List.copyOf(guardedTools.values());
+        } else {
+            var request = ToolProviderRequest.builder()
+                    .invocationContext(invocationContext)
+                    .userMessage(userMessage)
+                    .messages(messages)
                     .build();
+            var providedTools = toolProviders.stream()
+                    .filter(not(ToolProvider::isDynamic))
+                    .map(provider -> provider.provideTools(request))
+                    .filter(Objects::nonNull)
+                    .map(ToolProviderResult::aiServiceTools)
+                    .flatMap(Collection::stream);
+            // Reject null elements just as List.copyOf does when there are no providers.
+            return Stream.concat(guardedTools.values().stream(), providedTools)
+                    .collect(Collectors.toUnmodifiableList());
         }
+    }
 
-        List<ToolSpecification> toolSpecifications = new ArrayList<>(this.toolSpecifications);
-        Map<String, AiServiceTool> tools = new HashMap<>(this.guardedTools);
-        Map<String, ToolExecutor> toolExecutors = new HashMap<>(this.toolExecutors);
-        Map<String, ReturnBehavior> returnBehaviors = new HashMap<>(this.returnBehaviors);
-        Map<String, ToolKey> toolGuardrailKeys = new HashMap<>(this.toolGuardrailKeys);
-        List<ToolProvider> dynamicToolProviders = new ArrayList<>();
+    private List<ToolProvider> dynamicProviders() {
+        return toolProviders.stream()
+                .filter(ToolProvider::isDynamic)
+                .toList();
+    }
 
-        ToolProviderRequest toolProviderRequest = ToolProviderRequest.builder()
-                .invocationContext(invocationContext)
-                .userMessage(userMessage)
-                .messages(messages)
+    /**
+     * Creates a configuration from the current settings. {@code build()} stores it in
+     * {@link AiServiceContext#toolLoopConfig}, which describes the captured and live settings.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public ToolLoopConfig createToolLoopConfig(AiServiceContext context) {
+        return ToolLoopConfig.builder()
+                .maxToolCallingRoundTrips(maxToolCallingRoundTrips)
+                .chatRequestTransformer(ChatRequestTransformer.from(context.chatRequestTransformer))
+                .toolSearchStrategy(Optional.ofNullable(toolSearchService)
+                        .map(ToolSearchService::strategy)
+                        .orElse(null))
+                .argumentsErrorHandler(argumentsErrorHandler)
+                .executionErrorHandler(executionErrorHandler)
+                .unknownToolHandler(UnknownToolHandler.from(toolHallucinationStrategy))
+                .compensateOnToolErrors(compensateOnToolErrors)
+                .toolExecutor(executor)
+                .toolExecutionObserver(serviceObserver())
+                .toolCallPolicy(toolCallPolicy)
+                .toolCallApprover(toolCallApprover)
+                .toolApprovalEnabled(isToolApprovalEnabled())
+                .eventListenerRegistrar(context.eventListenerRegistrar)
+                .toolGuardrailService(toolGuardrailService)
                 .build();
-        toolProviders.forEach(toolProvider -> {
-            if (toolProvider.isDynamic()) {
-                dynamicToolProviders.add(toolProvider);
-                return;
-            }
-            ToolProviderResult toolProviderResult = toolProvider.provideTools(toolProviderRequest);
-            if (toolProviderResult != null) {
-                addTools(toolProviderResult.aiServiceTools(), toolExecutors, toolSpecifications, returnBehaviors);
-                toolProviderResult.aiServiceTools().forEach(tool -> {
-                    bindTool(this.toolGuardrailService, tool, toolGuardrailKeys);
-                    tools.put(tool.name(), tool);
-                });
-            }
-        });
+    }
 
-        return ToolServiceContext.builder()
-                .effectiveTools(toolSpecifications)
-                .availableTools(toolSpecifications)
-                .toolExecutors(toolExecutors)
-                .returnBehaviors(returnBehaviors)
-                .toolGuardrailKeys(toolGuardrailKeys)
-                .toolGuardrailService(this.toolGuardrailService)
-                .dynamicToolProviders(dynamicToolProviders)
-                .tools(tools)
-                .build();
+    private ToolExecutionObserver serviceObserver() {
+        // Agent workflows register their rollback callbacks after building the AI Service.
+        return new ToolExecutionObserver() {
+            @Override
+            public void onBeforeToolExecution(BeforeToolExecution execution) {
+                if (beforeToolExecution != null) {
+                    beforeToolExecution.accept(execution);
+                }
+            }
+
+            @Override
+            public void onToolExecuted(ToolExecution execution) {
+                if (afterToolExecution != null) {
+                    afterToolExecution.accept(execution);
+                }
+            }
+
+            @Override
+            public void onCompensableToolExecution(ToolExecution execution, ToolCompensatingAction action) {
+                if (onCompensableToolExecution != null) {
+                    onCompensableToolExecution.accept(execution, action);
+                }
+            }
+
+            @Override
+            public void onToolExecutionError(InvocationContext invocationContext) {
+                if (onToolExecutionError != null) {
+                    onToolExecutionError.accept(invocationContext);
+                }
+            }
+        };
     }
 
     private static void addTools(
@@ -1431,13 +1450,13 @@ public class ToolService {
     }
 
     /**
-     * Runs the tools the LLM called and calls the LLM again with their results, until the LLM gives a final response.
-     * <p>
-     * With tool approval on (a tool call policy or a tool that requires approval), the loop can also end with a
-     * suspension: then {@link ToolServiceResult#toolApprovalRequest()} is not {@code null}, no call of the last LLM
-     * response ran, and the caller must deliver the suspension to the application instead of a final response. A
-     * framework with its own invocation code must check it.
+     * Runs the tools requested in the first response and continues with the configured chat model.
+     *
+     * @deprecated See {@link #executeInferenceAndToolsLoop(AiServiceContext, Object, ChatResponse,
+     * ChatRequestParameters, List, ChatMemory, InvocationContext, ToolServiceContext, Function)}
+     * for migration instructions and how reprompts differ.
      */
+    @Deprecated(since = "1.26.0", forRemoval = true)
     public ToolServiceResult executeInferenceAndToolsLoop(
             AiServiceContext context,
             Object memoryId,
@@ -1461,10 +1480,26 @@ public class ToolService {
     }
 
     /**
-     * Like {@link #executeInferenceAndToolsLoop(AiServiceContext, Object, ChatResponse, ChatRequestParameters, List,
-     * ChatMemory, InvocationContext, ToolServiceContext, boolean)}, calling the LLM with {@code chatModelInvoker}. It can
-     * also end with a suspension: check {@link ToolServiceResult#toolApprovalRequest()}.
+     * Runs the tools requested in the first response and continues with the supplied model invoker.
+     * Check {@link ToolServiceResult#toolApprovalRequest()} for a suspension before returning an answer.
+     * <p>
+     * These methods preserve overrides for ordinary and resumed invocations.
+     * All six methods use the tools of the supplied {@link ToolServiceContext}.
+     * The runner uses the invocation's memory ID. The {@code memoryId} argument remains for signature compatibility.
+     * Output guardrail reprompts call the runner directly and bypass these overrides.
+     * Frameworks that call the loop directly should build a {@link ToolLoopRequest} and call
+     * {@link ToolLoopRunner#run}. To customize an AI Service or post-process its results,
+     * decorate the runner on {@link AiServiceContext} instead of subclassing {@link ToolService}.
+     * The field is read on every call. Set it before the first invocation.
+     * <pre>{@code
+     * var delegate = ToolLoopRunner.instance();
+     * context.toolLoopRunner = request -> delegate.run(request).thenApply(this::postProcess);
+     * }</pre>
+     * These methods are a temporary bridge and will be removed once frameworks have moved to {@link ToolLoopRunner}.
+     *
+     * @deprecated Use {@link ToolLoopRunner#run} as described above.
      */
+    @Deprecated(since = "1.26.0", forRemoval = true)
     public ToolServiceResult executeInferenceAndToolsLoop(
             AiServiceContext context,
             Object memoryId,
@@ -1475,31 +1510,36 @@ public class ToolService {
             InvocationContext invocationContext,
             ToolServiceContext toolServiceContext,
             Function<ChatRequest, ChatResponse> chatModelInvoker) {
-        return toolsLoop(
-                context,
-                memoryId,
-                chatResponse,
-                parameters,
-                messages,
-                chatMemory,
-                invocationContext,
-                toolServiceContext,
-                chatModelInvoker,
-                null);
+        var request = requestWithPreparedTools(context, invocationContext, toolServiceContext)
+                .firstResponse(chatResponse)
+                .parameters(parameters)
+                .messages(messages)
+                .chatMemory(chatMemory)
+                .userMessageForModel(userMessageForModel(context, invocationContext, chatMemory).orElse(null))
+                .executionProfile(ToolLoopExecutionProfile.sync())
+                .modelInvoker(syncModelInvoker(chatModelInvoker))
+                .build();
+        return runForToolServiceResult(context, request);
     }
 
     /**
-     * Resumes a suspended invocation: runs the suspended round as it was decided and approved, without its input guardrails
-     * (they ran when the round was suspended), then continues the tool loop as
-     * {@link #executeInferenceAndToolsLoop(AiServiceContext, Object, ChatResponse, ChatRequestParameters, List,
-     * ChatMemory, InvocationContext, ToolServiceContext, Function)} does, until a final answer, or another suspension. The
-     * suspended LLM response is already in the history; the response that held it is reported as the first intermediate
-     * response, without metadata.
+     * Applies the approvals and continues the blocking invocation.
+     * Core calls this method before the suspension is claimed. {@code suspendedAiMessage} and {@code messages}
+     * are the stored values, still marked. The runner claims the suspension and removes the mark.
+     * After {@link #startResume}, pass the unmarked reply, messages and tool context it returned.
+     * The runner uses them directly. The caller remains responsible for storing missing results on failure.
+     * <p>
+     * The blocking method has no cancellation signal. If you use {@link #resumeInferenceAndToolsLoopAsync},
+     * the runner stores missing results after the future reports cancellation. Do not store them for a
+     * {@link CancellationException} or wrap the asynchronous call in
+     * {@link ToolApprovalMarker#storeMissingResultsOnFailure}.
      *
-     * @param suspendedAiMessage the suspended LLM response, as it is in the history
-     * @param response        the decisions for the calls of the suspended LLM response that required approval
      * @since 1.25.0
+     * @deprecated See {@link #executeInferenceAndToolsLoop(AiServiceContext, Object, ChatResponse,
+     * ChatRequestParameters, List, ChatMemory, InvocationContext, ToolServiceContext, Function)}
+     * for migration instructions and how reprompts differ.
      */
+    @Deprecated(since = "1.26.0", forRemoval = true)
     public ToolServiceResult resumeInferenceAndToolsLoop(
             AiServiceContext context,
             Object memoryId,
@@ -1511,212 +1551,26 @@ public class ToolService {
             InvocationContext invocationContext,
             ToolServiceContext toolServiceContext,
             Function<ChatRequest, ChatResponse> chatModelInvoker) {
-        ToolExecutionRound round = startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar);
-        applyApprovals(
-                round,
-                suspendedAiMessage.toolExecutionRequests(),
-                response,
-                invocationContext,
-                context.eventListenerRegistrar);
-        return toolsLoop(
-                context,
-                memoryId,
-                ChatResponse.builder().aiMessage(suspendedAiMessage).build(),
-                parameters,
-                messages,
-                chatMemory,
-                invocationContext,
-                toolServiceContext,
-                chatModelInvoker,
-                round);
-    }
-
-    private ToolServiceResult toolsLoop(
-            AiServiceContext context,
-            Object memoryId,
-            ChatResponse chatResponse,
-            ChatRequestParameters parameters,
-            List<ChatMessage> messages,
-            ChatMemory chatMemory,
-            InvocationContext invocationContext,
-            ToolServiceContext toolServiceContext,
-            Function<ChatRequest, ChatResponse> chatModelInvoker,
-            ToolExecutionRound resumedRound) {
-        ToolExecutionRound roundToResume = resumedRound;
-        TokenUsage aggregateTokenUsage = chatResponse.metadata().tokenUsage();
-        List<ToolExecution> toolExecutions = new ArrayList<>();
-        List<ChatResponse> intermediateResponses = new ArrayList<>();
-        List<CompensableToolExecution> compensableExecutions = compensateOnToolErrors ? new ArrayList<>() : null;
-
-        int roundTripsLeft = maxToolCallingRoundTrips;
-        ChatRequest lastChatRequest = null;
-        while (true) {
-
-            AiMessage aiMessage = chatResponse.aiMessage();
-
-            // a response that requests tools consumes one round, whatever the number of its calls; a final answer
-            // consumes none
-            if (aiMessage.hasToolExecutionRequests() && (roundTripsLeft-- == 0)) {
-                throw runtime(
-                        "Something is wrong, exceeded %s tool calling round trips (maxToolCallingRoundTrips)",
-                        maxToolCallingRoundTrips);
-            }
-
-            if (roundToResume == null) {
-                ResponseTruncatedException truncatedToolCalls = truncatedToolCallsError(chatResponse, false);
-                if (truncatedToolCalls != null) {
-                    throw truncatedToolCalls;
-                }
-            }
-
-            // with a tool call policy, the calls are decided before the LLM response is stored, so that a suspended LLM
-            // response is stored with its mark
-            // a resumed round was decided, and its LLM response is already in the history; the suspended invocation
-            // reported that response, so the resume does not report it again
-            boolean resuming = roundToResume != null;
-            ToolExecutionRound decidedRound = roundToResume;
-            Optional<ToolCallPolicy> policy = ((roundToResume == null) && aiMessage.hasToolExecutionRequests())
-                    ? toolCallPolicy(toolServiceContext)
-                    : Optional.empty();
-            if (policy.isPresent()) {
-                decidedRound = startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar);
-                List<ToolCallWithStatus> decidedCalls;
-                try {
-                    decidedCalls = decideRound(
-                            decidedRound,
-                            policy.get(),
-                            aiMessage,
-                            (chatMemory != null) ? chatMemory.messages() : messages,
-                            toolServiceContext,
-                            invocationContext,
-                            context.eventListenerRegistrar);
-                } catch (VirtualMachineError e) {
-                    throw e;
-                } catch (RuntimeException | Error e) {
-                    // the undecided LLM response is not stored: its calls would have no results
-                    decidedRound.failBeforeRethrow(List.of(), e, compensableExecutions, chatMemory, messages);
-                    throw e;
-                }
-                Optional<ToolApprovalRequest> suspension = toolApprovalRequest(decidedCalls, toolServiceContext);
-                if (suspension.isPresent()) {
-                    messages = addToHistory(ToolApprovalMarker.mark(aiMessage, suspension.get()), chatMemory, messages);
-                    return suspendedToolServiceResult(
-                            chatResponse,
-                            intermediateResponses,
-                            toolExecutions,
-                            aggregateTokenUsage,
-                            suspension.get(),
-                            chatMemory == null ? messages : List.of(),
-                            lastChatRequest,
-                            toolServiceContext);
-                }
-            }
-
-            if (roundToResume == null) {
-                messages = addToHistory(aiMessage, chatMemory, messages);
-            }
-            roundToResume = null;
-
-            if (!aiMessage.hasToolExecutionRequests()) {
-                break;
-            }
-
-            if (!resuming) {
-                intermediateResponses.add(chatResponse);
-            }
-
-            ToolExecutionRound.Outcome round = executeTools(
-                    aiMessage,
-                    toolServiceContext,
-                    compensableExecutions,
-                    chatMemory,
-                    messages,
-                    invocationContext,
-                    context.eventListenerRegistrar,
-                    decidedRound);
-
-            List<ToolExecutionRoundCall> calls = ToolExecutionRound.callsOf(round);
-            int executionsBeforeRound = toolExecutions.size();
-            ToolResultsOutcome outcome =
-                    processToolResults(context, calls, toolExecutions, invocationContext, toolServiceContext);
-
-            List<ToolExecutionResultMessage> resultMessages = outcome.resultMessages();
-
-            rollBackIfNeeded(
-                    calls,
-                    resultMessages,
-                    compensableExecutions,
-                    outcome.anyToolErrored(),
-                    chatMemory,
-                    messages,
-                    invocationContext,
-                    context.eventListenerRegistrar,
-                    null);
-
-            List<ChatMessage> nextMessages = persistToolResultsAndResolveMessagesSync(
-                    context, chatMemory, messages, resultMessages, invocationContext);
-
-            if (shouldReturnImmediately(outcome.anyToolErrored(), outcome.returnBehaviors())) {
-                if (resuming) {
-                    // the suspended LLM response, rebuilt from the history, is the response the tools returned for
-                    intermediateResponses.add(chatResponse);
-                }
-                return immediateToolServiceResult(
-                        intermediateResponses,
-                        toolExecutions,
-                        toolExecutions.subList(executionsBeforeRound, toolExecutions.size()),
-                        aggregateTokenUsage,
-                        lastChatRequest,
-                        toolServiceContext);
-            }
-
-            NextChatRequest next = prepareNextChatRequest(
-                    context,
-                    memoryId,
-                    nextMessages,
-                    invocationContext,
-                    toolServiceContext,
-                    resultsOf(round),
-                    parameters);
-            messages = next.messages();
-            toolServiceContext = next.toolServiceContext();
-            parameters = next.parameters();
-
-            lastChatRequest = next.chatRequest();
-            chatResponse = CurrentInvocation.callWith(
-                    invocationContext, () -> chatModelInvoker.apply(next.chatRequest()));
-            fireResponseReceivedEvent(
-                    next.chatRequest(), chatResponse, invocationContext, context.eventListenerRegistrar);
-            aggregateTokenUsage =
-                    TokenUsage.sum(aggregateTokenUsage, chatResponse.metadata().tokenUsage());
-        }
-
-        return finalToolServiceResult(
-                chatResponse,
-                intermediateResponses,
-                toolExecutions,
-                aggregateTokenUsage,
-                chatMemory == null ? messages : List.of(),
-                lastChatRequest,
-                toolServiceContext);
+        var request = requestForResume(context, invocationContext, toolServiceContext, suspendedAiMessage, messages)
+                .resume(response)
+                .parameters(parameters)
+                .chatMemory(chatMemory)
+                .executionProfile(ToolLoopExecutionProfile.sync())
+                .modelInvoker(syncModelInvoker(chatModelInvoker))
+                .build();
+        return runForToolServiceResult(context, request);
     }
 
     /**
-     * Non-blocking counterpart of
-     * {@link #executeInferenceAndToolsLoop(AiServiceContext, Object, ChatResponse, ChatRequestParameters, List, ChatMemory, InvocationContext, ToolServiceContext, boolean)}.
-     * <p>
-     * Re-invokes the model via {@link dev.langchain4j.model.chat.ChatModel#chatAsync(ChatRequest)} and composes
-     * tool executions without blocking: no thread waits while a model response is in flight.
-     * When tools are configured to execute concurrently, their results are composed (not joined) as well.
-     * When no tool executor is configured, tools run on the thread that delivered the model response.
-     * <p>
-     * The {@code cancellation} future lets the caller stop the loop: once it is cancelled, no further model
-     * call or tool execution is initiated, and any in-flight model call is cancelled. A tool execution that
-     * has <b>already started</b> is <b>not</b> interrupted — it runs to completion and its result is simply
-     * discarded (Java cannot safely interrupt arbitrary tool code; this is a deliberate best-effort contract).
+     * Continues asynchronously from the first model response. Canceling {@code cancellation} stops
+     * further calls and cancels an outstanding model call. Started tools are allowed to settle.
      *
      * @since 1.20.0
+     * @deprecated See {@link #executeInferenceAndToolsLoop(AiServiceContext, Object, ChatResponse,
+     * ChatRequestParameters, List, ChatMemory, InvocationContext, ToolServiceContext, Function)}
+     * for migration instructions and how reprompts differ.
      */
+    @Deprecated(since = "1.26.0", forRemoval = true)
     public CompletableFuture<ToolServiceResult> executeInferenceAndToolsLoopAsync(
             AiServiceContext context,
             Object memoryId,
@@ -1741,14 +1595,14 @@ public class ToolService {
     }
 
     /**
-     * As {@link #executeInferenceAndToolsLoopAsync(AiServiceContext, Object, ChatResponse, ChatRequestParameters,
-     * List, ChatMemory, InvocationContext, ToolServiceContext, CompletableFuture)}, but with a caller-supplied
-     * asynchronous model invoker. Lets a streaming-only AI Service drive the same loop by bridging its
-     * {@code StreamingChatModel} to a {@code CompletableFuture<ChatResponse>}, instead of requiring a
-     * {@code ChatModel}.
+     * Continues asynchronously from the first response with the supplied model invoker.
      *
      * @since 1.20.0
+     * @deprecated See {@link #executeInferenceAndToolsLoop(AiServiceContext, Object, ChatResponse,
+     * ChatRequestParameters, List, ChatMemory, InvocationContext, ToolServiceContext, Function)}
+     * for migration instructions and how reprompts differ.
      */
+    @Deprecated(since = "1.26.0", forRemoval = true)
     public CompletableFuture<ToolServiceResult> executeInferenceAndToolsLoopAsync(
             AiServiceContext context,
             Object memoryId,
@@ -1761,26 +1615,40 @@ public class ToolService {
             CompletableFuture<?> cancellation,
             Function<ChatRequest, CompletableFuture<ChatResponse>> chatModelInvoker) {
         return failOnThrow(() -> {
-            AsyncToolLoop loop =
-                    new AsyncToolLoop(context, memoryId, chatMemory, invocationContext, cancellation, chatModelInvoker);
-            return loop.withCancellationCompensation(loop.run(
-                    chatResponse,
-                    parameters,
-                    messages,
-                    toolServiceContext,
-                    chatResponse.metadata().tokenUsage(),
-                    maxToolCallingRoundTrips,
-                    null));
+            var request = requestWithPreparedTools(context, invocationContext, toolServiceContext)
+                    .firstResponse(chatResponse)
+                    .parameters(parameters)
+                    .messages(messages)
+                    .chatMemory(chatMemory)
+                    .userMessageForModel(userMessageForModel(context, invocationContext, chatMemory).orElse(null))
+                    .executionProfile(ToolLoopExecutionProfile.async())
+                    .cancellation(cancellation)
+                    .modelInvoker(asyncModelInvoker(chatModelInvoker, cancellation))
+                    .build();
+            return runForToolServiceResultAsync(context, request);
         });
     }
 
     /**
-     * Non-blocking counterpart of {@link #resumeInferenceAndToolsLoop(AiServiceContext, Object, AiMessage,
-     * ToolApprovalResponse, ChatRequestParameters, List, ChatMemory, InvocationContext, ToolServiceContext,
-     * Function)}.
+     * Applies the approvals and continues the asynchronous invocation.
+     * Core calls this method before the suspension is claimed. {@code suspendedAiMessage} and {@code messages}
+     * are the stored values, still marked. The runner claims the suspension and removes the mark.
+     * It reads and updates the suspension through the asynchronous chat memory methods.
+     * After {@link #startResumeAsync}, pass the unmarked reply, messages and tool context it returned.
+     * The runner uses them directly. The caller stores missing results if the resume fails for a reason
+     * other than cancellation.
+     * <p>
+     * To stop the invocation, cancel the supplied {@code cancellation} future. The runner reports cancellation
+     * through the returned future, then stores missing results once started tools finish. To avoid duplicate
+     * results, skip your own writes for a {@link CancellationException}, even when wrapped in a
+     * {@link CompletionException}. Do not wrap this call in {@link ToolApprovalMarker#storeMissingResultsOnFailure}.
      *
      * @since 1.25.0
+     * @deprecated See {@link #executeInferenceAndToolsLoop(AiServiceContext, Object, ChatResponse,
+     * ChatRequestParameters, List, ChatMemory, InvocationContext, ToolServiceContext, Function)}
+     * for migration instructions and how reprompts differ.
      */
+    @Deprecated(since = "1.26.0", forRemoval = true)
     public CompletableFuture<ToolServiceResult> resumeInferenceAndToolsLoopAsync(
             AiServiceContext context,
             Object memoryId,
@@ -1793,25 +1661,150 @@ public class ToolService {
             ToolServiceContext toolServiceContext,
             CompletableFuture<?> cancellation) {
         return failOnThrow(() -> {
-            AsyncToolLoop loop = new AsyncToolLoop(
-                    context, memoryId, chatMemory, invocationContext, cancellation, context.chatModel::chatAsync);
-            ToolExecutionRound round =
-                    startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar, cancellation);
-            applyApprovals(
-                    round,
-                    suspendedAiMessage.toolExecutionRequests(),
-                    response,
-                    invocationContext,
-                    context.eventListenerRegistrar);
-            return loop.withCancellationCompensation(loop.run(
-                    ChatResponse.builder().aiMessage(suspendedAiMessage).build(),
-                    parameters,
-                    messages,
-                    toolServiceContext,
-                    null,
-                    maxToolCallingRoundTrips,
-                    round));
+            var request = requestForResume(context, invocationContext, toolServiceContext, suspendedAiMessage, messages)
+                    .resume(response)
+                    .parameters(parameters)
+                    .chatMemory(chatMemory)
+                    .executionProfile(ToolLoopExecutionProfile.async())
+                    .cancellation(cancellation)
+                    .modelInvoker(asyncModelInvoker(context.chatModel::chatAsync, cancellation))
+                    .build();
+            return runForToolServiceResultAsync(context, request);
         });
+    }
+
+    private ToolLoopRequest.Builder requestForResume(
+            AiServiceContext context,
+            InvocationContext invocationContext,
+            ToolServiceContext toolServiceContext,
+            AiMessage suspendedAiMessage,
+            List<ChatMessage> messages) {
+        var builder = requestWithPreparedTools(context, invocationContext, toolServiceContext);
+        if (ToolApprovalMarker.suspendedRound(messages).isEmpty()) {
+            return ToolLoopContexts.withClaimedSuspension(builder, suspendedAiMessage, messages);
+        } else {
+            return builder;
+        }
+    }
+
+    /**
+     * Creates a request builder with the tools prepared for a first response or resume.
+     * Reprompts fall back to this builder for streaming adapters and for results from older overrides
+     * that lack runner state to reuse.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public ToolLoopRequest.Builder requestWithPreparedTools(
+            AiServiceContext context, InvocationContext invocationContext, ToolServiceContext toolServiceContext) {
+        var config = (context.toolLoopConfig != null) ? context.toolLoopConfig : createToolLoopConfig(context);
+        return ToolLoopContexts.withPreparedTools(
+                        ToolLoopRequest.builder(config), withOwnGuardrailService(toolServiceContext), toolSearchService)
+                .invocationContext(invocationContext)
+                .methodKey(toolServiceContext.methodKey())
+                .guardrailRequestParams(toolServiceContext.guardrailRequestParams().orElse(null))
+                .requestParametersAfterTools(toolServiceContext.requestParametersAfterTools())
+                .userMessageForReview(toolServiceContext.userMessageForReview())
+                .retrievedTextsForReview(toolServiceContext.retrievedTextsForReview());
+    }
+
+    private static Optional<UserMessage> userMessageForModel(
+            AiServiceContext context, InvocationContext invocationContext, ChatMemory chatMemory) {
+        if ((chatMemory == null) || context.storeRetrievedContentInChatMemory) {
+            return Optional.empty();
+        } else {
+            return Optional.ofNullable(invocationContext.userMessage())
+                    .filter(message -> !message.equals(invocationContext.originalUserMessage()));
+        }
+    }
+
+    private static ToolLoopModelInvoker syncModelInvoker(Function<ChatRequest, ChatResponse> invoker) {
+        return model -> CompletableFuture.completedFuture(invoker.apply(model.chatRequest()));
+    }
+
+    private static ToolLoopModelInvoker asyncModelInvoker(
+            Function<ChatRequest, CompletableFuture<ChatResponse>> invoker, CompletableFuture<?> cancellation) {
+        return model -> {
+            var call = invoker.apply(model.chatRequest());
+            if ((call != null) && !call.isDone()) {
+                propagateCancellation(cancellation, call);
+            }
+            return call;
+        };
+    }
+
+    /**
+     * Runs a blocking invocation or reprompt and rethrows the original failure.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public static ToolLoopResult runToolLoopSync(AiServiceContext context, ToolLoopRequest request) {
+        try {
+            return context.toolLoopRunner
+                    .run(request)
+                    .join();
+        } catch (CompletionException failure) {
+            var cause = unwrapCompletionException(failure);
+            if (cause instanceof Error error) {
+                throw error;
+            } else if (cause instanceof RuntimeException exception) {
+                throw exception;
+            } else {
+                throw failure;
+            }
+        }
+    }
+
+    private static ToolServiceResult runForToolServiceResult(AiServiceContext context, ToolLoopRequest request) {
+        return toToolServiceResult(request, runToolLoopSync(context, request));
+    }
+
+    private static CompletableFuture<ToolServiceResult> runForToolServiceResultAsync(
+            AiServiceContext context, ToolLoopRequest request) {
+        return context.toolLoopRunner
+                .run(request)
+                .thenApply(result -> toToolServiceResult(request, result));
+    }
+
+    private static List<ChatResponse> intermediateResponsesForInvocation(
+            ToolLoopRequest request, ToolLoopResult result) {
+        var responses = result.intermediateResponses();
+        // The invocation that suspended already reported the resumed response.
+        if (request.resume().isPresent() && !responses.isEmpty()) {
+            return responses.subList(1, responses.size());
+        } else {
+            return responses;
+        }
+    }
+
+    private static ToolServiceResult toToolServiceResult(ToolLoopRequest request, ToolLoopResult result) {
+        var builder = ToolServiceResult.builder()
+                .intermediateResponses(intermediateResponsesForInvocation(request, result))
+                .toolExecutions(result.toolExecutions())
+                .aggregateTokenUsage(result.aggregateTokenUsage().orElse(null))
+                .lastChatRequest(result.lastChatRequest().orElse(null));
+        ToolLoopContexts.of(result)
+                .ifPresent(contexts -> builder.toolServiceContext(contexts.finalContext())
+                        .repromptSource(request, result));
+        if (result instanceof ToolLoopResult.Completed completed) {
+            return builder.finalResponse(completed.finalResponse())
+                    .messages(completed.messages())
+                    .build();
+        } else if (result instanceof ToolLoopResult.ReturnedImmediately immediate) {
+            return builder.finalResponse(immediate.finalResponse())
+                    .lastRoundToolExecutions(immediate.lastRoundToolExecutions())
+                    .immediateToolReturn(true)
+                    .build();
+        } else if (result instanceof ToolLoopResult.Suspended suspended) {
+            return builder.finalResponse(suspended.suspendedResponse())
+                    .messages(suspended.messages())
+                    .toolApprovalRequest(suspended.toolApprovalRequest())
+                    .build();
+        } else {
+            throw new UnsupportedFeatureException(
+                    "Unsupported tool loop result: %s".formatted(result.getClass().getName()));
+        }
     }
 
     /**
@@ -1882,484 +1875,11 @@ public class ToolService {
     }
 
     /**
-     * Drives the non-blocking tool-calling loop for the {@code CompletableFuture} and reactive AI Service modes.
-     * <p>
-     * The invariants that never change across tool-calling rounds (the model invoker, memory, context, cancellation)
-     * and the accumulators shared across rounds (tool executions, intermediate responses, compensable executions) are
-     * held as fields, so each step takes only the per-round state as arguments. This keeps the loop a linear sequence
-     * of composed steps ({@link #run} -> {@link #afterToolsExecuted} -> {@link #callModelAndContinue} -> {@link #run})
-     * instead of a single deeply nested lambda.
-     */
-    private final class AsyncToolLoop {
-
-        private final AiServiceContext context;
-        private final Object memoryId;
-        private final ChatMemory chatMemory;
-        private final InvocationContext invocationContext;
-        private final CompletableFuture<?> cancellation;
-        private final Function<ChatRequest, CompletableFuture<ChatResponse>> chatModelInvoker;
-
-        private final List<ToolExecution> toolExecutions = new ArrayList<>();
-        private final List<ChatResponse> intermediateResponses = new ArrayList<>();
-        private final List<CompensableToolExecution> compensableExecutions = newCompensableExecutionsAccumulator();
-
-        private final AtomicReference<CompletableFuture<ChatResponse>> inFlightModelCall = new AtomicReference<>();
-        private volatile ChatRequest lastChatRequest;
-        // the suspended response a resume starts with, rebuilt from the history: reported only when its tools end the loop
-        private volatile ChatResponse resumedResponse;
-        // the requests of a round cancelled before its results were saved to the chat memory
-        private volatile List<ToolExecutionRequest> unsavedRoundRequests;
-
-        AsyncToolLoop(
-                AiServiceContext context,
-                Object memoryId,
-                ChatMemory chatMemory,
-                InvocationContext invocationContext,
-                CompletableFuture<?> cancellation,
-                Function<ChatRequest, CompletableFuture<ChatResponse>> chatModelInvoker) {
-            this.context = context;
-            this.memoryId = memoryId;
-            this.chatMemory = chatMemory;
-            this.invocationContext = invocationContext;
-            this.cancellation = cancellation;
-            this.chatModelInvoker = chatModelInvoker;
-            if (cancellation != null) {
-                cancellation.whenComplete((ignored, error) -> {
-                    if (cancellation.isCancelled()) {
-                        CompletableFuture<ChatResponse> current = inFlightModelCall.get();
-                        if (current != null) {
-                            current.cancel(true);
-                        }
-                    }
-                });
-            }
-        }
-
-        /**
-         * Runs one round: adds the model's message to memory, and either finishes (no tool calls) or executes the
-         * requested tools and hands off to {@link #afterToolsExecuted}. Recurses for the next round.
-         */
-        CompletableFuture<ToolServiceResult> run(
-                ChatResponse chatResponse,
-                ChatRequestParameters parameters,
-                List<ChatMessage> messages,
-                ToolServiceContext toolServiceContext,
-                TokenUsage aggregateTokenUsage,
-                int roundTripsLeft,
-                ToolExecutionRound resumedRound) {
-
-            if (isCancelled(cancellation)) {
-                return CompletableFuture.failedFuture(new CancellationException());
-            }
-
-            AiMessage aiMessage = chatResponse.aiMessage();
-
-            // a response that requests tools consumes one round, whatever the number of its calls; a final answer
-            // consumes none
-            if (aiMessage.hasToolExecutionRequests() && (roundTripsLeft == 0)) {
-                return CompletableFuture.failedFuture(runtime(
-                        "Something is wrong, exceeded %s tool calling round trips (maxToolCallingRoundTrips)",
-                        maxToolCallingRoundTrips));
-            }
-
-            if (resumedRound != null) {
-                // the suspended LLM response is already in the history, and its calls were decided; the suspended
-                // invocation reported that response, so the resume does not report it again
-                resumedResponse = chatResponse;
-                return executeCalls(
-                        chatResponse,
-                        resumedRound,
-                        parameters,
-                        toolServiceContext,
-                        aggregateTokenUsage,
-                        roundTripsLeft,
-                        messages);
-            }
-
-            ResponseTruncatedException truncatedToolCalls = truncatedToolCallsError(chatResponse, false);
-            if (truncatedToolCalls != null) {
-                return CompletableFuture.failedFuture(truncatedToolCalls);
-            }
-
-            Optional<ToolCallPolicy> policy = aiMessage.hasToolExecutionRequests()
-                    ? toolCallPolicy(toolServiceContext)
-                    : Optional.empty();
-            if (policy.isPresent()) {
-                // the calls are decided before the LLM response is stored, so that a suspended LLM response is stored
-                // with its mark
-                ToolExecutionRound round =
-                        startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar, cancellation);
-                CompletableFuture<List<ToolCallWithStatus>> decision = decideRoundAsync(
-                        round,
-                        policy.get(),
-                        aiMessage,
-                        messages,
-                        toolServiceContext,
-                        invocationContext,
-                        context.eventListenerRegistrar);
-                propagateCancellation(cancellation, decision);
-                return decision
-                        .exceptionallyCompose(error -> isCancelled(cancellation)
-                                ? CompletableFuture.failedFuture(new CancellationException())
-                                : failUndecidedRound(round, aiMessage, messages, unwrapCompletionException(error)))
-                        .thenCompose(decidedCalls -> {
-                            if (isCancelled(cancellation)) {
-                                // nobody gets a request any more: nothing may wait for approval
-                                return CompletableFuture.failedFuture(new CancellationException());
-                            }
-                            Optional<ToolApprovalRequest> suspension = toolApprovalRequest(decidedCalls, toolServiceContext);
-                            AiMessage stored =
-                                    suspension.map(suspended -> ToolApprovalMarker.mark(aiMessage, suspended)).orElse(aiMessage);
-                            return addToHistoryAsync(stored, messages).thenCompose(accumulator -> {
-                                if (suspension.isPresent() && isCancelled(cancellation) && chatMemory != null) {
-                                    // cancelled while the suspension was stored: nobody gets its request, so the calls
-                                    // get a result that says so, and nothing waits for approval
-                                    return ToolApprovalMarker.storeMissingResultsAsync(chatMemory, stored)
-                                            .handle((ignored, storeError) -> {
-                                                if (storeError != null) {
-                                                    log.warn(
-                                                            "Failed to store the results of the calls of a cancelled"
-                                                                    + " invocation",
-                                                            unwrapCompletionException(storeError));
-                                                }
-                                                return null;
-                                            })
-                                            .thenCompose(ignored ->
-                                                    CompletableFuture.failedFuture(new CancellationException()));
-                                }
-                                return suspension.isPresent()
-                                    ? CompletableFuture.completedFuture(suspendedToolServiceResult(
-                                            chatResponse,
-                                            intermediateResponses,
-                                            toolExecutions,
-                                            aggregateTokenUsage,
-                                            suspension.get(),
-                                            chatMemory == null ? accumulator : List.of(),
-                                            lastChatRequest,
-                                            toolServiceContext))
-                                    : executeCalls(
-                                            chatResponse,
-                                            round,
-                                            parameters,
-                                            toolServiceContext,
-                                            aggregateTokenUsage,
-                                            roundTripsLeft,
-                                            accumulator);
-                            });
-                        });
-            }
-
-            final List<ChatMessage> accumulator;
-            final CompletionStage<Void> aiMessageAdded;
-            if (chatMemory != null) {
-                aiMessageAdded = chatMemory.addAsync(List.of(aiMessage));
-                accumulator = messages;
-            } else {
-                List<ChatMessage> updated = new ArrayList<>(messages);
-                updated.add(aiMessage);
-                accumulator = updated;
-                aiMessageAdded = CompletableFuture.completedFuture(null);
-            }
-
-            return aiMessageAdded
-                    .thenCompose(ignored -> {
-                        if (!aiMessage.hasToolExecutionRequests()) {
-                            return CompletableFuture.completedFuture(finalToolServiceResult(
-                                    chatResponse,
-                                    intermediateResponses,
-                                    toolExecutions,
-                                    aggregateTokenUsage,
-                                    chatMemory == null ? accumulator : List.of(),
-                                    lastChatRequest,
-                                    toolServiceContext));
-                        }
-
-                        return executeCalls(
-                                chatResponse,
-                                null,
-                                parameters,
-                                toolServiceContext,
-                                aggregateTokenUsage,
-                                roundTripsLeft,
-                                accumulator);
-                    })
-                    .toCompletableFuture();
-        }
-
-        /**
-         * Executes the calls of an LLM response that is in the history, then continues the loop.
-         *
-         * @param decidedRound the round whose calls a tool call policy decided, or {@code null} without a policy
-         */
-        private CompletableFuture<ToolServiceResult> executeCalls(
-                ChatResponse chatResponse,
-                ToolExecutionRound decidedRound,
-                ChatRequestParameters parameters,
-                ToolServiceContext toolServiceContext,
-                TokenUsage aggregateTokenUsage,
-                int roundTripsLeft,
-                List<ChatMessage> accumulator) {
-            if (chatResponse != resumedResponse) {
-                intermediateResponses.add(chatResponse);
-            }
-
-            List<ToolExecutionRequest> calls = chatResponse.aiMessage().toolExecutionRequests();
-            ToolExecutionRound round = startTools(calls, toolServiceContext, decidedRound);
-            return round.completeAsync(calls)
-                    .thenCompose(outcome -> afterToolsExecuted(
-                            parameters, toolServiceContext, aggregateTokenUsage, roundTripsLeft, accumulator, outcome));
-        }
-
-        private CompletableFuture<List<ChatMessage>> addToHistoryAsync(AiMessage aiMessage, List<ChatMessage> messages) {
-            if (chatMemory != null) {
-                return chatMemory.addAsync(List.of(aiMessage)).thenApply(ignored -> messages);
-            }
-            List<ChatMessage> updated = new ArrayList<>(messages);
-            updated.add(aiMessage);
-            return CompletableFuture.completedFuture(updated);
-        }
-
-        /**
-         * Fails a round whose calls could not be decided (a fatal input guardrail failure, a failure of the policy):
-         * the LLM response is not stored, since its calls would have no results, the call that failed is reported, and
-         * the compensable tools of the earlier rounds are rolled back. No call of the round ran.
-         */
-        private CompletableFuture<List<ToolCallWithStatus>> failUndecidedRound(
-                ToolExecutionRound round, AiMessage aiMessage, List<ChatMessage> messages, Throwable error) {
-            return CompletableFuture.completedFuture(messages)
-                    .thenApply(accumulator -> {
-                        fireEventsOfFailedRound(invocationContext, round, context.eventListenerRegistrar);
-                        return accumulator;
-                    })
-                    .thenCompose(accumulator -> rollBackIfNeededAsync(
-                                    List.of(),
-                                    List.of(),
-                                    compensableExecutions,
-                                    true,
-                                    chatMemory,
-                                    accumulator,
-                                    invocationContext,
-                                    context.eventListenerRegistrar,
-                                    null,
-                                    false,
-                                    error)
-                            .handle((ignored, compensationError) -> {
-                                if (compensationError != null) {
-                                    error.addSuppressed(unwrapCompletionException(compensationError));
-                                }
-                                return null;
-                            }))
-                    .thenCompose(ignored -> CompletableFuture.failedFuture(error));
-        }
-
-        /**
-         * Starts every tool of a round on the {@linkplain #effectiveToolExecutor() effective executor}, so the
-         * model-delivery thread is never blocked. A canceled invocation starts no tool any more.
-         */
-        private ToolExecutionRound startTools(
-                List<ToolExecutionRequest> calls,
-                ToolServiceContext toolServiceContext,
-                ToolExecutionRound decidedRound) {
-            ToolExecutionRound round = (decidedRound != null)
-                    ? decidedRound
-                    : startRound(toolServiceContext, invocationContext, context.eventListenerRegistrar, cancellation);
-            Executor toolExecutor = CapturedContextSupport.restoringIn(effectiveToolExecutor(), invocationContext);
-            for (int i = 0; i < calls.size(); i++) {
-                round.startTool(i, calls.get(i), null, null, toolExecutor);
-            }
-            return round;
-        }
-
-        /**
-         * After the round's tools have executed: records their results, compensates if a tool errored, persists the
-         * results, and then either returns immediately (per {@link ReturnBehavior}) or continues via
-         * {@link #callModelAndContinue}. When a tool error fails the invocation, the results are saved too (see
-         * {@link #saveResultsOfFailedRoundAsync}), before the invocation fails.
-         */
-        private CompletableFuture<ToolServiceResult> afterToolsExecuted(
-                ChatRequestParameters parameters,
-                ToolServiceContext toolServiceContext,
-                TokenUsage aggregateTokenUsage,
-                int roundTripsLeft,
-                List<ChatMessage> accumulator,
-                ToolExecutionRound.Outcome round) {
-
-            List<ToolExecutionRoundCall> calls = ToolExecutionRound.callsOf(round);
-            Throwable firstError = round.firstError().orElse(null);
-            // set only for the first round of a resume
-            ChatResponse resumedRoundResponse = resumedResponse;
-            resumedResponse = null;
-
-            if (isCancelled(cancellation)) {
-                synchronized (compensableExecutions) {
-                    collectCompensable(calls, resultMessages(calls), compensableExecutions, invocationContext);
-                }
-                unsavedRoundRequests = round.requests();
-                return CompletableFuture.failedFuture(
-                        firstError instanceof CancellationException ? firstError : new CancellationException());
-            }
-
-            int executionsBeforeRound = toolExecutions.size();
-            ToolResultsOutcome outcome = (firstError == null)
-                    ? processToolResults(context, calls, toolExecutions, invocationContext, toolServiceContext)
-                    : processToolResultsOfFailedRound(
-                            context, round, toolExecutions, invocationContext, toolServiceContext, firstError);
-
-            return rollBackIfNeededAsync(
-                            calls,
-                            outcome.resultMessages(),
-                            compensableExecutions,
-                            outcome.anyToolErrored(),
-                            chatMemory,
-                            accumulator,
-                            invocationContext,
-                            context.eventListenerRegistrar,
-                            null,
-                            false,
-                            firstError)
-                    .handle((ignored, compensationError) -> compensationError)
-                    .thenCompose(compensationError -> {
-                        if (firstError != null) {
-                            if (compensationError != null) {
-                                addSuppressedUnlessSame(firstError, unwrapCompletionException(compensationError));
-                            }
-                            return saveResultsOfFailedRoundAsync(
-                                            chatMemory,
-                                            round,
-                                            outcome.resultMessages(),
-                                            toolServiceContext.toolExecutors(),
-                                            firstError)
-                                    .thenCompose(ignored -> CompletableFuture.<ToolServiceResult>failedFuture(firstError));
-                        }
-                        if (compensationError != null) {
-                            return CompletableFuture.<ToolServiceResult>failedFuture(
-                                    unwrapCompletionException(compensationError));
-                        }
-
-                        if (isCancelled(cancellation)) {
-                            unsavedRoundRequests = round.requests();
-                            return CompletableFuture.failedFuture(new CancellationException());
-                        }
-
-                        return persistToolResultsAndResolveMessages(
-                                        context, chatMemory, accumulator, outcome.resultMessages(), invocationContext)
-                                .thenCompose(nextMessages -> {
-                                    if (isCancelled(cancellation)) {
-                                        return CompletableFuture.failedFuture(
-                                                new CancellationException());
-                                    }
-                                    if (shouldReturnImmediately(outcome.anyToolErrored(), outcome.returnBehaviors())) {
-                                        if (resumedRoundResponse != null) {
-                                            // the suspended LLM response, rebuilt from the history, is the response the
-                                            // tools returned for
-                                            intermediateResponses.add(resumedRoundResponse);
-                                        }
-                                        return CompletableFuture.completedFuture(immediateToolServiceResult(
-                                                intermediateResponses,
-                                                toolExecutions,
-                                                toolExecutions.subList(executionsBeforeRound, toolExecutions.size()),
-                                                aggregateTokenUsage,
-                                                lastChatRequest,
-                                                toolServiceContext));
-                                    }
-                                    return callModelAndContinue(
-                                            parameters,
-                                            toolServiceContext,
-                                            aggregateTokenUsage,
-                                            roundTripsLeft,
-                                            resultsOf(round),
-                                            nextMessages);
-                                })
-                                .toCompletableFuture();
-                    });
-        }
-
-        /**
-         * Wraps the loop so that a cancellation rolls back every compensable tool that had already executed
-         * successfully (across all rounds) before the {@link CancellationException} is surfaced - the "drain the
-         * round, then roll back" contract. Individual rounds only accumulate their compensable tools; this single
-         * handler runs their compensating actions, whether the cancellation arrived mid-round or between rounds. A
-         * failure of the rollback is logged, as the invocation was cancelled and there is nobody to report it to.
-         */
-        CompletableFuture<ToolServiceResult> withCancellationCompensation(CompletableFuture<ToolServiceResult> result) {
-            return result.exceptionallyCompose(error -> {
-                Throwable cause = unwrapCompletionException(error);
-                if (compensateOnToolErrors
-                        && cause instanceof CancellationException
-                        && compensableExecutions != null
-                        && !compensableExecutions.isEmpty()) {
-                    return compensateOnCancellationAsync(
-                                    null,
-                                    unsavedRoundRequests,
-                                    compensableExecutions,
-                                    chatMemory,
-                                    null,
-                                    invocationContext,
-                                    context.eventListenerRegistrar)
-                            .handle((ignored, rollbackError) -> {
-                                if (rollbackError != null) {
-                                    log.warn(
-                                            "Failed to roll back the tools after the invocation was cancelled",
-                                            unwrapCompletionException(rollbackError));
-                                }
-                                return null;
-                            })
-                            .thenCompose(ignored -> CompletableFuture.failedFuture(cause));
-                }
-                return CompletableFuture.failedFuture(error);
-            });
-        }
-
-        /**
-         * Builds the next chat request, re-invokes the model without blocking, and recurses into {@link #run} for the
-         * next round.
-         */
-        private CompletableFuture<ToolServiceResult> callModelAndContinue(
-                ChatRequestParameters parameters,
-                ToolServiceContext toolServiceContext,
-                TokenUsage aggregateTokenUsage,
-                int roundTripsLeft,
-                Collection<ToolExecutionResult> toolResults,
-                List<ChatMessage> nextMessages) {
-
-            NextChatRequest next = prepareNextChatRequest(
-                    context, memoryId, nextMessages, invocationContext, toolServiceContext, toolResults, parameters);
-
-            lastChatRequest = next.chatRequest();
-            CompletableFuture<ChatResponse> nextModelCall = CurrentInvocation.callWith(
-                    invocationContext, () -> chatModelInvoker.apply(next.chatRequest()));
-            inFlightModelCall.set(nextModelCall);
-            if (isCancelled(cancellation)) {
-                nextModelCall.cancel(true);
-            }
-            return nextModelCall.thenCompose(nextChatResponse -> {
-                fireResponseReceivedEvent(
-                        next.chatRequest(), nextChatResponse, invocationContext, context.eventListenerRegistrar);
-                return run(
-                        nextChatResponse,
-                        next.parameters(),
-                        next.messages(),
-                        next.toolServiceContext(),
-                        TokenUsage.sum(aggregateTokenUsage, nextChatResponse.metadata().tokenUsage()),
-                        roundTripsLeft - 1,
-                        null);
-            });
-        }
-    }
-
-    private static boolean isCancelled(CompletableFuture<?> cancellation) {
-        return cancellation != null && cancellation.isCancelled();
-    }
-
-    /**
      * Per-round bookkeeping shared by every AI Service mode (sync, {@code CompletableFuture}, {@code TokenStream},
      * reactive {@code Flow.Publisher}): for each executed tool it records a {@link ToolExecution}, fires the
      * {@link ToolExecutedEvent}, collects the tool-result message (in request order), and accumulates
-     * {@code anyToolErrored} + the per-tool {@link ReturnBehavior}s. This bookkeeping is intentionally free of
-     * memory I/O — persisting the collected result messages (synchronously or composed) is left to each mode via
-     * {@link #persistToolResultsAndResolveMessages} / {@link #persistToolResultsAndResolveMessagesSync}, so memory
-     * work happens on the appropriate thread. The tool <i>execution</i> itself and the delivery of intermediate
-     * responses are likewise left to each mode.
+     * {@code anyToolErrored} and the per-tool {@link ReturnBehavior}s. The caller runs the tools, delivers
+     * intermediate responses and persists the collected result messages.
      * <p>
      * The calls are known by their requests and results only. A tool is compensable here when it has a
      * {@code @CompensateFor} method, or when its {@link AiServiceTool} in {@code toolServiceContext} has a
@@ -2624,10 +2144,8 @@ public class ToolService {
     }
 
     /**
-     * Persists the tool-result messages and resolves the messages to send in the next request — the memory-touching
-     * counterpart to {@link #processToolResults}, kept out of that shared bookkeeping so that each AI Service mode
-     * can perform the memory I/O on the appropriate thread (synchronously for the sync/{@code TokenStream} modes,
-     * composed for the {@code CompletableFuture}/reactive modes).
+     * Persists tool results asynchronously and resolves the messages for the next model request.
+     * Callers managing individual rounds use this after {@link #processToolResults}.
      * <p>
      * When {@code chatMemory} is {@code null}, the result messages are appended to {@code accumulator} and that
      * list is returned. When present, each result message is added to memory (sequentially, never concurrently, so
@@ -2697,9 +2215,8 @@ public class ToolService {
     }
 
     /**
-     * Blocking counterpart of {@link #persistToolResultsAndResolveMessages} for the synchronous and
-     * {@code TokenStream} AI Service modes, which use the synchronous {@link ChatMemory} methods (so a memory
-     * backed by a blocking store that only implements the synchronous methods keeps working).
+     * Blocking counterpart of {@link #persistToolResultsAndResolveMessages} for callers such as
+     * {@code TokenStream} that use the synchronous {@link ChatMemory} methods.
      *
      * @since 1.20.0
      */
@@ -2735,7 +2252,7 @@ public class ToolService {
     }
 
     /**
-     * Builds the next round's {@link ChatRequest}, shared by every AI Service mode: given the already-resolved
+     * Builds the next round's {@link ChatRequest} for callers managing individual rounds. Given the resolved
      * {@code messages} to send (see {@link #resolveMessagesForNextRequest}), it refreshes dynamic tool providers,
      * folds in any tools found by tool search, overrides the tool specifications on the carried-forward
      * {@code parameters}, which default to the {@link ToolServiceContext#requestParametersAfterTools()} of the
@@ -2823,53 +2340,6 @@ public class ToolService {
         fireRequestIssuedEvent(chatRequest, invocationContext, context.eventListenerRegistrar);
 
         return new NextChatRequest(chatRequest, messages, toolServiceContext, parameters);
-    }
-
-    /**
-     * @param lastRoundToolExecutions the tool executions of the LLM response that ended the loop
-     * @param toolServiceContext      the context of the tools when the loop ended
-     */
-    private static ToolServiceResult immediateToolServiceResult(
-            List<ChatResponse> intermediateResponses,
-            List<ToolExecution> toolExecutions,
-            List<ToolExecution> lastRoundToolExecutions,
-            TokenUsage aggregateTokenUsage,
-            ChatRequest lastChatRequest,
-            ToolServiceContext toolServiceContext) {
-        ChatResponse finalResponse = intermediateResponses.remove(intermediateResponses.size() - 1);
-        return ToolServiceResult.builder()
-                .intermediateResponses(intermediateResponses)
-                .finalResponse(finalResponse)
-                .toolExecutions(toolExecutions)
-                .lastRoundToolExecutions(lastRoundToolExecutions)
-                .aggregateTokenUsage(aggregateTokenUsage)
-                .immediateToolReturn(true)
-                .lastChatRequest(lastChatRequest)
-                .toolServiceContext(toolServiceContext)
-                .build();
-    }
-
-    /**
-     * @param messages the conversation the loop ended with, final response included, when there is no chat memory
-     *                 to hold it (empty otherwise). Output guardrails need it to retry or reprompt.
-     */
-    private static ToolServiceResult finalToolServiceResult(
-            ChatResponse finalResponse,
-            List<ChatResponse> intermediateResponses,
-            List<ToolExecution> toolExecutions,
-            TokenUsage aggregateTokenUsage,
-            List<ChatMessage> messages,
-            ChatRequest lastChatRequest,
-            ToolServiceContext toolServiceContext) {
-        return ToolServiceResult.builder()
-                .intermediateResponses(intermediateResponses)
-                .finalResponse(finalResponse)
-                .toolExecutions(toolExecutions)
-                .aggregateTokenUsage(aggregateTokenUsage)
-                .messages(messages)
-                .lastChatRequest(lastChatRequest)
-                .toolServiceContext(toolServiceContext)
-                .build();
     }
 
     public record ToolResultsOutcome(
@@ -4276,50 +3746,6 @@ public class ToolService {
                 .build());
     }
 
-    private void fireResponseReceivedEvent(
-            ChatRequest chatRequest,
-            ChatResponse chatResponse,
-            InvocationContext invocationContext,
-            AiServiceListenerRegistrar listenerRegistrar) {
-
-        listenerRegistrar.fireEvent(AiServiceResponseReceivedEvent.builder()
-                .invocationContext(invocationContext)
-                .request(chatRequest)
-                .response(chatResponse)
-                .build());
-    }
-
-    /**
-     * Executes the tool calls of {@code aiMessage}, which is already in the history ({@code chatMemory}, or {@code
-     * messages} without a memory), and reports the calls as they were executed, their results and the messages for the
-     * rest of the round. When a call fails with an exception that ends the invocation, the round is failed first (see
-     * {@link ToolExecutionRound#failBeforeRethrow}), so that the compensable tools are rolled back before the exception
-     * is thrown.
-     */
-    private ToolExecutionRound.Outcome executeTools(
-            AiMessage aiMessage,
-            ToolServiceContext toolServiceContext,
-            List<CompensableToolExecution> compensableExecutions,
-            ChatMemory chatMemory,
-            List<ChatMessage> messages,
-            InvocationContext invocationContext,
-            AiServiceListenerRegistrar listenerRegistrar,
-            ToolExecutionRound decidedRound) {
-        var toolRequests = aiMessage.toolExecutionRequests();
-        var round = (decidedRound != null)
-                ? decidedRound
-                : startRound(toolServiceContext, invocationContext, listenerRegistrar);
-        // when there is only one tool to execute, it doesn't make sense to do it in a separate thread
-        Optional<Throwable> errorToRethrow = ((executor != null) && (toolRequests.size() > 1))
-                ? executeConcurrently(toolRequests, round, invocationContext)
-                : executeSequentially(toolRequests, round);
-        errorToRethrow.ifPresent(error -> {
-            round.failBeforeRethrow(toolRequests, error, compensableExecutions, chatMemory, messages);
-            throwUnchecked(error);
-        });
-        return round.complete();
-    }
-
     /**
      * Runs the calls synchronously and leaves failure handling and compensation to the runner.
      * The caller checks cancellation before processing the outcome, including its first error.
@@ -4349,13 +3775,6 @@ public class ToolService {
             executeSequentially(calls, round);
         }
         return round.buildSettledOutcome();
-    }
-
-    private static void throwUnchecked(Throwable error) {
-        if (error instanceof Error e) {
-            throw e;
-        }
-        throw (RuntimeException) error;
     }
 
     /**
@@ -4715,63 +4134,19 @@ public class ToolService {
     }
 
     /**
-     * Executes the calls of a round concurrently on the {@code executor} and waits for all of them, also when some
-     * fail.
-     *
-     * @return the failure to rethrow: the first failure of a call, in the order of the LLM, wrapped in a
-     *         {@link RuntimeException} when it is a checked exception; empty when no call failed
+     * Executes the calls of a round one after the other until a call fails or the round is canceled.
      */
-    private Optional<Throwable> executeConcurrently(
-            List<ToolExecutionRequest> toolRequests, ToolExecutionRound round, InvocationContext invocationContext) {
-        Executor toolExecutor = CapturedContextSupport.restoringIn(executor, invocationContext);
-        // a call that the executor rejects fails like a call that threw, and the other calls still run
-        List<CompletableFuture<GuardedToolExecution>> futures = new ArrayList<>();
-        for (int i = 0; i < toolRequests.size(); i++) {
-            futures.add(round.executeToolAsync(i, toolRequests.get(i), null, null, toolExecutor));
-        }
-
-        // The round records the failure of every call (ToolExecutionRound#executeToolAsync), and reports each one with
-        // its own ToolExecutedEvent (ToolExecutionRound#failBeforeRethrow). Only the first failure, in the order of the
-        // LLM, is rethrown; the others are not attached to it.
-        Throwable firstError = null;
-        for (CompletableFuture<GuardedToolExecution> future : futures) {
-            try {
-                future.get();
-            } catch (ExecutionException e) {
-                if (e.getCause() instanceof VirtualMachineError vmError) {
-                    throw vmError;
-                }
-                firstError = (firstError != null) ? firstError : e.getCause();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new RuntimeException(e);
-            }
-        }
-
-        return Optional.ofNullable(firstError)
-                .map(error -> (error instanceof RuntimeException) ? error : new RuntimeException(error));
-    }
-
-    /**
-     * Executes the calls of a round one after the other, up to the first one that fails: the calls after it are not
-     * executed.
-     *
-     * @return the failure of the call that failed, as it was thrown; empty when no call failed
-     */
-    private static Optional<Throwable> executeSequentially(
-            List<ToolExecutionRequest> toolRequests, ToolExecutionRound round) {
-        Throwable error = null;
-        // Only the runner supplies a cancellation signal. Legacy blocking and resume rounds have none.
-        for (int i = 0; (i < toolRequests.size()) && (error == null) && !round.isCancelled(); i++) {
+    private static void executeSequentially(List<ToolExecutionRequest> toolRequests, ToolExecutionRound round) {
+        for (int i = 0; (i < toolRequests.size()) && !round.isCancelled(); i++) {
             try {
                 round.executeTool(i, toolRequests.get(i), null, null);
             } catch (VirtualMachineError e) {
                 throw e;
             } catch (RuntimeException | Error e) {
-                error = e;
+                // The round recorded the failure. Leave the remaining calls unstarted.
+                break;
             }
         }
-        return Optional.ofNullable(error);
     }
 
     /**

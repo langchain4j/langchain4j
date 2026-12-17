@@ -1004,7 +1004,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                             .chatExecutor(ToolAwareRepromptExecutor.wrap(
                                     chatExecutor,
                                     context,
-                                    invocationContext.chatMemoryId(),
+                                    null,
                                     chatRequest.parameters(),
                                     invocationContext,
                                     toolServiceContext,
@@ -1053,9 +1053,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     /**
      * Performs a single, blocking model call against the configured
      * {@link dev.langchain4j.model.chat.StreamingChatModel}, exposing it as a plain synchronous call so that
-     * {@code executeInferenceAndToolsLoop} can drive the tool loop on a streaming-only AI Service. This is
-     * intentionally a raw model call and does not fire request/response events — those are fired by
-     * {@code executeInferenceAndToolsLoop} itself, mirroring the synchronous path.
+     * the runner can resolve tools requested during a reprompt. The runner fires the request and response events.
      */
     private ChatResponse executeSynchronously(ChatRequest request) {
         CompletableFuture<ChatResponse> future = new CompletableFuture<>();

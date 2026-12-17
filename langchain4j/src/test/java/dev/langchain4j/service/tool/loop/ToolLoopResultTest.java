@@ -170,6 +170,26 @@ class ToolLoopResultTest {
     }
 
     @Test
+    void a_copy_of_a_runner_result_keeps_the_tools_for_a_reprompt() {
+        var model = new ScriptedModel(answer, answer);
+        var runner = ToolLoopRunner.instance();
+        var original = model.requestBuilder(ToolLoopConfig.builder().build(), ToolLoopExecutionProfile.sync())
+                .build();
+        var completed = (ToolLoopResult.Completed) runner.run(original).join();
+        var copy = completed.toBuilder().build();
+        var reprompt = original.toBuilder()
+                .firstRequest(null)
+                .firstResponse(ScriptedModel.responseWithToolCalls(ScriptedModel.toolCall("1", "weather")))
+                .staticToolResolver(null)
+                .reusingToolsOf(copy)
+                .build();
+
+        var result = runner.run(reprompt).join();
+
+        assertThat(result.toolExecutions()).singleElement().returns("rain", ToolExecution::result);
+    }
+
+    @Test
     void derives_the_aggregate_answer_without_changing_the_final_response() {
         var result = ToolLoopResult.Completed.builder()
                 .intermediateResponses(List.of(tools))

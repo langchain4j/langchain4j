@@ -34,10 +34,12 @@ import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolProviderRequest;
 import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.search.ToolSearchRequest;
 import dev.langchain4j.service.tool.search.ToolSearchResult;
+import dev.langchain4j.service.tool.search.ToolSearchService;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import dev.langchain4j.service.tool.search.simple.SimpleToolSearchStrategy;
 import java.util.ArrayList;
@@ -285,7 +287,8 @@ class ToolLoopRunnerTest {
         assertThat(result.lastRoundToolExecutions())
                 .extracting(ToolExecution::result)
                 .containsExactly("rain", "done");
-        assertThat(RunnerResult.initialToolsOf(result.toBuilder().build())).isEmpty();
+        assertThat(RunnerResult.initialToolsOf(result.toBuilder().build()))
+                .containsSame(RunnerResult.initialToolsOf(result).orElseThrow());
         assertThat(RunnerResult.initialToolsOf(result).orElseThrow().context().tools())
                 .containsOnlyKeys("weather");
         assertThat(memory.messages())
@@ -450,12 +453,56 @@ class ToolLoopRunnerTest {
         assertThat(model.requests).extracting(ChatRequest::toolSpecifications).containsExactly(tools, tools);
     }
 
-    @ParameterizedTest(name = "search configured on reprompt = {0}")
-    @ValueSource(booleans = {true, false})
-    void search_exposes_found_tools_on_later_requests_and_a_reprompt_keeps_only_the_search_tool(
-            boolean hasSearchStrategy) {
-        var search = ToolSpecification.builder().name("search").build();
-        var strategy = new ToolSearchStrategy() {
+    @Test
+    void a_prepared_first_response_keeps_search_executors_and_refreshes_providers_only_for_the_follow_up() {
+        var model = new ScriptedModel(ANSWER);
+        var searchTool = searchToolSpecification();
+        var search = new ToolSearchService(weatherSearchStrategy(searchTool));
+        var service = new ToolService();
+        service.toolSearchService(search);
+        var refreshes = new ArrayList<List<ChatMessage>>();
+        var prepared = service.createContextForLoop(
+                List.of(WEATHER),
+                List.of(input -> {
+                    refreshes.add(input.messages());
+                    return new ToolProviderResult(List.of());
+                }),
+                FIRST.messages(),
+                model.invocation);
+        var config = defaults.toBuilder()
+                .toolCallPolicy(ToolCallPolicy.requireApprovalFor("search"))
+                .build();
+        var request = ToolLoopContexts.withPreparedTools(ToolLoopRequest.builder(config), prepared, search)
+                .invocationContext(model.invocation)
+                .executionProfile(profile)
+                .modelInvoker(model)
+                .methodKey("forecast")
+                .messages(FIRST.messages())
+                .firstResponse(responseWithToolCalls(toolCall("1", "search")))
+                .build();
+
+        var result = runner.run(request).join();
+
+        assertThat(request.staticToolResolver()).isEmpty();
+        assertThat(result.toolExecutions())
+                .singleElement()
+                .returns("found", ToolExecution::result)
+                .returns(false, ToolExecution::hasFailed);
+        assertThat(model.requests).hasSize(1);
+        var followUp = model.requests.get(0);
+        assertThat(refreshes).containsExactly(FIRST.messages(), followUp.messages());
+        assertThat(followUp.toolSpecifications()).containsExactly(searchTool, WEATHER.toolSpecification());
+        assertThat(RunnerResult.initialToolsOf(result))
+                .flatMap(InitialTools::search)
+                .containsSame(search);
+    }
+
+    private static ToolSpecification searchToolSpecification() {
+        return ToolSpecification.builder().name("search").build();
+    }
+
+    private static ToolSearchStrategy weatherSearchStrategy(ToolSpecification search) {
+        return new ToolSearchStrategy() {
             @Override
             public List<ToolSpecification> getToolSearchTools(InvocationContext context) {
                 return List.of(search);
@@ -467,6 +514,14 @@ class ToolLoopRunnerTest {
                 return new ToolSearchResult(List.of("weather"), "found");
             }
         };
+    }
+
+    @ParameterizedTest(name = "search configured on reprompt = {0}")
+    @ValueSource(booleans = {true, false})
+    void search_exposes_found_tools_on_later_requests_and_a_reprompt_keeps_only_the_search_tool(
+            boolean hasSearchStrategy) {
+        var search = searchToolSpecification();
+        var strategy = weatherSearchStrategy(search);
         var config = defaults.toBuilder()
                 .toolSearchStrategy(strategy)
                 .toolCallPolicy(ToolCallPolicy.requireApprovalFor("search"))

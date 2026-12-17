@@ -77,7 +77,11 @@ final class CanceledRunCleanup {
                     .thenComposeAsync(ignored -> storeResultsAndRollBackCanceledRound(executor), executor)
                     .whenComplete((ignored, failure) -> {
                         if (failure != null) {
-                            prepareCancellationFailureLog(failure).log("Failed to clean up tools after cancellation");
+                            prepareCancellationFailureLog(failure)
+                                    .log(
+                                            needsRollback
+                                                    ? "Failed to roll back the tools after the invocation was cancelled"
+                                                    : "Failed to clean up tools after cancellation");
                         }
                     });
         }
