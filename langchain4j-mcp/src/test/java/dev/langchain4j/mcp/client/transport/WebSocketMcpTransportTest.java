@@ -10,6 +10,8 @@ import static org.mockito.Mockito.when;
 
 import dev.langchain4j.mcp.client.transport.websocket.WebSocketMcpTransport;
 import dev.langchain4j.mcp.protocol.McpPingRequest;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.net.ServerSocket;
@@ -191,8 +193,9 @@ class WebSocketMcpTransportTest {
 
     @Test
     void protocolErrorShouldFailInFlightRequestClearConnectionAndNotifyFailure() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
         try (ServerSocket server = new ServerSocket(0)) {
-            WebSocketMcpTransport transport = transportConnectingTo(server);
+            WebSocketMcpTransport transport = transportConnectingTo(server, executor);
             Map<Long, CompletableFuture<String>> pending = new ConcurrentHashMap<>();
             McpOperationHandler handler = operationHandler(pending, transport);
             CountDownLatch failureLatch = new CountDownLatch(1);
@@ -206,6 +209,8 @@ class WebSocketMcpTransportTest {
 
                 CompletableFuture<String> inFlight = transport.sendRequest(new McpPingRequest(1L));
                 assertThat(pending).containsKey(1L);
+                assertThat(readClientTextMessage(connection)).contains("\"method\":\"ping\"");
+                executor.submit(() -> {}).get(5, TimeUnit.SECONDS);
 
                 sendInvalidFrame(connection);
 
@@ -220,19 +225,24 @@ class WebSocketMcpTransportTest {
             } finally {
                 transport.close();
             }
+        } finally {
+            executor.shutdownNow();
         }
     }
 
     @Test
     void protocolErrorWithoutFailureCallbackShouldFailInFlightRequestAndClearConnection() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
         try (ServerSocket server = new ServerSocket(0)) {
-            WebSocketMcpTransport transport = transportConnectingTo(server);
+            WebSocketMcpTransport transport = transportConnectingTo(server, executor);
             Map<Long, CompletableFuture<String>> pending = new ConcurrentHashMap<>();
             McpOperationHandler handler = operationHandler(pending, transport);
 
             try (Socket connection = connect(transport, server, handler)) {
                 CompletableFuture<String> inFlight = transport.sendRequest(new McpPingRequest(1L));
                 assertThat(pending).containsKey(1L);
+                assertThat(readClientTextMessage(connection)).contains("\"method\":\"ping\"");
+                executor.submit(() -> {}).get(5, TimeUnit.SECONDS);
 
                 sendInvalidFrame(connection);
 
@@ -249,12 +259,15 @@ class WebSocketMcpTransportTest {
                 CompletableFuture<Socket> reconnected = CompletableFuture.supplyAsync(() -> acceptHandshake(server));
                 CompletableFuture<String> retried = transport.sendRequest(new McpPingRequest(2L));
                 try (Socket replacementConnection = reconnected.get(5, TimeUnit.SECONDS)) {
+                    assertThat(readClientTextMessage(replacementConnection)).contains("\"method\":\"ping\"");
                     assertThat(retried.isDone()).isFalse();
                     assertThat(webSocketRef(transport).get()).isNotNull();
                 }
             } finally {
                 transport.close();
             }
+        } finally {
+            executor.shutdownNow();
         }
     }
 
@@ -387,6 +400,50 @@ class WebSocketMcpTransportTest {
             connection.getOutputStream().flush();
         } catch (IOException e) {
             // the client has already dropped this connection, so there is nobody to receive the frame
+        }
+    }
+
+    private static String readClientTextMessage(Socket connection) throws IOException {
+        int previousTimeout = connection.getSoTimeout();
+        connection.setSoTimeout(5_000);
+        try {
+            DataInputStream in = new DataInputStream(connection.getInputStream());
+            ByteArrayOutputStream message = new ByteArrayOutputStream();
+            boolean fin;
+            do {
+                int b0 = in.readUnsignedByte();
+                int b1 = in.readUnsignedByte();
+                fin = (b0 & 0x80) != 0;
+                int opcode = b0 & 0x0F;
+                boolean masked = (b1 & 0x80) != 0;
+                long payloadLen = b1 & 0x7F;
+                if (payloadLen == 126) {
+                    payloadLen = in.readUnsignedShort();
+                } else if (payloadLen == 127) {
+                    payloadLen = in.readLong();
+                }
+                if (payloadLen < 0 || payloadLen > 1024 * 1024) {
+                    throw new IOException("Unexpected WebSocket payload length: " + payloadLen);
+                }
+                byte[] maskKey = new byte[4];
+                if (masked) {
+                    in.readFully(maskKey);
+                }
+                byte[] payload = new byte[(int) payloadLen];
+                in.readFully(payload);
+                if (masked) {
+                    for (int i = 0; i < payload.length; i++) {
+                        payload[i] ^= maskKey[i & 3];
+                    }
+                }
+                if (opcode != 0x0 && opcode != 0x1) {
+                    throw new IOException("Expected text/continuation frame, got opcode " + opcode);
+                }
+                message.write(payload);
+            } while (!fin);
+            return message.toString(StandardCharsets.UTF_8);
+        } finally {
+            connection.setSoTimeout(previousTimeout);
         }
     }
 
