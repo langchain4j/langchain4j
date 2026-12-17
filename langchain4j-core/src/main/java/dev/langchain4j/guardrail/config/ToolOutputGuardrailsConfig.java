@@ -7,8 +7,9 @@ import java.util.ServiceLoader;
 /**
  * Configuration specifically for tool output guardrails.
  * <p>
- *     The default configuration has no settings: unlike {@link OutputGuardrailsConfig}, it has no maximum number of
- *     retries, because tool guardrails are not retried.
+ *     Unlike {@link OutputGuardrailsConfig}, a failure does not reprompt the LLM: the failure message is the result the
+ *     LLM gets. Only an idempotent tool (see {@link dev.langchain4j.agent.tool.Tool#idempotent()}) can run again, up to
+ *     {@link #maxAttempts()} times.
  *     Frameworks that extend this library (like Quarkus or Spring) may provide their own implementations of this configuration.
  * </p>
  *
@@ -16,6 +17,34 @@ import java.util.ServiceLoader;
  */
 @Experimental
 public interface ToolOutputGuardrailsConfig extends GuardrailsConfig {
+
+    /**
+     * Default value of {@link #maxAttempts()}: the tool runs once, a failure is not retried.
+     */
+    int MAX_ATTEMPTS_DEFAULT = 1;
+
+    /**
+     * Returns the maximum number of times an idempotent tool runs for one tool call, including the first run, when a
+     * non-fatal output guardrail failure rejects its result. The tool runs again with the same call, and the output
+     * guardrails check the new result. When the last run is still rejected, the failure message is the result the LLM
+     * gets, as without retries.
+     * <p>
+     *     Only a tool marked idempotent ({@link dev.langchain4j.agent.tool.ToolSpecification#METADATA_IDEMPOTENT} in
+     *     its metadata, set by {@link dev.langchain4j.agent.tool.Tool#idempotent()}) runs again. A fatal failure, a
+     *     rewrite and a failure of an input guardrail (the tool did not run) are never retried.
+     * </p>
+     * A value of {@code 1} or less disables retries. The default is {@link #MAX_ATTEMPTS_DEFAULT}.
+     * <p>
+     *     This is a default method, so implementations written before it was added keep working: they return
+     *     {@link #MAX_ATTEMPTS_DEFAULT} and never retry.
+     * </p>
+     *
+     * @return the maximum number of runs of an idempotent tool for one call, including the first one
+     */
+    default int maxAttempts() {
+        return MAX_ATTEMPTS_DEFAULT;
+    }
+
     /**
      * Gets a builder instance for building {@link ToolOutputGuardrailsConfig} instances: the builder of the first
      * {@link ToolOutputGuardrailsConfigBuilderFactory} that {@link ServiceLoader} finds, looked up
@@ -38,5 +67,21 @@ public interface ToolOutputGuardrailsConfig extends GuardrailsConfig {
      * @since 1.25.0
      */
     @Experimental
-    interface ToolOutputGuardrailsConfigBuilder extends GuardrailsConfigBuilder<ToolOutputGuardrailsConfig> {}
+    interface ToolOutputGuardrailsConfigBuilder extends GuardrailsConfigBuilder<ToolOutputGuardrailsConfig> {
+        /**
+         * Sets the maximum number of times an idempotent tool runs for one tool call, including the first run.
+         * <p>
+         *     The default implementation uses {@link ToolOutputGuardrailsConfig#MAX_ATTEMPTS_DEFAULT} if not set.
+         * </p>
+         * @param maxAttempts The maximum number of runs, including the first one
+         * @return This builder
+         * @throws UnsupportedOperationException if this builder does not support it; the default method throws, so
+         *         builders written before this method was added keep compiling
+         * @see ToolOutputGuardrailsConfig#maxAttempts()
+         */
+        default ToolOutputGuardrailsConfigBuilder maxAttempts(int maxAttempts) {
+            throw new UnsupportedOperationException(
+                    "This ToolOutputGuardrailsConfigBuilder does not support maxAttempts");
+        }
+    }
 }
