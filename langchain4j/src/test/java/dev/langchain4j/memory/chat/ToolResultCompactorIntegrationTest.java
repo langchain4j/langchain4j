@@ -13,18 +13,15 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.model.TokenCountEstimator;
-
-import org.junit.jupiter.api.Test;
-
 import java.util.List;
+import org.junit.jupiter.api.Test;
 
 class ToolResultCompactorIntegrationTest {
 
     @Test
     void should_compact_tool_results_in_message_window_memory() {
-        ToolResultCompactor compactor = ToolResultCompactor.builder()
-                .keepLastResults(1)
-                .build();
+        ToolResultCompactor compactor =
+                ToolResultCompactor.builder().keepLastResults(1).build();
 
         ChatMemory memory = MessageWindowChatMemory.builder()
                 .maxMessages(100)
@@ -32,11 +29,14 @@ class ToolResultCompactorIntegrationTest {
                 .build();
 
         memory.add(userMessage("find data"));
-        memory.add(aiMessage(ToolExecutionRequest.builder().id("1").name("search").build()));
+        memory.add(
+                aiMessage(ToolExecutionRequest.builder().id("1").name("search").build()));
         memory.add(toolExecutionResultMessage("1", "search", "big result 1"));
-        memory.add(aiMessage(ToolExecutionRequest.builder().id("2").name("search").build()));
+        memory.add(
+                aiMessage(ToolExecutionRequest.builder().id("2").name("search").build()));
         memory.add(toolExecutionResultMessage("2", "search", "big result 2"));
-        memory.add(aiMessage(ToolExecutionRequest.builder().id("3").name("search").build()));
+        memory.add(
+                aiMessage(ToolExecutionRequest.builder().id("3").name("search").build()));
         memory.add(toolExecutionResultMessage("3", "search", "big result 3"));
 
         List<ChatMessage> messages = memory.messages();
@@ -59,9 +59,8 @@ class ToolResultCompactorIntegrationTest {
         when(estimator.estimateTokenCountInMessages(any())).thenReturn(100);
         when(estimator.estimateTokenCountInMessage(any())).thenReturn(10);
 
-        ToolResultCompactor compactor = ToolResultCompactor.builder()
-                .keepLastResults(1)
-                .build();
+        ToolResultCompactor compactor =
+                ToolResultCompactor.builder().keepLastResults(1).build();
 
         ChatMemory memory = TokenWindowChatMemory.builder()
                 .maxTokens(10000, estimator)
@@ -69,9 +68,11 @@ class ToolResultCompactorIntegrationTest {
                 .build();
 
         memory.add(userMessage("find data"));
-        memory.add(aiMessage(ToolExecutionRequest.builder().id("1").name("search").build()));
+        memory.add(
+                aiMessage(ToolExecutionRequest.builder().id("1").name("search").build()));
         memory.add(toolExecutionResultMessage("1", "search", "very large result data 1"));
-        memory.add(aiMessage(ToolExecutionRequest.builder().id("2").name("search").build()));
+        memory.add(
+                aiMessage(ToolExecutionRequest.builder().id("2").name("search").build()));
         memory.add(toolExecutionResultMessage("2", "search", "very large result data 2"));
 
         List<ChatMessage> messages = memory.messages();
@@ -125,9 +126,7 @@ class ToolResultCompactorIntegrationTest {
 
     @Test
     void without_compactor_memory_behaves_normally() {
-        ChatMemory memory = MessageWindowChatMemory.builder()
-                .maxMessages(5)
-                .build();
+        ChatMemory memory = MessageWindowChatMemory.builder().maxMessages(5).build();
 
         memory.add(userMessage("hi"));
         memory.add(aiMessage(ToolExecutionRequest.builder().id("1").name("tool").build()));

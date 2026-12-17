@@ -3,7 +3,6 @@ package dev.langchain4j.memory.chat;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
