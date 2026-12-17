@@ -928,6 +928,10 @@ When both a name and a description are needed, use named attributes:
 void getWeather(@P(name = "city", description = "The city name") String city) { ... }
 ```
 
+Each parameter exposed to the model must have a unique name within its tool.
+For example, a route tool should use separate names such as `origin` and `destination`.
+If two parameters resolve to the same name, building the tool specification throws an `IllegalArgumentException`.
+
 ### `@Description`
 The description of classes and fields can be specified using the `@Description` annotation:
 
