@@ -241,8 +241,7 @@ class AgenticScopeChatMemoryRecordTest {
                     }
                     : new Class<?>[] {agent.type(), InternalAgent.class, AgenticScopeOwner.class},
             (proxy, method, args) -> method.getDeclaringClass() == InternalAgent.class
-                            && method.getName().contains("ChatMemory")
-                            && !method.getName().equals("allowChatMemory")
+                            && method.getName().equals("chatMemoryRestorers")
                     ? InvocationHandler.invokeDefault(proxy, method, args)
                     : ((InvocationHandler) agent).invoke(proxy, method, args));
 

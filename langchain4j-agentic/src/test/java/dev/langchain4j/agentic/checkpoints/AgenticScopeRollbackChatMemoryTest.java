@@ -192,6 +192,27 @@ class AgenticScopeRollbackChatMemoryTest {
         assertThat(scope.contextAsConversation()).contains("three").doesNotContain("two");
     }
 
+    @Test
+    void rollback_does_not_write_a_recorded_conversation_into_a_chat_memory_shared_by_all_the_scopes() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+        MockChatModel model = model();
+        Conversation conversation = conversationWith(assistant(model, inTheJvm()), store);
+        conversation.ask(MEMORY_ID, "one");
+        conversation.ask(MEMORY_ID, "two");
+        // the same agentic system, after its assistant was configured with a single chat memory
+        MessageWindowChatMemory shared = MessageWindowChatMemory.withMaxMessages(20);
+        shared.add(UserMessage.from("a message of another user"));
+        AssistantOfEveryone rebuilt = AgenticServices.agentBuilder(AssistantOfEveryone.class)
+                .chatModel(model)
+                .chatMemory(shared)
+                .build();
+        AgenticScope scope = conversationWith(rebuilt, store).getAgenticScope(MEMORY_ID);
+
+        scope.rollback(endOfTheFirstCall(scope));
+
+        assertThat(texts(shared.messages())).containsExactly("a message of another user");
+    }
+
     static List<Object> memoryIdsThatAreNotStrings() {
         return List.of(42L, 42, UUID.fromString("3f0e6f0a-58a2-4e2b-9a55-2f6f7f0f4a11"));
     }

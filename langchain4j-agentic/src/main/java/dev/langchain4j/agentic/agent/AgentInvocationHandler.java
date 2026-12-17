@@ -364,7 +364,9 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
     @Override
     public void restoreChatMemory(DefaultAgenticScope agenticScope) {
         RecordedChatMemory recorded = agenticScope.recordedChatMemory(agentId);
-        if (recorded != null) {
+        // a chat memory shared by all the memory ids, as the agent may have been configured since it was recorded,
+        // is never given the conversation of one of them
+        if (recorded != null && context.chatMemoryService.hasChatMemoryProvider()) {
             ChatMemory chatMemory =
                     context.chatMemoryService.getOrCreateChatMemory(recorded.chatMemoryIdIn(agenticScope));
             if (recorded.messages().isEmpty()) {
