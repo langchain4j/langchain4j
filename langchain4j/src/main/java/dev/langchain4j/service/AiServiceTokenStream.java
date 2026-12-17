@@ -35,6 +35,7 @@ import dev.langchain4j.model.chat.response.PartialToolCallContext;
 import dev.langchain4j.observability.api.event.AiServiceRequestIssuedEvent;
 import dev.langchain4j.observability.api.event.AiServiceStartedEvent;
 import dev.langchain4j.rag.content.Content;
+import dev.langchain4j.service.memory.ChatMemoryService;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolServiceContext;
@@ -64,6 +65,7 @@ public class AiServiceTokenStream implements TokenStream {
     private final AiServiceContext context;
     private final @Nullable StreamingChatModel streamingChatModel;
     private final InvocationContext invocationContext;
+    private final ChatMemory chatMemory;
     private final GuardrailRequestParams commonGuardrailParams;
     private final Object methodKey;
     private final AtomicBoolean startedBefore = new AtomicBoolean();
@@ -125,6 +127,7 @@ public class AiServiceTokenStream implements TokenStream {
             ensureNotNull(this.context.streamingChatModel, "streamingChatModel");
         }
         this.invocationContext = parameters.invocationContext();
+        this.chatMemory = parameters.chatMemory();
         this.commonGuardrailParams = parameters.commonGuardrailParams();
         this.methodKey = parameters.methodKey();
         this.toolApprovalResponse = parameters.toolApprovalResponse();
@@ -390,7 +393,7 @@ public class AiServiceTokenStream implements TokenStream {
                 toolApprovalRequestedHandler,
                 cancelledHandler,
                 errorHandler,
-                initTemporaryMemory(context, messages),
+                resolveMemory(runContext),
                 null,
                 toolServiceContext(runContext),
                 context.toolService.maxToolCallingRoundTrips(),
@@ -547,13 +550,19 @@ public class AiServiceTokenStream implements TokenStream {
         }
     }
 
-    private ChatMemory initTemporaryMemory(AiServiceContext context, List<ChatMessage> messagesToSend) {
-        var chatMemory = MessageWindowChatMemory.withMaxMessages(Integer.MAX_VALUE);
-
+    /**
+     * Returns the chat memory of the run: the one resolved at the start of the invocation for the first run, so that
+     * it is not resolved again if it is evicted meanwhile, and a new one for a later run, which is a new invocation.
+     */
+    private ChatMemory resolveMemory(InvocationContext runContext) {
         if (!context.hasChatMemory()) {
-            chatMemory.add(messagesToSend);
+            var temporaryMemory = MessageWindowChatMemory.withMaxMessages(Integer.MAX_VALUE);
+            temporaryMemory.add(messages);
+            return temporaryMemory;
         }
-
-        return chatMemory;
+        if (chatMemory != null && runContext == invocationContext) {
+            return ChatMemoryService.withInvocationContext(chatMemory, runContext);
+        }
+        return context.chatMemoryService.getOrCreateInvocationChatMemory(runContext);
     }
 }

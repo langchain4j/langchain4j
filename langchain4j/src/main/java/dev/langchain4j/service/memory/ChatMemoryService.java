@@ -51,6 +51,15 @@ public class ChatMemoryService {
     }
 
     /**
+     * Returns the chat memory that was already resolved for an invocation, wrapped for the given context of that
+     * same invocation, without resolving it again: the invocation keeps using one chat memory, even if it is evicted
+     * meanwhile.
+     */
+    public static ChatMemory withInvocationContext(ChatMemory chatMemory, InvocationContext invocationContext) {
+        return new InvocationChatMemory(unwrap(chatMemory), invocationContext);
+    }
+
+    /**
      * Returns the chat memory as configured by the user, without the wrapper added by
      * {@link #getOrCreateInvocationChatMemory(InvocationContext)}.
      */

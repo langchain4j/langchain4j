@@ -739,6 +739,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                                                 .context(context)
                                                                                 .invocationContext(
                                                                                         guardedInput.invocationContext())
+                                                                                .chatMemory(reactiveChatMemory)
                                                                                 .commonGuardrailParams(commonGuardrailParam)
                                                                                 .methodKey(method)
                                                                                 .build();
@@ -880,6 +881,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                             augmentationResult != null ? augmentationResult.contents() : null)
                                     .context(context)
                                     .invocationContext(invocationContext)
+                                    .chatMemory(chatMemory)
                                     .commonGuardrailParams(commonGuardrailParam)
                                     .methodKey(method)
                                     .build();
@@ -1839,6 +1841,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                     .toolServiceContext(setup.toolServiceContext())
                                                     .context(context)
                                                     .invocationContext(setup.invocationContext())
+                                                    .chatMemory(chatMemory)
                                                     .commonGuardrailParams(setup.commonGuardrailParam())
                                                     .methodKey(suspendedMethod)
                                                     .toolApprovalResponse(setup.response())
@@ -1911,6 +1914,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 .toolExecutor(context.toolService.executor())
                                 .context(context)
                                 .invocationContext(setup.invocationContext())
+                                .chatMemory(chatMemory)
                                 .commonGuardrailParams(setup.commonGuardrailParam())
                                 .methodKey(suspendedMethod)
                                 .toolApprovalResponse(setup.response())

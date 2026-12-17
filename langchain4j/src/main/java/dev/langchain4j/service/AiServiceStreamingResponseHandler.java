@@ -120,7 +120,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
 
     private final Consumer<Throwable> errorHandler;
 
-    private final ChatMemory temporaryMemory;
+    private final ChatMemory chatMemory;
     private final TokenUsage tokenUsage;
 
     private final ToolServiceContext toolServiceContext;
@@ -180,7 +180,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             Consumer<ToolApprovalRequest> toolApprovalRequestedHandler,
             @Nullable Runnable cancelledHandler,
             Consumer<Throwable> errorHandler,
-            ChatMemory temporaryMemory,
+            ChatMemory chatMemory,
             TokenUsage tokenUsage,
             ToolServiceContext toolServiceContext,
             int toolCallingRoundTripsLeft,
@@ -212,7 +212,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         this.toolExecutionHandler = toolExecutionHandler;
         this.errorHandler = errorHandler;
 
-        this.temporaryMemory = temporaryMemory;
+        this.chatMemory = ensureNotNull(chatMemory, "chatMemory");
         this.tokenUsage = tokenUsage;
         this.commonGuardrailParams = commonGuardrailParams;
 
@@ -904,7 +904,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 toolApprovalRequestedHandler,
                 cancelledHandler,
                 errorHandler,
-                temporaryMemory,
+                chatMemory,
                 TokenUsage.sum(tokenUsage, chatResponse.metadata().tokenUsage()),
                 next.toolServiceContext(),
                 toolCallingRoundTripsLeft,
@@ -1185,13 +1185,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     }
 
     private ChatMemory getMemory() {
-        return getMemory(invocationContext.chatMemoryId());
-    }
-
-    private ChatMemory getMemory(Object memId) {
-        return context.hasChatMemory()
-                ? context.chatMemoryService.getOrCreateInvocationChatMemory(invocationContext)
-                : temporaryMemory;
+        return chatMemory;
     }
 
     private void addToMemory(ChatMessage chatMessage) {

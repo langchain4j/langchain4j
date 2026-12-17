@@ -155,6 +155,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
     private final AiServiceContext context;
     private final @Nullable StreamingChatModel streamingChatModel;
     private final InvocationContext invocationContext;
+    private final ChatMemory chatMemory;
     private final GuardrailRequestParams commonGuardrailParams;
     private final Object methodKey;
     private final ToolApprovalResponse toolApprovalResponse;
@@ -172,6 +173,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
             ensureNotNull(this.context.streamingChatModel, "streamingChatModel");
         }
         this.invocationContext = parameters.invocationContext();
+        this.chatMemory = parameters.chatMemory();
         this.commonGuardrailParams = parameters.commonGuardrailParams();
         this.methodKey = parameters.methodKey();
         this.toolApprovalResponse = parameters.toolApprovalResponse();
@@ -274,7 +276,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
     private final class Loop {
 
         private final Tube<AiServiceStreamingEvent> tube;
-        private final ChatMemory temporaryMemory;
+        private final ChatMemory memory;
         private final AtomicReference<Flow.Subscription> modelSubscription = new AtomicReference<>();
         private final AtomicReference<InflightRound> inflightRound = new AtomicReference<>();
         private final AtomicReference<StartedRound> startedRoundTools = new AtomicReference<>();
@@ -299,7 +301,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
 
         private Loop(Tube<AiServiceStreamingEvent> tube) {
             this.tube = tube;
-            this.temporaryMemory = initTemporaryMemory();
+            this.memory = resolveMemory();
         }
 
         private void start() {
@@ -1158,18 +1160,24 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
             });
         }
 
-        private ChatMemory initTemporaryMemory() {
-            ChatMemory chatMemory = MessageWindowChatMemory.withMaxMessages(Integer.MAX_VALUE);
+        /**
+         * Returns the chat memory of the invocation, resolved once, so that it is not resolved again if it is evicted
+         * meanwhile.
+         */
+        private ChatMemory resolveMemory() {
             if (!context.hasChatMemory()) {
-                chatMemory.add(messages);
+                ChatMemory temporaryMemory = MessageWindowChatMemory.withMaxMessages(Integer.MAX_VALUE);
+                temporaryMemory.add(messages);
+                return temporaryMemory;
             }
-            return chatMemory;
+            if (chatMemory != null) {
+                return ChatMemoryService.withInvocationContext(chatMemory, invocationContext);
+            }
+            return context.chatMemoryService.getOrCreateInvocationChatMemory(invocationContext);
         }
 
         private ChatMemory getMemory() {
-            return context.hasChatMemory()
-                    ? context.chatMemoryService.getOrCreateInvocationChatMemory(invocationContext)
-                    : temporaryMemory;
+            return memory;
         }
 
         private void emitBeforeToolExecution(BeforeToolExecution beforeToolExecution) {
