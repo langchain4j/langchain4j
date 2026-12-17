@@ -1,25 +1,26 @@
 package dev.langchain4j.service;
 
-import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.Internal;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.StreamingHandle;
 import dev.langchain4j.rag.content.Content;
-import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import java.util.List;
-import org.jspecify.annotations.Nullable;
 import java.util.Map;
 import java.util.concurrent.Executor;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Parameters for creating an {@link AiServiceTokenStream}.
@@ -36,6 +37,7 @@ public class AiServiceTokenStreamParameters {
     private final List<Content> retrievedContents;
     private final AiServiceContext context;
     private final InvocationContext invocationContext;
+    private final ChatMemory chatMemory;
     private final GuardrailRequestParams commonGuardrailParams;
     private final Object methodKey;
     private final ToolApprovalResponse toolApprovalResponse;
@@ -51,6 +53,7 @@ public class AiServiceTokenStreamParameters {
         this.retrievedContents = builder.retrievedContents;
         this.context = builder.context;
         this.invocationContext = builder.invocationContext;
+        this.chatMemory = builder.chatMemory;
         this.commonGuardrailParams = builder.commonGuardrailParams;
         this.methodKey = builder.methodKey;
         this.streamingChatModel = builder.streamingChatModel;
@@ -179,6 +182,15 @@ public class AiServiceTokenStreamParameters {
     }
 
     /**
+     * Returns the chat memory resolved at the start of the invocation, or null to resolve it when the stream starts.
+     *
+     * @since 1.25.0
+     */
+    public ChatMemory chatMemory() {
+        return chatMemory;
+    }
+
+    /**
      * Retrieves the common parameters shared across guardrail checks for validating interactions
      * between a user and a language model, if available.
      *
@@ -230,6 +242,7 @@ public class AiServiceTokenStreamParameters {
         private List<Content> retrievedContents;
         private AiServiceContext context;
         private InvocationContext invocationContext;
+        private ChatMemory chatMemory;
         private GuardrailRequestParams commonGuardrailParams;
         private Object methodKey;
         private ToolApprovalResponse toolApprovalResponse;
@@ -413,6 +426,17 @@ public class AiServiceTokenStreamParameters {
 
         public Builder invocationContext(InvocationContext invocationContext) {
             this.invocationContext = invocationContext;
+            return this;
+        }
+
+        /**
+         * Sets the chat memory resolved at the start of the invocation, so that the whole invocation keeps using it,
+         * even if it is evicted meanwhile. When not set, it is resolved when the stream starts.
+         *
+         * @since 1.25.0
+         */
+        public Builder chatMemory(ChatMemory chatMemory) {
+            this.chatMemory = chatMemory;
             return this;
         }
 
