@@ -4,6 +4,7 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
@@ -15,13 +16,20 @@ import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.FinishReason;
+import dev.langchain4j.observability.api.event.CompensationReason;
+import dev.langchain4j.observability.api.event.ToolCompensatedEvent;
+import dev.langchain4j.observability.api.listener.ToolCompensatedEventListener;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * A response cut off by the output token limit (finish reason {@code LENGTH}) can hold tool calls with missing or
@@ -90,8 +98,12 @@ class AiServiceTruncatedToolCallTest {
             subscription.request(Long.MAX_VALUE);
         }
 
+        final List<AiServiceStreamingEvent> events = new CopyOnWriteArrayList<>();
+
         @Override
-        public void onNext(AiServiceStreamingEvent event) {}
+        public void onNext(AiServiceStreamingEvent event) {
+            events.add(event);
+        }
 
         @Override
         public void onError(Throwable throwable) {
@@ -525,5 +537,260 @@ class AiServiceTruncatedToolCallTest {
 
         assertThat(collector.terminated).succeedsWithin(10, SECONDS);
         assertThat(tools.invocations).containsExactlyInAnyOrder("purge(/tmp)", "purge(/var)");
+    }
+
+    // the tests below use tools that start while the response is still streaming
+
+    enum Mode {
+        TOKEN_STREAM,
+        REACTIVE
+    }
+
+    static class Bank {
+
+        final List<String> calls = new CopyOnWriteArrayList<>();
+        private final long creditMillis;
+
+        Bank() {
+            this(0);
+        }
+
+        // a credit then takes a while, and says when it finished
+        Bank(long creditMillis) {
+            this.creditMillis = creditMillis;
+        }
+
+        @Tool
+        String credit(String name) throws InterruptedException {
+            calls.add("credit:" + name);
+            if (creditMillis > 0) {
+                Thread.sleep(creditMillis);
+                calls.add("credit finished");
+            }
+            return "credited " + name;
+        }
+
+        @CompensateFor("credit")
+        void uncredit(String name) {
+            calls.add("uncredit:" + name);
+        }
+
+        @Tool
+        String block(String name) {
+            calls.add("block:" + name);
+            throw new IllegalStateException("cannot block " + name);
+        }
+    }
+
+    private static ToolExecutionRequest call(String id, String name, String arguments) {
+        return ToolExecutionRequest.builder()
+                .id(id)
+                .name(name)
+                .arguments(arguments)
+                .build();
+    }
+
+    private static final ToolExecutionRequest CREDIT_ANNA = call("credit-anna", "credit", "{\"arg0\": \"Anna\"}");
+    private static final ToolExecutionRequest CREDIT_MARIO = call("credit-mario", "credit", "{\"arg0\": \"Mario\"}");
+    private static final ToolExecutionRequest BLOCK_MARIO = call("block-mario", "block", "{\"arg0\": \"Mario\"}");
+    private static final ToolExecutionRequest CREDIT_CUT_OFF = call("credit-cut", "credit", "{\"arg0\": \"Lu");
+
+    /**
+     * Runs an AI Service with compensation on tool errors, whose tools start while the response is streaming, and
+     * returns what the caller gets: the response, or the failure.
+     */
+    private static CompletableFuture<?> chatWithCompensation(
+            Mode mode,
+            Bank bank,
+            MockStreamingChatModel model,
+            ChatMemory memory,
+            ExecutorService toolExecutor,
+            List<ToolCompensatedEvent> compensatedEvents,
+            EventCollector collector) {
+        if (mode == Mode.TOKEN_STREAM) {
+            TokenStreamAssistant assistant = AiServices.builder(TokenStreamAssistant.class)
+                    .streamingChatModel(model)
+                    .chatMemory(memory)
+                    .tools(bank)
+                    .executeToolsConcurrently(toolExecutor)
+                    .compensateOnToolErrors(true)
+                    .registerListener((ToolCompensatedEventListener) compensatedEvents::add)
+                    .build();
+            return start(assistant.chat("Pay everyone"));
+        }
+        ReactiveAssistant assistant = AiServices.builder(ReactiveAssistant.class)
+                .streamingChatModel(model)
+                .chatMemory(memory)
+                .tools(bank)
+                .executeToolsConcurrently(toolExecutor)
+                .compensateOnToolErrors(true)
+                .registerListener((ToolCompensatedEventListener) compensatedEvents::add)
+                .build();
+        assistant.chat("Pay everyone").subscribe(collector);
+        return collector.terminated;
+    }
+
+    private static List<CompensationReason> streamedCompensationReasons(EventCollector collector) {
+        return collector.events.stream()
+                .filter(event -> event instanceof AiServiceStreamingEvent.ToolCompensatedEvent)
+                .map(event -> ((AiServiceStreamingEvent.ToolCompensatedEvent) event).reason())
+                .toList();
+    }
+
+    // Scenario: compensation is on, the response holds a complete tool call with a compensating action and then a tool
+    // call cut off by the output token limit.
+    // Expected: the complete call ran while the response was streaming, so it is rolled back before the invocation
+    // fails; the cut-off call never runs.
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void should_roll_back_a_tool_of_the_cut_off_response_that_ran(Mode mode) throws Exception {
+
+        Bank bank = new Bank();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+        EventCollector collector = new EventCollector();
+        ExecutorService toolExecutor = Executors.newSingleThreadExecutor();
+        try {
+            CompletableFuture<?> result = chatWithCompensation(
+                    mode,
+                    bank,
+                    MockStreamingChatModel.thatResponds(cutOff(AiMessage.from(CREDIT_MARIO, CREDIT_CUT_OFF))),
+                    memory,
+                    toolExecutor,
+                    compensatedEvents,
+                    collector);
+
+            assertThat(result)
+                    .failsWithin(10, SECONDS)
+                    .withThrowableThat()
+                    .withCauseInstanceOf(ResponseTruncatedException.class)
+                    .withMessageContaining("may have run");
+        } finally {
+            toolExecutor.shutdownNow();
+        }
+
+        assertThat(bank.calls).containsExactly("credit:Mario", "uncredit:Mario");
+        assertThat(compensatedEvents).singleElement().satisfies(event -> {
+            assertThat(event.request()).isEqualTo(CREDIT_MARIO);
+            assertThat(event.reason()).isEqualTo(CompensationReason.RESPONSE_TRUNCATED);
+        });
+        if (mode == Mode.REACTIVE) {
+            assertThat(streamedCompensationReasons(collector)).containsExactly(CompensationReason.RESPONSE_TRUNCATED);
+        }
+        assertOnlyTheUserMessageIsInMemory(memory);
+    }
+
+    // Scenario: compensation is on, a first round runs a tool, then the response of the second round holds a complete
+    // tool call and then a tool call cut off by the output token limit.
+    // Expected: only the tool of the cut-off response is rolled back; the tool of the complete first round is kept.
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void should_keep_the_tools_of_the_earlier_rounds(Mode mode) throws Exception {
+
+        Bank bank = new Bank();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+        ExecutorService toolExecutor = Executors.newSingleThreadExecutor();
+        try {
+            CompletableFuture<?> result = chatWithCompensation(
+                    mode,
+                    bank,
+                    MockStreamingChatModel.thatResponds(AiMessage.from(CREDIT_ANNA))
+                            .thenResponds(cutOff(AiMessage.from(CREDIT_MARIO, CREDIT_CUT_OFF))),
+                    memory,
+                    toolExecutor,
+                    compensatedEvents,
+                    new EventCollector());
+
+            assertThat(result)
+                    .failsWithin(10, SECONDS)
+                    .withThrowableThat()
+                    .withCauseInstanceOf(ResponseTruncatedException.class);
+        } finally {
+            toolExecutor.shutdownNow();
+        }
+
+        assertThat(bank.calls).containsExactly("credit:Anna", "credit:Mario", "uncredit:Mario");
+        assertThat(compensatedEvents).singleElement().satisfies(event -> {
+            assertThat(event.request()).isEqualTo(CREDIT_MARIO);
+            assertThat(event.reason()).isEqualTo(CompensationReason.RESPONSE_TRUNCATED);
+        });
+        // the complete first round stays in the chat memory, with its result
+        assertThat(memory.messages()).hasSize(3);
+        assertThat(memory.messages().get(2)).isInstanceOf(ToolExecutionResultMessage.class);
+        assertThat(((ToolExecutionResultMessage) memory.messages().get(2)).text())
+                .isEqualTo("credited Anna");
+    }
+
+    // Scenario: compensation is on, a first round runs a tool, then the response of the second round holds a tool call
+    // that succeeds, a tool call that fails, and a tool call cut off by the output token limit.
+    // Expected: as for any tool error, every tool that ran successfully is rolled back, also in the first round, with
+    // the reason of the failure; the invocation still fails because the response was cut off.
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void should_roll_back_like_a_tool_error_when_a_tool_of_the_cut_off_response_failed(Mode mode) throws Exception {
+
+        Bank bank = new Bank();
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+        ExecutorService toolExecutor = Executors.newSingleThreadExecutor();
+        try {
+            CompletableFuture<?> result = chatWithCompensation(
+                    mode,
+                    bank,
+                    MockStreamingChatModel.thatResponds(AiMessage.from(CREDIT_ANNA))
+                            .thenResponds(cutOff(AiMessage.from(CREDIT_MARIO, BLOCK_MARIO, CREDIT_CUT_OFF))),
+                    memory,
+                    toolExecutor,
+                    compensatedEvents,
+                    new EventCollector());
+
+            assertThat(result)
+                    .failsWithin(10, SECONDS)
+                    .withThrowableThat()
+                    .withCauseInstanceOf(ResponseTruncatedException.class);
+        } finally {
+            toolExecutor.shutdownNow();
+        }
+
+        assertThat(bank.calls)
+                .containsExactly("credit:Anna", "credit:Mario", "block:Mario", "uncredit:Mario", "uncredit:Anna");
+        assertThat(compensatedEvents)
+                .extracting(ToolCompensatedEvent::reason)
+                .containsOnly(CompensationReason.TOOL_EXECUTION_FAILED)
+                .hasSize(2);
+        // the result of the first round says that its tool was rolled back
+        assertThat(((ToolExecutionResultMessage) memory.messages().get(2)).text())
+                .contains("rolled back because tool 'block' failed");
+    }
+
+    // Scenario: compensation is on, the response holds a complete tool call whose tool takes a while, on a thread of its
+    // own, and then a tool call cut off by the output token limit.
+    // Expected: the caller gets the failure only once the tool has finished and has been rolled back.
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void should_fail_only_once_the_started_tools_have_ended(Mode mode) throws Exception {
+
+        Bank bank = new Bank(300);
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+        ExecutorService toolExecutor = Executors.newSingleThreadExecutor();
+        try {
+            CompletableFuture<?> result = chatWithCompensation(
+                            mode,
+                            bank,
+                            MockStreamingChatModel.thatResponds(cutOff(AiMessage.from(CREDIT_MARIO, CREDIT_CUT_OFF))),
+                            MessageWindowChatMemory.withMaxMessages(10),
+                            toolExecutor,
+                            compensatedEvents,
+                            new EventCollector())
+                    .whenComplete((ignored, error) -> bank.calls.add("invocation failed"));
+
+            assertThat(result).failsWithin(10, SECONDS);
+        } finally {
+            toolExecutor.shutdownNow();
+        }
+
+        assertThat(bank.calls)
+                .containsExactly("credit:Mario", "credit finished", "uncredit:Mario", "invocation failed");
     }
 }

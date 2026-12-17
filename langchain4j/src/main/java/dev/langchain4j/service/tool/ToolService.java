@@ -3845,6 +3845,94 @@ public class ToolService {
                 message + "Give the chat model a higher output token limit.", chatResponse);
     }
 
+    /**
+     * Settles the tools that started while a response was streaming, once they have all ended, when the response turns
+     * out to be cut off by the output token limit, right before the invocation fails with {@code error} (see
+     * {@link #truncatedToolCallsError(ChatResponse, boolean)}). The response is not in the history, so no result of the
+     * round is saved. A {@link ToolExecutedEvent} is fired for each call that ran, and then:
+     * <ul>
+     *     <li>when a call of the round failed, or ended as an error result, the round fails the way a round with a
+     *     tool error does: cross-agent compensation is told, and when compensation on tool errors is enabled, the tools
+     *     with a compensating action that ran successfully in this round and in the earlier rounds are rolled back,
+     *     with the reason of the failed call;</li>
+     *     <li>otherwise, when compensation on tool errors is enabled, the tools with a compensating action that ran
+     *     successfully in this round are rolled back, with the reason
+     *     {@link CompensationReason#RESPONSE_TRUNCATED}; the tools of the earlier rounds are kept. When it is
+     *     disabled, the calls are reported to cross-agent compensation, like any call that ran.</li>
+     * </ul>
+     * The failure of a call, and the failure of a compensating action, are added as suppressed to {@code error}. The
+     * returned future fails when the rollback fails, for example while rewriting the chat memory.
+     *
+     * @param round              the round of the response
+     * @param outcome            the calls of the round that started, once they have all ended
+     * @param error              the exception the invocation fails with
+     * @param compensableExecutions the compensable tools collected across rounds, or {@code null} when compensation is
+     *                              disabled
+     * @param chatMemory         the chat memory, or {@code null} when the AI Service has none
+     * @param messages           the messages of the invocation, rewritten when {@code chatMemory} is {@code null}
+     * @param streamEventEmitter receives an event per rolled-back tool to relay into the event stream, or {@code null}
+     *                           when there is no event stream
+     */
+    @Internal
+    public CompletableFuture<Void> settleTruncatedRoundAsync(
+            ToolExecutionRound round,
+            ToolExecutionRound.Outcome outcome,
+            ResponseTruncatedException error,
+            @Nullable List<CompensableToolExecution> compensableExecutions,
+            @Nullable ChatMemory chatMemory,
+            @Nullable List<ChatMessage> messages,
+            @Nullable Consumer<AiServiceStreamingEvent.ToolCompensatedEvent> streamEventEmitter) {
+        return failOnThrow(() -> {
+            InvocationContext invocationContext = round.invocationContext();
+            AiServiceListenerRegistrar listenerRegistrar = round.listenerRegistrar();
+            fireEventsOfFailedRound(invocationContext, round, listenerRegistrar);
+            outcome.firstError().ifPresent(failure -> addSuppressedUnlessSame(error, failure));
+
+            List<ToolExecutionRoundCall> calls = endedCalls(outcome);
+            List<ToolExecutionResultMessage> resultMessages =
+                    calls.stream().map(this::resultMessageOrFailed).collect(Collectors.toCollection(ArrayList::new));
+            boolean anyToolErrored = calls.stream().anyMatch(call -> call.result().isError());
+
+            if (anyToolErrored || !compensateOnToolErrors) {
+                calls.forEach(call -> reportCompensableToolExecution(call, invocationContext));
+            }
+            if (anyToolErrored && (onToolExecutionError != null)) {
+                onToolExecutionError.accept(invocationContext);
+            }
+            if (!compensateOnToolErrors || (compensableExecutions == null)) {
+                return CompletableFuture.completedFuture(null);
+            }
+            if (anyToolErrored) {
+                return rollBackIfNeededAsync(
+                        calls,
+                        resultMessages,
+                        compensableExecutions,
+                        true,
+                        chatMemory,
+                        messages,
+                        invocationContext,
+                        listenerRegistrar,
+                        streamEventEmitter,
+                        false,
+                        error);
+            }
+            List<CompensableToolExecution> ofThisRound = new ArrayList<>();
+            collectCompensable(calls, resultMessages, ofThisRound, invocationContext);
+            if (ofThisRound.isEmpty()) {
+                return CompletableFuture.completedFuture(null);
+            }
+            return compensateToolsActions(ofThisRound, invocationContext).thenAccept(rolledBack -> {
+                addCompensationErrorsAsSuppressed(rolledBack, error);
+                fireCompensatedEvents(
+                        rolledBack,
+                        CompensationReason.RESPONSE_TRUNCATED,
+                        invocationContext,
+                        listenerRegistrar,
+                        streamEventEmitter);
+            });
+        });
+    }
+
     public static boolean shouldReturnImmediately(boolean anyToolErrored, List<ReturnBehavior> returnBehaviors) {
         if (anyToolErrored) {
             return false; // if any tool call failed, LLM should receive an error so that it can attempt to fix it

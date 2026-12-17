@@ -58,6 +58,7 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
@@ -606,7 +607,15 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             ResponseTruncatedException truncatedToolCalls =
                     ToolService.truncatedToolCallsError(chatResponse, !startedTools.isEmpty());
             if (truncatedToolCalls != null) {
-                throw truncatedToolCalls;
+                if (startedTools.isEmpty()) {
+                    throw truncatedToolCalls;
+                }
+                CompletableFuture<?> ended = CompletableFuture.allOf(startedTools.stream()
+                                .map(StartedTool::execution)
+                                .toArray(CompletableFuture<?>[]::new))
+                        .handle((ignored, ignoredError) -> null);
+                continueProcessing(ended, () -> failTruncatedRound(truncatedToolCalls));
+                return;
             }
             startHeldBackCall();
         }
@@ -656,6 +665,34 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         }
 
         processToolCallsOrComplete(chatResponse, aiMessage, decided);
+    }
+
+    /**
+     * Fails the invocation with {@code error} once the tools that started while the response streamed have ended,
+     * after they are settled: see {@link ToolService#settleTruncatedRoundAsync}. When the invocation was cancelled in
+     * the meantime, they are rolled back as after any other cancellation, and nothing is delivered.
+     */
+    private void failTruncatedRound(ResponseTruncatedException error) {
+        ToolExecutionRound.Outcome round = toolRound.completeAsync().join();
+        if (roundCancelled()) {
+            compensateOnCancellation(round, round.requests());
+            return;
+        }
+        try {
+            context.toolService
+                    .settleTruncatedRoundAsync(
+                            toolRound, round, error, compensableExecutions, getMemory(), null, null)
+                    .join();
+        } catch (CompletionException settleFailure) {
+            Throwable cause = unwrapCompletionException(settleFailure);
+            if (cause != error) {
+                error.addSuppressed(cause);
+            }
+        }
+        if (rolledBackOnCancellation()) {
+            return;
+        }
+        throw error;
     }
 
     /**

@@ -2181,8 +2181,12 @@ In the reactive mode, and in the `TokenStream` mode with `executeToolsConcurrent
 while the response is still streaming, before the finish reason is known.
 The AI Service holds back the latest tool call until the LLM completes the next one or the response is complete,
 so a tool call that was cut off is never executed.
-But tool calls that the LLM completed before the response was cut off can already have run when the AI Service fails.
-In this case, the message of the exception says so.
+But tool calls that the LLM completed before the response was cut off can already have run.
+In this case, the message of the exception says so, and the AI Service waits for these tools to end before it fails.
+If [compensation on tool errors](#compensating-tool-actions) is enabled, the AI Service also rolls back
+the ones that succeeded and declare a compensating action, with the reason `RESPONSE_TRUNCATED`.
+The tools of the earlier tool-calling rounds are kept.
+If one of these tools failed, the rollback works as for any other tool error.
 
 ### Compensating Tool Actions
 
@@ -2195,6 +2199,8 @@ account due to insufficient funds, leaving the recipient with extra money.
 To handle this, you can enable **compensation on tool errors**. When enabled,
 if a tool call fails or the call to the AI Service is cancelled, all the tool calls of that AI Service call
 that succeeded and declare a compensating action are automatically undone in reverse order.
+Tools that ran for a response that was cut off by the output token limit are undone too
+(see [Responses Cut Off by the Output Token Limit](#responses-cut-off-by-the-output-token-limit)).
 
 #### Declaring Compensating Actions with `@CompensateFor`
 

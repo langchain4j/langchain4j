@@ -503,7 +503,11 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
             ResponseTruncatedException truncatedToolCalls =
                     ToolService.truncatedToolCallsError(chatResponse, !startedRound.tools().isEmpty());
             if (truncatedToolCalls != null) {
-                throw truncatedToolCalls;
+                if (startedRound.tools().isEmpty()) {
+                    throw truncatedToolCalls;
+                }
+                failTruncatedRound(startedRound, truncatedToolCalls);
+                return;
             }
             CompleteToolCall heldBackCall = startedRound.heldBackCall().getAndSet(null);
             if (heldBackCall != null) {
@@ -528,6 +532,88 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 }
                 try {
                     afterAiMessageAdded(currentToolContext, parameters, chatResponse, aiMessage, startedRound);
+                } catch (Throwable t) {
+                    fail(t);
+                }
+            });
+        }
+
+        /**
+         * Fails the stream with {@code error} once the tools that started while the response streamed have ended,
+         * after they are settled: see {@link ToolService#settleTruncatedRoundAsync}. The round is registered first, so
+         * that a cancel from now on waits for these tools and rolls them back, as after any other cancellation.
+         */
+        private void failTruncatedRound(StartedRound startedRound, ResponseTruncatedException error) {
+            CompletableFuture<ToolExecutionRound.Outcome> outcomeFuture = new CompletableFuture<>();
+            InflightRound round = new InflightRound(outcomeFuture);
+            boolean promoted = underAccumulatorLock(() -> {
+                if (tube.cancelled()) {
+                    return false;
+                }
+                inflightRound.set(round);
+                startedRoundTools.set(null);
+                return true;
+            });
+            if (!promoted) {
+                return; // cancelled before: the cancel settles the calls that had started
+            }
+            // the tools registered for the round may not have started in the round yet, so they are waited for first
+            CompletableFuture.allOf(startedRound.tools().values().stream()
+                            .map(StartedCall::future)
+                            .toArray(CompletableFuture[]::new))
+                    .handle((ignored, ignoredError) -> null)
+                    .thenCompose(ignored -> startedRound.round().completeAsync())
+                    .whenComplete((outcome, roundError) -> {
+                        if (roundError != null) {
+                            outcomeFuture.completeExceptionally(roundError);
+                        } else {
+                            outcomeFuture.complete(outcome);
+                        }
+                    });
+
+            outcomeFuture.whenComplete((outcome, roundError) -> {
+                try {
+                    if (roundError != null) {
+                        error.addSuppressed(unwrapCompletionException(roundError));
+                        fail(error);
+                        return;
+                    }
+                    boolean won = underAccumulatorLock(() -> {
+                        if (!inflightRound.compareAndSet(round, null)) {
+                            return false;
+                        }
+                        unsavedRoundRequests = outcome.requests();
+                        return true;
+                    });
+                    if (!won) {
+                        return; // the cancel path claimed the round; it compensates
+                    }
+                    if (tube.cancelled()) {
+                        doCancellationCompensation(outcome);
+                        return;
+                    }
+                    context.toolService
+                            .settleTruncatedRoundAsync(
+                                    startedRound.round(),
+                                    outcome,
+                                    error,
+                                    compensableExecutions,
+                                    getMemory(),
+                                    messages,
+                                    tube::send)
+                            .whenComplete((ignored, settleError) -> {
+                                if (settleError != null) {
+                                    Throwable cause = unwrapCompletionException(settleError);
+                                    if (cause != error) {
+                                        error.addSuppressed(cause);
+                                    }
+                                }
+                                if (tube.cancelled()) {
+                                    doCancellationCompensation(null);
+                                    return;
+                                }
+                                fail(error);
+                            });
                 } catch (Throwable t) {
                     fail(t);
                 }
