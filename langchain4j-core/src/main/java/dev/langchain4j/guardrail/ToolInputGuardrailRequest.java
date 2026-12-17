@@ -1,5 +1,6 @@
 package dev.langchain4j.guardrail;
 
+import static dev.langchain4j.internal.ToolArgumentsParser.argumentsAsReadOnlyMap;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
@@ -66,9 +67,9 @@ public final class ToolInputGuardrailRequest implements GuardrailRequest<ToolInp
 
     /**
      * @return the tool arguments as a JSON string, or {@code null} when the tool call has none (see
-     *         {@link #argumentsAsMap()}, which gives an empty map for them)
+     *         {@link #toolArgumentsAsMap()}, which gives an empty map for them)
      */
-    public @Nullable String arguments() {
+    public @Nullable String toolArguments() {
         return toolExecutionRequest.arguments();
     }
 
@@ -78,7 +79,7 @@ public final class ToolInputGuardrailRequest implements GuardrailRequest<ToolInp
      * surrounding quotes, escaped quotes and trailing commas are normalized when the strict parse fails).
      * <p>
      * This parity holds only for local {@code @Tool} methods. Other executors, such as MCP or programmatic ones,
-     * may parse the raw arguments differently (for example strictly); {@link #arguments()} is the exact raw JSON
+     * may parse the raw arguments differently (for example strictly); {@link #toolArguments()} is the exact raw JSON
      * payload the executor receives.
      * <p>
      * These are the arguments of the tool call produced by the LLM and are <b>untrusted</b>; they are neither
@@ -100,8 +101,8 @@ public final class ToolInputGuardrailRequest implements GuardrailRequest<ToolInp
      *         JSON or a non-object root)
      * @since 1.25.0
      */
-    public Map<String, Object> argumentsAsMap() {
-        return ToolGuardrailArguments.asMap(arguments());
+    public Map<String, Object> toolArgumentsAsMap() {
+        return argumentsAsReadOnlyMap(toolArguments());
     }
 
     /**

@@ -91,7 +91,7 @@ class ToolServiceContextGuardrailFallbackTest {
         var toolService = toolServiceWith(executor);
         var context = new ToolServiceContext(List.of(LOOKUP), Map.of("lookup", executor));
 
-        var execution = toolService.startRound(context, INVOCATION, null).executeTool(CALL, null, null);
+        var execution = toolService.startRound(context, INVOCATION, null).executeTool(0, CALL, null, null);
 
         assertThat(execution.result().resultText()).isEqualTo("found");
         // the registered executor keeps the guardrails it was registered with
@@ -107,7 +107,7 @@ class ToolServiceContextGuardrailFallbackTest {
                 .toolExecutors(Map.of("lookup", executor))
                 .build();
 
-        toolService.startRound(context, INVOCATION, null).executeTool(CALL, null, null);
+        toolService.startRound(context, INVOCATION, null).executeTool(0, CALL, null, null);
 
         assertThat(ranGuardrails).containsExactly("global", "own");
     }
@@ -120,7 +120,7 @@ class ToolServiceContextGuardrailFallbackTest {
                 .toolExecutors(Map.of("lookup", new LookupTool()))
                 .build();
 
-        toolService.startRound(context, INVOCATION, null).executeTool(CALL, null, null);
+        toolService.startRound(context, INVOCATION, null).executeTool(0, CALL, null, null);
 
         assertThat(ranGuardrails).containsExactly("global");
     }
@@ -131,7 +131,7 @@ class ToolServiceContextGuardrailFallbackTest {
         var toolService = toolServiceWith(executor);
         var context = new ToolServiceContext(List.of(LOOKUP), Map.of("lookup", executor));
 
-        var started = toolService.startRound(context, INVOCATION, null).startTool(CALL, null, null, Runnable::run);
+        var started = toolService.startRound(context, INVOCATION, null).startTool(0, CALL, null, null, Runnable::run);
 
         assertThat(started)
                 .succeedsWithin(Duration.ofSeconds(5))
@@ -146,7 +146,7 @@ class ToolServiceContextGuardrailFallbackTest {
         var context = new ToolServiceContext(List.of(LOOKUP), Map.of("lookup", executor));
 
         var executed =
-                toolService.startRound(context, INVOCATION, null).executeToolAsync(CALL, null, null, Runnable::run);
+                toolService.startRound(context, INVOCATION, null).executeToolAsync(0, CALL, null, null, Runnable::run);
 
         assertThat(executed).succeedsWithin(Duration.ofSeconds(5));
         assertThat(ranGuardrails).containsExactly("global", "own");
@@ -165,7 +165,7 @@ class ToolServiceContextGuardrailFallbackTest {
                 .toolGuardrailService(ownService)
                 .build();
 
-        toolService.startRound(context, INVOCATION, null).executeTool(CALL, null, null);
+        toolService.startRound(context, INVOCATION, null).executeTool(0, CALL, null, null);
 
         assertThat(ranGuardrails).containsExactly("of the context");
     }
@@ -175,7 +175,7 @@ class ToolServiceContextGuardrailFallbackTest {
         var executor = new LookupTool();
         var context = new ToolServiceContext(List.of(LOOKUP), Map.of("lookup", executor));
 
-        var execution = new ToolService().startRound(context, INVOCATION, null).executeTool(CALL, null, null);
+        var execution = new ToolService().startRound(context, INVOCATION, null).executeTool(0, CALL, null, null);
 
         assertThat(execution.result().resultText()).isEqualTo("found");
         assertThat(ranGuardrails).isEmpty();

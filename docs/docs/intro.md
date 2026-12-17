@@ -53,6 +53,8 @@ LangChain4j offers two levels of abstraction:
 
 ![LangChain4j at two levels: AI Services and Agents on top of low-level building blocks for basics and RAG](/img/langchain4j-components.svg)
 
+Not sure which level to use? See [When to Use What](/when-to-use-what).
+
 ## Features
 
 Models and stores:
@@ -75,6 +77,7 @@ Building applications:
 - [Streaming of responses](/tutorials/response-streaming) and [non-blocking and reactive calls](/tutorials/non-blocking)
 - [Guardrails](/tutorials/guardrails) for inputs and outputs, and [tool guardrails](/tutorials/tool-guardrails) for
   the calls and the results of tools
+- [Tool approval](/tutorials/tool-approval): a person, or a model, approves risky tool calls before they run
 - [Skills](/tutorials/skills): reusable instructions that the model loads when it needs them
 - [Classification](/tutorials/classification) of text
 - [Model routing](/tutorials/model-routing): send each request to the model that fits it
@@ -84,6 +87,8 @@ Building applications:
 - [Kotlin extensions](/tutorials/kotlin) with coroutine support
 
 Agents:
+- [AI agents in Java](/tutorials/ai-agents-in-java): an overview of the ways to build agents, and of what helps to
+  run them in production
 - [Agents and agentic AI](/tutorials/agents): workflows (sequence, loop, parallel, conditional), supervisor agents,
   more agentic patterns, human-in-the-loop steps, agent-to-agent (A2A) communication, and runs that can be suspended,
   persisted and resumed

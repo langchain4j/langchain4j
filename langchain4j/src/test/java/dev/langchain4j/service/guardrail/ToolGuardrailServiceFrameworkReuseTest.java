@@ -116,7 +116,7 @@ class ToolGuardrailServiceFrameworkReuseTest {
                 .returns(SOURCE, ToolGuardrailService.ToolKey::toolSource);
         assertThat(calls).containsExactly("global input", "tool input", "tool", "tool output", "global output");
         assertThat(toolRequests).extracting(ToolExecutionRequest::arguments).containsExactly(REWRITTEN);
-        assertThat(execution.request())
+        assertThat(execution.toolExecutionRequest())
                 .returns(REWRITTEN, ToolExecutionRequest::arguments)
                 .returns(CALL.id(), ToolExecutionRequest::id);
         assertThat(execution.result())
@@ -200,7 +200,7 @@ class ToolGuardrailServiceFrameworkReuseTest {
         assertThat(decorated.resultContentsForLlm(decorated.result().resultContents()))
                 .containsExactly(TextContent.from(NOTE + "\ndecorated"));
         assertThat(decorated)
-                .returns(execution.request(), GuardedToolExecution::request)
+                .returns(execution.toolExecutionRequest(), GuardedToolExecution::toolExecutionRequest)
                 .returns(execution.failedStage(), GuardedToolExecution::failedStage);
     }
 

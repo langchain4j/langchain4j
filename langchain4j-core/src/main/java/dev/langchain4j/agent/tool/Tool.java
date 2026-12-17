@@ -101,4 +101,52 @@ public @interface Tool {
      */
     @Experimental
     String metadata() default "{}";
+
+    /**
+     * Whether a call of this tool must be approved before it runs. This is enforced by AI Services built with
+     * {@code AiServices}; a framework that builds AI Services with its own tool loop may not support it yet, and then
+     * runs the tool without approval: check its documentation.
+     * <p>
+     * When {@code true}, an AI Service does not run this tool when the LLM calls it, unless the call is approved. If
+     * the AI Service has an automatic tool call approver (a {@code ToolCallApprover}), it decides first: it can approve
+     * or reject the call on behalf of a person, for example after asking a chat or decision model, without suspending the
+     * invocation. Otherwise, or when the approver escalates the call, the AI Service suspends the invocation and hands
+     * the pending call to your application, which approves or rejects it (for example after asking a person). The tool
+     * runs only after it was approved. A rejected call does not run, and the LLM gets the reason as the tool result.
+     * <p>
+     * A {@code ToolCallPolicy} configured on the AI Service can require approval for other tools too, or deny calls;
+     * a policy that allows the call does not make it run without approval.
+     * <p>
+     * To mark the tools that are safe instead, and require approval for all others, see {@link #hints()}.
+     *
+     * @return {@code true} if every call of this tool must be approved before it runs.
+     * @since 1.25.0
+     */
+    @Experimental
+    boolean requiresApproval() default false;
+
+    /**
+     * Hints about what this tool does, such as {@link ToolHint#READ_ONLY}. Each hint is a claim of the author of the
+     * tool that the tool is safe in one way; LangChain4j does not check it. A tool policy can use the hints to decide
+     * which calls run without approval, for example {@code ToolCallPolicy.requireApprovalForSideEffects()} of AI
+     * Services:
+     * <pre>{@code
+     * @Tool(description = "Returns the balance of an account", hints = ToolHint.READ_ONLY)
+     * double getBalance(String accountId) {
+     *     return bank.balance(accountId); // bank: your own service
+     * }
+     * }</pre>
+     * The hints are not sent to the LLM. A tool without hints is treated as the worst case: it may change or delete
+     * data and may reach the outside world. See {@link ToolHint}.
+     * <p>
+     * Hints work the other way round from {@link #requiresApproval()}: {@code requiresApproval} marks a tool whose
+     * calls must be approved, and a tool without it runs without approval. Hints mark a tool that is safe, and with a
+     * policy that reads them, a tool without them must be approved. Without such a policy, hints change nothing. A
+     * tool with {@code requiresApproval = true} must always be approved, whatever its hints say.
+     *
+     * @return the hints of this tool, none by default.
+     * @since 1.26.0
+     */
+    @Experimental
+    ToolHint[] hints() default {};
 }

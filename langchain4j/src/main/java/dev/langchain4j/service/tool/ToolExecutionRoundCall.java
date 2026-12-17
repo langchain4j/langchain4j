@@ -2,11 +2,14 @@ package dev.langchain4j.service.tool;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.Content;
+import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.observability.api.event.CompensationReason;
 import dev.langchain4j.service.guardrail.GuardedToolExecution;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -23,24 +26,38 @@ import org.jspecify.annotations.Nullable;
  * rolled back with its original result.
  * </p>
  *
- * @param request          the request the call was executed with
- * @param result           the result the LLM sees, after the tool guardrails
+ * @param request          the request the call is reported with: the request it was executed with, or the call of
+ *                         the AI message at its position (see {@link #withRequest(ToolExecutionRequest)})
+ * @param result           the result the LLM sees, after the tool guardrails, or {@code null} if the call never ran
  * @param toolResult       the result of the tool before its output guardrails, or {@code null} when the tool did not
  *                         run or the round has no record of it
  * @param guardrailFailure why the call rolls the other tools back when a tool guardrail turned it into an error result,
  *                         or {@code null}
  * @param execution        the execution of the call through its tool guardrails, or {@code null} when it has none
  *                         (the call failed with an exception, or the round has no record of it)
+ * @param notRun           whether the call was denied by a tool call policy or rejected by its approver: its tool did
+ *                         not run, so it has no {@code ToolExecution}, no {@code ToolExecutedEvent}, and is never
+ *                         compensable
+ * @param failed           whether the call failed with an exception that ends the invocation (for example a fatal
+ *                         tool guardrail failure, or a tool error that its handler rethrows); its {@code result} then
+ *                         carries the text of the exception, which the chat memory never gets
+ * @param compensatingAction the resolved compensating action, or {@code null} when the call is not compensable
+ * @param executedRequest  the request the call was executed with, which its compensating action gets; the same as
+ *                         {@code request} unless the call is reported with another one
  */
 record ToolExecutionRoundCall(
         ToolExecutionRequest request,
-        ToolExecutionResult result,
+        @Nullable ToolExecutionResult result,
         @Nullable ToolExecutionResult toolResult,
         @Nullable CompensationReason guardrailFailure,
-        @Nullable GuardedToolExecution execution) {
+        @Nullable GuardedToolExecution execution,
+        boolean notRun,
+        boolean failed,
+        @Nullable BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction,
+        ToolExecutionRequest executedRequest) {
 
     static ToolExecutionRoundCall unguarded(ToolExecutionRequest request, ToolExecutionResult result) {
-        return new ToolExecutionRoundCall(request, result, null, null, null);
+        return new ToolExecutionRoundCall(request, result, null, null, null, false, false, null, request);
     }
 
     static List<ToolExecutionRoundCall> unguarded(
@@ -50,14 +67,69 @@ record ToolExecutionRoundCall(
                 .toList();
     }
 
+    /**
+     * Returns the call reported with {@code request}, which keeps the request the call was executed with for its
+     * compensating action.
+     */
     ToolExecutionRoundCall withRequest(ToolExecutionRequest request) {
-        return new ToolExecutionRoundCall(request, result, toolResult, guardrailFailure, execution);
+        return new ToolExecutionRoundCall(
+                request,
+                result,
+                toolResult,
+                guardrailFailure,
+                execution,
+                notRun,
+                failed,
+                compensatingAction,
+                executedRequest);
+    }
+
+    /** Returns the call with {@code result} as the result the LLM sees. */
+    ToolExecutionRoundCall withResult(ToolExecutionResult result) {
+        return new ToolExecutionRoundCall(
+                request,
+                result,
+                toolResult,
+                guardrailFailure,
+                execution,
+                notRun,
+                failed,
+                compensatingAction,
+                executedRequest);
+    }
+
+    /** Returns a call with the resolved action, or no action when {@code null}. */
+    ToolExecutionRoundCall withCompensatingAction(
+            @Nullable BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction) {
+        return new ToolExecutionRoundCall(
+                request,
+                result,
+                toolResult,
+                guardrailFailure,
+                execution,
+                notRun,
+                failed,
+                compensatingAction,
+                executedRequest);
     }
 
     /**
-     * The result of the tool as it ran, or the result the LLM sees when the round has no record of it.
+     * The execution its compensating action gets: the request the call was executed with, and the result of the tool
+     * as it ran.
      */
-    ToolExecutionResult ranResult() {
+    ToolExecution compensationExecution(InvocationContext invocationContext) {
+        return ToolExecution.builder()
+                .request(executedRequest)
+                .result(ranResult())
+                .invocationContext(invocationContext)
+                .build();
+    }
+
+    /**
+     * The result of the tool as it ran, or the result the LLM sees when the round has no record of it;
+     * {@code null} if the call never ran.
+     */
+    @Nullable ToolExecutionResult ranResult() {
         return Optional.ofNullable(toolResult).orElse(result);
     }
 
@@ -75,7 +147,8 @@ record ToolExecutionRoundCall(
      * Whether the tool ran successfully and so may need to be rolled back, whatever its guardrails made of the result.
      */
     boolean hasRunSuccessfully() {
-        return !ranResult().isError();
+        ToolExecutionResult ranResult = ranResult();
+        return !notRun && (ranResult != null) && !ranResult.isError();
     }
 
     CompensationReason compensationReason() {

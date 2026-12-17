@@ -54,7 +54,7 @@ class ToolGuardrailKeysTest {
     private static ToolExecutionResult execute(ToolServiceContext context) {
         return new ToolService()
                 .startRound(context, InvocationContext.builder().build(), null)
-                .executeTool(CALL, null, null)
+                .executeTool(0, CALL, null, null)
                 .result();
     }
 
@@ -197,8 +197,6 @@ class ToolGuardrailKeysTest {
         new AiServiceTokenStream(AiServiceTokenStreamParameters.builder()
                         .messages(List.of(userMessage))
                         .toolServiceContext(toolServiceContext)
-                        .toolArgumentsErrorHandler(context.toolService.argumentsErrorHandler())
-                        .toolExecutionErrorHandler(context.toolService.executionErrorHandler())
                         .context(context)
                         .invocationContext(invocationContext)
                         .commonGuardrailParams(commonParams)

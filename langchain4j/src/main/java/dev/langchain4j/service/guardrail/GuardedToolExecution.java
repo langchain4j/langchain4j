@@ -21,7 +21,7 @@ import org.jspecify.annotations.Nullable;
  * <p>
  *     An input guardrail can rewrite the arguments of the call. The rewritten request replaces the one of the LLM for
  *     everything that follows, the way a rewritten user message does for the AI service guardrails: report the call
- *     with {@link #request()}, not with the request the LLM sent.
+ *     with {@link #toolExecutionRequest()}, not with the request the LLM sent.
  * </p>
  *
  * @since 1.25.0
@@ -59,7 +59,7 @@ public sealed interface GuardedToolExecution permits DefaultGuardedToolExecution
      *
      * @return The request, never {@code null}.
      */
-    ToolExecutionRequest request();
+    ToolExecutionRequest toolExecutionRequest();
 
     /**
      * The result to send to the LLM: the result of the tool as the output guardrails left it, or the error result of
@@ -125,7 +125,7 @@ public sealed interface GuardedToolExecution permits DefaultGuardedToolExecution
      */
     @Experimental
     final class Builder {
-        ToolExecutionRequest request;
+        ToolExecutionRequest toolExecutionRequest;
         ToolExecutionResult result;
         ToolGuardrailStage failedStage;
         boolean resultReplaced;
@@ -135,7 +135,7 @@ public sealed interface GuardedToolExecution permits DefaultGuardedToolExecution
         private Builder() {}
 
         private Builder(GuardedToolExecution execution) {
-            this.request = execution.request();
+            this.toolExecutionRequest = execution.toolExecutionRequest();
             this.result = execution.result();
             this.failedStage = execution.failedStage().orElse(null);
             this.resultReplaced = execution.isResultReplaced();
@@ -148,11 +148,11 @@ public sealed interface GuardedToolExecution permits DefaultGuardedToolExecution
         }
 
         /**
-         * @param request The tool call as the input guardrails left it. Must not be null.
+         * @param toolExecutionRequest The tool call as the input guardrails left it. Must not be null.
          * @return This builder.
          */
-        public Builder request(ToolExecutionRequest request) {
-            this.request = request;
+        public Builder toolExecutionRequest(ToolExecutionRequest toolExecutionRequest) {
+            this.toolExecutionRequest = toolExecutionRequest;
             return this;
         }
 

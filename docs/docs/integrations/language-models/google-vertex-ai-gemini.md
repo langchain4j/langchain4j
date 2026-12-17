@@ -68,14 +68,14 @@ To get started, add the following dependencies to your project's `pom.xml`:
 <dependency>
   <groupId>dev.langchain4j</groupId>
   <artifactId>langchain4j-vertex-ai-gemini</artifactId>
-  <version>1.24.1-beta34</version>
+  <version>1.25.0-beta35</version>
 </dependency>
 ```
 
 or project's `build.gradle`:
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j-vertex-ai-gemini:1.24.1-beta34'
+implementation 'dev.langchain4j:langchain4j-vertex-ai-gemini:1.25.0-beta35'
 ```
 
 ### Try out an example code:
@@ -99,7 +99,7 @@ public class GeminiProVisionWithImageInput {
 
     private static final String PROJECT_ID = "YOUR-PROJECT-ID";
     private static final String LOCATION = "us-central1";
-    private static final String MODEL_NAME = "gemini-1.5-flash";
+    private static final String MODEL_NAME = "gemini-3.8-flash";
     private static final String CAT_IMAGE_URL = "https://upload.wikimedia.org/" +
         "wikipedia/commons/e/e9/" +
         "Felis_silvestris_silvestris_small_gradual_decrease_of_quality.png";
@@ -160,24 +160,14 @@ model.chat("Why is the sky blue?", onPartialResponseAndError(System.out::print, 
 
 ### Available models
 
-| Model name                | Description                                                                                                                         | Inputs                                                  | Properties                                            |
-|---------------------------|-------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------|-------------------------------------------------------|
-| `gemini-1.5-flash`        | Provides speed and efficiency for high-volume, quality, cost-effective apps.                                                        | Text, code, images, audio, video, video with audio, PDF | Max input tokens: 1,048,576, Max output tokens: 8,192 |
-| `gemini-1.5-pro`          | Supports text or chat prompts for a text or code response. Supports long-context understanding up to the maximum input token limit. | Text, code, images, audio, video, video with audio, PDF | Max input tokens: 2,097,152, Max output tokens: 8,192 |
-| `gemini-1.0-pro`          | The best performing model for a wide range of text-only tasks.                                                                      | Text                                                    | Max input tokens: 32,760, Max output tokens: 8,192    |
-| `gemini-1.0-pro-vision`   | The best performing image and video understanding model to handle a broad range of applications.                                    | Text, images, audio, video, video with audio, PDF       | Max input tokens: 16,384, Max output tokens: 2,048    |
-| `gemini-1.0-ultra`        | The most capable text model, optimized for complex tasks, including instruction, code, and reasoning.                               | Text                                                    | Max tokens input: 8,192, Max tokens output: 2,048     |
-| `gemini-1.0-ultra-vision` | The most capable multimodal vision model. Optimized to support joint text, images, and video inputs.                                | Text, code, images, audio, video, video with audio, PDF | Max tokens input: 8,192, Max tokens output: 2,048     |
+Gemini models available on Vertex AI include:
 
-You can learn more about the models in the [Gemini model documentation page](https://cloud.google.com/vertex-ai/generative-ai/docs/learn/models)
+* `gemini-4-argon`
+* `gemini-3.8-flash`
+* `gemini-3.5-flash`
+* `gemini-3.5-flash-lite`
 
-Note that in March 2024, the Ultra version has private access with an allow list. Therefore, you may receive an exception similar to this:
-
-```text
-Caused by: io.grpc.StatusRuntimeException:
- FAILED_PRECONDITION: Project `1234567890` is not allowed to use Publisher Model
-  `projects/{YOUR_PROJECT_ID}/locations/us-central1/publishers/google/models/gemini-ultra`
-```
+Check the [list of Gemini models and their retirement dates](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions) in the Vertex AI documentation.
 
 ## Configuration
 
@@ -354,7 +344,7 @@ It's possible to _ground_ Gemini's answers with fresh results from Google Search
 var modelWithSearch = VertexAiGeminiChatModel.builder()
     .project(PROJECT_ID)
     .location(LOCATION)
-    .modelName("gemini-1.5-flash-001")
+    .modelName("gemini-3.8-flash")
     .useGoogleSearch(true)
     .build();
 
@@ -371,7 +361,7 @@ You can then ground Gemini's answers with those documents:
 var modelWithSearch = VertexAiGeminiChatModel.builder()
     .project(PROJECT_ID)
     .location(LOCATION)
-    .modelName("gemini-1.5-flash-001")
+    .modelName("gemini-3.8-flash")
     .vertexSearchDatastore("name_of_the_datastore")
     .build();
 ```
@@ -384,7 +374,7 @@ You can ask Gemini to return only valid JSON outputs:
 var modelWithResponseMimeType = VertexAiGeminiChatModel.builder()
     .project(PROJECT_ID)
     .location(LOCATION)
-    .modelName("gemini-1.5-flash-001")
+    .modelName("gemini-3.8-flash")
     .responseMimeType("application/json")
     .build();
 
@@ -487,7 +477,7 @@ safetySettings.put(HARM_CATEGORY_SEXUALLY_EXPLICIT, BLOCK_MEDIUM_AND_ABOVE);
 var model = VertexAiGeminiChatModel.builder()
     .project(PROJECT_ID)
     .location(LOCATION)
-    .modelName("gemini-1.5-flash-001")
+    .modelName("gemini-3.8-flash")
     .safetySettings(safetySettings)
     .logRequests(true)
     .logResponses(true)
@@ -508,7 +498,7 @@ GoogleCredentials credentials = GoogleCredentials.fromStream(
 var model = VertexAiGeminiChatModel.builder()
     .project(PROJECT_ID)
     .location(LOCATION)
-    .modelName("gemini-1.5-flash-001")
+    .modelName("gemini-3.8-flash")
     .credentials(credentials)
     .build();
 ```

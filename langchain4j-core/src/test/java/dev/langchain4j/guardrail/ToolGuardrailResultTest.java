@@ -87,7 +87,7 @@ class ToolGuardrailResultTest {
                         .requestParams(PARAMS)
                         .toolSource(ToolSource.programmatic())
                         .build()
-                        .argumentsAsMap())
+                        .toolArgumentsAsMap())
                 .containsExactly(Map.entry("q", "say \"hi\" \\ bye"));
     }
 

@@ -18,6 +18,7 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolServiceContext;
+import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -172,12 +173,28 @@ public class ToolSearchService {
                 .build();
     }
 
+    /**
+     * Whether a tool executor is the executor of a tool search tool of this service, whose calls only search for
+     * tools: a tool call policy does not decide about them.
+     *
+     * @param toolExecutor the executor of a tool; may be {@code null}
+     * @return {@code true} if it executes a tool search tool
+     * @since 1.25.0
+     */
+    public boolean isToolSearchExecutor(@Nullable ToolExecutor toolExecutor) {
+        return toolExecutor instanceof ToolSearchExecutor searchExecutor && searchExecutor.owner() == this;
+    }
+
     private class ToolSearchExecutor implements ToolExecutor {
 
         private final List<ToolSpecification> searchableTools;
 
         private ToolSearchExecutor(List<ToolSpecification> searchableTools) {
             this.searchableTools = copy(searchableTools);
+        }
+
+        private ToolSearchService owner() {
+            return ToolSearchService.this;
         }
 
         @Override

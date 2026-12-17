@@ -1,10 +1,7 @@
 package dev.langchain4j.service.guardrail;
 
-import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
-import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
-import static java.util.function.Predicate.not;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -27,25 +24,15 @@ import dev.langchain4j.service.tool.ToolExecutionResult;
 import java.util.List;
 import java.util.Optional;
 import java.util.ServiceLoader;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.guardrail.Guardrail;
 import dev.langchain4j.guardrail.GuardrailRequest;
 import dev.langchain4j.guardrail.InputGuardrailRequest;
-import dev.langchain4j.internal.Json;
-import dev.langchain4j.internal.ToolArgumentsParser;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.spi.classloading.ClassInstanceFactory;
 import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
-import java.math.BigDecimal;
-import java.util.stream.IntStream;
-import java.util.LinkedHashMap;
-import java.util.Map;
-import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -227,8 +214,116 @@ public interface ToolGuardrailService {
     boolean hasOutputGuardrails(ToolKey key);
 
     /**
+     * The first step of {@link #executeGuardrails(ToolKey, ToolExecutionRequest, GuardrailRequestParams, Function)}:
+     * runs the input guardrails of a tool call, blocking, with the same rules. AI services run the two steps apart, so
+     * that a tool call policy can decide about the calls of a round between them; they always call the steps, never
+     * {@code executeGuardrails}. Override the steps to change how the tool guardrails run in AI services.
+     *
+     * @param key           The key {@link #bind(AiServiceTool)} returned for the tool. Must not be null.
+     * @param request       The tool call of the LLM. Must not be null.
+     * @param requestParams The parameters of the guardrail requests: those of the AI service invocation. Must not be
+     *                      null.
+     * @return What the input guardrails decided: the call as they left it, and for a call they rejected with a
+     * non-fatal failure, the execution to report.
+     * @throws ToolInputGuardrailException for a fatal failure
+     * @throws ToolArgumentsException      thrown by an input guardrail, as is
+     * @throws IllegalArgumentException    if a parameter is {@code null}, or the key is not the key of the tool that
+     *                                     {@code request} calls
+     */
+    default GuardedToolInput guardInput(
+            ToolKey key, ToolExecutionRequest request, GuardrailRequestParams requestParams) {
+        ensureStepArguments(key, request, requestParams);
+        return ToolGuardrailSteps.guardInput(this, key, request, requestParams);
+    }
+
+    /**
+     * Non-blocking counterpart of {@link #guardInput(ToolKey, ToolExecutionRequest, GuardrailRequestParams)}: nothing is thrown, every failure fails the returned future, and canceling it cancels
+     * the guardrails in flight.
+     *
+     * @param key           The key {@link #bind(AiServiceTool)} returned for the tool. Must not be null.
+     * @param request       The tool call of the LLM. Must not be null.
+     * @param requestParams The parameters of the guardrail requests. Must not be null.
+     * @return A future of what the input guardrails decided. It fails with an {@link IllegalArgumentException} if a
+     * parameter is {@code null}, or the key is not the key of the tool that {@code request} calls.
+     */
+    default CompletableFuture<GuardedToolInput> guardInputAsync(
+            ToolKey key, ToolExecutionRequest request, GuardrailRequestParams requestParams) {
+        try {
+            ensureStepArguments(key, request, requestParams);
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        return ToolGuardrailSteps.guardInputAsync(this, key, request, requestParams);
+    }
+
+    /**
+     * The second step of {@link #executeGuardrails(ToolKey, ToolExecutionRequest, GuardrailRequestParams, Function)},
+     * for a call that passed its input guardrails: runs {@code tool} with the call as the input guardrails left it,
+     * then the output guardrails, blocking, with the same rules (including the note that tells the LLM that an input
+     * guardrail changed the arguments of its call).
+     *
+     * @param key            The key {@link #bind(AiServiceTool)} returned for the tool. Must not be null.
+     * @param request        The tool call of the LLM. Must not be null.
+     * @param guardedRequest The call as the input guardrails left it (see
+     *                       {@link GuardedToolInput#toolExecutionRequest()}). Must not be null.
+     * @param requestParams  The parameters of the guardrail requests. Must not be null.
+     * @param tool           Executes the tool for the request it is given and returns its result. Must not be null.
+     * @return The request the tool ran with, and the result to send to the LLM.
+     * @throws ToolOutputGuardrailException for a fatal failure; an exception thrown by {@code tool} propagates as is
+     * @throws IllegalArgumentException     if a parameter is {@code null}, or the key is not the key of the tool that
+     *                                      {@code request} calls; then {@code tool} does not run
+     */
+    default GuardedToolExecution executeToolAndOutputGuardrails(
+            ToolKey key,
+            ToolExecutionRequest request,
+            ToolExecutionRequest guardedRequest,
+            GuardrailRequestParams requestParams,
+            Function<ToolExecutionRequest, ToolExecutionResult> tool) {
+        ensureStepArguments(key, request, requestParams);
+        ensureNotNull(guardedRequest, "guardedRequest");
+        ensureNotNull(tool, "tool");
+        return ToolGuardrailSteps.executeToolAndOutputGuardrails(
+                this, key, request, guardedRequest, requestParams, tool);
+    }
+
+    /**
+     * Non-blocking counterpart of {@link #executeToolAndOutputGuardrails(ToolKey, ToolExecutionRequest,
+     * ToolExecutionRequest, GuardrailRequestParams, Function)}: nothing is thrown, every failure fails the returned
+     * future, and canceling it cancels the tool or the output guardrails in flight. Nothing moves to another thread:
+     * {@code tool} is started on the calling thread.
+     *
+     * @param key            The key {@link #bind(AiServiceTool)} returned for the tool. Must not be null.
+     * @param request        The tool call of the LLM. Must not be null.
+     * @param guardedRequest The call as the input guardrails left it. Must not be null.
+     * @param requestParams  The parameters of the guardrail requests. Must not be null.
+     * @param tool           Starts the tool for the request it is given and returns the future of its result. Must
+     *                       not be null.
+     * @return A future of the request the tool ran with and of the result to send to the LLM. It fails with an
+     * {@link IllegalArgumentException}, without starting {@code tool}, if a parameter is {@code null}, or the key is
+     * not the key of the tool that {@code request} calls.
+     */
+    default CompletableFuture<GuardedToolExecution> executeToolAndOutputGuardrailsAsync(
+            ToolKey key,
+            ToolExecutionRequest request,
+            ToolExecutionRequest guardedRequest,
+            GuardrailRequestParams requestParams,
+            Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tool) {
+        try {
+            ensureStepArguments(key, request, requestParams);
+            ensureNotNull(guardedRequest, "guardedRequest");
+            ensureNotNull(tool, "tool");
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        return ToolGuardrailSteps.executeToolAndOutputGuardrailsAsync(
+                this, key, request, guardedRequest, requestParams, tool);
+    }
+
+    /**
      * Executes a tool call through the tool guardrails of the tool: the input guardrails, then {@code tool}, then the
-     * output guardrails. It is the tool counterpart of {@link GuardrailService#executeGuardrails(Object,
+     * output guardrails, with {@link #guardInput(ToolKey, ToolExecutionRequest, GuardrailRequestParams)}
+     * and {@link #executeToolAndOutputGuardrails(ToolKey, ToolExecutionRequest, ToolExecutionRequest,
+     * GuardrailRequestParams, Function)}. AI services call those steps themselves, not this method. It is the tool counterpart of {@link GuardrailService#executeGuardrails(Object,
      * InputGuardrailRequest)}: it builds the guardrail requests and turns the guardrail
      * results into the request the tool runs with and the result to send to the LLM. One thing is left to the caller:
      * the contents of the result it sends to the LLM, and the text that replaces the result when the call is rolled
@@ -238,7 +333,7 @@ public interface ToolGuardrailService {
      *     <li>Without guardrails for the tool, {@code tool} runs with {@code request}, and its result is returned as
      *     is.</li>
      *     <li>An input guardrail that rewrites the arguments changes the request that {@code tool} runs with, and
-     *     {@link GuardedToolExecution#request()}.</li>
+     *     {@link GuardedToolExecution#toolExecutionRequest()}.</li>
      *     <li>A non-fatal input failure does not run {@code tool}: the result is an error result whose text is the
      *     failure message, verbatim, and the request carries the arguments as the guardrails that ran before the
      *     failure left them.</li>
@@ -253,7 +348,7 @@ public interface ToolGuardrailService {
      *     arguments as the guardrails before the failure left them, for the output stage as the tool ran with
      *     it.</li>
      *     <li>A {@link ToolArgumentsException} thrown by an input guardrail, for example by
-     *     {@link ToolInputGuardrailRequest#argumentsAsMap()} for arguments that cannot be parsed, is not a guardrail
+     *     {@link ToolInputGuardrailRequest#toolArgumentsAsMap()} for arguments that cannot be parsed, is not a guardrail
      *     failure: {@code tool} does not run, and the exception is thrown as is, so that the caller handles it like an
      *     arguments error of the tool.</li>
      * </ul>
@@ -283,9 +378,15 @@ public interface ToolGuardrailService {
         ensureNotNull(tool, "tool");
         ensureKeyOfTheCalledTool(key, request);
 
-        return hasGuardrails(key)
-                ? guard(key, request, requestParams, tool)
-                : guardedExecution(request, tool.apply(request));
+        return ToolGuardrailSteps.guard(this, key, request, requestParams, tool);
+    }
+
+    private static void ensureStepArguments(
+            ToolKey key, ToolExecutionRequest request, GuardrailRequestParams requestParams) {
+        ensureNotNull(key, "key");
+        ensureNotNull(request, "request");
+        ensureNotNull(requestParams, "requestParams");
+        ensureKeyOfTheCalledTool(key, request);
     }
 
     private static void ensureKeyOfTheCalledTool(ToolKey key, ToolExecutionRequest request) {
@@ -295,38 +396,6 @@ public interface ToolGuardrailService {
         }
     }
 
-    private GuardedToolExecution guard(
-            ToolKey key,
-            ToolExecutionRequest request,
-            GuardrailRequestParams requestParams,
-            Function<ToolExecutionRequest, ToolExecutionResult> tool) {
-
-        var inputResult = hasInputGuardrails(key)
-                ? executeInputGuardrails(key, inputRequest(key, request, requestParams))
-                : ToolInputGuardrailResult.success();
-
-        var effectiveRequest = effectiveRequest(inputResult, request);
-
-        return inputResult.isSuccess()
-                ? withArgumentsRewriteNote(
-                        executeToolAndOutputGuardrails(key, effectiveRequest, requestParams, tool), request)
-                : guardedExecution(
-                        effectiveRequest,
-                        errorResult(inputResult.failureMessage()),
-                        Optional.of(ToolGuardrailStage.INPUT));
-    }
-
-    private GuardedToolExecution executeToolAndOutputGuardrails(
-            ToolKey key,
-            ToolExecutionRequest request,
-            GuardrailRequestParams requestParams,
-            Function<ToolExecutionRequest, ToolExecutionResult> tool) {
-
-        var toolResult = tool.apply(request);
-        var guardedResult = applyOutputGuardrails(key, request, toolResult, requestParams);
-
-        return guardedExecution(request, toolResult, guardedResult);
-    }
 
     /**
      * Non-blocking counterpart of {@link #executeGuardrails(ToolKey, ToolExecutionRequest, GuardrailRequestParams,
@@ -374,361 +443,10 @@ public interface ToolGuardrailService {
             ensureNotNull(tool, "tool");
             ensureKeyOfTheCalledTool(key, request);
 
-            return hasGuardrails(key)
-                    ? guardAsync(key, request, requestParams, tool)
-                    : executeWithoutGuardrailsAsync(request, tool);
+            return ToolGuardrailSteps.guardAsync(this, key, request, requestParams, tool);
         });
     }
 
-    private boolean hasGuardrails(ToolKey key) {
-        return hasInputGuardrails(key) || hasOutputGuardrails(key);
-    }
-
-    private static CompletableFuture<GuardedToolExecution> executeWithoutGuardrailsAsync(
-            ToolExecutionRequest request, Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tool) {
-        var toolResult = failOnThrow(tool, "apply(ToolExecutionRequest)", () -> tool.apply(request));
-        var execution = toolResult.thenApply(result -> guardedExecution(request, result));
-        propagateCancellation(execution, toolResult);
-        return execution;
-    }
-
-    private CompletableFuture<GuardedToolExecution> guardAsync(
-            ToolKey key,
-            ToolExecutionRequest request,
-            GuardrailRequestParams requestParams,
-            Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tool) {
-        var result = new CompletableFuture<GuardedToolExecution>();
-        var inFlight = new AtomicReference<CompletableFuture<?>>();
-
-        result.whenComplete((ignored, error) -> {
-            if (result.isCancelled()) {
-                Optional.ofNullable(inFlight.get()).ifPresent(stage -> stage.cancel(true));
-            }
-        });
-
-        var inputStage = hasInputGuardrails(key)
-                ? startStage(
-                        result,
-                        inFlight,
-                        () -> executeInputGuardrailsAsync(key, inputRequest(key, request, requestParams)),
-                        this,
-                        "executeInputGuardrailsAsync(ToolKey, ToolInputGuardrailRequest)")
-                : CompletableFuture.completedFuture(ToolInputGuardrailResult.success());
-
-        inputStage
-                .thenCompose(inputResult -> {
-                    var effectiveRequest = effectiveRequest(inputResult, request);
-                    return inputResult.isSuccess()
-                            ? startStage(
-                                            result,
-                                            inFlight,
-                                            () -> tool.apply(effectiveRequest),
-                                            tool,
-                                            "apply(ToolExecutionRequest)")
-                                    .thenCompose(toolResult -> applyOutputGuardrailsAsync(
-                                                    result, inFlight, key, effectiveRequest, toolResult, requestParams)
-                                            .thenApply(guardedResult -> withArgumentsRewriteNote(
-                                                    guardedExecution(effectiveRequest, toolResult, guardedResult),
-                                                    request)))
-                            : CompletableFuture.completedFuture(guardedExecution(
-                                    effectiveRequest,
-                                    errorResult(inputResult.failureMessage()),
-                                    Optional.of(ToolGuardrailStage.INPUT)));
-                })
-                .whenComplete((execution, error) -> {
-                    if (error != null) {
-                        result.completeExceptionally(unwrapCompletionException(error));
-                    } else {
-                        result.complete(execution);
-                    }
-                });
-
-        return result;
-    }
-
-    /**
-     * Starts a stage of {@link #executeGuardrailsAsync}, turning anything thrown while starting it into a failed
-     * future (and a {@code null} future into one that names {@code method} of {@code target}), and makes it the stage
-     * that a cancellation cancels. Once {@code execution} is canceled, no stage starts
-     * any more: a cancellation that comes after the previous stage ended, but before this one is the stage in flight,
-     * would otherwise cancel nothing.
-     */
-    private static <T> CompletableFuture<T> startStage(
-            CompletableFuture<?> execution,
-            AtomicReference<CompletableFuture<?>> inFlight,
-            Supplier<CompletableFuture<T>> stage,
-            Object target,
-            String method) {
-        CompletableFuture<T> future = execution.isCancelled()
-                ? CompletableFuture.failedFuture(new CancellationException())
-                : failOnThrow(target, method, stage);
-        inFlight.set(future);
-
-        // a cancellation that came after the check above canceled the previous stage, not this one
-        if (execution.isCancelled()) {
-            future.cancel(true);
-        }
-
-        return future;
-    }
-
-    private CompletableFuture<ToolExecutionResult> applyOutputGuardrailsAsync(
-            CompletableFuture<?> execution,
-            AtomicReference<CompletableFuture<?>> inFlight,
-            ToolKey key,
-            ToolExecutionRequest request,
-            ToolExecutionResult toolResult,
-            GuardrailRequestParams requestParams) {
-
-        CompletableFuture<ToolExecutionResult> guarded;
-
-        if (hasOutputGuardrails(key)) {
-            var guardrailRequest = outputRequest(key, request, toolResult, requestParams);
-            guarded = startStage(
-                            execution,
-                            inFlight,
-                            () -> executeOutputGuardrailsAsync(key, guardrailRequest),
-                            this,
-                            "executeOutputGuardrailsAsync(ToolKey, ToolOutputGuardrailRequest)")
-                    .thenApply(outputResult -> guardedResult(outputResult, guardrailRequest, toolResult));
-        } else {
-            guarded = CompletableFuture.completedFuture(toolResult);
-        }
-        return guarded;
-    }
-
-    private ToolExecutionResult applyOutputGuardrails(
-            ToolKey key,
-            ToolExecutionRequest request,
-            ToolExecutionResult toolResult,
-            GuardrailRequestParams requestParams) {
-        return hasOutputGuardrails(key) ? guardToolResult(key, request, toolResult, requestParams) : toolResult;
-    }
-
-    private ToolExecutionResult guardToolResult(
-            ToolKey key,
-            ToolExecutionRequest request,
-            ToolExecutionResult toolResult,
-            GuardrailRequestParams requestParams) {
-
-        var guardrailRequest = outputRequest(key, request, toolResult, requestParams);
-
-        return guardedResult(executeOutputGuardrails(key, guardrailRequest), guardrailRequest, toolResult);
-    }
-
-    private static ToolInputGuardrailRequest inputRequest(
-            ToolKey key, ToolExecutionRequest request, GuardrailRequestParams requestParams) {
-
-        return ToolInputGuardrailRequest.builder()
-                .toolExecutionRequest(request)
-                .toolSpecification(key.toolSpecification())
-                .toolSource(key.toolSource())
-                .requestParams(requestParams)
-                .build();
-    }
-
-    private static ToolOutputGuardrailRequest outputRequest(
-            ToolKey key,
-            ToolExecutionRequest request,
-            ToolExecutionResult toolResult,
-            GuardrailRequestParams requestParams) {
-
-        return ToolOutputGuardrailRequest.builder()
-                .toolExecutionRequest(request)
-                .toolSpecification(key.toolSpecification())
-                .toolSource(key.toolSource())
-                .requestParams(requestParams)
-                .resultContents(toolResult.resultContents())
-                .isError(toolResult.isError())
-                .build();
-    }
-
-    /**
-     * The request as the input guardrails left it. A rejected call is reported with the arguments as the guardrails
-     * before the rejection left them.
-     */
-    private static ToolExecutionRequest effectiveRequest(
-            ToolInputGuardrailResult inputResult, ToolExecutionRequest request) {
-
-        return inputResult
-                .rewrittenArguments()
-                .map(arguments -> request.toBuilder().arguments(arguments).build())
-                .orElse(request);
-    }
-
-    /**
-     * The result the LLM sees after the output guardrails. The raw {@code result()} is dropped on a rewrite: it no
-     * longer matches what the LLM sees. The attributes are kept.
-     */
-    private static ToolExecutionResult guardedResult(
-            ToolOutputGuardrailResult outputResult,
-            ToolOutputGuardrailRequest guardrailRequest,
-            ToolExecutionResult toolResult) {
-
-        if (!outputResult.isSuccess()) {
-            return errorResult(outputResult.failureMessage());
-        } else if (outputResult.hasRewrittenResult()) {
-            return ToolExecutionResult.builder()
-                    .resultContents(outputResult.rewrittenContents(guardrailRequest))
-                    .isError(outputResult.rewrittenIsError(guardrailRequest))
-                    .attributes(toolResult.attributes())
-                    .build();
-        }
-
-        return toolResult;
-    }
-
-    /**
-     * The execution of a call whose tool ran, with the arguments rewrite note when an input guardrail changed the
-     * value the LLM sent and the note is enabled: the chat memory keeps the call as the LLM made it, so
-     * the note tells the LLM what ran.
-     *
-     * @param call the call of the LLM
-     */
-    private GuardedToolExecution withArgumentsRewriteNote(GuardedToolExecution execution, ToolExecutionRequest call) {
-        var config = toolInputGuardrailsConfig();
-        return Optional.of(config)
-                .filter(ToolInputGuardrailsConfig::isArgumentsRewriteNoteEnabled)
-                .flatMap(enabled -> changedArguments(call, execution.request()))
-                .map(changedArguments -> execution
-                        .toBuilder()
-                        .argumentsRewriteNote(config.argumentsRewriteNoteTemplate(), changedArguments)
-                        .build())
-                .orElse(execution);
-    }
-
-    /**
-     * The values the LLM sent that the tool ran with changed, with their new values (a removed one as {@code null}),
-     * as a JSON object, or empty when no value changed. The values are compared parsed, so a rewrite that only changes
-     * the spacing or the order of the keys changes nothing. An object argument is compared field by field, at any
-     * depth, and only its changed fields are shown, nested where they are nested; a list is compared, and shown, as a
-     * whole. A value that a guardrail added is left out: it may be a value the LLM must not see (a tenant or a user id,
-     * a token). When the arguments of the LLM cannot be parsed, none changed, so the call gets no note.
-     * <p>
-     *     A call that no input guardrail rewrote is not parsed at all: its arguments may be malformed JSON, which the
-     *     tool and its error handling deal with.
-     * </p>
-     *
-     * @param call     the call of the LLM
-     * @param executed the call as the tool ran with it
-     */
-    private static Optional<String> changedArguments(ToolExecutionRequest call, ToolExecutionRequest executed) {
-        return Optional.of(executed)
-                .filter(request -> !Objects.equals(request.arguments(), call.arguments()))
-                .flatMap(request -> modelArguments(call)
-                        // a rewrite is a JSON object (an input guardrail that rewrites to anything else fails), so it
-                        // parses
-                        .map(modelArguments -> changedValues(
-                                modelArguments, ToolArgumentsParser.argumentsAsMap(request.arguments()))))
-                .filter(not(Map::isEmpty))
-                .map(Json::toJson);
-    }
-
-    /**
-     * The entries of {@code modelValues} whose values changed in {@code executedValues}, with their new values: for an
-     * object that is still an object, only its changed fields.
-     */
-    private static Map<String, Object> changedValues(Map<?, ?> modelValues, Map<?, ?> executedValues) {
-        return modelValues.entrySet().stream()
-                .filter(entry -> !executedValues.containsKey(entry.getKey())
-                        || isChanged(entry.getValue(), executedValues.get(entry.getKey())))
-                .collect(
-                        LinkedHashMap::new,
-                        (map, entry) -> map.put(
-                                String.valueOf(entry.getKey()),
-                                changedValue(entry.getValue(), executedValues.get(entry.getKey()))),
-                        Map::putAll);
-    }
-
-    private static boolean isChanged(@Nullable Object modelValue, @Nullable Object executedValue) {
-        return ((modelValue instanceof Map<?, ?> modelObject) && (executedValue instanceof Map<?, ?> executedObject))
-                ? modelObject.entrySet().stream()
-                        .anyMatch(field -> !executedObject.containsKey(field.getKey())
-                                || isChanged(field.getValue(), executedObject.get(field.getKey())))
-                : !isSameValue(modelValue, executedValue);
-    }
-
-    /**
-     * Whether two parsed JSON values are the same: numbers are compared by value, since a guardrail that rewrites the
-     * arguments can turn {@code 500} into {@code 500.0} without changing it.
-     */
-    private static boolean isSameValue(@Nullable Object first, @Nullable Object second) {
-        if ((first instanceof Number firstNumber) && (second instanceof Number secondNumber)) {
-            return new BigDecimal(firstNumber.toString()).compareTo(new BigDecimal(secondNumber.toString())) == 0;
-        } else if ((first instanceof Map<?, ?> firstObject) && (second instanceof Map<?, ?> secondObject)) {
-            return firstObject.keySet().equals(secondObject.keySet())
-                    && firstObject.entrySet().stream()
-                            .allMatch(field -> isSameValue(field.getValue(), secondObject.get(field.getKey())));
-        } else if ((first instanceof List<?> firstList) && (second instanceof List<?> secondList)) {
-            return (firstList.size() == secondList.size())
-                    && IntStream.range(0, firstList.size())
-                            .allMatch(i -> isSameValue(firstList.get(i), secondList.get(i)));
-        }
-        return Objects.equals(first, second);
-    }
-
-    private static @Nullable Object changedValue(@Nullable Object modelValue, @Nullable Object executedValue) {
-        return ((modelValue instanceof Map<?, ?> modelObject) && (executedValue instanceof Map<?, ?> executedObject))
-                ? changedValues(modelObject, executedObject)
-                : executedValue;
-    }
-
-    /**
-     * The arguments of the LLM, parsed, or empty when they cannot be parsed. The parser throws what the JSON codec
-     * throws, not only a {@link ToolArgumentsException}.
-     */
-    private static Optional<Map<String, Object>> modelArguments(ToolExecutionRequest call) {
-        Optional<Map<String, Object>> arguments;
-        try {
-            arguments = Optional.of(ToolArgumentsParser.argumentsAsMap(call.arguments()));
-        } catch (RuntimeException unparseable) {
-            arguments = Optional.empty();
-        }
-        return arguments;
-    }
-
-    private static GuardedToolExecution guardedExecution(ToolExecutionRequest request, ToolExecutionResult result) {
-        return guardedExecution(request, result, Optional.empty());
-    }
-
-    private static GuardedToolExecution guardedExecution(
-            ToolExecutionRequest request, ToolExecutionResult result, Optional<ToolGuardrailStage> failedStage) {
-        return GuardedToolExecution.builder()
-                .request(request)
-                .result(result)
-                .failedStage(failedStage.orElse(null))
-                .build();
-    }
-
-    /**
-     * The execution of a call whose tool ran. The output guardrails return the result of the tool itself when they
-     * keep it, and a new one when they replace it.
-     */
-    private static GuardedToolExecution guardedExecution(
-            ToolExecutionRequest request, ToolExecutionResult toolResult, ToolExecutionResult guardedResult) {
-        return GuardedToolExecution.builder()
-                .request(request)
-                .result(guardedResult)
-                .failedStage(failedOutputStage(toolResult, guardedResult).orElse(null))
-                .resultReplaced(guardedResult != toolResult)
-                .build();
-    }
-
-    /**
-     * The output stage failed the call when its guardrails turned the successful result of the tool into an error
-     * result. A tool that failed on its own did not fail because of a guardrail, whatever the guardrails then did
-     * with its error result.
-     */
-    private static Optional<ToolGuardrailStage> failedOutputStage(
-            ToolExecutionResult toolResult, ToolExecutionResult guardedResult) {
-        return (guardedResult.isError() && !toolResult.isError())
-                ? Optional.of(ToolGuardrailStage.OUTPUT)
-                : Optional.empty();
-    }
-
-    private static ToolExecutionResult errorResult(String message) {
-        return ToolExecutionResult.builder().isError(true).resultText(message).build();
-    }
 
     /**
      * Creates a builder of {@link ToolGuardrailService}. If a {@link ToolGuardrailServiceBuilderFactory} is found by

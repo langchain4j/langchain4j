@@ -18,8 +18,11 @@ import org.jspecify.annotations.Nullable;
  * the call, it carries the request and the result after the tool guardrails: an input guardrail may have rewritten the
  * request, and an output guardrail the result (without tool guardrails, it is the result of the tool). The note that
  * an input guardrail changed the arguments, which the LLM also gets with the result, is not part of it. The
- * compensating action itself gets the result of the tool as it ran. It is invoked also when the compensating action
- * failed: then {@link #compensationError()} returns its error, and the effects of the tool may still be in place.
+ * compensating action itself gets the result of the tool as it ran. When a streaming model announces a tool call and
+ * its final response gives that call another id or other arguments, the event carries the call of the final response,
+ * which the chat memory keeps, while the compensating action gets the request the tool ran with. It is invoked also
+ * when the compensating action failed: then {@link #compensationError()} returns its error, and the effects of the tool
+ * may still be in place.
  * Like {@link ToolExecutedEvent}, it can be invoked multiple times within a single AI Service invocation.
  *
  * @since 1.20.0
@@ -28,7 +31,8 @@ import org.jspecify.annotations.Nullable;
 public interface ToolCompensatedEvent extends AiServiceEvent {
 
     /**
-     * Gets the {@link ToolExecutionRequest} of the tool that was compensated.
+     * Gets the {@link ToolExecutionRequest} of the tool that was compensated, as the {@link ToolExecutedEvent} of the
+     * call reports it (see the description of this event for when it differs from the request the tool ran with).
      */
     ToolExecutionRequest request();
 
@@ -58,9 +62,11 @@ public interface ToolCompensatedEvent extends AiServiceEvent {
     CompensationReason reason();
 
     /**
-     * Returns the error of the compensating action, when it failed: the exception the compensating method threw, or
-     * the error its returned asynchronous result (for example a {@code CompletableFuture}) completed with. When this
-     * is not {@code null}, the tool could not be rolled back, and its effects may still be in place.
+     * Returns the error of the compensating action, when it failed: the exception the compensating action threw, or
+     * the error its returned asynchronous result (for example a {@code CompletableFuture}) completed with. A
+     * compensating action set on the tool's {@code AiServiceTool} that returns {@code null} instead of a future fails
+     * with an {@link IllegalStateException}. When this is not {@code null}, the tool could not be rolled back, and its
+     * effects may still be in place.
      *
      * @return the error of the compensating action, or {@code null} when the tool was rolled back successfully.
      * @throws UnsupportedOperationException if the integration that created this event does not report it. Events

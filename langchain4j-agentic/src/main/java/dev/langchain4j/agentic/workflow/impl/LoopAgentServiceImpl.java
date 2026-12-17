@@ -31,7 +31,8 @@ public class LoopAgentServiceImpl<T> extends AbstractServiceBuilder<T, LoopAgent
     protected boolean testExitAtLoopEnd = false;
 
     public LoopAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod) {
-        this(agentServiceClass, agenticMethod, List.of());
+        super(agentServiceClass, agenticMethod);
+        configureLoop(AgentHelpers.staticOnly(agentServiceClass));
     }
 
     /**
@@ -39,8 +40,13 @@ public class LoopAgentServiceImpl<T> extends AbstractServiceBuilder<T, LoopAgent
      *        with the static methods of its type
      */
     public LoopAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod, List<Object> helperObjects) {
-        super(agentServiceClass, agenticMethod);
-        configureLoop(AgentHelpers.of(agentServiceClass, helperObjects));
+        this(agentServiceClass, agenticMethod);
+        helperObjects(helperObjects);
+    }
+
+    @Override
+    protected void applyHelperObjects(List<Object> helperObjects) {
+        configureLoop(AgentHelpers.instanceOnly(agentServiceClass, helperObjects));
     }
 
     @Override

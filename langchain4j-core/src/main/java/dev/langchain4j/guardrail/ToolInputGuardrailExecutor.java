@@ -65,7 +65,7 @@ public non-sealed class ToolInputGuardrailExecutor
 
     /**
      * A {@link ToolArgumentsException} thrown by a guardrail, for example by
-     * {@link ToolInputGuardrailRequest#argumentsAsMap()} for arguments that cannot be parsed, is not a guardrail
+     * {@link ToolInputGuardrailRequest#toolArgumentsAsMap()} for arguments that cannot be parsed, is not a guardrail
      * failure: it is thrown as is, so that the caller handles it like an arguments error of the tool.
      * <p>
      *     A guardrail that rewrites the arguments to something that is not a JSON object is a fatal failure: the

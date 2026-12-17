@@ -50,9 +50,16 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
 
         class Person {
 
+            @JsonProperty(required = true)
             String name;
+
+            @JsonProperty(required = true)
             int age;
+
+            @JsonProperty(required = true)
             Double height;
+
+            @JsonProperty(required = true)
             boolean married;
         }
 
@@ -92,6 +99,7 @@ public abstract class AbstractAiServiceWithJsonSchemaIT {
                                                 .addIntegerProperty("age")
                                                 .addNumberProperty("height")
                                                 .addBooleanProperty("married")
+                                                .required("name", "age", "height", "married")
                                                 .build())
                                         .build())
                                 .build())

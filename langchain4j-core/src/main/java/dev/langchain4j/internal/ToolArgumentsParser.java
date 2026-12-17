@@ -4,7 +4,11 @@ import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static java.util.function.Predicate.not;
 
 import dev.langchain4j.Internal;
+import dev.langchain4j.exception.ToolArgumentsException;
 import java.lang.reflect.Type;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
@@ -43,6 +47,40 @@ public class ToolArgumentsParser {
                 .filter(not(Utils::isNullOrBlank))
                 .map(ToolArgumentsParser::parseLeniently)
                 .orElseGet(Map::of);
+    }
+
+    /**
+     * Parses the arguments like {@link #argumentsAsMap(String)}, into a deep, unmodifiable map: nested objects are maps,
+     * nested arrays are lists, and JSON {@code null} values are kept as {@code null} map values.
+     *
+     * @throws ToolArgumentsException if the arguments are not a valid JSON object
+     */
+    public static Map<String, Object> argumentsAsReadOnlyMap(@Nullable String arguments) {
+        try {
+            return readOnlyMap(argumentsAsMap(arguments));
+        } catch (RuntimeException e) {
+            throw new ToolArgumentsException(
+                    "Tool arguments are not a valid JSON object: %s".formatted(e.getMessage()), e);
+        }
+    }
+
+    private static Map<String, Object> readOnlyMap(Map<?, ?> map) {
+        // JSON null values are kept, which the map collectors do not allow
+        Map<String, Object> copy = new LinkedHashMap<>();
+        map.forEach((key, value) -> copy.put(String.valueOf(key), readOnly(value)));
+        return Collections.unmodifiableMap(copy);
+    }
+
+    private static Object readOnly(Object value) {
+        Object readOnly = value;
+
+        if (value instanceof Map<?, ?> map) {
+            readOnly = readOnlyMap(map);
+        } else if (value instanceof List<?> list) {
+            readOnly = list.stream().map(ToolArgumentsParser::readOnly).toList();
+        }
+
+        return readOnly;
     }
 
     private static @Nullable Map<String, Object> parseLeniently(String arguments) {

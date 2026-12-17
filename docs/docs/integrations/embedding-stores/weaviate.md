@@ -13,7 +13,7 @@ https://weaviate.io/
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-weaviate</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -38,6 +38,12 @@ https://weaviate.io/
 |   `textFieldName`   | The name of the field that contains the text of a `TextSegment`.                                                                                                                                                 | Optional (default: `text`)      |
 | `metadataFieldName` | The name of the field where `Metadata` entries are stored. If set to an empty string (`""`), `Metadata` entries will be stored in the root object. It is recommended to use `metadataKeys` if using root object. | Optional (default: `_metadata`) |
 |   `metadataKeys`    | Metadata keys that should be persisted.                                                                                                                                                                          | Optional                        |
+
+## Filtering by Metadata
+
+`WeaviateEmbeddingStore` does not support filtering search results by metadata.
+Passing a filter in `EmbeddingSearchRequest` throws `UnsupportedFeatureException`.
+Removing embeddings by a filter with `removeAll(Filter)` is supported.
 
 ## Weaviate 1.39 and Newer
 

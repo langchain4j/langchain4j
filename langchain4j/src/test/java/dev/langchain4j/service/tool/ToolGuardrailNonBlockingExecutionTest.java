@@ -432,7 +432,7 @@ class ToolGuardrailNonBlockingExecutionTest {
     @EnumSource(Mode.class)
     void arguments_an_input_guardrail_cannot_parse_go_to_the_arguments_error_handler(Mode mode) {
         ToolInputGuardrail parsing = input(request -> {
-            request.argumentsAsMap();
+            request.toolArgumentsAsMap();
             return ToolInputGuardrailResult.success();
         });
         var argumentsErrors = new CopyOnWriteArrayList<Throwable>();
@@ -475,7 +475,7 @@ class ToolGuardrailNonBlockingExecutionTest {
     @EnumSource(Mode.class)
     void a_result_made_before_the_tool_runs_skips_the_output_guardrails(Mode mode) {
         ToolInputGuardrail parsing = input(request -> {
-            request.argumentsAsMap();
+            request.toolArgumentsAsMap();
             return ToolInputGuardrailResult.success();
         });
         var outputCalls = new AtomicInteger();
@@ -529,7 +529,7 @@ class ToolGuardrailNonBlockingExecutionTest {
     void arguments_an_input_guardrail_cannot_parse_fail_the_invocation_as_the_arguments_error_handler_decides(
             Mode mode) {
         ToolInputGuardrail parsing = input(request -> {
-            request.argumentsAsMap();
+            request.toolArgumentsAsMap();
             return ToolInputGuardrailResult.success();
         });
 

@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Objects;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.Internal;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import org.jspecify.annotations.Nullable;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.TokenUsage;
@@ -21,6 +23,9 @@ public class ToolServiceResult {
     private final boolean immediateToolReturn;
     private final List<ChatMessage> messages;
     private final ChatRequest lastChatRequest;
+    private final ToolApprovalRequest toolApprovalRequest;
+    private final List<ToolExecution> lastRoundToolExecutions;
+    private final ToolServiceContext toolServiceContext;
 
     /**
      * @since 1.2.0
@@ -33,6 +38,13 @@ public class ToolServiceResult {
         this.immediateToolReturn = builder.immediateToolReturn;
         this.messages = copy(builder.messages);
         this.lastChatRequest = builder.lastChatRequest;
+        this.toolApprovalRequest = builder.toolApprovalRequest;
+        // an integration that runs its own tool loop may not tell them: every tool execution then counts for an
+        // immediate return, as it did before they were told
+        this.lastRoundToolExecutions = (builder.lastRoundToolExecutions != null)
+                ? copy(builder.lastRoundToolExecutions)
+                : (builder.immediateToolReturn ? copy(this.toolExecutions) : List.of());
+        this.toolServiceContext = builder.toolServiceContext;
     }
 
     /**
@@ -48,6 +60,20 @@ public class ToolServiceResult {
         this.immediateToolReturn = false;
         this.messages = List.of();
         this.lastChatRequest = null;
+        this.toolApprovalRequest = null;
+        this.lastRoundToolExecutions = List.of();
+        this.toolServiceContext = null;
+    }
+
+    /**
+     * The suspended round when the invocation was suspended because a tool call requires approval: then no call of the last
+     * LLM response ran, and {@link #finalResponse()} is the response with the calls.
+     *
+     * @return the suspended round, or {@code null} when the invocation did not suspend
+     * @since 1.25.0
+     */
+    public @Nullable ToolApprovalRequest toolApprovalRequest() {
+        return toolApprovalRequest;
     }
 
     /**
@@ -103,6 +129,30 @@ public class ToolServiceResult {
     }
 
     /**
+     * The tool executions of the LLM response that ended the loop, when the loop ended with an immediate return (see
+     * {@link #immediateToolReturn()}): the immediate-return rule is applied to the tool calls of each LLM response, so
+     * these are the executions whose results are returned. {@link #toolExecutions()} also has the ones of the earlier
+     * rounds. Empty when the loop did not end with an immediate return. A result that an integration built without
+     * them has all its {@link #toolExecutions()} here when it ended with an immediate return.
+     *
+     * @since 1.26.0
+     */
+    public List<ToolExecution> lastRoundToolExecutions() {
+        return lastRoundToolExecutions;
+    }
+
+    /**
+     * The context of the tools when the loop ended, which also has the tools that a dynamic {@link ToolProvider} or
+     * a tool search added after the first LLM response. {@code null} when the result was not created by the tool
+     * loop of the {@link ToolService}.
+     *
+     * @since 1.26.0
+     */
+    public @Nullable ToolServiceContext toolServiceContext() {
+        return toolServiceContext;
+    }
+
+    /**
      * The conversation the tool loop ended with (the messages sent, every tool round trip and the final response),
      * when the AI Service has no chat memory. Empty when it has one: the chat memory holds the conversation then.
      *
@@ -134,7 +184,10 @@ public class ToolServiceResult {
                 && Objects.equals(this.aggregateTokenUsage, that.aggregateTokenUsage)
                 && Objects.equals(this.immediateToolReturn, that.immediateToolReturn)
                 && Objects.equals(this.messages, that.messages)
-                && Objects.equals(this.lastChatRequest, that.lastChatRequest);
+                && Objects.equals(this.lastChatRequest, that.lastChatRequest)
+                && Objects.equals(this.toolApprovalRequest, that.toolApprovalRequest)
+                && Objects.equals(this.lastRoundToolExecutions, that.lastRoundToolExecutions)
+                && Objects.equals(this.toolServiceContext, that.toolServiceContext);
     }
 
     @Override
@@ -146,7 +199,10 @@ public class ToolServiceResult {
                 aggregateTokenUsage,
                 immediateToolReturn,
                 messages,
-                lastChatRequest);
+                lastChatRequest,
+                toolApprovalRequest,
+                lastRoundToolExecutions,
+                toolServiceContext);
     }
 
     @Override
@@ -159,6 +215,9 @@ public class ToolServiceResult {
                 ", immediateToolReturn=" + immediateToolReturn +
                 ", messages=" + messages +
                 ", lastChatRequest=" + lastChatRequest +
+                ", toolApprovalRequest=" + toolApprovalRequest +
+                ", lastRoundToolExecutions=" + lastRoundToolExecutions +
+                ", toolServiceContext=" + toolServiceContext +
                 '}';
     }
 
@@ -175,6 +234,9 @@ public class ToolServiceResult {
         private boolean immediateToolReturn;
         private List<ChatMessage> messages;
         private ChatRequest lastChatRequest;
+        private ToolApprovalRequest toolApprovalRequest;
+        private @Nullable List<ToolExecution> lastRoundToolExecutions;
+        private ToolServiceContext toolServiceContext;
 
         public Builder intermediateResponses(List<ChatResponse> intermediateResponses) {
             this.intermediateResponses = intermediateResponses;
@@ -214,6 +276,34 @@ public class ToolServiceResult {
          */
         public Builder lastChatRequest(ChatRequest lastChatRequest) {
             this.lastChatRequest = lastChatRequest;
+            return this;
+        }
+
+        /**
+         * @since 1.25.0
+         */
+        public Builder toolApprovalRequest(@Nullable ToolApprovalRequest toolApprovalRequest) {
+            this.toolApprovalRequest = toolApprovalRequest;
+            return this;
+        }
+
+        /**
+         * @param lastRoundToolExecutions the tool executions of the LLM response that ended the loop; {@code null}
+         *                                when the integration does not know them: then all
+         *                                {@link #toolExecutions(List)} count when the loop ended with an immediate
+         *                                return, as they did before 1.26.0
+         * @since 1.26.0
+         */
+        public Builder lastRoundToolExecutions(@Nullable List<ToolExecution> lastRoundToolExecutions) {
+            this.lastRoundToolExecutions = lastRoundToolExecutions;
+            return this;
+        }
+
+        /**
+         * @since 1.26.0
+         */
+        public Builder toolServiceContext(@Nullable ToolServiceContext toolServiceContext) {
+            this.toolServiceContext = toolServiceContext;
             return this;
         }
 

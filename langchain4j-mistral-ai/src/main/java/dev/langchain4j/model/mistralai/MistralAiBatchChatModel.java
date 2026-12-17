@@ -1,6 +1,7 @@
 package dev.langchain4j.model.mistralai;
 
 import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptions;
+import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.model.mistralai.InternalMistralAIHelper.createMistralAiRequest;
 import static dev.langchain4j.model.mistralai.InternalMistralAIHelper.validate;
@@ -76,6 +77,8 @@ public final class MistralAiBatchChatModel implements BatchChatModel {
     private final Integer randomSeed;
     private final boolean sendThinking;
     private final boolean returnThinking;
+    private final String reasoningEffort;
+    private final Map<String, Object> customParameters;
     private final boolean strictJsonSchema;
     private final int maxRetries;
     private final Integer timeoutHours;
@@ -95,6 +98,8 @@ public final class MistralAiBatchChatModel implements BatchChatModel {
         this.randomSeed = builder.randomSeed;
         this.sendThinking = getOrDefault(builder.sendThinking, false);
         this.returnThinking = getOrDefault(builder.returnThinking, false);
+        this.reasoningEffort = builder.reasoningEffort;
+        this.customParameters = builder.customParameters == null ? null : copy(builder.customParameters);
         this.strictJsonSchema = getOrDefault(builder.strictJsonSchema, false);
         this.maxRetries = getOrDefault(builder.maxRetries, 2);
         this.timeoutHours = builder.timeoutHours;
@@ -206,7 +211,15 @@ public final class MistralAiBatchChatModel implements BatchChatModel {
                 .messages(chatRequest.messages())
                 .parameters(merged)
                 .build();
-        return createMistralAiRequest(effectiveRequest, safePrompt, randomSeed, false, sendThinking, strictJsonSchema);
+        return createMistralAiRequest(
+                effectiveRequest,
+                safePrompt,
+                randomSeed,
+                reasoningEffort,
+                customParameters,
+                false,
+                sendThinking,
+                strictJsonSchema);
     }
 
     private ChatResponse toChatResponse(MistralAiChatCompletionResponse response) {
@@ -305,6 +318,8 @@ public final class MistralAiBatchChatModel implements BatchChatModel {
         private Integer randomSeed;
         private Boolean sendThinking;
         private Boolean returnThinking;
+        private String reasoningEffort;
+        private Map<String, Object> customParameters;
         private Boolean strictJsonSchema;
         private Integer timeoutHours;
         private Duration timeout;
@@ -446,6 +461,33 @@ public final class MistralAiBatchChatModel implements BatchChatModel {
          */
         public Builder returnThinking(Boolean returnThinking) {
             this.returnThinking = returnThinking;
+            return this;
+        }
+
+        /**
+         * Sets the reasoning effort (Mistral {@code reasoning_effort}), for example {@code "high"}.
+         * Supported values depend on the model, see the
+         * <a href="https://docs.mistral.ai/capabilities/reasoning">Mistral reasoning documentation</a>.
+         * To get the thinking text in {@code AiMessage.thinking()}, also enable
+         * {@code returnThinking}.
+         *
+         * @param reasoningEffort the reasoning effort; {@code null} means it is not sent and the model uses its default
+         * @return {@code this}
+         */
+        public Builder reasoningEffort(String reasoningEffort) {
+            this.reasoningEffort = reasoningEffort;
+            return this;
+        }
+
+        /**
+         * Sets custom parameters that are added to the JSON body of the chat completion request.
+         * Use them for Mistral request parameters that LangChain4j does not support yet.
+         *
+         * @param customParameters the custom parameters; {@code null} means none are sent
+         * @return {@code this}
+         */
+        public Builder customParameters(Map<String, Object> customParameters) {
+            this.customParameters = customParameters;
             return this;
         }
 

@@ -1,6 +1,7 @@
 package dev.langchain4j.skills;
 
 import dev.langchain4j.Experimental;
+import dev.langchain4j.agent.tool.ToolHint;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.service.tool.AiServiceTool;
@@ -109,11 +110,19 @@ public class Skills {
         return new Builder();
     }
 
+    private static AiServiceTool readOnlyTool(ToolSpecification specification, ToolExecutor executor) {
+        return AiServiceTool.builder()
+                .toolSpecification(specification)
+                .toolExecutor(executor)
+                .hints(ToolHint.READ_ONLY)
+                .build();
+    }
+
     private ToolProvider createToolProvider(Builder builder) {
         Map<String, Skill> skillsByName = new LinkedHashMap<>();
         skills.forEach(skill -> skillsByName.put(skill.name(), skill));
 
-        Map<ToolSpecification, ToolExecutor> skillManagementTools = new HashMap<>();
+        Map<ToolSpecification, AiServiceTool> skillManagementTools = new HashMap<>();
 
         ActivateSkillToolConfig asc = getOrDefault(builder.activateSkillToolConfig, ActivateSkillToolConfig.builder().build());
 
@@ -127,7 +136,7 @@ public class Skills {
                 .addMetadata(METADATA_SEARCH_BEHAVIOR, ALWAYS_VISIBLE)
                 .build();
 
-        skillManagementTools.put(activateSkillTool, new ActivateSkillToolExecutor(asc, skillsByName));
+        skillManagementTools.put(activateSkillTool, readOnlyTool(activateSkillTool, new ActivateSkillToolExecutor(asc, skillsByName)));
 
         boolean hasResources = skills.stream().anyMatch(skill -> !skill.resources().isEmpty());
         if (hasResources) {
@@ -144,10 +153,10 @@ public class Skills {
                     .addMetadata(METADATA_SEARCH_BEHAVIOR, ALWAYS_VISIBLE)
                     .build();
 
-            skillManagementTools.put(readResourceTool, new ReadResourceToolExecutor(rrc, skillsByName));
+            skillManagementTools.put(readResourceTool, readOnlyTool(readResourceTool, new ReadResourceToolExecutor(rrc, skillsByName)));
         }
 
-        ToolProviderResult skillManagementResult = ToolProviderResult.builder().addAll(skillManagementTools).build();
+        ToolProviderResult skillManagementResult = ToolProviderResult.builder().addAll(skillManagementTools.values()).build();
 
         Map<String, List<ToolProvider>> skillScopedProviders = new LinkedHashMap<>();
         for (Map.Entry<String, Skill> entry : skillsByName.entrySet()) {

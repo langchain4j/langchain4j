@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.InstanceOfAssertFactories.iterable;
 import static org.assertj.core.api.InstanceOfAssertFactories.type;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -50,7 +51,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class McpToolProviderTest {
 
-    McpClient mcpClient = mock(McpClient.class);
+    McpClient mcpClient = clientWithExplicitKey();
 
     @BeforeEach
     void setUp() {
@@ -123,7 +124,7 @@ class McpToolProviderTest {
 
     @Test
     void should_stamp_mcp_tool_source_for_each_client() {
-        var secondClient = mock(McpClient.class);
+        var secondClient = clientWithExplicitKey();
         when(secondClient.key()).thenReturn("mcp-2");
         when(secondClient.listTools())
                 .thenReturn(List.of(ToolSpecification.builder().name("tool_3").build()));
@@ -463,7 +464,7 @@ class McpToolProviderTest {
 
     @Test
     void should_still_provide_the_tools_of_a_client_whose_key_throws_and_name_no_server_for_the_resource_tools() {
-        var failingKeyClient = mock(McpClient.class);
+        var failingKeyClient = clientWithExplicitKey();
         when(failingKeyClient.key()).thenThrow(new IllegalStateException("cannot connect"));
         when(failingKeyClient.listTools())
                 .thenReturn(List.of(ToolSpecification.builder().name("tool_3").build()));
@@ -484,7 +485,7 @@ class McpToolProviderTest {
 
     @Test
     void should_preserve_fail_if_one_server_fails_when_list_tools_throws_illegal_argument_exception() {
-        var failingListToolsClient = mock(McpClient.class);
+        var failingListToolsClient = clientWithExplicitKey();
         when(failingListToolsClient.key()).thenReturn("broken-server");
         when(failingListToolsClient.listTools()).thenThrow(new IllegalArgumentException("bad schema from server"));
 
@@ -502,14 +503,14 @@ class McpToolProviderTest {
 
     @Test
     void should_guard_multi_server_resource_tool_routed_via_tool_source_involves() {
-        var clientAlice = mock(McpClient.class);
+        var clientAlice = clientWithExplicitKey();
         when(clientAlice.key()).thenReturn("alice");
         when(clientAlice.listTools()).thenReturn(List.of());
         when(clientAlice.readResource(any(), any()))
                 .thenReturn(new McpReadResourceResult(
                         List.of(new McpTextResourceContents("file:///secret", "raw-resource-body", "text/plain"))));
 
-        var clientBob = mock(McpClient.class);
+        var clientBob = clientWithExplicitKey();
         when(clientBob.key()).thenReturn("bob");
         when(clientBob.listTools()).thenReturn(List.of());
 
@@ -557,7 +558,7 @@ class McpToolProviderTest {
     }
 
     private static McpClient mockResourceClient(String key, String toolName) {
-        var client = mock(McpClient.class);
+        var client = clientWithExplicitKey();
         when(client.key()).thenReturn(key);
         when(client.listTools())
                 .thenReturn(List.of(ToolSpecification.builder().name(toolName).build()));
@@ -611,5 +612,50 @@ class McpToolProviderTest {
                 .invocationContext(InvocationContext.builder().build())
                 .userMessage(UserMessage.from("does not matter"))
                 .build();
+    }
+
+    /**
+     * A client mock whose key was set by the application, as with {@code DefaultMcpClient.builder().key(..)}.
+     */
+    private static McpClient clientWithExplicitKey() {
+        McpClient client = mock(McpClient.class);
+        when(client.hasExplicitKey()).thenReturn(true);
+        return client;
+    }
+
+    @Test
+    void should_not_put_a_generated_key_into_the_tool_source() {
+        var generatedKeyClient = mock(McpClient.class);
+        when(generatedKeyClient.hasExplicitKey()).thenReturn(false);
+        when(generatedKeyClient.key()).thenReturn("3f2b8c1e-5d4a-4f7e-9b1a-2c6d8e0f4a7b");
+        when(generatedKeyClient.listTools())
+                .thenReturn(List.of(ToolSpecification.builder().name("tool_3").build()));
+
+        var provider = McpToolProvider.builder()
+                .mcpClients(generatedKeyClient, mcpClient)
+                .resourcesAsToolsPresenter(
+                        DefaultMcpResourcesAsToolsPresenter.builder().build())
+                .build();
+
+        var result = provider.provideTools(toolProviderRequest());
+
+        assertThat(toolByName(result, "tool_3").toolSource()).isEqualTo(ToolSource.mcp(List.of()));
+        assertThat(toolByName(result, "tool_1").toolSource()).isEqualTo(ToolSource.mcp("mcp-1"));
+        // the resource tools reach the server with the generated key too, so they name no server
+        assertThat(toolByName(result, "list_resources").toolSource()).isEqualTo(ToolSource.mcp(List.of()));
+    }
+
+    @Test
+    void an_mcp_client_has_an_explicit_key_unless_it_says_otherwise() {
+        McpClient client = mock(McpClient.class, CALLS_REAL_METHODS);
+
+        assertThat(client.hasExplicitKey()).isTrue();
+    }
+
+    @Test
+    void an_mcp_client_does_not_trust_the_tool_hints_of_its_server_unless_it_says_otherwise() {
+        McpClient client = mock(McpClient.class, CALLS_REAL_METHODS);
+
+        assertThat(client.trustsToolHints()).isFalse();
     }
 }

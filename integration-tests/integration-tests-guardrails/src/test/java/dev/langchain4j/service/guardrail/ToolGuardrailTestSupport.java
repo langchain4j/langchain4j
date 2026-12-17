@@ -563,7 +563,7 @@ final class ToolGuardrailTestSupport {
     /** A rewrite of the arguments that appends {@code suffix} to the query, so a chain of rewrites shows its order. */
     static ToolInputGuardrailResult appendToQuery(ToolInputGuardrailRequest request, String suffix) {
         return ToolInputGuardrailResult.successWithArguments(
-                Map.of("q", "%s%s".formatted(request.argumentsAsMap().get("q"), suffix)));
+                Map.of("q", "%s%s".formatted(request.toolArgumentsAsMap().get("q"), suffix)));
     }
 
     /** A rewrite of the result text that appends {@code suffix}, so a chain of rewrites shows its order. */
