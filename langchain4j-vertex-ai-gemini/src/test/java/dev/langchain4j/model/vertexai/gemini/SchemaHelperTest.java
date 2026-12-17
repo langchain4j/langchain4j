@@ -3,15 +3,22 @@ package dev.langchain4j.model.vertexai.gemini;
 import static dev.langchain4j.model.vertexai.gemini.SchemaHelper.fromClass;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.google.cloud.vertexai.api.GenerationConfig;
 import com.google.cloud.vertexai.api.Schema;
 import com.google.cloud.vertexai.api.Type;
+import com.google.protobuf.Struct;
+import com.google.protobuf.Value;
 import dev.langchain4j.model.chat.request.json.JsonAnyOfSchema;
+import dev.langchain4j.model.chat.request.json.JsonBooleanSchema;
+import dev.langchain4j.model.chat.request.json.JsonIntegerSchema;
+import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
 import dev.langchain4j.model.chat.request.json.JsonNullSchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class SchemaHelperTest {
@@ -254,5 +261,71 @@ class SchemaHelperTest {
         assertThat(schema.getType()).isEqualTo(Type.OBJECT);
         assertThat(schema.getRequiredList()).containsExactly("name");
         assertThat(schema.getPropertiesMap().get("name").getType()).isEqualTo(Type.STRING);
+    }
+
+    @Test
+    void response_schema_with_non_string_enums_is_sent_as_json_schema() {
+        JsonObjectSchema rootElement = JsonObjectSchema.builder()
+                .addProperty(
+                        "shift",
+                        JsonIntegerSchema.builder().enumValues(List.of(1, 2, 3)).build())
+                .addProperty(
+                        "ratio",
+                        JsonNumberSchema.builder().enumValues(List.of(0.25, 0.5)).build())
+                .addProperty(
+                        "enabled",
+                        JsonBooleanSchema.builder().enumValues(List.of(true)).build())
+                .build();
+        GenerationConfig.Builder configBuilder = GenerationConfig.newBuilder();
+
+        SchemaHelper.setResponseSchema(configBuilder, rootElement);
+
+        GenerationConfig config = configBuilder.build();
+        assertThat(config.hasResponseSchema()).isFalse();
+        assertThat(config.hasResponseJsonSchema()).isTrue();
+        Struct properties = config.getResponseJsonSchema()
+                .getStructValue()
+                .getFieldsOrThrow("properties")
+                .getStructValue();
+        assertThat(properties
+                        .getFieldsOrThrow("shift")
+                        .getStructValue()
+                        .getFieldsOrThrow("enum")
+                        .getListValue()
+                        .getValuesList())
+                .extracting(Value::getNumberValue)
+                .containsExactly(1.0, 2.0, 3.0);
+        assertThat(properties
+                        .getFieldsOrThrow("ratio")
+                        .getStructValue()
+                        .getFieldsOrThrow("enum")
+                        .getListValue()
+                        .getValuesList())
+                .extracting(Value::getNumberValue)
+                .containsExactly(0.25, 0.5);
+        assertThat(properties
+                        .getFieldsOrThrow("enabled")
+                        .getStructValue()
+                        .getFieldsOrThrow("enum")
+                        .getListValue()
+                        .getValuesList())
+                .extracting(Value::getBoolValue)
+                .containsExactly(true);
+    }
+
+    @Test
+    void response_schema_without_non_string_enums_is_sent_as_typed_schema() {
+        JsonObjectSchema rootElement = JsonObjectSchema.builder()
+                .addIntegerProperty("shift")
+                .addStringProperty("name")
+                .build();
+        GenerationConfig.Builder configBuilder = GenerationConfig.newBuilder();
+
+        SchemaHelper.setResponseSchema(configBuilder, rootElement);
+
+        GenerationConfig config = configBuilder.build();
+        assertThat(config.hasResponseJsonSchema()).isFalse();
+        assertThat(config.getResponseSchema().getPropertiesOrThrow("shift").getType())
+                .isEqualTo(Type.INTEGER);
     }
 }

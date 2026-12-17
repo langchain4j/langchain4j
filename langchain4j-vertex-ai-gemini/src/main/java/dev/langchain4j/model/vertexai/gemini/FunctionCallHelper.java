@@ -1,6 +1,5 @@
 package dev.langchain4j.model.vertexai.gemini;
 
-import static dev.langchain4j.internal.JsonSchemaElementJsonUtils.toMap;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 
 import com.google.cloud.vertexai.api.*;
@@ -11,13 +10,6 @@ import com.google.protobuf.Value;
 import com.google.protobuf.util.JsonFormat;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
-import dev.langchain4j.model.chat.request.json.JsonAnyOfSchema;
-import dev.langchain4j.model.chat.request.json.JsonArraySchema;
-import dev.langchain4j.model.chat.request.json.JsonBooleanSchema;
-import dev.langchain4j.model.chat.request.json.JsonIntegerSchema;
-import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
-import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
-import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -121,15 +113,8 @@ class FunctionCallHelper {
             }
 
             if (toolSpecification.parameters() != null) {
-                if (containsNonStringEnum(toolSpecification.parameters())) {
-                    // The typed protocol field accepts only string enum values.
-                    Value.Builder jsonSchema = Value.newBuilder();
-                    try {
-                        JsonFormat.parser().merge(GSON.toJson(toMap(toolSpecification.parameters())), jsonSchema);
-                    } catch (InvalidProtocolBufferException e) {
-                        throw new IllegalArgumentException("Could not convert tool parameters to JSON Schema", e);
-                    }
-                    fnBuilder.setParametersJsonSchema(jsonSchema.build());
+                if (SchemaHelper.containsNonStringEnum(toolSpecification.parameters())) {
+                    fnBuilder.setParametersJsonSchema(SchemaHelper.toJsonSchemaValue(toolSpecification.parameters()));
                 } else {
                     fnBuilder.setParameters(SchemaHelper.from(toolSpecification.parameters()));
                 }
@@ -139,24 +124,5 @@ class FunctionCallHelper {
         }
 
         return tool.build();
-    }
-
-    private static boolean containsNonStringEnum(JsonSchemaElement element) {
-        if (element instanceof JsonObjectSchema object) {
-            return object.properties().values().stream().anyMatch(FunctionCallHelper::containsNonStringEnum)
-                    || object.definitions().values().stream().anyMatch(FunctionCallHelper::containsNonStringEnum);
-        }
-        if (element instanceof JsonArraySchema array) {
-            return containsNonStringEnum(array.items());
-        }
-        if (element instanceof JsonAnyOfSchema anyOf) {
-            return anyOf.anyOf().stream().anyMatch(FunctionCallHelper::containsNonStringEnum);
-        }
-        return (element instanceof JsonIntegerSchema integer
-                        && !integer.enumValues().isEmpty())
-                || (element instanceof JsonNumberSchema number
-                        && !number.enumValues().isEmpty())
-                || (element instanceof JsonBooleanSchema bool
-                        && !bool.enumValues().isEmpty());
     }
 }

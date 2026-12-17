@@ -49,14 +49,18 @@ class ToolSpecificationHelper {
             String nodeType,
             Class<T> valueClass,
             Predicate<Object> fitsType,
-            Consumer<List<T>> setEnumValues) {
+            Consumer<List<T>> setEnumValues,
+            RefInlining refInlining) {
         if (!node.containsKey("enum")) {
             return;
         }
         if (node.get("enum") instanceof List<?> values && values.stream().allMatch(fitsType)) {
             setEnumValues.accept(values.stream().map(valueClass::cast).toList());
         } else {
-            log.warn("Ignoring MCP tool schema enum: expected an array of values of type '{}'", nodeType);
+            refInlining.warnOnce(
+                    "Ignoring 'enum' {} while converting a tool input schema: it is not an array of values of type '"
+                            + nodeType + "'",
+                    node.get("enum"));
         }
     }
 
@@ -264,7 +268,7 @@ class ToolSpecificationHelper {
                 }
             } else if (nodeType.equals("number")) {
                 JsonNumberSchema.Builder builder = JsonNumberSchema.builder();
-                applyTypedEnum(node, nodeType, Number.class, Number.class::isInstance, builder::enumValues);
+                applyTypedEnum(node, nodeType, Number.class, Number.class::isInstance, builder::enumValues, refInlining);
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
@@ -272,14 +276,19 @@ class ToolSpecificationHelper {
             } else if (nodeType.equals("integer")) {
                 JsonIntegerSchema.Builder builder = JsonIntegerSchema.builder();
                 applyTypedEnum(
-                        node, nodeType, Number.class, JsonSchemaElementJsonUtils::isIntegerValue, builder::enumValues);
+                        node,
+                        nodeType,
+                        Number.class,
+                        JsonSchemaElementJsonUtils::isIntegerValue,
+                        builder::enumValues,
+                        refInlining);
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
                 return builder.build();
             } else if (nodeType.equals("boolean")) {
                 JsonBooleanSchema.Builder builder = JsonBooleanSchema.builder();
-                applyTypedEnum(node, nodeType, Boolean.class, Boolean.class::isInstance, builder::enumValues);
+                applyTypedEnum(node, nodeType, Boolean.class, Boolean.class::isInstance, builder::enumValues, refInlining);
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
@@ -481,8 +490,8 @@ class ToolSpecificationHelper {
                 return false;
             }
             if (inliningRefs.size() >= MAX_NESTED_REFS) {
-                throw new SchemaTooLargeException(
-                        "its input schema nests more than " + MAX_NESTED_REFS + " '$ref' definitions inside 'allOf'");
+                throw new SchemaTooLargeException("its input schema nests more than " + MAX_NESTED_REFS
+                        + " '$ref' definitions inside 'allOf'");
             }
             inliningRefs.add(refKey);
             return true;
