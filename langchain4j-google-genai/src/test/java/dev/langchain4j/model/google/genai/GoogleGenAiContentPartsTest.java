@@ -183,7 +183,13 @@ class GoogleGenAiContentPartsTest {
         requests.set(0, requests.get(0).toBuilder().arguments("{\"city\":\"Rome\",\"days\":2}").build());
         AiMessage changed = aiMessage.toBuilder().toolExecutionRequests(requests).build();
 
-        assertThat(sentModelParts(changed, true)).isNotEqualTo(rawPartsOf(RESPONSE_WITH_SIGNATURES));
+        List<Map<String, Object>> sent = sentModelParts(changed, true);
+
+        assertThat(sent).isNotEqualTo(rawPartsOf(RESPONSE_WITH_SIGNATURES));
+        assertThat(sent)
+                .filteredOn(part -> part.containsKey("functionCall"))
+                .extracting(part -> (Object) ((Map<?, ?>) part.get("functionCall")).get("args"))
+                .containsExactly(Map.of("city", "Rome", "days", 2), Map.of("city", "Tokyo", "days", 2));
     }
 
     @Test
@@ -244,6 +250,57 @@ class GoogleGenAiContentPartsTest {
                 Arguments.of(List.of(Map.of("text", 42))),
                 Arguments.of(List.of(Map.of("text", "Checking Paris and Tokyo.", "thoughtSignature", "not base64!"))),
                 Arguments.of(List.of(Map.of("functionCall", Map.of("name", 42)))));
+    }
+
+    @Test
+    void should_not_send_stored_parts_without_a_thought_signature() {
+        AiMessage aiMessage = AiMessage.builder()
+                .text("Hello")
+                .attributes(Map.of(
+                        CONTENT_PARTS_KEY,
+                        List.of(
+                                Map.of("text", "Hello"),
+                                Map.of("inlineData", Map.of("mimeType", "image/png", "data", "AAAA")))))
+                .build();
+
+        assertThat(sentModelParts(aiMessage, false)).containsExactly(Map.of("text", "Hello"));
+    }
+
+    @Test
+    void should_send_back_exactly_when_tool_arguments_are_set_to_null() {
+        String response =
+                """
+                {"candidates": [{"content": {"role": "model", "parts": [
+                  {"functionCall": {"id": "call-1", "name": "update_user", "args": {"nickname": null, "age": 3}},
+                   "thoughtSignature": "c2lnLWNhbGw="}
+                ]}}]}
+                """;
+        AiMessage aiMessage = aiMessageOf(response, false);
+
+        assertThat(sentModelParts(aiMessage, false))
+                .hasSize(1)
+                .first()
+                .satisfies(part -> assertThat(part).containsEntry("thoughtSignature", "c2lnLWNhbGw="));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void should_keep_function_calls_marked_as_thoughts(boolean signed) {
+        String signature = signed ? ", \"thoughtSignature\": \"c2lnLWNhbGw=\"" : "";
+        String response =
+                """
+                {"candidates": [{"content": {"role": "model", "parts": [
+                  {"functionCall": {"id": "call-1", "name": "get_weather", "args": {"city": "Paris"}}, "thought": true%s},
+                  {"functionCall": {"id": "call-2", "name": "get_weather", "args": {"city": "Tokyo"}}, "thought": true},
+                  {"text": "", "thoughtSignature": "c2lnLWxhc3Q="}
+                ]}}]}
+                """
+                        .formatted(signature);
+
+        AiMessage aiMessage = aiMessageOf(response, false);
+
+        assertThat(aiMessage.attributes().get(CONTENT_PARTS_KEY)).isEqualTo(rawPartsOf(response));
+        assertThat(sentModelParts(aiMessage, false)).isEqualTo(rawPartsOf(response));
     }
 
     @Test
@@ -356,7 +413,7 @@ class GoogleGenAiContentPartsTest {
     private static List<Map<String, Object>> withoutThoughtText(List<Map<String, Object>> parts) {
         List<Map<String, Object>> result = new ArrayList<>();
         for (Map<String, Object> part : parts) {
-            if (!Boolean.TRUE.equals(part.get("thought"))) {
+            if (!Boolean.TRUE.equals(part.get("thought")) || !part.containsKey("text")) {
                 result.add(part);
             } else if (part.containsKey("thoughtSignature")) {
                 Map<String, Object> withoutText = new LinkedHashMap<>(part);

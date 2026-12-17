@@ -154,10 +154,7 @@ class GeminiServiceTest {
             var actualResponse = subject.countTokens(TEST_MODEL_NAME, request);
 
             // Then
-            assertThat(actualResponse)
-                    .usingRecursiveComparison()
-                    .ignoringFieldsMatchingRegexes(".*rawParts")
-                    .isEqualTo(expectedResponse);
+            assertThat(actualResponse).isEqualTo(expectedResponse);
         }
 
         @Test
@@ -219,10 +216,7 @@ class GeminiServiceTest {
             GeminiEmbeddingResponse actualResponse = subject.embed(TEST_MODEL_NAME, request);
 
             // Then
-            assertThat(actualResponse)
-                    .usingRecursiveComparison()
-                    .ignoringFieldsMatchingRegexes(".*rawParts")
-                    .isEqualTo(expectedResponse);
+            assertThat(actualResponse).isEqualTo(expectedResponse);
         }
 
         @Test
@@ -283,10 +277,7 @@ class GeminiServiceTest {
             var actualResponse = subject.batchEmbed(TEST_MODEL_NAME, batchRequest);
 
             // Then
-            assertThat(actualResponse)
-                    .usingRecursiveComparison()
-                    .ignoringFieldsMatchingRegexes(".*rawParts")
-                    .isEqualTo(expectedResponse);
+            assertThat(actualResponse).isEqualTo(expectedResponse);
         }
 
         @Test
@@ -531,10 +522,7 @@ class GeminiServiceTest {
                     subject.batchCreate(TEST_MODEL_NAME, request, BATCH_GENERATE_CONTENT);
 
             // Then
-            assertThat(actualResponse)
-                    .usingRecursiveComparison()
-                    .ignoringFieldsMatchingRegexes(".*rawParts")
-                    .isEqualTo(expectedResponse);
+            assertThat(actualResponse).isEqualTo(expectedResponse);
         }
 
         @Test
@@ -597,10 +585,7 @@ class GeminiServiceTest {
             BatchRequestResponse.Operation<?> actualResponse = subject.batchRetrieveBatch(batchName);
 
             // Then
-            assertThat(actualResponse)
-                    .usingRecursiveComparison()
-                    .ignoringFieldsMatchingRegexes(".*rawParts")
-                    .isEqualTo(expectedResponse);
+            assertThat(actualResponse).isEqualTo(expectedResponse);
         }
 
         @Test

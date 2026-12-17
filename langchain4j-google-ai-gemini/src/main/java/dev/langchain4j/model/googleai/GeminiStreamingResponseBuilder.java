@@ -28,7 +28,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -44,7 +43,7 @@ class GeminiStreamingResponseBuilder {
     private final StringBuilder thoughtBuilder;
     private final Map<String, Object> attributes = new ConcurrentHashMap<>();
     private final List<ToolExecutionRequest> functionCalls;
-    private final List<Map<String, Object>> rawParts = new CopyOnWriteArrayList<>();
+    private final List<Map<String, Object>> rawParts = new ArrayList<>();
 
     private final AtomicReference<String> id = new AtomicReference<>();
     private final AtomicReference<String> modelName = new AtomicReference<>();
@@ -240,7 +239,7 @@ class GeminiStreamingResponseBuilder {
 
         // the parts of all events, in the order they came, without merging: Gemini needs each thought signature back
         // in the part that carried it, and a signature can come in an event of its own (a part with empty text)
-        return withContentParts(aiMessage, new ArrayList<>(rawParts), returnThinking);
+        return withContentParts(aiMessage, rawParts, returnThinking);
     }
 
     /**

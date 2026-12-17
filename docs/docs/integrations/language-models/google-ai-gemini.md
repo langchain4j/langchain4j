@@ -801,8 +801,12 @@ The following parameters also control thinking behaviour:
 Neither of these options is needed for [thought signatures](https://ai.google.dev/gemini-api/docs/thought-signatures).
 Gemini returns these encrypted signatures with its responses and needs them back in follow-up requests,
 for example to continue a conversation with tool calls.
-They are always kept, in the `content_parts` attribute of the `AiMessage` (see `AiMessage.attributes()`),
-and sent back in follow-up requests.
+When a part of a response carries a thought signature, all parts of the response are kept, in order,
+in the `content_parts` attribute of the `AiMessage` (see `AiMessage.attributes()`),
+and sent back in follow-up requests in the same order, so that each signature stays in its part.
+The attribute is a list of maps with the field names of the Gemini API.
+It holds the whole response (text, tool calls and their arguments, code execution results, generated media),
+so it makes stored messages larger.
 When `returnThinking` is `false`, the thinking text is not kept in this attribute,
 and when `sendThinking` is `false`, the thinking text is not sent back.
 
@@ -811,13 +815,19 @@ A chat memory store that serializes messages with `ChatMessageSerializer` keeps 
 If you change the text or the tool calls of an `AiMessage`, it is sent with the changed text and tool calls,
 and some of its thought signatures can be lost.
 The `langchain4j-google-genai` module stores the `content_parts` attribute in the same format,
-so a conversation can continue with either module.
+so a conversation can continue with either module when both call the Gemini Developer API.
+
+Messages created by earlier versions of LangChain4j do not have the `content_parts` attribute.
+For them, a thought signature is sent back only when `sendThinking` is `true`, as before.
 
 :::note
 Please note that when `returnThinking` is not set (is `null`) and `thinkingConfig` is set,
 thinking text will be prepended to the actual response inside the `AiMessage.text()` field
 and `StreamingChatResponseHandler.onPartialResponse()` will be invoked
 instead of `StreamingChatResponseHandler.onPartialThinking()`.
+The thinking text is then part of the answer text, so it is also sent back in follow-up requests,
+even when `sendThinking` is `false`.
+Set `returnThinking` to `true` or `false` to keep the thinking text out of `AiMessage.text()`.
 :::
 
 Here is an example of how to configure thinking:
@@ -847,8 +857,6 @@ GoogleAiGeminiChatModel modelHigh = GoogleAiGeminiChatModel.builder()
         .thinkingConfig(GeminiThinkingConfig.builder()
                 .thinkingLevel(LOW) // or HIGH
                 .build())
-        .sendThinking(true)
-        .returnThinking(true)
         .build();
 ```
 

@@ -574,15 +574,19 @@ ChatModel gemini = GoogleGenAiChatModel.builder()
 
 Gemini returns encrypted [thought signatures](https://ai.google.dev/gemini-api/docs/thought-signatures) with its
 responses and needs them back in follow-up requests, for example to continue a conversation with tool calls.
-This works without any configuration: every part of a response that carries a thought signature is kept,
-in the `content_parts` attribute of the `AiMessage` (see `AiMessage.attributes()`), and sent back in follow-up requests.
+This works without any configuration: when a part of a response carries a thought signature, all parts of the
+response are kept, in order, in the `content_parts` attribute of the `AiMessage` (see `AiMessage.attributes()`),
+and sent back in follow-up requests in the same order, so that each signature stays in its part.
+The attribute is a list of maps with the field names of the Gemini API.
+It holds the whole response (text, tool calls and their arguments, code execution results, generated media),
+so it makes stored messages larger.
 
 For this to work, keep the `AiMessage` as it was returned, for example in a `ChatMemory`.
 A chat memory store that serializes messages with `ChatMessageSerializer` keeps the attributes.
 If you change the text or the tool calls of an `AiMessage`, it is sent with the changed text and tool calls,
 and some of its thought signatures can be lost.
 The `langchain4j-google-ai-gemini` module stores the `content_parts` attribute in the same format,
-so a conversation can continue with either module.
+so a conversation can continue with either module when both call the Gemini Developer API.
 
 ### Thought summaries
 

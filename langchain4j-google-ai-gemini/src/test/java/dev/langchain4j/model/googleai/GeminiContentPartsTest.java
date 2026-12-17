@@ -187,7 +187,13 @@ class GeminiContentPartsTest {
                         .build());
         AiMessage changed = aiMessage.toBuilder().toolExecutionRequests(requests).build();
 
-        assertThat(sentModelParts(changed, false)).isNotEqualTo(rawPartsOf(RESPONSE_WITH_SIGNATURES));
+        List<Map<String, Object>> sent = sentModelParts(changed, true);
+
+        assertThat(sent).isNotEqualTo(rawPartsOf(RESPONSE_WITH_SIGNATURES));
+        assertThat(sent)
+                .filteredOn(part -> part.containsKey("functionCall"))
+                .extracting(part -> (Object) ((Map<?, ?>) part.get("functionCall")).get("args"))
+                .containsExactly(Map.of("city", "Rome", "days", 2), Map.of("city", "Tokyo", "days", 2));
     }
 
     @Test
@@ -235,7 +241,9 @@ class GeminiContentPartsTest {
                 Arguments.of(List.of(Map.of("text", "Hello", "thought", "yes"))),
                 Arguments.of(List.of(Map.of("text", "Hello"), Map.of("functionCall", Map.of("args", Map.of())))),
                 Arguments.of(List.of(Map.of("text", "Hello"), Map.of("functionCall", "get_weather"))),
-                Arguments.of(List.of(Map.of(1, "Hello"))));
+                Arguments.of(List.of(Map.of(1, "Hello"))),
+                Arguments.of(List.of(
+                        Map.of("text", "Hello"), Map.of("inlineData", Map.of("mimeType", "image/png", "data", "AAAA")))));
     }
 
     @Test
@@ -247,10 +255,10 @@ class GeminiContentPartsTest {
         attributes.put(CONTENT_PARTS_KEY, storedParts);
         AiMessage aiMessage = AiMessage.builder().text("Hello").attributes(attributes).build();
 
-        List<Map<String, Object>> sent = sentModelParts(aiMessage, false);
+        List<GeminiContent> contents = fromMessageToGContent(List.of(UserMessage.from("Hi"), aiMessage), null, false);
         part.put("thoughtSignature", "changed later");
 
-        assertThat(sent).containsExactly(Map.of("text", "Hello", "thoughtSignature", "c2ln"));
+        assertThat(Json.toJson(contents.get(1))).contains("c2ln").doesNotContain("changed later");
     }
 
     @Test
@@ -358,6 +366,45 @@ class GeminiContentPartsTest {
         assertThat(sentModelParts(aiMessage, false)).isEqualTo(withoutThoughtText(streamedParts));
     }
 
+    @Test
+    void should_keep_tool_arguments_set_to_null() {
+        String response =
+                """
+                {"candidates": [{"content": {"role": "model", "parts": [
+                  {"functionCall": {"name": "update_user", "args": {"nickname": null, "address": {"city": null}}},
+                   "thoughtSignature": "c2lnLWNhbGw="}
+                ]}}]}
+                """;
+
+        AiMessage aiMessage = fromGContentToAiMessage(contentOf(response), false, null);
+
+        assertThat(aiMessage.toolExecutionRequests().get(0).arguments())
+                .isEqualTo("{\"nickname\":null,\"address\":{\"city\":null}}");
+        assertThat(sentModelParts(aiMessage, false)).hasSize(1).first().satisfies(part -> assertThat(
+                        part.get("thoughtSignature"))
+                .isEqualTo("c2lnLWNhbGw="));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void should_keep_function_calls_marked_as_thoughts(boolean signed) {
+        String signature = signed ? ", \"thoughtSignature\": \"c2lnLWNhbGw=\"" : "";
+        String response =
+                """
+                {"candidates": [{"content": {"role": "model", "parts": [
+                  {"functionCall": {"name": "get_weather", "args": {"city": "Paris"}}, "thought": true%s},
+                  {"functionCall": {"name": "get_weather", "args": {"city": "Tokyo"}}, "thought": true},
+                  {"text": "", "thoughtSignature": "c2lnLWxhc3Q="}
+                ]}}]}
+                """
+                        .formatted(signature);
+
+        AiMessage aiMessage = fromGContentToAiMessage(contentOf(response), false, false);
+
+        assertThat(aiMessage.attributes().get(CONTENT_PARTS_KEY)).isEqualTo(rawPartsOf(response));
+        assertThat(sentModelParts(aiMessage, false)).isEqualTo(rawPartsOf(response));
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void should_keep_sending_legacy_signature_for_messages_without_stored_parts(boolean sendThinking) {
@@ -386,7 +433,7 @@ class GeminiContentPartsTest {
     private static List<Map<String, Object>> withoutThoughtText(List<Map<String, Object>> parts) {
         List<Map<String, Object>> result = new ArrayList<>();
         for (Map<String, Object> part : parts) {
-            if (!Boolean.TRUE.equals(part.get("thought"))) {
+            if (!Boolean.TRUE.equals(part.get("thought")) || !part.containsKey("text")) {
                 result.add(part);
             } else if (part.containsKey("thoughtSignature")) {
                 Map<String, Object> withoutText = new LinkedHashMap<>(part);

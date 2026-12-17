@@ -684,17 +684,20 @@ class BaseGeminiChatModel {
          * it only controls whether to parse the {@code thought} block from the API response
          * and return it inside the {@link AiMessage}.
          * <p>
-         * Disabled by default.
+         * Not set by default.
          * If enabled, the thinking text will be stored within the {@link AiMessage} and may be persisted.
+         * If disabled, the thinking text is dropped.
          * <p>
          * Please note that when {@code returnThinking} is not set (is {@code null}) and {@code thinkingConfig} is set,
          * thinking/reasoning text will be prepended to the actual response inside the {@link AiMessage#text()} field.
+         * It is then part of the answer text, so it is also sent back in follow-up requests,
+         * whatever {@link #sendThinking(Boolean)} is set to.
          * <p>
          * This option only controls the thinking text. Gemini also returns thought signatures, which it needs back in
-         * follow-up requests (for example, during tool calling). These signatures and the parts of the response that
-         * carry them are always kept in the {@code "content_parts"} attribute of the {@link AiMessage}
-         * (see {@link AiMessage#attributes()}), whatever this option is set to. When this option is set to
-         * {@code false}, the thinking text is not kept there either.
+         * follow-up requests (for example, during tool calling). When a part of the response carries a thought
+         * signature, all parts of the response are kept, in order, in the {@code "content_parts"} attribute of the
+         * {@link AiMessage} (see {@link AiMessage#attributes()}), whatever this option is set to. When this option is
+         * set to {@code false}, the thinking text is not kept there either.
          *
          * @see #thinkingConfig(GeminiThinkingConfig)
          * @see #sendThinking(Boolean)
@@ -712,8 +715,9 @@ class BaseGeminiChatModel {
          * If enabled, the thinking text of previous responses is sent in the API request.</p>
          * <p>
          * This option only controls the thinking text. The thought signatures and the other parts of a previous
-         * response (kept in the {@code "content_parts"} attribute of the {@link AiMessage}) are always sent back
-         * exactly as Gemini returned them, because Gemini requires them (for example, during tool calling).
+         * response (kept in the {@code "content_parts"} attribute of the {@link AiMessage}) are always sent back in
+         * their original order, so that each signature stays in its part, because Gemini requires them (for example,
+         * during tool calling). When this option is disabled, the thinking text is left out of them.
          * If the text or the tool calls of an {@link AiMessage} were changed after it was received,
          * the message is sent with its current text and tool calls, without the stored parts.</p>
          *

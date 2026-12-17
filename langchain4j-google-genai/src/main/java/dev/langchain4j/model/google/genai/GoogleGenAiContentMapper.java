@@ -37,6 +37,8 @@ import dev.langchain4j.data.pdf.PdfFile;
 import dev.langchain4j.data.video.Video;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.internal.Json;
+import dev.langchain4j.internal.ProviderJson;
+import dev.langchain4j.internal.ProviderJsonSpec;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.FinishReason;
 import java.net.URI;
@@ -114,6 +116,8 @@ class GoogleGenAiContentMapper {
             + " (only gs://, http:// and https:// URLs are passed on to Gemini). Create the content from a file or"
             + " from its bytes, for example ImageContent.from(Path, String), PdfFileContent.from(Path),"
             + " AudioContent.from(Path, String) or VideoContent.from(Path, String)";
+
+    private static final Json.JsonCodec PROVIDER_JSON = ProviderJson.codec(ProviderJsonSpec.builder().build());
 
     private static final String SYSTEM_ROLE = "system";
     private static final String USER_ROLE = "user";
@@ -459,7 +463,7 @@ class GoogleGenAiContentMapper {
         if (!attributes.isEmpty()) {
             aiMessageBuilder.attributes(attributes);
         }
-        AiMessage aiMessage = withContentParts(aiMessageBuilder.build(), toPartMaps(content), returnThinking);
+        AiMessage aiMessage = withContentParts(aiMessageBuilder.build(), partsOf(content), returnThinking);
 
         FinishReason finishReason = !toolRequests.isEmpty()
                 ? FinishReason.TOOL_EXECUTION
@@ -478,24 +482,15 @@ class GoogleGenAiContentMapper {
         return ChatResponse.builder().aiMessage(aiMessage).metadata(metadata).build();
     }
 
-    static List<Map<String, Object>> toPartMaps(GenerateContentResponse response) {
-        return toPartMaps(response.candidates()
+    static List<Part> partsOf(GenerateContentResponse response) {
+        return partsOf(response.candidates()
                 .flatMap(candidates -> candidates.stream().findFirst())
                 .flatMap(Candidate::content)
                 .orElse(null));
     }
 
-    private static List<Map<String, Object>> toPartMaps(@Nullable Content content) {
-        if (content == null) {
-            return List.of();
-        }
-        List<Map<String, Object>> partMaps = new ArrayList<>();
-        for (Part part : content.parts().orElse(List.of())) {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> partMap = Json.fromJson(part.toJson(), Map.class);
-            partMaps.add(partMap);
-        }
-        return partMaps;
+    private static List<Part> partsOf(@Nullable Content content) {
+        return content == null ? List.of() : content.parts().orElse(List.of());
     }
 
     /**
@@ -503,9 +498,15 @@ class GoogleGenAiContentMapper {
      * a thought signature, which Gemini needs back. The text of thought parts is left out unless
      * {@code returnThinking} is {@code true}.
      */
-    static AiMessage withContentParts(AiMessage aiMessage, List<Map<String, Object>> partMaps, boolean returnThinking) {
-        if (partMaps.stream().noneMatch(GoogleGenAiContentMapper::hasThoughtSignature)) {
+    static AiMessage withContentParts(AiMessage aiMessage, List<Part> parts, boolean returnThinking) {
+        if (parts.stream().noneMatch(part -> part.thoughtSignature().isPresent())) {
             return aiMessage;
+        }
+        List<Map<String, Object>> partMaps = new ArrayList<>();
+        for (Part part : parts) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> partMap = PROVIDER_JSON.fromJson(part.toJson(), Map.class);
+            partMaps.add(partMap);
         }
         Map<String, Object> attributes = new HashMap<>(aiMessage.attributes());
         attributes.put(CONTENT_PARTS_KEY, toUnmodifiable(withoutThoughtText(partMaps, returnThinking)));
@@ -517,8 +518,9 @@ class GoogleGenAiContentMapper {
     }
 
     /**
-     * Removes the text of thought parts, unless {@code keepThoughtText} is {@code true}. A thought part that carries a
-     * thought signature stays in its position with an empty text; other thought parts are left out.
+     * Removes the text of thought parts, unless {@code keepThoughtText} is {@code true}. A thought text part that
+     * carries a thought signature stays in its position with an empty text; other thought text parts are left out.
+     * Parts without text (for example, a function call marked as a thought) are kept as they are.
      */
     private static List<Map<String, Object>> withoutThoughtText(
             List<Map<String, Object>> partMaps, boolean keepThoughtText) {
@@ -527,7 +529,7 @@ class GoogleGenAiContentMapper {
         }
         List<Map<String, Object>> result = new ArrayList<>();
         for (Map<String, Object> partMap : partMaps) {
-            if (partMap == null || !Boolean.TRUE.equals(partMap.get("thought"))) {
+            if (partMap == null || !Boolean.TRUE.equals(partMap.get("thought")) || !partMap.containsKey("text")) {
                 result.add(partMap);
             } else if (hasThoughtSignature(partMap)) {
                 Map<String, Object> withoutText = new LinkedHashMap<>(partMap);
@@ -548,6 +550,10 @@ class GoogleGenAiContentMapper {
         }
         // a snapshot, so that the checked parts are the sent parts
         List<?> snapshot = (List<?>) toUnmodifiable(list);
+        // the attribute is written only when a part carries a thought signature, so other values are not ours
+        if (snapshot.stream().noneMatch(element -> element instanceof Map<?, ?> map && map.get("thoughtSignature") != null)) {
+            return null;
+        }
         List<Map<String, Object>> partMaps = new ArrayList<>();
         List<Part> parts = new ArrayList<>();
         try {
@@ -575,7 +581,7 @@ class GoogleGenAiContentMapper {
     }
 
     private static Part toPart(Map<String, Object> partMap) {
-        return Part.fromJson(Json.toJson(partMap));
+        return Part.fromJson(PROVIDER_JSON.toJson(partMap));
     }
 
     private static boolean hasExpectedTypes(Map<?, ?> partMap) {
@@ -698,7 +704,7 @@ class GoogleGenAiContentMapper {
             if ((functionCall.id().isPresent() && !functionCall.id().get().equals(request.id()))
                     || !Objects.equals(functionCall.name().orElse(null), request.name())
                     || !Objects.equals(
-                            normalizedArguments(Json.toJson(functionCall.args().orElse(Map.of()))),
+                            normalizedArguments(PROVIDER_JSON.toJson(functionCall.args().orElse(Map.of()))),
                             normalizedArguments(request.arguments()))) {
                 return false;
             }
@@ -711,11 +717,33 @@ class GoogleGenAiContentMapper {
             return null;
         }
         try {
-            Object normalized = Json.fromJson(arguments, Object.class);
+            Object normalized = withoutNullEntries(PROVIDER_JSON.fromJson(arguments, Object.class));
             return normalized instanceof Map<?, ?> map && map.isEmpty() ? null : normalized;
         } catch (RuntimeException e) {
             return arguments;
         }
+    }
+
+    /**
+     * Removes map entries with a {@code null} value, at any depth: a tool argument set to {@code null} and a missing
+     * one count as the same, because some JSON mappers leave out {@code null} values.
+     */
+    private static @Nullable Object withoutNullEntries(@Nullable Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<Object, Object> result = new LinkedHashMap<>();
+            map.forEach((key, element) -> {
+                if (element != null) {
+                    result.put(key, withoutNullEntries(element));
+                }
+            });
+            return result;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> result = new ArrayList<>();
+            list.forEach(element -> result.add(withoutNullEntries(element)));
+            return result;
+        }
+        return value;
     }
 
     private static Object toUnmodifiable(Object value) {

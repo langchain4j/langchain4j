@@ -39,7 +39,7 @@ record GeminiContent(List<GeminiPart> parts, String role, @Nullable List<Map<Str
         }
         List<GeminiPart> parts = new ArrayList<>();
         for (Map<String, Object> rawPart : rawParts) {
-            parts.add(Json.convertValue(rawPart, GeminiPart.class));
+            parts.add(Json.toPart(rawPart));
         }
         return new GeminiContent(parts, role, rawParts);
     }

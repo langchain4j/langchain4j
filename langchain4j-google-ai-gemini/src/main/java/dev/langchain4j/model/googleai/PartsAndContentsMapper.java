@@ -214,8 +214,9 @@ final class PartsAndContentsMapper {
     }
 
     /**
-     * Removes the text of thought parts, unless {@code keepThoughtText} is {@code true}. A thought part that carries a
-     * thought signature stays in its position with an empty text; other thought parts are left out.
+     * Removes the text of thought parts, unless {@code keepThoughtText} is {@code true}. A thought text part that
+     * carries a thought signature stays in its position with an empty text; other thought text parts are left out.
+     * Parts without text (for example, a function call marked as a thought) are kept as they are.
      */
     private static List<Map<String, Object>> withoutThoughtText(
             List<Map<String, Object>> parts, boolean keepThoughtText) {
@@ -224,7 +225,7 @@ final class PartsAndContentsMapper {
         }
         List<Map<String, Object>> result = new ArrayList<>();
         for (Map<String, Object> part : parts) {
-            if (part == null || !Boolean.TRUE.equals(part.get("thought"))) {
+            if (part == null || !Boolean.TRUE.equals(part.get("thought")) || !part.containsKey("text")) {
                 result.add(part);
             } else if (hasThoughtSignature(part)) {
                 Map<String, Object> withoutText = new LinkedHashMap<>(part);
@@ -466,6 +467,10 @@ final class PartsAndContentsMapper {
         }
         // a snapshot, so that the checked parts are the sent parts
         List<?> snapshot = (List<?>) toUnmodifiable(list);
+        // the attribute is written only when a part carries a thought signature, so other values are not ours
+        if (snapshot.stream().noneMatch(element -> element instanceof Map<?, ?> map && map.get("thoughtSignature") != null)) {
+            return null;
+        }
         List<Map<String, Object>> contentParts = new ArrayList<>();
         List<GeminiContent.GeminiPart> parts = new ArrayList<>();
         try {
@@ -476,7 +481,7 @@ final class PartsAndContentsMapper {
                 @SuppressWarnings("unchecked")
                 Map<String, Object> contentPart = (Map<String, Object>) map;
                 contentParts.add(contentPart);
-                parts.add(Json.convertValue(contentPart, GeminiContent.GeminiPart.class));
+                parts.add(Json.toPart(contentPart));
             }
             return isUnchanged(aiMessage, parts) ? contentParts : null;
         } catch (RuntimeException e) {
@@ -593,11 +598,33 @@ final class PartsAndContentsMapper {
             return null;
         }
         try {
-            Map<?, ?> normalized = fromJson(arguments, Map.class);
-            return normalized == null || normalized.isEmpty() ? null : normalized;
+            Object normalized = withoutNullEntries(fromJson(arguments, Map.class));
+            return normalized == null || (normalized instanceof Map<?, ?> map && map.isEmpty()) ? null : normalized;
         } catch (RuntimeException e) {
             return arguments;
         }
+    }
+
+    /**
+     * Removes map entries with a {@code null} value, at any depth: a tool argument set to {@code null} and a missing
+     * one count as the same, because some JSON mappers leave out {@code null} values.
+     */
+    private static @Nullable Object withoutNullEntries(@Nullable Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<Object, Object> result = new LinkedHashMap<>();
+            map.forEach((key, element) -> {
+                if (element != null) {
+                    result.put(key, withoutNullEntries(element));
+                }
+            });
+            return result;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> result = new ArrayList<>();
+            list.forEach(element -> result.add(withoutNullEntries(element)));
+            return result;
+        }
+        return value;
     }
 
     private static Object toUnmodifiable(Object value) {

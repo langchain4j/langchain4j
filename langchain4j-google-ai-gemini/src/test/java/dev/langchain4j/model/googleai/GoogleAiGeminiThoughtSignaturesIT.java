@@ -102,6 +102,10 @@ class GoogleAiGeminiThoughtSignaturesIT {
 
         assertThat(aiMessage.hasToolExecutionRequests()).isFalse();
         assertThat(aiMessage.text()).containsIgnoringCase("sunny");
-        assertThat(messages).hasSizeGreaterThanOrEqualTo(6); // user, 2 x (tool call, tool result), answer
+        // the weather needs the capital first, so the tools are called in at least two steps
+        assertThat(messages.stream()
+                        .filter(message -> message instanceof AiMessage ai && ai.hasToolExecutionRequests())
+                        .count())
+                .isGreaterThanOrEqualTo(2);
     }
 }
