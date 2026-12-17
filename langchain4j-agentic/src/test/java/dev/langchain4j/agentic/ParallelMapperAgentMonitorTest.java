@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
-import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agentic.agent.AgentBuilder;
 import dev.langchain4j.agentic.internal.InternalAgent;
 import dev.langchain4j.agentic.observability.AfterAgentToolExecution;
@@ -14,11 +13,10 @@ import dev.langchain4j.agentic.observability.AgentMonitor;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.chat.request.ChatRequest;
-import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
 import dev.langchain4j.service.tool.ToolExecution;
+import dev.langchain4j.test.mock.MockChatModel;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.util.List;
@@ -29,7 +27,9 @@ import org.junit.jupiter.api.Test;
 /**
  * The tool executions of an agent running inside a parallel mapper are recorded by the {@link AgentMonitor}
  * under the mapped invocation that made them ({@code <name>_0}, {@code <name>_1}, ...), not dropped because the
- * tool events carry the plain agent id of the shared subagent.
+ * tool events carry the plain agent id of the shared subagent. This also holds when the subagent is built again for
+ * each scope or created by an integration, while the tool executions of another agent with the same id are not
+ * recorded for the copies.
  */
 class ParallelMapperAgentMonitorTest {
 
@@ -49,28 +49,17 @@ class ParallelMapperAgentMonitorTest {
     }
 
     private static ChatModel modelCallingLookupBeforeAnswering() {
-        return new ChatModel() {
-            @Override
-            public ChatResponse doChat(ChatRequest chatRequest) {
-                boolean toolAlreadyCalled = chatRequest.messages().stream()
-                        .anyMatch(message -> message instanceof ToolExecutionResultMessage);
-                if (toolAlreadyCalled) {
-                    return ChatResponse.builder()
-                            .aiMessage(AiMessage.from("done"))
-                            .build();
-                }
-                dev.langchain4j.data.message.UserMessage userMessage = (dev.langchain4j.data.message.UserMessage)
-                        chatRequest.messages().get(chatRequest.messages().size() - 1);
-                String topic = userMessage.singleText().substring("Search ".length());
-                return ChatResponse.builder()
-                        .aiMessage(AiMessage.from(ToolExecutionRequest.builder()
-                                .id("1")
-                                .name("lookup")
-                                .arguments("{\"topic\": \"" + topic + "\"}")
-                                .build()))
-                        .build();
-            }
-        };
+        return MockChatModel.thatResponds(request -> {
+                    if (request.messages().stream().anyMatch(ToolExecutionResultMessage.class::isInstance)) {
+                        return AiMessage.from("done");
+                    }
+                    String topic = dev.langchain4j.data.message.UserMessage.findLast(request.messages())
+                            .orElseThrow()
+                            .singleText()
+                            .substring("Search ".length());
+                    return AiMessage.from(MockChatModel.toolCall("lookup", Map.of("topic", topic)));
+                })
+                .thenRepeats();
     }
 
     @Test
