@@ -14,6 +14,7 @@ import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.onAgent
 import dev.langchain4j.agentic.UntypedAgent;
 import dev.langchain4j.agentic.agent.ErrorContext;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
+import dev.langchain4j.agentic.observability.AgentInvocationContext;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
 import dev.langchain4j.agentic.observability.MonitoredAgent;
@@ -30,10 +31,10 @@ import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
+import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
-import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
 import dev.langchain4j.agentic.scope.PersistedDecisionAnswers;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.agentic.workflow.impl.ParallelMapperServiceImpl;
@@ -64,8 +65,12 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public class PlannerBasedInvocationHandler implements InvocationHandler, InternalAgent {
+
+    private static final Logger LOG = LoggerFactory.getLogger(PlannerBasedInvocationHandler.class);
 
     /**
      * The prefix of the keys under which the execution states of the planners are saved in the scope.
@@ -310,16 +315,22 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         beforeCall.accept(currentScope);
 
         Map<String, Object> namedArgs = isRootCall() ? argToMap(method, args) : null;
+        // a nested planner is invoked by the AgentInvoker of its parent, which put the context of this invocation in
+        // the managed components; a root call starts a new invocation, child of the one calling it, if any
+        AgentInvocationContext invocationContext =
+                isRootCall() ? AgentInvocationContext.childOfCurrent() : nestedInvocationContext();
         if (isRootCall()) {
-            beforeAgentInvocation(agentListener, currentScope, this, namedArgs);
+            beforeAgentInvocation(invocationContext, agentListener, currentScope, this, namedArgs);
         }
 
         boolean compensated = compensatesThisInvocation();
         Object result;
+        Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> callerParameters = LangChain4jManaged.current();
+        LangChain4jManaged.setCurrent(withInvocationContext(callerParameters, invocationContext));
         try {
             Planner planner = plannerSupplier.get();
             planner.init(new InitPlanningContext(currentScope, this, subagents));
-            result = new PlannerLoop(planner, currentScope, registry, compensated).loop();
+            result = new PlannerLoop(planner, currentScope, registry, invocationContext, compensated).loop();
         } catch (Exception e) {
             if (compensated) {
                 // like a failing tool, a failing agent rolls back only when its invocation compensates: a workflow
@@ -330,10 +341,12 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             // the next call on this scope is a new one, whatever its arguments, instead of a resume of this one
             currentScope.writeState(EXECUTION_STATE_PREFIX + agentId(), null);
             if (isRootCall()) {
-                agentError(agentListener, currentScope, this, namedArgs, e);
+                agentError(invocationContext, agentListener, currentScope, this, namedArgs, e);
                 currentScope.rootCallEnded(registry, agentListener, true);
             }
             throw e;
+        } finally {
+            LangChain4jManaged.restore(callerParameters);
         }
 
         if (result instanceof Action action && action.isSuspended()) {
@@ -352,7 +365,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         Object output = outputKey != null ? currentScope.readState(outputKey) : result;
 
         if (isRootCall()) {
-            afterAgentInvocation(agentListener, currentScope, this, namedArgs, output);
+            afterAgentInvocation(invocationContext, agentListener, currentScope, this, namedArgs, output);
             currentScope.rootCallEnded(registry, agentListener, false);
         }
 
@@ -375,6 +388,34 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
     private boolean compensatesThisInvocation() {
         return service.compensateOnError
                 || (!isRootCall() && LangChain4jManaged.current(CrossAgentCompensation.class) != null);
+    }
+
+    private AgentInvocationContext nestedInvocationContext() {
+        AgentInvocationContext current = AgentInvocationContext.current();
+        if (current != null) {
+            return current;
+        }
+        LOG.debug(
+                "No invocation context found for nested agentic system '{}', it is reported as a root invocation",
+                name);
+        return AgentInvocationContext.root();
+    }
+
+    /**
+     * @return the managed components of the caller, with the given context in place of its own, if any
+     */
+    private static Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> withInvocationContext(
+            Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> callerParameters,
+            AgentInvocationContext invocationContext) {
+        if (callerParameters == null || callerParameters.isEmpty()) {
+            return Map.of(AgentInvocationContext.class, invocationContext);
+        }
+        if (callerParameters.get(AgentInvocationContext.class) == invocationContext) {
+            return callerParameters;
+        }
+        Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> parameters = new HashMap<>(callerParameters);
+        parameters.put(AgentInvocationContext.class, invocationContext);
+        return parameters;
     }
 
     private static Map<String, Object> argToMap(Method method, Object[] args) {
@@ -543,16 +584,22 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         private int agentsInFlight;
         // whether the completed agents are the ones restored for the first action of a resumed planner
         private boolean resumingAction;
+        private final AgentInvocationContext invocationContext;
 
         private volatile Action nextAction = null;
         // whether this invocation compensates on error, which every invocation of its subagents is told
         private final boolean compensated;
 
         private PlannerLoop(
-                Planner planner, DefaultAgenticScope agenticScope, AgenticScopeRegistry registry, boolean compensated) {
+                Planner planner,
+                DefaultAgenticScope agenticScope,
+                AgenticScopeRegistry registry,
+                AgentInvocationContext invocationContext,
+                boolean compensated) {
             this.planner = planner;
             this.agenticScope = agenticScope;
             this.registry = registry;
+            this.invocationContext = invocationContext;
             this.compensated = compensated;
         }
 
@@ -693,9 +740,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         private void parallelExecution(List<AgentExecutor> agents) {
             Executor exec = executor != null ? executor : DefaultExecutorProvider.getDefaultExecutor();
             var tasks = agents.stream()
-                    .map(agentExecutor ->
-                            CompletableFuture.supplyAsync(
-                                    () -> agentExecutor.execute(agenticScope, this, compensated), exec))
+                    .map(agentExecutor -> CompletableFuture.supplyAsync(
+                            () -> agentExecutor.execute(agenticScope, this, compensated), exec))
                     .toArray(CompletableFuture[]::new);
             try {
                 CompletableFuture.allOf(tasks).get();
@@ -755,7 +801,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             Map<String, Object> execState = new HashMap<>();
             Action action = nextAction;
             boolean actionCompleted = agentsInFlight == 0;
-            if (actionCompleted && action != null && action.isDone() && !action.isSuspended() && resultCanBeSaved(action)) {
+            if (actionCompleted
+                    && action != null
+                    && action.isDone()
+                    && !action.isSuspended()
+                    && resultCanBeSaved(action)) {
                 // the planner completed: a call resuming from this state returns its result without asking it again
                 execState.put(DONE_KEY, true);
                 if (output == null && action.result() != null) {
@@ -799,7 +849,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 String subagentOutputKey = subagent.outputKey();
                 if (subagentOutputKey != null
                         && !subagentOutputKey.isBlank()
-                        && !DefaultAgenticScope.isSerializable(agenticScope.state().get(subagentOutputKey))) {
+                        && !DefaultAgenticScope.isSerializable(
+                                agenticScope.state().get(subagentOutputKey))) {
                     return false;
                 }
             }
@@ -861,6 +912,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         @Override
         public boolean propagateStreaming() {
             return allowStreamingOutput && planner.terminated();
+        }
+
+        @Override
+        public AgentInvocationContext invocationContext() {
+            return invocationContext;
         }
 
         private static Action composeActions(Action first, Action second) {

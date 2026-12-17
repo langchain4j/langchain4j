@@ -17,6 +17,7 @@ import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.AgenticServices.AgenticScopeFunction;
 import dev.langchain4j.agentic.UntypedAgent;
+import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.AgentUnavailableException;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.agent.MissingArgumentException;
@@ -29,6 +30,7 @@ import dev.langchain4j.agentic.declarative.SupplierParameterResolver;
 import dev.langchain4j.agentic.internal.InternalAgent;
 import dev.langchain4j.agentic.observability.AgentInvocationError;
 import dev.langchain4j.agentic.observability.AgentListener;
+import dev.langchain4j.agentic.observability.AgentRequest;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
@@ -41,11 +43,11 @@ import dev.langchain4j.mcp.client.McpCallContext;
 import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.mcp.client.transport.McpTransport;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
 import dev.langchain4j.service.V;
 import dev.langchain4j.service.tool.ToolExecutionResult;
+import dev.langchain4j.test.mock.MockChatModel;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -128,10 +130,11 @@ class McpLazyToolTest {
             }
             McpClient client = mock(McpClient.class);
             when(client.listTools()).thenAnswer(invocation -> listTools());
-            when(client.executeTool(any())).thenAnswer(invocation -> ToolExecutionResult.builder()
-                    .resultText(reply)
-                    .isError(false)
-                    .build());
+            when(client.executeTool(any()))
+                    .thenAnswer(invocation -> ToolExecutionResult.builder()
+                            .resultText(reply)
+                            .isError(false)
+                            .build());
             return client;
         }
 
@@ -421,7 +424,8 @@ class McpLazyToolTest {
     @Test
     void the_client_is_created_and_the_tools_listed_once_across_concurrent_invocations() throws Exception {
         server.delayMillis = 200;
-        Writer writer = McpAgent.builder(server, Writer.class).outputKey("story").build();
+        Writer writer =
+                McpAgent.builder(server, Writer.class).outputKey("story").build();
 
         int invocations = 8;
         CyclicBarrier start = new CyclicBarrier(invocations);
@@ -571,7 +575,8 @@ class McpLazyToolTest {
     @Test
     void the_resolution_timeout_stops_a_real_client_detecting_the_protocol_of_a_silent_server() {
         McpTransport silentTransport = mock(McpTransport.class);
-        when(silentTransport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> new CompletableFuture<>());
+        when(silentTransport.sendRequest(any(McpCallContext.class)))
+                .thenAnswer(invocation -> new CompletableFuture<>());
         Writer writer = McpAgent.builder(
                         () -> new DefaultMcpClient.Builder()
                                 .transport(silentTransport)
@@ -605,9 +610,12 @@ class McpLazyToolTest {
         server.creationGate.countDown();
         join(callers);
 
-        assertThat(failures).hasSize(8).doesNotHaveDuplicates().allSatisfy(failure -> assertThat(failure)
-                .isInstanceOf(McpToolResolutionException.class)
-                .hasCauseInstanceOf(IllegalStateException.class));
+        assertThat(failures)
+                .hasSize(8)
+                .doesNotHaveDuplicates()
+                .allSatisfy(failure -> assertThat(failure)
+                        .isInstanceOf(McpToolResolutionException.class)
+                        .hasCauseInstanceOf(IllegalStateException.class));
         assertThat(failures.stream().map(Throwable::getCause).distinct()).hasSize(1);
         assertThat(server.clients).hasValue(1);
 
@@ -630,9 +638,11 @@ class McpLazyToolTest {
         server.listingGate.countDown();
         join(callers);
 
-        assertThat(failures).hasSize(8).allSatisfy(failure -> assertThat(failure)
-                .isInstanceOf(AgenticSystemConfigurationException.class)
-                .hasMessageContaining("'poet' not found"));
+        assertThat(failures)
+                .hasSize(8)
+                .allSatisfy(failure -> assertThat(failure)
+                        .isInstanceOf(AgenticSystemConfigurationException.class)
+                        .hasMessageContaining("'poet' not found"));
         assertThat(failures.stream().distinct()).hasSize(1);
         assertThat(server.listings).hasValue(1);
     }
@@ -740,7 +750,8 @@ class McpLazyToolTest {
         assertThat(((AgentInstance) declarative).name()).isEqualTo("generateStory");
 
         // an untyped agent is named after its tool, when configured, else with a placeholder
-        UntypedAgent untyped = McpAgent.builder(server).toolName("writer").inputKeys("topic").build();
+        UntypedAgent untyped =
+                McpAgent.builder(server).toolName("writer").inputKeys("topic").build();
         assertThat(((AgentInstance) untyped).name()).isEqualTo("writer");
         UntypedAgent nameless = McpAgent.builder(server).inputKeys("topic").build();
         assertThat(((AgentInstance) nameless).name()).isEqualTo("mcp-agent");
@@ -762,7 +773,9 @@ class McpLazyToolTest {
         // ...or in different branches of the same system, where only their ids would differ
         Throwable nested = catchThrowable(() -> AgenticServices.sequenceBuilder()
                 .subAgents(
-                        AgenticServices.parallelBuilder().subAgents(namelessWriter()).build(),
+                        AgenticServices.parallelBuilder()
+                                .subAgents(namelessWriter())
+                                .build(),
                         namelessWriter())
                 .build());
         assertThat(nested).isInstanceOf(AgenticSystemConfigurationException.class);
@@ -771,7 +784,11 @@ class McpLazyToolTest {
         UntypedAgent pipeline = AgenticServices.sequenceBuilder()
                 .subAgents(
                         namelessWriter(),
-                        McpAgent.builder(server).name("rewriter").inputKeys("story").outputKey("story").build())
+                        McpAgent.builder(server)
+                                .name("rewriter")
+                                .inputKeys("story")
+                                .outputKey("story")
+                                .build())
                 .outputKey("story")
                 .build();
         assertThat(((AgentInstance) pipeline).subagents())
@@ -786,7 +803,8 @@ class McpLazyToolTest {
 
     @Test
     void the_description_comes_from_the_tool_and_the_name_does_not_change_after_the_resolution() {
-        Writer writer = McpAgent.builder(server, Writer.class).outputKey("story").build();
+        Writer writer =
+                McpAgent.builder(server, Writer.class).outputKey("story").build();
         AgentInstance writerInstance = (AgentInstance) writer;
         assertThat(server.clients).hasValue(0);
 
@@ -806,7 +824,8 @@ class McpLazyToolTest {
     @Test
     void the_arguments_are_local_until_the_tool_is_resolved() {
         // an untyped agent with explicit input keys reports them without types
-        UntypedAgent untyped = McpAgent.builder(server).toolName("writer").inputKeys("topic").build();
+        UntypedAgent untyped =
+                McpAgent.builder(server).toolName("writer").inputKeys("topic").build();
         McpClientInstance untypedInstance = (McpClientInstance) untyped;
         assertThat(untypedInstance.arguments()).extracting(AgentArgument::name).containsExactly("topic");
         assertThat(untypedInstance.arguments().get(0).type()).isEqualTo(Object.class);
@@ -824,7 +843,8 @@ class McpLazyToolTest {
                 .hasMessageContaining("inputKeys");
 
         // a typed agent reports the arguments of its method, with the schema descriptions once resolved
-        Writer writer = McpAgent.builder(server, Writer.class).toolName("writer").build();
+        Writer writer =
+                McpAgent.builder(server, Writer.class).toolName("writer").build();
         McpClientInstance writerInstance = (McpClientInstance) writer;
         assertThat(writerInstance.arguments()).extracting(AgentArgument::name).containsExactly("topic");
         assertThat(writerInstance.arguments().get(0).type()).isEqualTo(String.class);
@@ -841,8 +861,10 @@ class McpLazyToolTest {
                 .toolName("writer")
                 .outputKey("story")
                 .build();
-        UntypedAgent pipeline =
-                AgenticServices.sequenceBuilder().subAgents(writer).outputKey("story").build();
+        UntypedAgent pipeline = AgenticServices.sequenceBuilder()
+                .subAgents(writer)
+                .outputKey("story")
+                .build();
 
         assertThatThrownBy(() -> pipeline.invoke(Map.of("request", "dragons")))
                 .isInstanceOf(MissingArgumentException.class)
@@ -1011,7 +1033,8 @@ class McpLazyToolTest {
         assertThat(server.clients).hasValue(0);
 
         // the wrapper of the MCP agent gives access to the client agent, which resolves the tool at once
-        assertThat(storyAgent.as(McpClientInstance.class).toolSpecification().name()).isEqualTo("writer");
+        assertThat(storyAgent.as(McpClientInstance.class).toolSpecification().name())
+                .isEqualTo("writer");
         assertThat(server.clients).hasValue(1);
         assertThatThrownBy(() -> storyAgent.as(OtherAgentInstance.class)).isInstanceOf(ClassCastException.class);
 
@@ -1121,6 +1144,58 @@ class McpLazyToolTest {
         assertThat(reportedErrors).hasSize(1);
         assertThat(hasCauseOfType(reportedErrors.get(0).error(), McpToolResolutionException.class))
                 .isTrue();
+    }
+
+    @Test
+    void a_failed_resolution_of_the_tool_is_reported_as_an_invocation_under_the_planner() {
+        server.down = true;
+        List<AgentRequest> requests = new CopyOnWriteArrayList<>();
+        List<AgentInvocationError> reportedErrors = new CopyOnWriteArrayList<>();
+        UntypedAgent storyAgent = McpAgent.builder(server)
+                .toolName("writer")
+                .inputKeys("topic")
+                .outputKey("story")
+                .build();
+        UntypedAgent pipeline = AgenticServices.sequenceBuilder()
+                .name("pipeline")
+                .subAgents(storyAgent)
+                .outputKey("story")
+                .listener(new AgentListener() {
+                    @Override
+                    public void beforeAgentInvocation(AgentRequest agentRequest) {
+                        requests.add(agentRequest);
+                    }
+
+                    @Override
+                    public void onAgentInvocationError(AgentInvocationError agentInvocationError) {
+                        reportedErrors.add(agentInvocationError);
+                    }
+
+                    @Override
+                    public boolean inheritedBySubagents() {
+                        return true;
+                    }
+                })
+                .build();
+
+        // the failure comes from the resolution of the tool, before the agent is invoked
+        assertThatThrownBy(() -> pipeline.invoke(Map.of("topic", "dragons")))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessage("Failed to resolve the MCP tool of agent 'writer'")
+                .hasCauseInstanceOf(McpToolResolutionException.class)
+                .hasRootCauseInstanceOf(IllegalStateException.class)
+                .hasRootCauseMessage("connection refused");
+
+        // the agent is never invoked: the failed resolution is reported as an invocation of its own, under the planner
+        assertThat(requests).extracting(AgentRequest::agentName).containsExactly("pipeline");
+        String pipelineId = requests.get(0).invocationId();
+        assertThat(reportedErrors)
+                .filteredOn(e -> e.agentName().equals("writer"))
+                .singleElement()
+                .satisfies(e -> {
+                    assertThat(e.invocationId()).isNotNull().isNotEqualTo(pipelineId);
+                    assertThat(e.parentInvocationId()).isEqualTo(pipelineId);
+                });
     }
 
     @Test

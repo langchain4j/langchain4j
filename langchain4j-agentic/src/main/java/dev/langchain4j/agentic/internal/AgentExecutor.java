@@ -8,6 +8,7 @@ import static dev.langchain4j.agentic.scope.DefaultAgenticScope.isSerializable;
 import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.agent.MissingArgumentException;
+import dev.langchain4j.agentic.observability.AgentInvocationContext;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
 import dev.langchain4j.agentic.observability.AgentRequest;
@@ -54,7 +55,11 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
     private Object execute(
             DefaultAgenticScope agenticScope, PlannerExecutor planner, boolean async, boolean compensated) {
         Object invokedAgent = (agent instanceof AgenticScopeOwner co ? co.withAgenticScope(agenticScope) : agent);
-        return internalExecute(agenticScope, invokedAgent, planner, async, compensated);
+        // read once, on the submitting thread, so that every attempt, also a retry of an async agent running on the
+        // thread of its executor after its planner completed, is a child of the same invocation
+        AgentInvocationContext parentContext =
+                planner == null ? AgentInvocationContext.current() : planner.invocationContext();
+        return internalExecute(agenticScope, invokedAgent, planner, async, parentContext, compensated);
     }
 
     private Object handleAgentFailure(
@@ -63,6 +68,7 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             Object invokedAgent,
             PlannerExecutor planner,
             AgentInvocationArguments args,
+            AgentInvocationContext parentContext,
             boolean plannerAlreadyNotified,
             boolean compensated) {
         ErrorRecoveryResult recoveryResult = agenticScope.handleError(agentInvoker.name(), e);
@@ -73,7 +79,12 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             }
             case RETRY ->
                 internalExecute(
-                        agenticScope, invokedAgent, plannerAlreadyNotified ? null : planner, false, compensated);
+                        agenticScope,
+                        invokedAgent,
+                        plannerAlreadyNotified ? null : planner,
+                        false,
+                        parentContext,
+                        compensated);
             case RETURN_RESULT -> {
                 if (plannerAlreadyNotified) {
                     yield recoveryResult.result();
@@ -95,13 +106,16 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             PlannerExecutor planner,
             AgentInvocationArguments args,
             AgentMonitor monitor,
+            AgentInvocationContext invocationContext,
+            AgentInvocationContext parentContext,
             boolean compensated) {
         boolean failed = false;
         try {
-            return agentInvoker.invoke(agenticScope, invokedAgent, args, compensated);
+            return agentInvoker.invoke(agenticScope, invokedAgent, args, invocationContext, compensated);
         } catch (AgentInvocationException e) {
             try {
-                return handleAgentFailure(e, agenticScope, invokedAgent, planner, args, true, compensated);
+                return handleAgentFailure(
+                        e, agenticScope, invokedAgent, planner, args, parentContext, true, compensated);
             } catch (RuntimeException unrecovered) {
                 failed = true;
                 throw unrecovered;
@@ -118,19 +132,22 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             Object invokedAgent,
             PlannerExecutor planner,
             boolean async,
+            AgentInvocationContext parentContext,
             boolean compensated) {
+        // a new invocation at each attempt, so a retry gets a new id under the same parent
+        AgentInvocationContext invocationContext = AgentInvocationContext.childOf(parentContext);
         AgentInvocationArguments args = null;
         try {
             AgentCondition condition = agentInvoker.activationCondition();
             if (condition != null && !ActivationConditions.isActivated(this, agenticScope)) {
-                if (!isActive(condition, agenticScope)) {
+                if (!isActive(condition, agenticScope, invocationContext)) {
                     return skip(agenticScope, planner, "activation condition is false: " + condition.description());
                 }
                 ActivationConditions.markActivated(this, agenticScope);
             }
 
             try {
-                args = agentInvoker.toInvocationArguments(agenticScope);
+                args = agentInvoker.toInvocationArguments(agenticScope, invocationContext);
             } catch (MissingArgumentException e) {
                 if (optional()) {
                     return skip(agenticScope, planner, "missing argument '" + e.argumentName() + "'");
@@ -138,7 +155,8 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
                 throw e;
             }
 
-            Object response = agentResponse(agenticScope, invokedAgent, planner, args, async, compensated);
+            Object response = agentResponse(
+                    agenticScope, invokedAgent, planner, args, async, invocationContext, parentContext, compensated);
             return completeAgentInvocation(response, agenticScope, planner, args);
         } catch (AgenticSystemSuspendedException e) {
             if (planner != null) {
@@ -146,17 +164,18 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             }
             return null;
         } catch (AgentInvocationException e) {
-            return handleAgentFailure(e, agenticScope, invokedAgent, planner, args, false, compensated);
+            return handleAgentFailure(e, agenticScope, invokedAgent, planner, args, parentContext, false, compensated);
         }
     }
 
-    private boolean isActive(AgentCondition condition, DefaultAgenticScope agenticScope) {
+    private boolean isActive(
+            AgentCondition condition, DefaultAgenticScope agenticScope, AgentInvocationContext invocationContext) {
         try {
             return condition.test(agenticScope);
         } catch (RuntimeException e) {
             AgentInvocationException failure =
                     new AgentInvocationException("Activation condition of agent '" + name() + "' failed", e);
-            agentError(agentInvoker.listener(), agenticScope, agentInvoker, Map.of(), failure);
+            agentError(invocationContext, agentInvoker.listener(), agenticScope, agentInvoker, Map.of(), failure);
             throw failure;
         }
     }
@@ -207,6 +226,8 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             PlannerExecutor planner,
             AgentInvocationArguments args,
             boolean async,
+            AgentInvocationContext invocationContext,
+            AgentInvocationContext parentContext,
             boolean compensated) {
         if (async) {
             // a monitor learns about the submission on this thread, so that it nests the agent under its still
@@ -214,13 +235,15 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             // notified on the thread of the executor, as for every invocation
             AgentMonitor monitor = listenerOfType(agentInvoker.listener(), AgentMonitor.class);
             if (monitor != null) {
-                monitor.asyncAgentSubmitted(new AgentRequest(agenticScope, agentInvoker, args.namedArgs()));
+                // the same id as the invocation reported by the executor, so that a monitor can match them
+                monitor.asyncAgentSubmitted(
+                        new AgentRequest(invocationContext, agenticScope, agentInvoker, args.namedArgs()));
             }
-            return new AsyncResponse<>(
-                    () -> invokeAsync(agenticScope, invokedAgent, planner, args, monitor, compensated));
+            return new AsyncResponse<>(() -> invokeAsync(
+                    agenticScope, invokedAgent, planner, args, monitor, invocationContext, parentContext, compensated));
         }
 
-        Object response = agentInvoker.invoke(agenticScope, invokedAgent, args, compensated);
+        Object response = agentInvoker.invoke(agenticScope, invokedAgent, args, invocationContext, compensated);
         if (planner != null && response instanceof TokenStream tokenStream) {
             if (planner.propagateStreaming()) {
                 return tokenStream;
@@ -237,7 +260,13 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             } catch (Exception e) {
                 AgentInvocationException failure =
                         new AgentInvocationException("Failed to consume TokenStream of agent '" + name() + "'", e);
-                agentError(agentInvoker.listener(), agenticScope, agentInvoker, args.namedArgs(), failure);
+                agentError(
+                        invocationContext,
+                        agentInvoker.listener(),
+                        agenticScope,
+                        agentInvoker,
+                        args.namedArgs(),
+                        failure);
                 throw failure;
             }
         }

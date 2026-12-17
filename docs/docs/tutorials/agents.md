@@ -1176,6 +1176,8 @@ UntypedAgent styledWriter = AgenticServices.sequenceBuilder()
 Here a first listener is registered directly on the `creativeWriter` agent, so that it logs the request topic for the story to be generated only when that agent is invoked. A second listener is registered on the top level `styledWriter` agent, so that it will be also invoked for all subagents in the hierarchy of that agent at any level. That is why the `afterAgentInvocation` method of that listener checks if the agent being invoked is the `styleScorer`, and only in that case it logs the current score assigned to the style of the generated story.
 
 Finally, the `AgentMonitor` instance is also registered, and automatically composed with the other 2 listeners, as a further listener to the `styledWriter` top level agent, so that it can track all agents invocations in the whole agentic system. 
+The monitor uses the `invocationId()` and `parentInvocationId()` of the events to pair the start and the end of each invocation and to nest it under the invocation that triggered it, 
+so it also records correctly the invocations of the same agent running concurrently.
 
 When invoking the `styledWriter` agent as follows:
 

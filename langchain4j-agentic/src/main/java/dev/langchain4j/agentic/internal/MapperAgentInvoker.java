@@ -1,6 +1,7 @@
 package dev.langchain4j.agentic.internal;
 
 import dev.langchain4j.agentic.agent.MissingArgumentException;
+import dev.langchain4j.agentic.observability.AgentInvocationContext;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.scope.AgenticScope;
@@ -75,9 +76,12 @@ public class MapperAgentInvoker extends AbstractAgentInvoker {
      */
     @Override
     public Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> managedParameters(
-            DefaultAgenticScope agenticScope, AgentModelResponse modelResponse, boolean compensated) {
+            DefaultAgenticScope agenticScope,
+            AgentModelResponse modelResponse,
+            AgentInvocationContext invocationContext,
+            boolean compensated) {
         Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> managedParameters =
-                new HashMap<>(super.managedParameters(agenticScope, modelResponse, compensated));
+                new HashMap<>(super.managedParameters(agenticScope, modelResponse, invocationContext, compensated));
         managedParameters.put(CurrentAgentInvocation.class, new CurrentAgentInvocation(this));
         return managedParameters;
     }

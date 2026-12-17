@@ -10,6 +10,7 @@ import dev.langchain4j.agentic.agent.MissingArgumentException;
 import dev.langchain4j.agentic.internal.AgentInvocationArguments;
 import dev.langchain4j.agentic.internal.AgentInvoker;
 import dev.langchain4j.agentic.internal.InternalAgent;
+import dev.langchain4j.agentic.observability.AgentInvocationContext;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentCondition;
@@ -102,9 +103,15 @@ public class McpClientAgentInvoker implements AgentInvoker {
 
     @Override
     public AgentInvocationArguments toInvocationArguments(AgenticScope agenticScope) {
+        return toInvocationArguments(agenticScope, AgentInvocationContext.childOfCurrent());
+    }
+
+    @Override
+    public AgentInvocationArguments toInvocationArguments(
+            AgenticScope agenticScope, AgentInvocationContext invocationContext) {
         if (isUntyped()) {
             // the required inputs of an untyped agent are only known from the input schema of its tool
-            resolveTool(agenticScope);
+            resolveTool(agenticScope, invocationContext);
             for (AgentArgument argument : arguments()) {
                 if (!argument.isOptional() && agenticScope.readState(argument.name()) == null) {
                     throw new MissingArgumentException(argument.name());
@@ -118,14 +125,15 @@ public class McpClientAgentInvoker implements AgentInvoker {
     /**
      * Resolves the tool before the invocation, reporting a failure as a failed invocation of the agent, so that it
      * reaches the listeners and the error handler as it does for a typed agent, which resolves it when invoked.
+     * The agent is not invoked yet, so the failure is reported with the context of the invocation about to start.
      */
-    private void resolveTool(AgenticScope agenticScope) {
+    private void resolveTool(AgenticScope agenticScope, AgentInvocationContext invocationContext) {
         try {
             mcpClientInstance.toolSpecification();
         } catch (RuntimeException e) {
             AgentInvocationException failure =
                     new AgentInvocationException("Failed to resolve the MCP tool of agent '" + name() + "'", e);
-            agentError(listener(), agenticScope, this, Map.of(), failure);
+            agentError(invocationContext, listener(), agenticScope, this, Map.of(), failure);
             throw failure;
         }
     }
@@ -209,7 +217,6 @@ public class McpClientAgentInvoker implements AgentInvoker {
     }
 
     private static Stream<AgentInstance> allAgents(AgentInstance agent) {
-        return Stream.concat(
-                Stream.of(agent), agent.subagents().stream().flatMap(McpClientAgentInvoker::allAgents));
+        return Stream.concat(Stream.of(agent), agent.subagents().stream().flatMap(McpClientAgentInvoker::allAgents));
     }
 }
