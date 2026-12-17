@@ -18,6 +18,7 @@ import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.exception.ResponseTruncatedException;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.guardrail.ChatExecutor;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
@@ -57,6 +58,7 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
@@ -130,6 +132,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     private static final StreamingHandle CANCELLATION_UNSUPPORTED = new CancellationUnsupportedStreamingHandle();
 
     private final Queue<StartedTool> startedTools = new ConcurrentLinkedQueue<>();
+    private volatile @Nullable CompleteToolCall heldBackCall;
     private final Set<Integer> announcedPositions = ConcurrentHashMap.newKeySet();
     private final ToolExecutionRound toolRound;
     private final @Nullable List<CompensableToolExecution> compensableExecutions;
@@ -317,7 +320,21 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     @Override
     public void onCompleteToolCall(CompleteToolCall completeToolCall) {
         if ((toolExecutor != null) && !decidesToolCalls) {
-            startConcurrently(completeToolCall.index(), completeToolCall.toolExecutionRequest());
+            // the latest announced call may have been cut off by the output token limit: it starts once the next call
+            // is announced, or once the response shows that it was not cut off
+            CompleteToolCall previous = heldBackCall;
+            heldBackCall = completeToolCall;
+            if (previous != null) {
+                startConcurrently(previous.index(), previous.toolExecutionRequest());
+            }
+        }
+    }
+
+    private void startHeldBackCall() {
+        CompleteToolCall held = heldBackCall;
+        if (held != null) {
+            heldBackCall = null;
+            startConcurrently(held.index(), held.toolExecutionRequest());
         }
     }
 
@@ -586,6 +603,23 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                     context.toolService.maxToolCallingRoundTrips());
         }
 
+        if (!resumed) {
+            ResponseTruncatedException truncatedToolCalls =
+                    ToolService.truncatedToolCallsError(chatResponse, !startedTools.isEmpty());
+            if (truncatedToolCalls != null) {
+                if (startedTools.isEmpty()) {
+                    throw truncatedToolCalls;
+                }
+                CompletableFuture<?> ended = CompletableFuture.allOf(startedTools.stream()
+                                .map(StartedTool::execution)
+                                .toArray(CompletableFuture<?>[]::new))
+                        .handle((ignored, ignoredError) -> null);
+                continueProcessing(ended, () -> failTruncatedRound(truncatedToolCalls));
+                return;
+            }
+            startHeldBackCall();
+        }
+
         boolean decided = resumed;
         if (!resumed) {
             Optional<ToolCallPolicy> policy = (decidesToolCalls && aiMessage.hasToolExecutionRequests())
@@ -631,6 +665,34 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         }
 
         processToolCallsOrComplete(chatResponse, aiMessage, decided);
+    }
+
+    /**
+     * Fails the invocation with {@code error} once the tools that started while the response streamed have ended,
+     * after they are settled: see {@link ToolService#settleTruncatedRoundAsync}. When the invocation was cancelled in
+     * the meantime, they are rolled back as after any other cancellation, and nothing is delivered.
+     */
+    private void failTruncatedRound(ResponseTruncatedException error) {
+        ToolExecutionRound.Outcome round = toolRound.completeAsync().join();
+        if (roundCancelled()) {
+            compensateOnCancellation(round, round.requests());
+            return;
+        }
+        try {
+            context.toolService
+                    .settleTruncatedRoundAsync(
+                            toolRound, round, error, compensableExecutions, getMemory(), null, null)
+                    .join();
+        } catch (CompletionException settleFailure) {
+            Throwable cause = unwrapCompletionException(settleFailure);
+            if (cause != error) {
+                error.addSuppressed(cause);
+            }
+        }
+        if (rolledBackOnCancellation()) {
+            return;
+        }
+        throw error;
     }
 
     /**
