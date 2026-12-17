@@ -37,7 +37,7 @@ public class MapperAgentInvoker extends AbstractAgentInvoker {
      * The item is passed to the first argument of the subagent that is not provided by the framework, like its
      * {@link AgenticScope} or its memory id, whose names start with {@code @}, so that such an argument can come first.
      */
-    private static String itemArgumentName(AgentInvoker delegate) {
+    static String itemArgumentName(AgentInvoker delegate) {
         return delegate.arguments().stream()
                 .map(AgentArgument::name)
                 .filter(name -> !name.startsWith("@"))

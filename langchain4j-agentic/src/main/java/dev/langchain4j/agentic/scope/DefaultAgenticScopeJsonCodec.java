@@ -82,7 +82,7 @@ class DefaultAgenticScopeJsonCodec implements AgenticScopeJsonCodec {
      * converter.
      */
     private static void replaceValues(DefaultAgenticScope agenticScope, UnaryOperator<Object> converter) {
-        agenticScope.state().replaceAll((key, value) -> converter.apply(value));
+        agenticScope.replaceStateValues(converter);
         agenticScope.replaceAgentInvocations(invocation -> replaceValues(invocation, converter));
         agenticScope.replacePendingAsyncArguments(converter);
     }

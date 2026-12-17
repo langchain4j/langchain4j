@@ -8,6 +8,7 @@ import static org.awaitility.Awaitility.await;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
+import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.internal.PendingResponse;
 import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.observability.AgentListener;
@@ -30,8 +31,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A scope rolled back to one of its checkpoints has the content of that checkpoint, and the next call on its memory
@@ -1286,5 +1291,169 @@ class AgenticScopeRollbackTest {
         assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("b(in)");
         await().atMost(10, SECONDS).until(() -> "late-done".equals(scope.readState("late")));
         assertThat(runs).containsExactlyInAnyOrder("late", "b", "late");
+    }
+
+    /** An asynchronous agent that does something with the agentic system once the call that submitted it is over. */
+    private Workflow withAnAgentOutlivingTheCall(Consumer<AgenticScope> afterTheCall, AtomicReference<Throwable> failure) {
+        return AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(
+                        step("a", "input"),
+                        AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                                    try {
+                                        release.await();
+                                        afterTheCall.accept(scope);
+                                    } catch (Exception e) {
+                                        failure.set(e);
+                                    }
+                                    return "late-done";
+                                })
+                                .name("late")
+                                .outputKey("late")
+                                .async(true)
+                                .build())
+                .outputKey("a")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+    }
+
+    @Test
+    void asynchronous_agent_outliving_its_call_cannot_roll_its_scope_back() {
+        AtomicReference<Throwable> refusal = new AtomicReference<>();
+        Workflow workflow = withAnAgentOutlivingTheCall(scope -> scope.rollback(1), refusal);
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        release.countDown();
+
+        await().atMost(10, SECONDS).until(() -> "late-done".equals(scope.state().get("late")));
+        assertThat(refusal.get())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Cannot roll back the AgenticScope '" + MEMORY_ID + "'")
+                .hasMessageContaining("'late'");
+        assertThat(scope.readState("a")).isEqualTo("a(in)");
+        assertThat(scope.history()).extracting(AgenticScopeCheckpoint::event).doesNotContain(Event.ROLLED_BACK);
+
+        // anybody else can, once the agent completed
+        scope.rollback(1);
+        assertThat(scope.hasState("a")).isFalse();
+    }
+
+    @Test
+    void asynchronous_agent_outliving_its_call_cannot_call_the_system_on_its_own_scope() {
+        AtomicReference<Throwable> refusal = new AtomicReference<>();
+        AtomicReference<Workflow> workflow = new AtomicReference<>();
+        workflow.set(withAnAgentOutlivingTheCall(scope -> workflow.get().run(MEMORY_ID, "again"), refusal));
+        workflow.get().run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.get().getAgenticScope(MEMORY_ID);
+
+        release.countDown();
+
+        await().atMost(10, SECONDS).until(() -> "late-done".equals(scope.state().get("late")));
+        assertThat(refusal.get())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Cannot call the root agent on the AgenticScope '" + MEMORY_ID + "'")
+                .hasMessageContaining("'late'");
+        assertThat(workflow.get().run(MEMORY_ID, "next")).isEqualTo("a(next)");
+    }
+
+    /** The branch that the input names: "A", a system of two steps, or "B", a single one that can fail. */
+    private Object branches(Predicate<AgenticScope> activationOfA) {
+        var branchA = AgenticServices.sequenceBuilder()
+                .name("branchA")
+                .subAgents(step("a1", "branch"), step("a2", "branch"))
+                .outputKey("out");
+        if (activationOfA != null) {
+            branchA.activationCondition(activationOfA);
+        }
+        return AgenticServices.conditionalBuilder()
+                .subAgents(scope -> "A".equals(scope.readState("branch")), branchA.build())
+                .subAgents(scope -> !"A".equals(scope.readState("branch")), AgenticServices.<Object>nonAiAgentBuilder(
+                                scope -> {
+                                    runs.add("b1");
+                                    if ("failing B".equals(scope.readState("branch"))) {
+                                        throw new IllegalStateException("the branch failed");
+                                    }
+                                    return "b1";
+                                })
+                        .name("b1")
+                        .outputKey("out")
+                        .build())
+                .build();
+    }
+
+    public interface BranchingWorkflow extends AgenticScopeAccess {
+
+        @Agent
+        Object run(@MemoryId String memoryId, @V("branch") String branch);
+    }
+
+    private BranchingWorkflow branching(Object... agents) {
+        return AgenticServices.sequenceBuilder(BranchingWorkflow.class)
+                .subAgents(agents)
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"B", "failing B"})
+    void nested_system_left_in_the_middle_by_a_rollback_starts_from_its_first_agent_in_a_later_call(String other) {
+        BranchingWorkflow workflow = branching(branches(null));
+        workflow.run(MEMORY_ID, "A");
+        assertThat(runs).containsExactly("a1", "a2");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        // resumed inside the branch A with an input that takes the branch B
+        scope.rollback(checkpointAfter(scope, "a1"));
+        runs.clear();
+        try {
+            workflow.run(MEMORY_ID, other);
+        } catch (AgentInvocationException e) {
+            assertThat(other).isEqualTo("failing B");
+        }
+        assertThat(runs).containsExactly("b1");
+
+        runs.clear();
+        workflow.run(MEMORY_ID, "A");
+        assertThat(runs).containsExactly("a1", "a2");
+    }
+
+    @Test
+    void nested_system_left_in_the_middle_by_a_rollback_starts_from_its_first_agent_in_the_same_call() {
+        Object backToA = AgenticServices.agentAction(scope -> scope.writeState("branch", "A"));
+        BranchingWorkflow workflow = AgenticServices.loopBuilder(BranchingWorkflow.class)
+                .subAgents(branches(null), backToA)
+                .maxIterations(2)
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        workflow.run(MEMORY_ID, "A");
+        assertThat(runs).containsExactly("a1", "a2", "a1", "a2");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        long insideTheFirstIteration = scope.history().stream()
+                .filter(checkpoint -> "a1".equals(checkpoint.agentName()))
+                .findFirst()
+                .orElseThrow()
+                .id();
+
+        scope.rollback(insideTheFirstIteration);
+        runs.clear();
+        workflow.run(MEMORY_ID, "B");
+
+        assertThat(runs).containsExactly("b1", "a1", "a2");
+    }
+
+    @Test
+    void activation_condition_of_a_nested_system_left_by_a_rollback_is_tested_again_in_a_later_call() {
+        AtomicBoolean active = new AtomicBoolean(true);
+        BranchingWorkflow workflow = branching(branches(scope -> active.get()));
+        workflow.run(MEMORY_ID, "A");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        scope.rollback(checkpointAfter(scope, "a1"));
+        workflow.run(MEMORY_ID, "B");
+        runs.clear();
+        active.set(false);
+
+        workflow.run(MEMORY_ID, "A");
+
+        assertThat(runs).isEmpty();
     }
 }

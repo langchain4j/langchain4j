@@ -893,4 +893,64 @@ class AgenticScopeRollbackChatMemoryTest {
         assertThat(runs).containsExactly("first", "second");
         assertThat(conversation(model.requests().get(3))).isEqualTo(conversationOfTheFirstDecision);
     }
+
+    /** The default chat memory of a supervisor is saved with its position too, for a supervisor that is resumed. */
+    @Test
+    void conversation_of_a_supervisor_is_not_saved_by_a_store_that_does_not_want_the_chat_memories() {
+        List<String> saved = new CopyOnWriteArrayList<>();
+        InMemoryAgenticScopeStore store = withoutChatMemories(saved);
+        MockChatModel model = plannerModel();
+        Supervisor supervisor = supervisor(model, null, store);
+        supervisor.invoke(MEMORY_ID, "do the work");
+        assertThat(model.requests()).hasSize(3);
+
+        assertThat(saved).isNotEmpty().noneMatch(scope -> scope.contains("\"conversation\":"));
+
+        AgenticScope scope = supervisor.getAgenticScope(MEMORY_ID);
+        runs.clear();
+        scope.fork(checkpointAfter(scope, "first"), "fork");
+        supervisor.invoke("fork", "do the work");
+        assertThat(runs).containsExactly("second");
+        // a single user message: the planner agent of the fork starts without the conversation of its origin
+        assertThat(conversation(model.requests().get(3))).hasSize(1).allMatch(text -> text.contains("second-done"));
+    }
+
+    @Test
+    void conversation_of_a_supervisor_saved_before_its_store_refused_the_chat_memories_is_not_restored() {
+        InMemoryAgenticScopeStore recording = new InMemoryAgenticScopeStore();
+        supervisor(plannerModel(), null, recording).invoke(MEMORY_ID, "do the work");
+        AgenticScopeKey key = new AgenticScopeKey(Supervisor.class.getName(), MEMORY_ID);
+        AgenticScopeCheckpoint afterTheFirstAgent = recording.checkpoints(key).stream()
+                .filter(checkpoint -> "first".equals(checkpoint.agentName()))
+                .findFirst()
+                .orElseThrow();
+        InMemoryAgenticScopeStore store = withoutChatMemories(new CopyOnWriteArrayList<>());
+        store.saveCheckpoint(
+                key,
+                afterTheFirstAgent,
+                recording.loadCheckpoint(key, afterTheFirstAgent.id()).orElseThrow());
+        runs.clear();
+        MockChatModel model = plannerModel();
+
+        supervisor(model, null, store).invoke(MEMORY_ID, "do the work");
+
+        assertThat(runs).containsExactly("second");
+        assertThat(conversation(model.requests().get(0))).hasSize(1);
+    }
+
+    private static InMemoryAgenticScopeStore withoutChatMemories(List<String> saved) {
+        return new InMemoryAgenticScopeStore() {
+            @Override
+            public boolean recordsChatMemories() {
+                return false;
+            }
+
+            @Override
+            public void saveCheckpoint(
+                    AgenticScopeKey key, AgenticScopeCheckpoint checkpoint, DefaultAgenticScope agenticScope) {
+                saved.add(AgenticScopeSerializer.toJson(agenticScope));
+                super.saveCheckpoint(key, checkpoint, agenticScope);
+            }
+        };
+    }
 }

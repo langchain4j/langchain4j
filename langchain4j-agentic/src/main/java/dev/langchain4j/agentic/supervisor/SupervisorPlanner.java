@@ -645,7 +645,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         }
         // a chat memory provider set on the builder is what has to keep its messages: the conversation is saved, and
         // so copied into the scope at every step, only for the default chat memory, which is lost with the JVM
-        if (chatMemoryProvider == null) {
+        if (chatMemoryProvider == null && !chatMemoriesAreRefused()) {
             String conversation = conversation();
             if (conversation != null) {
                 state.put(CONVERSATION_KEY, conversation);
@@ -666,9 +666,17 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         if (state.get(LAST_RESPONSE_KEY) instanceof String savedLastResponse) {
             this.lastResponse = savedLastResponse;
         }
-        if (state.get(CONVERSATION_KEY) instanceof String conversation) {
+        if (state.get(CONVERSATION_KEY) instanceof String conversation && !chatMemoriesAreRefused()) {
             this.savedConversation = conversation;
         }
+    }
+
+    /**
+     * @return whether the store of the scope keeps checkpoints and does not want the chat memories in them: the
+     *         conversation of the planner agent, saved with its position, is one of them
+     */
+    private boolean chatMemoriesAreRefused() {
+        return agenticScope instanceof DefaultAgenticScope scope && scope.hasHistory() && !scope.recordsChatMemories();
     }
 
     @Override

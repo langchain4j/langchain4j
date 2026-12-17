@@ -90,7 +90,9 @@ public interface AgenticScopeCheckpointStore extends AgenticScopeStore {
      * fork give each agent the conversation it had at the checkpoint. True by default. Every checkpoint then keeps a
      * copy of those conversations, also after the {@code ChatMemoryStore} of an agent deleted them, which the rules on
      * personal data of an application may not allow. When this is false, a rollback leaves the chat memories as they
-     * are, with the messages of the discarded steps, and the agents of a fork start without a conversation.
+     * are, with the messages of the discarded steps, and the agents of a fork start without a conversation. The
+     * conversation that a supervisor using its default chat memory saves with its position is left out too, so when it
+     * is resumed after a restart it goes on without it.
      * <p>
      * It is only about the chat memories. The state, the agent invocations and the context of a scope are always
      * saved, and they hold what the agents were given and what they answered.

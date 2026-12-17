@@ -106,7 +106,8 @@ public class McpClientAgentInvoker implements AgentInvoker {
             // the required inputs of an untyped agent are only known from the input schema of its tool
             resolveTool(agenticScope);
             for (AgentArgument argument : arguments()) {
-                if (!argument.isOptional() && agenticScope.readState(argument.name()) == null) {
+                // an optional one is read too, to wait for it when an asynchronous agent is computing it
+                if (agenticScope.readState(argument.name()) == null && !argument.isOptional()) {
                     throw new MissingArgumentException(argument.name());
                 }
             }

@@ -16,6 +16,7 @@ import java.util.function.UnaryOperator;
  * resuming on a scope that lost that response invokes the agent again from this record, wherever the agent is in the
  * agentic system and whichever call submitted it.
  *
+ * @param id the id of this invocation, which it keeps when it is made again
  * @param targetAgentId the id of the agent to invoke again, as it is found in the tree of the agentic system. For
  *        an instance of a parallel mapper, which is not in that tree, it is the id of the agent that the mapper
  *        invokes for each item
@@ -33,6 +34,7 @@ import java.util.function.UnaryOperator;
 @Internal
 @JsonInclude(NON_NULL)
 public record PendingAsyncInvocation(
+        @JsonProperty("id") String id,
         @JsonProperty("targetAgentId") String targetAgentId,
         @JsonProperty("agentId") String agentId,
         @JsonProperty("agentName") String agentName,
@@ -48,10 +50,12 @@ public record PendingAsyncInvocation(
     }
 
     /**
-     * @return what the scope keeps this invocation under: its output key, or the id of its agent when it has none
+     * @return what the scope keeps this invocation under: its output key, since an invocation made later with the same
+     *         one takes its place there, so that the result of this one is not written anymore, or its id when it has
+     *         none, since the invocations of such an agent that overlap, as in a loop, are independent of each other
      */
     public String key() {
-        return hasOutputKey() ? outputKey : agentId;
+        return hasOutputKey() ? outputKey : id;
     }
 
     /**
@@ -68,7 +72,7 @@ public record PendingAsyncInvocation(
                 persistable.put(name, value);
             }
         });
-        return new PendingAsyncInvocation(targetAgentId, agentId, agentName, outputKey, persistable, compensated);
+        return new PendingAsyncInvocation(id, targetAgentId, agentId, agentName, outputKey, persistable, compensated);
     }
 
     /**
@@ -80,6 +84,6 @@ public record PendingAsyncInvocation(
         }
         Map<String, Object> converted = new LinkedHashMap<>();
         arguments.forEach((name, value) -> converted.put(name, converter.apply(value)));
-        return new PendingAsyncInvocation(targetAgentId, agentId, agentName, outputKey, converted, compensated);
+        return new PendingAsyncInvocation(id, targetAgentId, agentId, agentName, outputKey, converted, compensated);
     }
 }

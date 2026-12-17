@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
+import dev.langchain4j.agentic.agent.ErrorContext;
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -729,5 +731,187 @@ class AsyncInvocationReplayTest {
         });
         release.countDown();
         assertThat(crashed.orTimeout(10, SECONDS).join()).isEqualTo("done");
+    }
+
+    /** An asynchronous agent that writes no result, so nothing in the scope tells its invocations apart. */
+    public static class Notifier {
+
+        private final List<String> invoked;
+        private final Runnable beforeCompleting;
+
+        Notifier(List<String> invoked, Runnable beforeCompleting) {
+            this.invoked = invoked;
+            this.beforeCompleting = beforeCompleting;
+        }
+
+        @Agent(name = "notifier", async = true)
+        public void send(@V("round") Integer round) {
+            beforeCompleting.run();
+            invoked.add("notified of round " + round);
+        }
+    }
+
+    private Workflow notifierInALoop(Runnable beforeTheAgentCompletes, JsonInMemoryAgenticScopeStore store) {
+        return AgenticServices.loopBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.agentAction(
+                                scope -> scope.writeState("round", scope.readState("round", 0) + 1)),
+                        new Notifier(invoked, beforeTheAgentCompletes))
+                .maxIterations(3)
+                .output(scope -> "done")
+                .agenticScopeStore(store)
+                .build();
+    }
+
+    @Test
+    void overlapping_invocations_of_an_asynchronous_agent_without_an_output_key_are_all_invoked_again() {
+        RecordingStore store = new RecordingStore();
+        assertThat(notifierInALoop(this::awaitRelease, store).run(MEMORY_ID, "in")).isEqualTo("done");
+        assertThat(invoked).isEmpty();
+        JsonInMemoryAgenticScopeStore afterTheCrash = store.holdingOnly(store.lastSavedScope());
+
+        assertThat(notifierInALoop(() -> {}, afterTheCrash).run(MEMORY_ID, "in")).isEqualTo("done");
+
+        // the next call waits for the agents of the previous one before it starts its own rounds
+        await().atMost(10, SECONDS).until(() -> invoked.size() == 6);
+        assertThat(invoked.subList(0, 3))
+                .containsExactlyInAnyOrder("notified of round 1", "notified of round 2", "notified of round 3");
+        AgenticScopeKey key = new AgenticScopeKey(Workflow.class.getName(), MEMORY_ID);
+        await().atMost(10, SECONDS).until(() -> !afterTheCrash.getJson(key).contains(RECORD));
+    }
+
+    /** Fails for a style that its error handler has to fix. */
+    public static class Writer {
+
+        private final List<String> invoked;
+        private final Runnable beforeCompleting;
+
+        Writer(List<String> invoked, Runnable beforeCompleting) {
+            this.invoked = invoked;
+            this.beforeCompleting = beforeCompleting;
+        }
+
+        @Agent(name = "writer", outputKey = "text", async = true)
+        public String write(@V("subject") String subject, @V("style") String style) {
+            beforeCompleting.run();
+            invoked.add(subject + " in " + style);
+            if (style.equals("a wrong style")) {
+                throw new IllegalStateException("cannot write in " + style);
+            }
+            return subject + " in " + style;
+        }
+    }
+
+    public interface WritersWorkflow {
+
+        @Agent
+        Object run(
+                @MemoryId String memoryId,
+                @V("subject") String subject,
+                @V("subjects") List<String> subjects,
+                @V("style") String style);
+    }
+
+    private static ErrorRecoveryResult fixTheStyle(ErrorContext errorContext) {
+        errorContext.agenticScope().writeState("style", "a good style");
+        return ErrorRecoveryResult.retry();
+    }
+
+    private WritersWorkflow writer(Runnable beforeTheAgentCompletes, JsonInMemoryAgenticScopeStore store) {
+        return AgenticServices.sequenceBuilder(WritersWorkflow.class)
+                .subAgents(new Writer(invoked, beforeTheAgentCompletes), step("b"))
+                .output(scope -> "done")
+                .errorHandler(AsyncInvocationReplayTest::fixTheStyle)
+                .agenticScopeStore(store)
+                .build();
+    }
+
+    @Test
+    void retry_of_an_asynchronous_agent_invoked_again_reads_what_the_error_handler_fixed() {
+        RecordingStore store = new RecordingStore();
+        writer(this::awaitRelease, store).run(MEMORY_ID, "dragons", List.of(), "a wrong style");
+        JsonInMemoryAgenticScopeStore afterTheCrash = store.holdingOnly(store.lastSavedScope());
+        invoked.clear();
+
+        writer(() -> {}, afterTheCrash).run(MEMORY_ID, "wizards", List.of(), "a good style");
+
+        await().atMost(10, SECONDS).until(() -> invoked.size() == 4);
+        // the recorded arguments, then the ones that are in the scope once the error handler fixed them
+        assertThat(invoked.subList(0, 2)).containsExactly("dragons in a wrong style", "dragons in a good style");
+        assertThat(invoked).contains("b", "wizards in a good style");
+    }
+
+    /** A mapper with an asynchronous copy of the writer for each subject. */
+    private WritersWorkflow writerMapper(Runnable beforeTheAgentCompletes, JsonInMemoryAgenticScopeStore store) {
+        return AgenticServices.parallelMapperBuilder(WritersWorkflow.class)
+                .subAgents(new Writer(invoked, beforeTheAgentCompletes))
+                .itemsProvider("subjects")
+                .output(scope -> "done")
+                .errorHandler(AsyncInvocationReplayTest::fixTheStyle)
+                .agenticScopeStore(store)
+                .build();
+    }
+
+    @Test
+    void retry_of_a_mapper_copy_invoked_again_keeps_its_item() {
+        RecordingStore store = new RecordingStore();
+        CompletableFuture<Object> crashed = CompletableFuture.supplyAsync(() -> writerMapper(this::awaitRelease, store)
+                .run(MEMORY_ID, "none", List.of("dragons", "wizards"), "a wrong style"));
+        await().atMost(10, SECONDS)
+                .until(() -> store.savedScopes.stream().anyMatch(scope -> scope.contains(RECORD)));
+        String savedWhileACopyWasRunning = store.savedScopes.stream()
+                .filter(scope -> scope.contains(RECORD))
+                .findFirst()
+                .orElseThrow();
+
+        JsonInMemoryAgenticScopeStore afterTheCrash = store.holdingOnly(savedWhileACopyWasRunning);
+        writerMapper(() -> {}, afterTheCrash)
+                .run(MEMORY_ID, "none", List.of("dragons", "wizards"), "a wrong style");
+
+        await().atMost(10, SECONDS)
+                .untilAsserted(() -> assertThat(invoked)
+                        .contains("dragons in a good style", "wizards in a good style")
+                        .noneMatch(written -> written.startsWith("none")));
+        release.countDown();
+        crashed.orTimeout(10, SECONDS).join();
+    }
+
+    private Workflow asyncAgentThenAFailure(
+            boolean callsATool, Runnable beforeTheAgentCompletes, JsonInMemoryAgenticScopeStore store) {
+        return AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(
+                        new AsyncAgent(invoked, beforeTheAgentCompletes),
+                        AgenticServices.agentAction(scope -> {
+                            if (callsATool) {
+                                ((DefaultAgenticScope) scope)
+                                        .registerCompensableExecution(null, execution -> invoked.add("compensated"));
+                            }
+                            throw new IllegalStateException("the call failed");
+                        }))
+                .compensateOnError(true)
+                .output(scope -> "done")
+                .agenticScopeStore(store)
+                .build();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void asynchronous_agent_of_a_failed_call_is_not_invoked_again_when_that_call_was_compensated(boolean compensated) {
+        RecordingStore store = new RecordingStore();
+        assertThatThrownBy(() -> asyncAgentThenAFailure(compensated, this::awaitRelease, store)
+                        .run(MEMORY_ID, "one"))
+                .hasRootCauseMessage("the call failed");
+        assertThat(invoked).isEqualTo(compensated ? List.of("compensated") : List.of());
+        JsonInMemoryAgenticScopeStore afterTheCrash = store.holdingOnly(store.lastSavedScope());
+        invoked.clear();
+
+        asyncAgentThenAStep(() -> {}, afterTheCrash).run(MEMORY_ID, "two");
+
+        await().atMost(10, SECONDS).until(() -> invoked.contains("a(two)") && invoked.contains("b"));
+        if (compensated) {
+            assertThat(invoked).doesNotContain("a(one)");
+        } else {
+            assertThat(invoked.get(0)).isEqualTo("a(one)");
+        }
     }
 }

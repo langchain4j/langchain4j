@@ -131,7 +131,9 @@ public interface AgenticScope extends LangChain4jManaged {
 
     /**
      * Returns a live view of the entire shared state map.
-     * Modifications to this map are reflected in the scope's state.
+     * Modifications to this map are reflected in the scope's state. To keep for the next call of a planner, like the
+     * blackboard, a value that its agents computed, write it again with {@link #writeState(String, Object)}: putting
+     * the same object in this map changes nothing.
      *
      * @return the mutable state map
      */
@@ -310,7 +312,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * rolled back and saved: rolling back to the same checkpoint again writes the chat memories again.
      * <p>
      * It waits for the asynchronous agents of the last call that are still running, and cannot be asked for while a
-     * call of the root agent is running on this scope, so not by an agent of that call either. A rollback and a
+     * call of the root agent is running on this scope, so not by an agent of that call either, nor by an asynchronous
+     * agent that is still running after it, which the rollback would wait for. A rollback and a
      * call of the root agent that starts at the same time are not excluded from each other, as an eviction and a
      * call are not: the caller has to start the next call once the rollback has returned. It does not wait for a
      * {@code TokenStream} that the last call returned and that is still open, whose agent adds its answer to the
@@ -320,7 +323,7 @@ public interface AgenticScope extends LangChain4jManaged {
      * @throws IllegalArgumentException if the store of this scope holds no checkpoint with that id, or if it was
      *         saved by a call that failed, after the first of the tools that were then compensated
      * @throws IllegalStateException if this scope has no history, see {@link #history()}, was evicted, or has a
-     *         call of its root agent running
+     *         call of its root agent running, or if one of its asynchronous agents still running asks for it
      * @throws UnsupportedOperationException if this implementation of {@code AgenticScope} has no checkpoints at all,
      *         which is what this default method throws
      */
@@ -351,7 +354,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * the scope without its chat memories.
      *
      * @param checkpointId the {@link AgenticScopeCheckpoint#id() id} of the checkpoint to fork
-     * @param newMemoryId the memory id of the new scope
+     * @param newMemoryId the memory id of the new scope. The chat memory stores of the agents should have no messages
+     *        under it, like the ones left there by a scope that was evicted: they are replaced or deleted
      * @return the new scope
      * @throws IllegalArgumentException if the store of this scope holds no checkpoint with that id, it was saved by
      *         a call that failed, after the first of the tools that were then compensated, the new memory id is

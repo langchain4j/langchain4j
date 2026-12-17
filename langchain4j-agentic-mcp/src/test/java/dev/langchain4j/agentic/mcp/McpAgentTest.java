@@ -46,6 +46,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -408,6 +410,53 @@ class McpAgentTest {
         assertThatThrownBy(() -> pipeline.invoke(Map.of("optional", "value")))
                 .isInstanceOf(MissingArgumentException.class)
                 .hasMessageContaining("required");
+    }
+
+    @Test
+    void untyped_mcp_agent_waits_for_an_optional_input_computed_by_an_asynchronous_agent() {
+        McpClient mcpClient = mock(McpClient.class);
+        ToolSpecification tool = ToolSpecification.builder()
+                .name("optional_tool")
+                .parameters(JsonObjectSchema.builder()
+                        .addStringProperty("required")
+                        .addStringProperty("optional")
+                        .required("required")
+                        .build())
+                .build();
+        when(mcpClient.listTools()).thenReturn(List.of(tool));
+        when(mcpClient.executeTool(any()))
+                .thenAnswer(call -> ToolExecutionResult.builder()
+                        .resultText(call.getArgument(0, ToolExecutionRequest.class).arguments())
+                        .build());
+        UntypedAgent agent = McpAgent.builder(mcpClient)
+                .inputKeys("required", "optional")
+                .outputKey("sent")
+                .build();
+        CountDownLatch mcpAgentReached = new CountDownLatch(1);
+        UntypedAgent pipeline = AgenticServices.sequenceBuilder()
+                .subAgents(
+                        AgenticServices.nonAiAgentBuilder(scope -> {
+                                    try {
+                                        // completes only once the sequence moved on to the next agents
+                                        mcpAgentReached.await(5, TimeUnit.SECONDS);
+                                        Thread.sleep(100);
+                                    } catch (InterruptedException e) {
+                                        Thread.currentThread().interrupt();
+                                    }
+                                    return "computed";
+                                })
+                                .outputKey("optional")
+                                .async(true)
+                                .build(),
+                        AgenticServices.agentAction(scope -> mcpAgentReached.countDown()),
+                        agent)
+                .outputKey("sent")
+                .build();
+
+        Object sent = pipeline.invoke(Map.of("required", "given"));
+
+        assertThat(Json.fromJson((String) sent, Map.class))
+                .isEqualTo(Map.of("required", "given", "optional", "computed"));
     }
 
     @Test

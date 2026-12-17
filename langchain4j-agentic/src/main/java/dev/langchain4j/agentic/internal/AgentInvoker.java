@@ -16,6 +16,7 @@ import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeConflictException;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.internal.Utils;
 import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.service.ParameterNameResolver;
 import java.lang.reflect.Method;
@@ -55,6 +56,14 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
      */
     default String asyncReplayTargetId() {
         return agentId();
+    }
+
+    /**
+     * @return the id of an asynchronous invocation of this invoker: a new one, unless it makes again an invocation
+     *         that was lost
+     */
+    default String asyncInvocationId() {
+        return Utils.randomUUID();
     }
 
     /**

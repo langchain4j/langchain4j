@@ -432,10 +432,12 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             }
             // a failed call is over, and what its agents did was just compensated: its position is not kept, so that
             // the next call on this scope is a new one, whatever its arguments, instead of a resume of this one
-            currentScope.writeState(EXECUTION_STATE_PREFIX + agentId(), null);
             if (isRootCall()) {
+                forgetExecutionStates(currentScope);
                 agentError(agentListener, currentScope, this, namedArgs, e);
                 currentScope.rootCallEnded(registry, agentListener, true);
+            } else {
+                currentScope.writeState(EXECUTION_STATE_PREFIX + agentId(), null);
             }
             throw e;
         }
@@ -463,6 +465,29 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         return method.getReturnType().equals(ResultWithAgenticScope.class)
                 ? new ResultWithAgenticScope<>(currentScope, output)
                 : output;
+    }
+
+    /**
+     * Removes from the scope the position of this agentic system, which is over, and whatever is left of the ones of
+     * the systems nested in it. A call resumed inside a nested system, after a rollback or an interruption, can take
+     * another way, for instance since it was given another input: the position of that nested system would make a later
+     * invocation of it start in the middle, without testing its activation condition.
+     */
+    private void forgetExecutionStates(DefaultAgenticScope agenticScope) {
+        agenticScope.withoutBeingSaved(() -> {
+            agenticScope.writeState(EXECUTION_STATE_PREFIX + agentId(), null);
+            forgetExecutionStates(agenticScope, subagents);
+        });
+    }
+
+    private static void forgetExecutionStates(DefaultAgenticScope agenticScope, List<AgentInstance> agents) {
+        for (AgentInstance agent : agents) {
+            if (!agent.leaf()) {
+                agenticScope.writeState(EXECUTION_STATE_PREFIX + agent.agentId(), null);
+                ActivationConditions.clearActivation(agent, agenticScope);
+                forgetExecutionStates(agenticScope, agent.subagents());
+            }
+        }
     }
 
     /**
@@ -792,7 +817,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             }
 
             // Clear execution state when planner is done
-            agenticScope.writeState(executionStateId(), null);
+            forgetExecutionStates(agenticScope);
 
             return result();
         }
@@ -1114,20 +1139,20 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
     /**
      * Writes the input of this invocation to the scope. The one of the root agent comes from its caller, so its
      * values are new ones for every planner of the agentic system, also when the caller gives back a value that one
-     * of them had computed. The one of a nested system was read from the scope: the arguments that its method
-     * declares are values for its own planner to start from, while an untyped one is given the whole state, which
-     * says nothing about any of them.
+     * of them had computed. The one of a nested system was read from the scope, so it is not written back: an agent
+     * running in parallel can have written a newer value since. Only what the scope does not have is written there,
+     * like the default value of an argument, and the item that a parallel mapper gives to each copy of the system.
+     * The arguments that its method declares are values for its own planner to start from, while an untyped one is
+     * given the whole state, which says nothing about any of them.
      */
     private void writeAgenticScope(DefaultAgenticScope agenticScope, Method method, Object[] args) {
         if (method.getDeclaringClass() == UntypedAgent.class) {
-            Map<String, Object> input = (Map<String, Object>) args[0];
             if (isRootCall()) {
-                agenticScope.writeStates(input);
-            } else {
-                agenticScope.settleStates(input);
+                agenticScope.writeStates((Map<String, Object>) args[0]);
             }
             return;
         }
+        String mappedArgument = CurrentAgentInvocation.mappedArgument();
         Parameter[] parameters = method.getParameters();
         for (int i = 0; i < parameters.length; i++) {
             int index = i;
@@ -1141,7 +1166,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                         agenticScope.writeState(argName, args[index]);
                     } else {
                         agenticScope.forgetWhoComputed(argName, plannerAgentId -> !plannerAgentId.equals(agentId()));
-                        agenticScope.settleState(argName, args[index]);
+                        if (argName.equals(mappedArgument)) {
+                            agenticScope.settleState(argName, args[index]);
+                        } else {
+                            agenticScope.settleReadValue(argName, null, args[index]);
+                        }
                     }
                 });
             }

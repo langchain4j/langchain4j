@@ -205,6 +205,7 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             // completing before that write takes its place anyway, and together with the state of the planner
             // moving past this agent
             PendingAsyncInvocation pending = new PendingAsyncInvocation(
+                    agentInvoker.asyncInvocationId(),
                     agentInvoker.asyncReplayTargetId(),
                     agentId(),
                     name(),

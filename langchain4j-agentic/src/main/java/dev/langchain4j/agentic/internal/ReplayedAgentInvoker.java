@@ -6,17 +6,21 @@ import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.PendingAsyncInvocation;
 import dev.langchain4j.invocation.LangChain4jManaged;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
 /**
  * Wraps the {@link AgentInvoker} of an agent to invoke it again for an asynchronous invocation that was lost, with
- * the name, the id and the output key that the invocation had, and with the arguments it was given.
+ * the name, the id and the output key that the invocation had, and with the arguments it was given. When it fails and
+ * the error handler retries it, it reads its arguments from the scope, as the retry of any invocation does.
  */
 final class ReplayedAgentInvoker extends AbstractAgentInvoker {
 
     private final AgentInvoker delegate;
     private final PendingAsyncInvocation invocation;
+    // whether the recorded arguments were used: on the thread submitting the agent, while a retry is on its own one
+    private volatile boolean invoked;
 
     ReplayedAgentInvoker(AgentInvoker delegate, PendingAsyncInvocation invocation) {
         super(delegate.method(), delegate);
@@ -45,19 +49,37 @@ final class ReplayedAgentInvoker extends AbstractAgentInvoker {
     }
 
     @Override
+    public String asyncInvocationId() {
+        return invocation.id();
+    }
+
+    @Override
     public boolean replaysRecordedArguments() {
         return invocation.arguments() != null;
     }
 
     /**
-     * An invocation with no recorded arguments is the one of an agent that reads the scope itself, which it does
-     * again on the scope as it is now.
+     * The recorded arguments the first time, then the ones that are in the scope, where an error handler may have
+     * fixed them before retrying. A mapped copy is given its item every time, since only its record has it. An
+     * invocation with no recorded arguments is the one of an agent that reads the scope itself, which it does again
+     * on the scope as it is now.
      */
     @Override
     public AgentInvocationArguments toInvocationArguments(AgenticScope agenticScope) throws MissingArgumentException {
-        return invocation.arguments() == null
-                ? delegate.toInvocationArguments(agenticScope)
-                : delegate.toInvocationArguments(agenticScope, invocation.arguments());
+        if (invocation.arguments() == null) {
+            return delegate.toInvocationArguments(agenticScope);
+        }
+        Map<String, Object> recorded = invoked ? recordedItem() : invocation.arguments();
+        invoked = true;
+        return delegate.toInvocationArguments(agenticScope, recorded);
+    }
+
+    private Map<String, Object> recordedItem() {
+        boolean mappedCopy = !invocation.targetAgentId().equals(invocation.agentId());
+        String item = mappedCopy ? MapperAgentInvoker.itemArgumentName(delegate) : null;
+        return item != null && invocation.arguments().containsKey(item)
+                ? Collections.singletonMap(item, invocation.arguments().get(item))
+                : Map.of();
     }
 
     /**

@@ -11,6 +11,8 @@ import dev.langchain4j.agentic.patterns.bdi.Desire;
 import dev.langchain4j.agentic.patterns.blackboard.BlackboardPlanner;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.PlannerBasedService;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import dev.langchain4j.agentic.scope.AgenticScopeKey;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
@@ -21,6 +23,7 @@ import dev.langchain4j.service.V;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
@@ -153,6 +156,73 @@ class PatternsNewCallTest {
 
         prepared.set("prepared");
         assertThat(workflow.run(MEMORY_ID, "second")).isEqualTo("goal(prepared)");
+    }
+
+    @Test
+    void blackboard_keeps_a_value_of_the_previous_call_that_is_put_in_the_state_map() {
+        AtomicBoolean edited = new AtomicBoolean();
+        Workflow workflow = AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(agent("a", "input", "x"), agent("c", "y", "goal"), agent("b", "x", "y"))
+                .outputKey("goal")
+                .beforeCall(scope -> {
+                    if (edited.get()) {
+                        scope.state().put("y", "edited " + scope.state().get("y"));
+                    }
+                })
+                .planner(BlackboardPlanner::new)
+                .build();
+        assertThat(workflow.run(MEMORY_ID, "first")).isEqualTo("goal(y(x(first)))");
+
+        edited.set(true);
+        invoked.clear();
+        assertThat(workflow.run(MEMORY_ID, "second")).isEqualTo("goal(edited y(x(first)))");
+        assertThat(invoked).containsExactly("a", "c");
+    }
+
+    public interface WorkflowWithAHistory extends AgenticScopeAccess {
+
+        @Agent
+        String run(@MemoryId String memoryId, @V("input") String input);
+    }
+
+    @Test
+    void blackboard_computes_again_after_a_rollback_and_on_a_fork_what_it_had_computed_at_the_checkpoint() {
+        WorkflowWithAHistory workflow = AgenticServices.plannerBuilder(WorkflowWithAHistory.class)
+                .subAgents(agent("a", "input", "x"), agent("c", "y", "goal"), agent("b", "x", "y"))
+                .outputKey("goal")
+                .planner(BlackboardPlanner::new)
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        assertThat(workflow.run(MEMORY_ID, "first")).isEqualTo("goal(y(x(first)))");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        long endOfTheFirstCall = scope.checkpoints().get(0).id();
+        scope.writeState("y", "given");
+        assertThat(workflow.run(MEMORY_ID, "second")).isEqualTo("goal(given)");
+
+        // the value that was replaced since is again one that the agents computed
+        scope.fork(endOfTheFirstCall, "fork");
+        scope.rollback(endOfTheFirstCall);
+
+        assertThat(workflow.run("fork", "third")).isEqualTo("goal(y(x(third)))");
+        assertThat(workflow.run(MEMORY_ID, "third")).isEqualTo("goal(y(x(third)))");
+    }
+
+    @Test
+    void blackboard_does_not_take_a_value_of_the_application_for_the_names_of_the_ones_it_computed() {
+        String key = "__computed_blackboard";
+        Workflow workflow = AgenticServices.plannerBuilder(Workflow.class)
+                .name("blackboard")
+                .subAgents(agent("a", "input", "goal"))
+                .outputKey("goal")
+                .beforeCall(scope -> {
+                    scope.writeState("kept", "kept");
+                    scope.writeState(key, List.of("kept"));
+                })
+                .planner(BlackboardPlanner::new)
+                .output(scope -> scope.readState("goal") + " " + scope.readState("kept") + " " + scope.readState(key))
+                .build();
+
+        assertThat(workflow.run(MEMORY_ID, "first")).isEqualTo("goal(first) kept [kept]");
     }
 
     @Test
