@@ -11,8 +11,8 @@ import com.google.protobuf.Value;
 import dev.langchain4j.model.chat.request.json.JsonAnyOfSchema;
 import dev.langchain4j.model.chat.request.json.JsonBooleanSchema;
 import dev.langchain4j.model.chat.request.json.JsonIntegerSchema;
-import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
 import dev.langchain4j.model.chat.request.json.JsonNullSchema;
+import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
@@ -271,7 +271,9 @@ class SchemaHelperTest {
                         JsonIntegerSchema.builder().enumValues(List.of(1, 2, 3)).build())
                 .addProperty(
                         "ratio",
-                        JsonNumberSchema.builder().enumValues(List.of(0.25, 0.5)).build())
+                        JsonNumberSchema.builder()
+                                .enumValues(List.of(0.25, 0.5))
+                                .build())
                 .addProperty(
                         "enabled",
                         JsonBooleanSchema.builder().enumValues(List.of(true)).build())

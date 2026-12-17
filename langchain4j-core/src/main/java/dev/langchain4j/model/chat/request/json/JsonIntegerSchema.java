@@ -57,8 +57,7 @@ public class JsonIntegerSchema implements JsonSchemaElement {
         try {
             return new BigDecimal(String.valueOf(value)).longValueExact();
         } catch (NumberFormatException | ArithmeticException e) {
-            throw illegalArgument(
-                    "JsonIntegerSchema enum value %s is not a whole number in the range of long", value);
+            throw illegalArgument("JsonIntegerSchema enum value %s is not a whole number in the range of long", value);
         }
     }
 

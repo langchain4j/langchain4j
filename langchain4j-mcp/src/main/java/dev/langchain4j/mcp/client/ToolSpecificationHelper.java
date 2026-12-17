@@ -268,7 +268,8 @@ class ToolSpecificationHelper {
                 }
             } else if (nodeType.equals("number")) {
                 JsonNumberSchema.Builder builder = JsonNumberSchema.builder();
-                applyTypedEnum(node, nodeType, Number.class, Number.class::isInstance, builder::enumValues, refInlining);
+                applyTypedEnum(
+                        node, nodeType, Number.class, Number.class::isInstance, builder::enumValues, refInlining);
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
@@ -288,7 +289,8 @@ class ToolSpecificationHelper {
                 return builder.build();
             } else if (nodeType.equals("boolean")) {
                 JsonBooleanSchema.Builder builder = JsonBooleanSchema.builder();
-                applyTypedEnum(node, nodeType, Boolean.class, Boolean.class::isInstance, builder::enumValues, refInlining);
+                applyTypedEnum(
+                        node, nodeType, Boolean.class, Boolean.class::isInstance, builder::enumValues, refInlining);
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
@@ -490,8 +492,8 @@ class ToolSpecificationHelper {
                 return false;
             }
             if (inliningRefs.size() >= MAX_NESTED_REFS) {
-                throw new SchemaTooLargeException("its input schema nests more than " + MAX_NESTED_REFS
-                        + " '$ref' definitions inside 'allOf'");
+                throw new SchemaTooLargeException(
+                        "its input schema nests more than " + MAX_NESTED_REFS + " '$ref' definitions inside 'allOf'");
             }
             inliningRefs.add(refKey);
             return true;

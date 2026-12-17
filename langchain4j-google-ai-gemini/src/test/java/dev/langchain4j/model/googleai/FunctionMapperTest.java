@@ -368,9 +368,7 @@ class FunctionMapperTest {
         JsonObjectSchema parameters = JsonObjectSchema.builder()
                 .addProperty(
                         "count",
-                        JsonIntegerSchema.builder()
-                                .enumValues(List.of(2, 4))
-                                .build())
+                        JsonIntegerSchema.builder().enumValues(List.of(2, 4)).build())
                 .build();
 
         var declaration = declarationFor(parameters);

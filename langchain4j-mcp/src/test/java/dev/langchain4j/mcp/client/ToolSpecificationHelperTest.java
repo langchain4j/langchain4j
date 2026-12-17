@@ -1752,8 +1752,8 @@ class ToolSpecificationHelperTest {
             definitions.append("\"C%d\": {\"properties\": {\"p%d\": {\"type\": \"string\"}}, \"allOf\": [%s]}"
                     .formatted(i, i, refs));
         }
-        String schema = "{\"type\": \"object\", \"$defs\": {" + definitions
-                + "}, \"allOf\": [{\"$ref\": \"#/$defs/C0\"}]}";
+        String schema =
+                "{\"type\": \"object\", \"$defs\": {" + definitions + "}, \"allOf\": [{\"$ref\": \"#/$defs/C0\"}]}";
 
         List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
                 toolList(toolListJson(tool("all_to_all", schema))), 1_000);
@@ -1800,8 +1800,8 @@ class ToolSpecificationHelperTest {
             definitions.append("{\"type\": \"object\", \"properties\": {\"p\": ".repeat(200));
             definitions.append(last).append("}}".repeat(200));
         }
-        String schema = "{\"type\": \"object\", \"$defs\": {" + definitions
-                + "}, \"allOf\": [{\"$ref\": \"#/$defs/N0\"}]}";
+        String schema =
+                "{\"type\": \"object\", \"$defs\": {" + definitions + "}, \"allOf\": [{\"$ref\": \"#/$defs/N0\"}]}";
 
         List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
                 toolList(toolListJson(tool("deep", schema), tool("plain", "{\"type\": \"object\"}"))));
@@ -1826,8 +1826,9 @@ class ToolSpecificationHelperTest {
     @Test
     void copiedEnumValuesCountTowardsTheLimit() {
         String values = String.join(", ", Collections.nCopies(1_000, "\"v\""));
-        String schema = "{\"type\": \"object\", \"$defs\": {\"E\": {\"properties\": {\"p\": {\"type\": \"string\", \"enum\": ["
-                + values + "]}}}}, \"allOf\": [{\"$ref\": \"#/$defs/E\"}]}";
+        String schema =
+                "{\"type\": \"object\", \"$defs\": {\"E\": {\"properties\": {\"p\": {\"type\": \"string\", \"enum\": ["
+                        + values + "]}}}}, \"allOf\": [{\"$ref\": \"#/$defs/E\"}]}";
         String tools = toolListJson(tool("enumerated", schema));
 
         assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(tools), 1_000))
@@ -1876,13 +1877,16 @@ class ToolSpecificationHelperTest {
         String longKeyDefinition = ", \"" + key + "\": {\"properties\": {\"k\": {\"type\": \"string\"}}}";
         String unresolvable = fanOutSchemaWithLeafAllOf(10, "#/$defs/" + key, 1);
         String resolvable = fanOutSchemaWithLeafAllOf(10, "#/$defs/" + key, 1)
-                .replace("}, \"allOf\": [{\"$ref\": \"#/$defs/D0\"}]}", longKeyDefinition + "}, \"allOf\": [{\"$ref\": \"#/$defs/D0\"}]}");
+                .replace(
+                        "}, \"allOf\": [{\"$ref\": \"#/$defs/D0\"}]}",
+                        longKeyDefinition + "}, \"allOf\": [{\"$ref\": \"#/$defs/D0\"}]}");
         String property = fanOutSchemaWithLeafAllOf(10, null, 0)
                 .replace("\"leaf\": {\"type\": \"string\"}", "\"leaf\": {\"$ref\": \"#/$defs/" + key + "\"}");
         assertThat(resolvable).contains(longKeyDefinition);
         assertThat(property).contains("\"leaf\": {\"$ref\"");
 
-        Map<String, String> schemas = Map.of("unresolvable", unresolvable, "resolvable", resolvable, "property", property);
+        Map<String, String> schemas =
+                Map.of("unresolvable", unresolvable, "resolvable", resolvable, "property", property);
         schemas.forEach((name, schema) -> assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
                         toolList(toolListJson(tool(name, schema)))))
                 .as(name)
@@ -1929,10 +1933,14 @@ class ToolSpecificationHelperTest {
 
     @Test
     void allOfRefInliningLimitIsSharedByAllToolsOfTheResponse() {
-        String withDescription = "{\"type\": \"object\", \"$defs\": {\"D\": {\"properties\": {\"p\": {\"type\": \"string\","
-                + " \"description\": \"" + "d".repeat(1_000) + "\"}}}}, \"allOf\": [{\"$ref\": \"#/$defs/D\"}]}";
+        String withDescription =
+                "{\"type\": \"object\", \"$defs\": {\"D\": {\"properties\": {\"p\": {\"type\": \"string\","
+                        + " \"description\": \"" + "d".repeat(1_000)
+                        + "\"}}}}, \"allOf\": [{\"$ref\": \"#/$defs/D\"}]}";
         String tools = toolListJson(
-                tool("first", withDescription), tool("second", withDescription), tool("plain", "{\"type\": \"object\"}"));
+                tool("first", withDescription),
+                tool("second", withDescription),
+                tool("plain", "{\"type\": \"object\"}"));
 
         assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(tools), 1_500))
                 .extracting(ToolSpecification::name)
@@ -1992,7 +2000,8 @@ class ToolSpecificationHelperTest {
     private static String fanOutSchemaWithLeafAllOf(int depth, String ref, int count) {
         StringBuilder definitions = new StringBuilder();
         for (int i = 0; i < depth; i++) {
-            definitions.append("\"D%d\": {\"properties\": {\"a\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]},".formatted(i, i + 1));
+            definitions.append("\"D%d\": {\"properties\": {\"a\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]},"
+                    .formatted(i, i + 1));
             definitions.append(" \"b\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]}}},".formatted(i + 1));
         }
         String refs = String.join(", ", Collections.nCopies(count, "{\"$ref\": \"" + ref + "\"}"));
@@ -2014,7 +2023,8 @@ class ToolSpecificationHelperTest {
     private static String fanOutSchema(int depth, String leafDescription) {
         StringBuilder definitions = new StringBuilder();
         for (int i = 0; i < depth; i++) {
-            definitions.append("\"D%d\": {\"properties\": {\"a\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]},".formatted(i, i + 1));
+            definitions.append("\"D%d\": {\"properties\": {\"a\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]},"
+                    .formatted(i, i + 1));
             definitions.append(" \"b\": {\"allOf\": [{\"$ref\": \"#/$defs/D%d\"}]}}},".formatted(i + 1));
         }
         definitions.append("\"D%d\": {\"properties\": {\"leaf\": {\"type\": \"string\", \"description\": \"%s\"}}}"
