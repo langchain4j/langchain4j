@@ -7,35 +7,55 @@ package dev.langchain4j.exception;
  */
 public class ToolExecutionException extends LangChain4jException {
 
-    private final Integer errorCode;
+    private final Long errorCode;
 
     public ToolExecutionException(String message) {
         this(message, (Integer) null);
     }
 
     public ToolExecutionException(Throwable cause) {
-        this(cause, null);
+        this(cause, (Integer) null);
     }
 
     public ToolExecutionException(String message, Integer errorCode) {
         this(new RuntimeException(message), errorCode);
     }
 
+    /**
+     */
+    public ToolExecutionException(String message, long errorCode) {
+        this(new RuntimeException(message), errorCode);
+    }
+
     public ToolExecutionException(String message, Throwable cause) {
-        this(message, cause, null);
+        this(message, cause, (Integer) null);
     }
 
     public ToolExecutionException(Throwable cause, Integer errorCode) {
+        super(cause);
+        this.errorCode = errorCode == null ? null : errorCode.longValue();
+    }
+
+    /**
+     */
+    public ToolExecutionException(Throwable cause, long errorCode) {
         super(cause);
         this.errorCode = errorCode;
     }
 
     public ToolExecutionException(String message, Throwable cause, Integer errorCode) {
         super(message, cause);
+        this.errorCode = errorCode == null ? null : errorCode.longValue();
+    }
+
+    /**
+     */
+    public ToolExecutionException(String message, Throwable cause, long errorCode) {
+        super(message, cause);
         this.errorCode = errorCode;
     }
 
-    public Integer errorCode() {
+    public Long errorCode() {
         return errorCode;
     }
 }

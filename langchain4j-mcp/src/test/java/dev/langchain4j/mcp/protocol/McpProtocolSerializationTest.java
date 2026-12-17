@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test;
 
 class McpProtocolSerializationTest {
 
-
     @Test
     void should_serialize_error_response_omitting_null_data() throws Exception {
         // given
@@ -209,6 +208,27 @@ class McpProtocolSerializationTest {
                         .get("listChanged")
                         .asBoolean())
                 .isTrue();
+    }
+
+    @Test
+    void should_deserialize_error_response_with_64_bit_error_code() {
+        // given
+        String response = """
+                {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "error": {
+                    "code": 10990201005,
+                    "message": "content moderation rejected the request"
+                  }
+                }
+                """;
+
+        // when
+        McpErrorResponse errorResponse = McpJson.deserialize(response, McpErrorResponse.class);
+
+        // then
+        assertThat(errorResponse.getError().getCode()).isEqualTo(10990201005L);
     }
 
     private static JsonNode parse(String json) throws Exception {

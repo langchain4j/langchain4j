@@ -660,6 +660,18 @@
                                         <code>java.field.enumConstantOrderChanged</code>
                                         <justification>Enum constant order is not part of our API contract; callers must not rely on ordinal()</justification>
                                     </item>
+                                    <item>
+                                        <regex>true</regex>
+                                        <code>java\.method\.returnTypeChanged</code>
+                                        <new>method (long|java\.lang\.Long) dev\.langchain4j\.(exception\.ToolArgumentsException|exception\.ToolExecutionException|mcp\.client\.McpException)::errorCode\(\)</new>
+                                        <justification>#7246: JSON-RPC error codes can exceed the int range, so the error code accessors widen to long and the exceptions carry the actual code instead of null; the int constructors remain for compatibility</justification>
+                                    </item>
+                                    <item>
+                                        <regex>true</regex>
+                                        <code>java\.method\.parameterTypeChanged</code>
+                                        <new>method .* dev\.langchain4j\.mcp\.client\.McpException::(&lt;init&gt;|withErrorData)\(long,.*</new>
+                                        <justification>#7246: McpException carries the JSON-RPC error code as a long so 64-bit codes survive; int call sites keep compiling through widening</justification>
+                                    </item>
                                 </differences>
                             </revapi.differences>
                         </analysisConfiguration>
