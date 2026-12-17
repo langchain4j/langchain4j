@@ -36,6 +36,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import org.junit.jupiter.api.Test;
+import dev.langchain4j.exception.AuthenticationException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import java.util.stream.Stream;
 
 class ChatModelToolCallPolicyTest {
 
@@ -504,5 +510,27 @@ class ChatModelToolCallPolicyTest {
                 .doesNotContain("<retrieved_content>")
                 .doesNotContain("<document>");
         assertThat(sent.get(3)).isEqualTo(sent.get(0));
+    }
+
+    static Stream<RuntimeException> configurationErrors() {
+        return Stream.of(
+                new AuthenticationException("invalid API key"),
+                new ModelNotFoundException("unknown model"),
+                new UnsupportedFeatureException("conversations are not supported"),
+                new IllegalArgumentException("model name must be set"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("configurationErrors")
+    void a_configuration_error_of_the_chat_model_fails_the_policy_instead_of_asking_a_person(
+            RuntimeException failure) {
+        ChatModelToolCallPolicy policy = policy(MockChatModel.thatFails(failure).thenRepeats());
+
+        assertThatThrownBy(() -> policy.decide(request(call("1", "getBalance", "{}")))).isSameAs(failure);
+        assertThat(policy.decideAsync(request(call("1", "getBalance", "{}"))))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isSameAs(failure);
     }
 }

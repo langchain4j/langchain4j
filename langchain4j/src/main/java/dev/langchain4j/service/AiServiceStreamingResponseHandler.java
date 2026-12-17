@@ -1,6 +1,7 @@
 package dev.langchain4j.service;
 
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
+import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Exceptions.runtime;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
@@ -1219,14 +1220,28 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             return;
         }
         if (errorHandler != null) {
-            try {
-                errorHandler.accept(error);
-            } catch (Exception e) {
-                LOG.error("While handling the following error...", error);
-                LOG.error("...the following error happened", e);
-            }
+            notifyError(errorHandler, error, run);
         } else {
             LOG.warn("Ignored error", error);
+        }
+    }
+
+    /**
+     * Tells the application about the failure that ends the run. What the handler throws on the thread that runs
+     * {@link TokenStream#start()}, before it returns, is thrown from {@link TokenStream#start()}; what it throws later or
+     * on another thread is logged.
+     */
+    static void notifyError(Consumer<Throwable> errorHandler, Throwable error, TokenStreamCancellation run) {
+        try {
+            errorHandler.accept(error);
+        } catch (VirtualMachineError e) {
+            throw e;
+        } catch (Throwable thrown) {
+            restoreInterruptIfInterrupted(thrown);
+            if (!run.keepErrorHandlerFailure(thrown)) {
+                LOG.error("While handling the following error...", error);
+                LOG.error("...the following error happened", thrown);
+            }
         }
     }
 }

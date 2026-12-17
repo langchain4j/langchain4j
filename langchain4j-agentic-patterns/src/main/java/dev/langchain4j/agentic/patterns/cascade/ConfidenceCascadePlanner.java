@@ -1,6 +1,7 @@
 package dev.langchain4j.agentic.patterns.cascade;
 
 import static dev.langchain4j.internal.Exceptions.illegalArgument;
+import static dev.langchain4j.internal.Exceptions.isConfigurationError;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
@@ -400,10 +401,7 @@ public class ConfidenceCascadePlanner implements Planner {
      */
     private static boolean mustNotFallBack(RuntimeException failure) {
         Throwable cause = unwrapCompletionException(failure);
-        if (cause instanceof AuthenticationException
-                || cause instanceof ModelNotFoundException
-                || cause instanceof UnsupportedFeatureException
-                || cause instanceof IllegalArgumentException
+        if (isConfigurationError(cause)
                 || cause instanceof CancellationException
                 || Thread.currentThread().isInterrupted()) {
             return true;

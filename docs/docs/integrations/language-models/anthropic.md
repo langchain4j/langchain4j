@@ -269,6 +269,8 @@ for (AnthropicServerToolResult result : results) {
 ```
 
 This is disabled by default to avoid storing potentially large data in ChatMemory.
+Please note that with `returnThinking` enabled, a response with thinking also stores its server tool results
+in the `"content_blocks"` attribute, because they are needed to send the thinking back (see [Thinking](#thinking)).
 
 ## Skills
 
@@ -638,7 +640,8 @@ tools and [individual messages](#caching-individual-messages) instead.
 `UserMessage`, `AiMessage`, and `ToolExecutionResultMessage` can each be marked for caching by setting
 the `cache_control` attribute to `ephemeral`. The cache control marker is automatically applied to the
 last content block of the message (for `ToolExecutionResultMessage`, this is the `tool_result` block
-itself).
+itself). For an `AiMessage`, it is applied to the last text or tool call block,
+so it is not applied when the message has neither.
 
 `UserMessage` exposes a mutable attributes map:
 
@@ -648,13 +651,16 @@ userMessage.attributes().put("cache_control", "ephemeral");
 ```
 
 `AiMessage` and `ToolExecutionResultMessage` carry an immutable attributes map, so set it via
-`toBuilder()`. To cache a conversation that grows on every turn, such as an agentic tool-execution loop,
+`toBuilder()`. Copy the existing attributes of an `AiMessage`, because they can hold the
+[thinking blocks](#thinking) that must be sent back. To cache a conversation that grows on every turn, such as an agentic tool-execution loop,
 [automatic caching](#automatic-caching) is simpler, because no message needs to be marked.
 Marking individual messages is useful when you need control over where the cache breakpoints are.
 
 ```java
+Map<String, Object> attributes = new HashMap<>(someAiMessage.attributes());
+attributes.put("cache_control", "ephemeral");
 AiMessage aiMessage = someAiMessage.toBuilder()
-        .attributes(Map.of("cache_control", "ephemeral"))
+        .attributes(attributes)
         .build();
 
 ToolExecutionResultMessage toolExecutionResultMessage = someToolExecutionResultMessage.toBuilder()
@@ -745,10 +751,45 @@ It is controlled by the following parameters:
 - `returnThinking`: controls whether to return thinking (if available) inside `AiMessage.thinking()`
   and whether to invoke `StreamingChatResponseHandler.onPartialThinking()` and `TokenStream.onPartialThinking()`
   callbacks when using `AnthropicStreamingChatModel`.
-  Disabled by default. If enabled, thinking signatures will also be stored and returned inside the `AiMessage.attributes()`.
+  Disabled by default. If enabled, the content blocks needed to send the thinking back are also stored inside `AiMessage.attributes()` (see below).
   Please note that `AiMessage.thinking()` stays empty when the API returns no thinking text, see `thinkingDisplay` above.
 - `sendThinking`: controls whether to send thinking and signatures stored in `AiMessage` to the LLM in follow-up requests.
 Enabled by default.
+
+A response can contain several thinking blocks, for example one before and one after a web search.
+The Anthropic API requires each assistant message with thinking to be sent back exactly as it was returned:
+the same blocks, in the same order, with the same content.
+When `returnThinking` is enabled and the response contains thinking, all blocks of the response are stored in
+`AiMessage.attributes()` under the `"content_blocks"` key, as a list of plain maps, so that they survive
+chat memory serialization. This includes thinking blocks with their signatures, redacted thinking blocks
+with their encrypted data, text blocks with their citations, tool calls, and server tool calls with their results
+(for example, a web search).
+Because of this, such messages take more space in chat memory, especially when they contain web search results.
+Server tool results are stored there even when `returnServerToolResults` is disabled,
+because they are needed to send the thinking back.
+
+With `sendThinking` enabled, a message with the `"content_blocks"` attribute is sent back exactly as stored,
+as long as its text, thinking and tool calls were not changed.
+If one of them was changed after the response was received (for example, the text was rewritten before it was stored),
+the message is sent with its current text and tool calls, but without its thinking and without server tool blocks.
+The same happens when a stored thinking block has no signature.
+For a message without the `"content_blocks"` attribute (for example, one that comes from another provider),
+`AiMessage.thinking()` is sent only together with the signature from the `"thinking_signature"` attribute,
+because the Anthropic API rejects thinking without a signature.
+
+Each thinking signature also covers everything that came before it in the conversation:
+the system message, the tools and all earlier messages.
+If an earlier message is changed or removed, the thinking of the later messages is no longer valid.
+Depending on the model, the API then returns an HTTP 400 error, or it accepts the request but ignores the mismatch.
+See [Anthropic documentation](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks) for details.
+
+To remove the thinking from a message completely (for example, before storing it),
+create the message without `thinking`, and without the `"content_blocks"`, `"thinking_signature"`
+and `"redacted_thinking"` attributes.
+
+When a response contains several text blocks (for example, an answer split around citations),
+`AiMessage.text()` joins text blocks that follow each other without a separator,
+and text blocks with another block between them (for example, thinking or a web search) with a line break.
 
 In order to configure `effort` parameter, set `customParameters` when building the model:
 ```java
@@ -941,6 +982,10 @@ List<ChatMessage> messages = List.of(...);
 
 int tokenCount = tokenCountEstimator.estimateTokenCountInMessages(messages);
 ```
+
+An `AiMessage` with [thinking](#thinking) is counted the way the chat models send it with the default
+`sendThinking(true)`: with its stored thinking blocks and, for example, web search results.
+For a chat model with `sendThinking(false)`, the estimate is therefore higher than what is sent.
 
 ## Quarkus
 

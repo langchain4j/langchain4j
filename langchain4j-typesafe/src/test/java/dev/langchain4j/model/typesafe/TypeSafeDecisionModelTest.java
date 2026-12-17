@@ -1231,6 +1231,21 @@ class TypeSafeDecisionModelTest {
     }
 
     @Test
+    void should_reject_a_blank_choice_as_an_invalid_response() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(answers(
+                "\"team\": {\"type\": \"choice\", \"choice\": \" \"}",
+                "\"urgent\": {\"type\": \"noul\", \"noul\": 0.9}",
+                "\"frustration\": {\"type\": \"score\", \"score\": 1.0}")));
+
+        // when-then
+        assertThatThrownBy(() -> model(httpClient).decide(REQUEST))
+                .isExactlyInstanceOf(InvalidDecisionResponseException.class)
+                .hasCauseInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void should_map_http_errors_async_and_notify_listeners_with_the_cause() {
 
         // given

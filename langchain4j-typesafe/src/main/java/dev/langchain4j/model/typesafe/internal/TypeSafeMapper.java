@@ -229,6 +229,16 @@ public final class TypeSafeMapper {
     }
 
     public static DecisionResponse toDecisionResponse(TypeSafeResponse response, DecisionRequest request) {
+        try {
+            return mapDecisionResponse(response, request);
+        } catch (IllegalArgumentException e) {
+            // an answer that cannot be built, for example a blank choice, is an invalid response, not an invalid argument
+            throw new InvalidDecisionResponseException(
+                    "The response of the TypeSafe Decisions API is invalid: " + e.getMessage(), e);
+        }
+    }
+
+    private static DecisionResponse mapDecisionResponse(TypeSafeResponse response, DecisionRequest request) {
         Map<String, TypeSafeAnswer> answers = getOrDefault(response.answers, Map.of());
         TypeSafeDecisionResponseMetadata.Builder metadata = TypeSafeDecisionResponseMetadata.builder()
                 .modelName(response.model)

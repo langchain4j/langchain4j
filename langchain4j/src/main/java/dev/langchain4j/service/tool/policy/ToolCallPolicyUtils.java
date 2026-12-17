@@ -2,6 +2,7 @@ package dev.langchain4j.service.tool.policy;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
+import static dev.langchain4j.internal.Exceptions.isConfigurationError;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
@@ -14,8 +15,8 @@ import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
-import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.internal.DecisionModelInputUtils;
+import dev.langchain4j.internal.Exceptions;
 import dev.langchain4j.internal.Json;
 import dev.langchain4j.model.input.PromptTemplate;
 import java.util.ArrayList;
@@ -700,12 +701,13 @@ public final class ToolCallPolicyUtils {
 
     /**
      * Whether a failure of a model that reviews calls must fail the invocation instead of leaving the calls to a person:
-     * the model does not support asynchronous calls (a configuration error), the invocation was cancelled or its
-     * thread interrupted, or the failure is not an exception (an {@link Error}).
+     * an error in the configuration of the model (see {@link Exceptions#isConfigurationError(Throwable)}), which
+     * includes a model that does not support asynchronous calls, the invocation was cancelled or its thread
+     * interrupted, or the failure is not an exception (an {@link Error}).
      */
     static boolean mustNotFallBack(Throwable failure) {
         Throwable cause = unwrapCompletionException(failure);
-        if (cause instanceof AsyncNotSupportedException
+        if (isConfigurationError(cause)
                 || cause instanceof CancellationException
                 || !(cause instanceof RuntimeException)
                 || Thread.currentThread().isInterrupted()) {

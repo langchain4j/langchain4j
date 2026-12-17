@@ -274,6 +274,10 @@ class InternalOpenAiOfficialDecisionHelper {
             // the SDK checks the fields of the response only when they are read
             throw new InvalidDecisionResponseException("The response of the OpenAI Decisions API is invalid: "
                     + e.getMessage());
+        } catch (IllegalArgumentException e) {
+            // an answer that cannot be built, for example a blank choice, is an invalid response, not an invalid argument
+            throw new InvalidDecisionResponseException(
+                    "The response of the OpenAI Decisions API is invalid: " + e.getMessage(), e);
         }
     }
 

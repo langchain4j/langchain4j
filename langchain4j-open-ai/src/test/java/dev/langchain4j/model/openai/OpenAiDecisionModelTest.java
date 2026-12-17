@@ -938,6 +938,7 @@ class OpenAiDecisionModelTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
+                "",
                 "{\"type\": \"verdict\", \"name\": \"urgent\"}",
                 "{\"type\": \"predicate\", \"name\": \"urgent\"}",
                 "{\"type\": \"predicate\", \"name\": \"urgent\", \"probability\": 1.5}",
