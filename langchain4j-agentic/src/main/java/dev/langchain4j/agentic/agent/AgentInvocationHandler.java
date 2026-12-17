@@ -439,7 +439,12 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
                 delegate.fireEvent(event);
             } finally {
                 if (event instanceof AiServiceCompletedEvent completed) {
-                    recordChatMemory(completed);
+                    try {
+                        recordChatMemory(completed);
+                    } catch (RuntimeException e) {
+                        // as when the scope cannot be saved afterwards: the invocation itself succeeded
+                        LOGGER.error("Failed to record the chat memory of the agent '{}' in its AgenticScope", name(), e);
+                    }
                 }
                 onAgentAiServiceEvent(agentListener, AgentInvocationHandler.this, event);
             }

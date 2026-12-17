@@ -340,6 +340,20 @@ class AgenticScopeCheckpointHistoryTest {
     }
 
     @Test
+    void evicted_scope_does_not_show_the_history_of_a_new_scope_with_its_memory_id() {
+        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore());
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope evicted = workflow.getAgenticScope(MEMORY_ID);
+        workflow.evictAgenticScope(MEMORY_ID);
+
+        workflow.run(MEMORY_ID, "again");
+
+        assertThat(workflow.getAgenticScope(MEMORY_ID).history()).isNotEmpty();
+        assertThat(evicted.history()).isEmpty();
+        assertThat(evicted.checkpoints()).isEmpty();
+    }
+
+    @Test
     void scope_saved_with_a_history_holds_its_last_checkpoint_id() {
         InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
         threeSteps(store).run(MEMORY_ID, "in");

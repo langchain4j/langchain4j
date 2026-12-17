@@ -235,7 +235,7 @@ public interface AgenticScope extends LangChain4jManaged {
      * </ul>
      *
      * @return the checkpoints of this scope that its store still holds, without the ones above, newest first, or an
-     *         empty list when the scope has no history
+     *         empty list when the scope has no history or was evicted
      */
     default List<AgenticScopeCheckpoint> checkpoints() {
         return List.of();
@@ -253,7 +253,7 @@ public interface AgenticScope extends LangChain4jManaged {
      * {@link AgenticScopeCheckpointStore} does, for instance the {@link InMemoryAgenticScopeStore}.
      *
      * @return all the checkpoints of this scope that its store still holds, oldest first, or an empty list when the
-     *         scope has no history
+     *         scope has no history or was evicted
      */
     default List<AgenticScopeCheckpoint> history() {
         return List.of();

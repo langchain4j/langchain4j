@@ -854,13 +854,14 @@ public class DefaultAgenticScope implements AgenticScope {
     @Override
     public List<AgenticScopeCheckpoint> checkpoints() {
         AgenticScopeRegistry registry = this.registry;
-        return registry == null ? List.of() : registry.checkpoints(this);
+        // the store holds the history of the memory id, which is the one of another scope once this one was evicted
+        return registry == null || evicted ? List.of() : registry.checkpoints(this);
     }
 
     @Override
     public List<AgenticScopeCheckpoint> history() {
         AgenticScopeRegistry registry = this.registry;
-        return registry == null ? List.of() : registry.history(this);
+        return registry == null || evicted ? List.of() : registry.history(this);
     }
 
     @Override
