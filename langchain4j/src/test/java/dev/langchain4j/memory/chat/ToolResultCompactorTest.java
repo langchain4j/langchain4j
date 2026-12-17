@@ -8,22 +8,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
-import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
-
-import org.junit.jupiter.api.Test;
-
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.Test;
 
 class ToolResultCompactorTest {
 
     @Test
     void should_compact_old_tool_results_keeping_last_n() {
-        ToolResultCompactor compactor = ToolResultCompactor.builder()
-                .keepLastResults(2)
-                .build();
+        ToolResultCompactor compactor =
+                ToolResultCompactor.builder().keepLastResults(2).build();
 
         List<ChatMessage> messages = new ArrayList<>(List.of(
                 userMessage("hi"),
@@ -34,8 +30,7 @@ class ToolResultCompactorTest {
                 aiMessage(ToolExecutionRequest.builder().id("3").name("search").build()),
                 toolExecutionResultMessage("3", "search", "result3 with lots of data"),
                 aiMessage(ToolExecutionRequest.builder().id("4").name("search").build()),
-                toolExecutionResultMessage("4", "search", "result4 with lots of data")
-        ));
+                toolExecutionResultMessage("4", "search", "result4 with lots of data")));
 
         int compacted = compactor.compact(messages);
 
@@ -58,15 +53,13 @@ class ToolResultCompactorTest {
 
     @Test
     void should_not_compact_when_fewer_results_than_keepLastResults() {
-        ToolResultCompactor compactor = ToolResultCompactor.builder()
-                .keepLastResults(5)
-                .build();
+        ToolResultCompactor compactor =
+                ToolResultCompactor.builder().keepLastResults(5).build();
 
         List<ChatMessage> messages = new ArrayList<>(List.of(
                 userMessage("hi"),
                 aiMessage(ToolExecutionRequest.builder().id("1").name("search").build()),
-                toolExecutionResultMessage("1", "search", "result1")
-        ));
+                toolExecutionResultMessage("1", "search", "result1")));
 
         int compacted = compactor.compact(messages);
 
@@ -84,8 +77,7 @@ class ToolResultCompactorTest {
 
         List<ChatMessage> messages = new ArrayList<>(List.of(
                 aiMessage(ToolExecutionRequest.builder().id("1").name("tool").build()),
-                toolExecutionResultMessage("1", "tool", "data")
-        ));
+                toolExecutionResultMessage("1", "tool", "data")));
 
         compactor.compact(messages);
 
@@ -103,11 +95,13 @@ class ToolResultCompactorTest {
         List<ChatMessage> messages = new ArrayList<>(List.of(
                 aiMessage(ToolExecutionRequest.builder().id("1").name("search").build()),
                 toolExecutionResultMessage("1", "search", "search data"),
-                aiMessage(ToolExecutionRequest.builder().id("2").name("get_user_profile").build()),
+                aiMessage(ToolExecutionRequest.builder()
+                        .id("2")
+                        .name("get_user_profile")
+                        .build()),
                 toolExecutionResultMessage("2", "get_user_profile", "user profile data"),
                 aiMessage(ToolExecutionRequest.builder().id("3").name("search").build()),
-                toolExecutionResultMessage("3", "search", "more search data")
-        ));
+                toolExecutionResultMessage("3", "search", "more search data")));
 
         int compacted = compactor.compact(messages);
 
@@ -132,9 +126,11 @@ class ToolResultCompactorTest {
         List<ChatMessage> messages = new ArrayList<>(List.of(
                 aiMessage(ToolExecutionRequest.builder().id("1").name("search").build()),
                 toolExecutionResultMessage("1", "search", "data"),
-                aiMessage(ToolExecutionRequest.builder().id("2").name("get_config").build()),
-                toolExecutionResultMessage("2", "get_config", "config data")
-        ));
+                aiMessage(ToolExecutionRequest.builder()
+                        .id("2")
+                        .name("get_config")
+                        .build()),
+                toolExecutionResultMessage("2", "get_config", "config data")));
 
         compactor.compact(messages);
 
@@ -147,16 +143,14 @@ class ToolResultCompactorTest {
 
     @Test
     void should_not_compact_already_compacted_results() {
-        ToolResultCompactor compactor = ToolResultCompactor.builder()
-                .keepLastResults(0)
-                .build();
+        ToolResultCompactor compactor =
+                ToolResultCompactor.builder().keepLastResults(0).build();
 
         List<ChatMessage> messages = new ArrayList<>(List.of(
                 aiMessage(ToolExecutionRequest.builder().id("1").name("search").build()),
                 toolExecutionResultMessage("1", "search", "original data"),
                 aiMessage(ToolExecutionRequest.builder().id("2").name("search").build()),
-                toolExecutionResultMessage("2", "search", "more data")
-        ));
+                toolExecutionResultMessage("2", "search", "more data")));
 
         int first = compactor.compact(messages);
         assertThat(first).isEqualTo(2);
@@ -167,9 +161,8 @@ class ToolResultCompactorTest {
 
     @Test
     void should_preserve_message_order_and_non_tool_messages() {
-        ToolResultCompactor compactor = ToolResultCompactor.builder()
-                .keepLastResults(1)
-                .build();
+        ToolResultCompactor compactor =
+                ToolResultCompactor.builder().keepLastResults(1).build();
 
         List<ChatMessage> messages = new ArrayList<>(List.of(
                 systemMessage("You are helpful"),
@@ -179,8 +172,7 @@ class ToolResultCompactorTest {
                 aiMessage("based on result1, here's more"),
                 userMessage("continue"),
                 aiMessage(ToolExecutionRequest.builder().id("2").name("search").build()),
-                toolExecutionResultMessage("2", "search", "result2")
-        ));
+                toolExecutionResultMessage("2", "search", "result2")));
 
         compactor.compact(messages);
 
@@ -197,9 +189,8 @@ class ToolResultCompactorTest {
 
     @Test
     void should_preserve_tool_result_metadata() {
-        ToolResultCompactor compactor = ToolResultCompactor.builder()
-                .keepLastResults(0)
-                .build();
+        ToolResultCompactor compactor =
+                ToolResultCompactor.builder().keepLastResults(0).build();
 
         ToolExecutionResultMessage original = ToolExecutionResultMessage.builder()
                 .id("tool-1")
@@ -232,14 +223,10 @@ class ToolResultCompactorTest {
 
     @Test
     void should_handle_no_tool_results() {
-        ToolResultCompactor compactor = ToolResultCompactor.builder()
-                .keepLastResults(0)
-                .build();
+        ToolResultCompactor compactor =
+                ToolResultCompactor.builder().keepLastResults(0).build();
 
-        List<ChatMessage> messages = new ArrayList<>(List.of(
-                userMessage("hello"),
-                aiMessage("hi there")
-        ));
+        List<ChatMessage> messages = new ArrayList<>(List.of(userMessage("hello"), aiMessage("hi there")));
 
         int compacted = compactor.compact(messages);
         assertThat(compacted).isEqualTo(0);
@@ -247,16 +234,14 @@ class ToolResultCompactorTest {
 
     @Test
     void should_handle_keep_zero() {
-        ToolResultCompactor compactor = ToolResultCompactor.builder()
-                .keepLastResults(0)
-                .build();
+        ToolResultCompactor compactor =
+                ToolResultCompactor.builder().keepLastResults(0).build();
 
         List<ChatMessage> messages = new ArrayList<>(List.of(
                 aiMessage(ToolExecutionRequest.builder().id("1").name("tool").build()),
                 toolExecutionResultMessage("1", "tool", "data1"),
                 aiMessage(ToolExecutionRequest.builder().id("2").name("tool").build()),
-                toolExecutionResultMessage("2", "tool", "data2")
-        ));
+                toolExecutionResultMessage("2", "tool", "data2")));
 
         int compacted = compactor.compact(messages);
         assertThat(compacted).isEqualTo(2);
@@ -281,7 +266,10 @@ class ToolResultCompactorTest {
 
         List<ChatMessage> messages = new ArrayList<>();
         for (int i = 1; i <= 5; i++) {
-            messages.add(aiMessage(ToolExecutionRequest.builder().id(String.valueOf(i)).name("tool").build()));
+            messages.add(aiMessage(ToolExecutionRequest.builder()
+                    .id(String.valueOf(i))
+                    .name("tool")
+                    .build()));
             messages.add(toolExecutionResultMessage(String.valueOf(i), "tool", "data" + i));
         }
 
@@ -325,20 +313,17 @@ class ToolResultCompactorTest {
 
     @Test
     void should_work_with_multiple_tool_results_per_ai_message() {
-        ToolResultCompactor compactor = ToolResultCompactor.builder()
-                .keepLastResults(1)
-                .build();
+        ToolResultCompactor compactor =
+                ToolResultCompactor.builder().keepLastResults(1).build();
 
         List<ChatMessage> messages = new ArrayList<>(List.of(
                 aiMessage(
                         ToolExecutionRequest.builder().id("1").name("search").build(),
-                        ToolExecutionRequest.builder().id("2").name("fetch").build()
-                ),
+                        ToolExecutionRequest.builder().id("2").name("fetch").build()),
                 toolExecutionResultMessage("1", "search", "search result"),
                 toolExecutionResultMessage("2", "fetch", "fetch result"),
                 aiMessage(ToolExecutionRequest.builder().id("3").name("search").build()),
-                toolExecutionResultMessage("3", "search", "latest result")
-        ));
+                toolExecutionResultMessage("3", "search", "latest result")));
 
         int compacted = compactor.compact(messages);
         assertThat(compacted).isEqualTo(2);
