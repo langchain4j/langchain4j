@@ -39,6 +39,14 @@ and for Milvus
 
 ```implementation 'dev.langchain4j:langchain4j-hibernate-milvus:1.25.0-beta35'```
 
+## Requirements
+
+The Hibernate integration requires Hibernate ORM 8, which is based on Jakarta Persistence 4.0.
+The `langchain4j-hibernate` artifact brings in Hibernate ORM 8 itself.
+If your application or framework manages an older Hibernate ORM version (for example, Hibernate ORM 7),
+the integration fails at runtime. In that case, make sure that your application uses Hibernate ORM 8.
+The last version of this integration that works with Hibernate ORM 7 is `1.25.0-beta35`.
+
 ## APIs
 
 - `HibernateEmbeddingStore`
@@ -495,7 +503,7 @@ create index if not exists my_entity_ivfflat_index
     on my_entity using ivfflat(embedding vector_cosine_ops) with (lists = 1);
 ```
 
-Refer to [Hibernate ORM documentation](https://docs.hibernate.org/orm/7.2/userguide/html_single/) for details about the configuration of `SessionFactory`.
+Refer to [Hibernate ORM documentation](https://docs.hibernate.org/orm/8.0/userguide/html_single/) for details about the configuration of `SessionFactory`.
 
 Vector indexes for other databases have different syntax and options. Refer to the documentation of the respective database provider for details.
 
@@ -578,7 +586,7 @@ It ships one artifact per database, and LangChain4j provides one matching artifa
 that brings in everything needed for it.
 
 For the features and limitations of each database, and for its JDBC URL format, see the
-[Hibernate NoSQL documentation](https://docs.hibernate.org/nosql/1.0/userguide/html_single/).
+[Hibernate NoSQL documentation](https://docs.hibernate.org/nosql/1.1/userguide/html_single/).
 
 The database kind of a NoSQL database is not detected automatically, so always pass it to the `databaseKind()`
 builder method:
