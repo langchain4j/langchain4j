@@ -211,6 +211,59 @@ class McpProtocolSerializationTest {
                 .isTrue();
     }
 
+    @Test
+    void should_serialize_task_requests() throws Exception {
+        JsonNode get = parse(McpJson.serialize(new McpGetTaskRequest(10L, "task/1")));
+        JsonNode update = parse(McpJson.serialize(
+                new McpUpdateTaskRequest(11L, "task/1", Map.of("approval", Map.of("action", "accept")))));
+        JsonNode cancel = parse(McpJson.serialize(new McpCancelTaskRequest(12L, "task/1")));
+
+        assertThat(get.get("method").asText()).isEqualTo("tasks/get");
+        assertThat(get.at("/params/taskId").asText()).isEqualTo("task/1");
+
+        assertThat(update.get("method").asText()).isEqualTo("tasks/update");
+        assertThat(update.at("/params/taskId").asText()).isEqualTo("task/1");
+        assertThat(update.at("/params/inputResponses/approval/action").asText())
+                .isEqualTo("accept");
+
+        assertThat(cancel.get("method").asText()).isEqualTo("tasks/cancel");
+        assertThat(cancel.at("/params/taskId").asText()).isEqualTo("task/1");
+    }
+
+    @Test
+    void should_deserialize_detailed_task() throws Exception {
+        String json =
+                """
+                {
+                  "jsonrpc": "2.0",
+                  "id": 13,
+                  "result": {
+                    "resultType": "complete",
+                    "taskId": "task-13",
+                    "status": "input_required",
+                    "createdAt": "2026-07-28T10:00:00Z",
+                    "lastUpdatedAt": "2026-07-28T10:01:00Z",
+                    "ttlMs": 60000,
+                    "pollIntervalMs": 500,
+                    "inputRequests": {
+                      "approval": {
+                        "method": "elicitation/create",
+                        "params": {"message": "Approve?"}
+                      }
+                    }
+                  }
+                }
+                """;
+
+        McpTaskResponse response = McpJson.deserialize(json, McpTaskResponse.class);
+
+        assertThat(response.getResult().getResultType()).isEqualTo("complete");
+        assertThat(response.getResult().getTaskId()).isEqualTo("task-13");
+        assertThat(response.getResult().getStatus()).isEqualTo("input_required");
+        assertThat(response.getResult().getPollIntervalMs()).isEqualTo(500L);
+        assertThat(response.getResult().getInputRequests()).containsKey("approval");
+    }
+
     private static JsonNode parse(String json) throws Exception {
         return new ObjectMapper().readTree(json);
     }

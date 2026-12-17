@@ -40,5 +40,11 @@ public enum McpClientMethod {
     @JsonProperty("server/discover")
     SERVER_DISCOVER,
     @JsonProperty("subscriptions/listen")
-    SUBSCRIPTIONS_LISTEN
+    SUBSCRIPTIONS_LISTEN,
+    @JsonProperty("tasks/get")
+    TASKS_GET,
+    @JsonProperty("tasks/update")
+    TASKS_UPDATE,
+    @JsonProperty("tasks/cancel")
+    TASKS_CANCEL
 }

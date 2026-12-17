@@ -3,6 +3,7 @@ package dev.langchain4j.mcp.client;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.mcp.client.logging.McpLogMessage;
 import dev.langchain4j.mcp.client.progress.McpProgressNotification;
+import dev.langchain4j.mcp.client.task.McpTaskSnapshot;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import java.util.List;
 import java.util.Map;
@@ -342,4 +343,32 @@ public interface McpClientListener {
      * Called when the server sends a {@code roots/list} request and the client responds.
      */
     default void onServerRootsList() {}
+
+    // ========== MCP Tasks lifecycle ==========
+
+    /**
+     * Called after {@code tools/call} creates a durable MCP task.
+     */
+    default void onTaskCreated(McpCallContext toolCallContext, McpTaskSnapshot task) {}
+
+    /**
+     * Called when polling observes a different task status.
+     */
+    default void onTaskStatusChanged(
+            McpCallContext toolCallContext,
+            McpTaskSnapshot previous,
+            McpTaskSnapshot current) {}
+
+    /**
+     * Called before the configured input handler receives outstanding requests.
+     */
+    default void onTaskInputRequired(
+            McpCallContext toolCallContext, McpTaskSnapshot task) {}
+
+    /**
+     * Called once when the task reaches {@code completed}, {@code failed}, or
+     * {@code cancelled}.
+     */
+    default void onTaskTerminal(
+            McpCallContext toolCallContext, McpTaskSnapshot task) {}
 }

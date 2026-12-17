@@ -31,6 +31,7 @@ public class McpCallToolResult extends McpJsonRpcMessage {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static class Result {
 
+        private final String resultType;
         private final List<Map<String, Object>> content;
         private final Object structuredContent;
         private final Boolean isError;
@@ -40,17 +41,29 @@ public class McpCallToolResult extends McpJsonRpcMessage {
             this(content, structuredContent, isError, null);
         }
 
+        public Result(
+                List<Map<String, Object>> content,
+                Object structuredContent,
+                Boolean isError,
+                Map<String, Object> meta) {
+            this(null, content, structuredContent, isError, meta);
+        }
+
         @JsonCreator
         public Result(
+                @JsonProperty("resultType") String resultType,
                 @JsonProperty("content") List<Map<String, Object>> content,
                 @JsonProperty("structuredContent") Object structuredContent,
                 @JsonProperty("isError") Boolean isError,
                 @JsonProperty("_meta") Map<String, Object> meta) {
+            this.resultType = resultType;
             this.content = content;
             this.structuredContent = structuredContent;
             this.isError = isError;
             this.meta = meta;
         }
+
+        public String getResultType() { return resultType; }
 
         public List<Map<String, Object>> getContent() {
             return content;
