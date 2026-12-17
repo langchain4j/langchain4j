@@ -4002,7 +4002,7 @@ Only a call that was interrupted, by a crash or a restart, or [suspended](#human
 
 After a crash, instead, the saved scope is all that is left of the interrupted call, and nothing tells whether the next call with that memory id is meant to continue it. That call resumes it, whatever its arguments: they are written to the scope, and the subagents that had completed are not invoked again on them. A caller that wants a new call instead has to [evict](#agenticscope-registry-and-persistence) the `AgenticScope` first, or to use another memory id.
 
-Note that in general a call interrupted before an upgrade of LangChain4j may not resume after it and there isn't any guarantee that an 'AgenticScope' serialized by an earlier version can be deserialized by a later one. 
+A call interrupted before an upgrade of LangChain4j may not resume after it, and an `AgenticScope` saved by an earlier version is not guaranteed to be loaded by a later one. Let the calls in progress complete before upgrading, or [evict](#agenticscope-registry-and-persistence) the `AgenticScope` of the ones that were interrupted, so that they start again.
 
 To give a practical example of how this works, consider an order processing workflow where a large order must be reviewed by a human before it is fulfilled. The workflow has three steps: validate the order, wait for human approval, and ship the order.
 
@@ -4210,7 +4210,7 @@ Each `AgenticScopeCheckpoint` has an `id`, which is a number growing with each s
 
 A history has a cost: every checkpoint is a copy of the whole scope, with all its agent invocations and its context, and one is saved at each step. For this reason the `InMemoryAgenticScopeStore` keeps at most 100 checkpoints for each scope, or the number passed to its constructor or to its builder. When that number is exceeded it discards the oldest checkpoint saved for an agent (`AGENT_COMPLETED`, `AGENT_SKIPPED` and `ASYNC_COMPLETED`), then, when there are none left, the oldest of the ones saved for a call or for the scope itself (`CREATED`, `SUSPENDED`, `CALL_ENDED`, `CALL_FAILED`, `ROLLED_BACK` and `FORKED`), and a named one only when nothing else is left. A `ROLLED_BACK` checkpoint is kept as long as one of the steps that the rollback discarded, so that `checkpoints()` does not list that step again, and the `CALL_FAILED` checkpoint of a call that [compensated](#rolling-back-time-travel) the tools of its agents as long as one of those that cannot be rolled back to because of it. The checkpoint that the scope is being rolled back to is kept for last. A checkpoint that was discarded is no longer listed. `evictAgenticScope` deletes the checkpoints together with the scope.
 
-To keep the checkpoints in a durable storage, implement `AgenticScopeCheckpointStore`, which adds three methods to the ones of `AgenticScopeStore`:
+To keep the checkpoints in a durable storage, implement `AgenticScopeCheckpointStore`, which adds three methods to implement to the ones of `AgenticScopeStore`:
 
 ```java
 public interface AgenticScopeCheckpointStore extends AgenticScopeStore {

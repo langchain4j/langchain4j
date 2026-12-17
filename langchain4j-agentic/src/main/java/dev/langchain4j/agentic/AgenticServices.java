@@ -30,6 +30,7 @@ import dev.langchain4j.agentic.declarative.A2AClientAgent;
 import dev.langchain4j.agentic.declarative.A2AClientCustomizer;
 import dev.langchain4j.agentic.declarative.A2AServerUrlSupplier;
 import dev.langchain4j.agentic.declarative.ActivationCondition;
+import dev.langchain4j.agentic.declarative.AgenticScopeStoreSupplier;
 import dev.langchain4j.agentic.declarative.ChatModelSupplier;
 import dev.langchain4j.agentic.declarative.ConditionalAgent;
 import dev.langchain4j.agentic.declarative.LoopAgent;
@@ -1138,6 +1139,14 @@ public class AgenticServices {
                             + agentServiceClass.getName()
                             + ", because its agent is taken already built from the registry. "
                             + "Set the activation condition when building the agent registered as '"
+                            + registryMethod.getAnnotation(RegistryAgent.class).value() + "'.");
+        }
+        if (helpers.select(AgenticScopeStoreSupplier.class).isPresent()) {
+            throw new AgenticSystemConfigurationException(
+                    "An @AgenticScopeStoreSupplier is not supported on the @RegistryAgent "
+                            + agentServiceClass.getName()
+                            + ", because its agent is taken already built from the registry. "
+                            + "Set the store when building the agent registered as '"
                             + registryMethod.getAnnotation(RegistryAgent.class).value() + "'.");
         }
         String registryName = registryMethod.getAnnotation(RegistryAgent.class).value();

@@ -17,6 +17,7 @@ import dev.langchain4j.agentic.declarative.ParallelAgent;
 import dev.langchain4j.agentic.declarative.ParallelMapperAgent;
 import dev.langchain4j.agentic.declarative.PlannerAgent;
 import dev.langchain4j.agentic.declarative.PlannerSupplier;
+import dev.langchain4j.agentic.declarative.RegistryAgent;
 import dev.langchain4j.agentic.declarative.SequenceAgent;
 import dev.langchain4j.agentic.declarative.SupervisorAgent;
 import dev.langchain4j.agentic.declarative.SupplierParameterResolver;
@@ -488,6 +489,25 @@ class DeclarativeAgenticScopeStoreSupplierTest {
         assertRejected(() -> AgenticServices.agentBuilder(AiAgentWithAStore.class));
         assertRejected(() -> AgenticServices.sequenceBuilder().subAgents(new NonAiAgentWithAStore()));
         assertRejected(() -> AgenticServices.sequenceBuilder().subAgents(new HumanWithAStore()));
+    }
+
+    public interface RegistryAgentWithAStore {
+
+        @RegistryAgent("greeter")
+        String greet(@V("name") String name);
+
+        @AgenticScopeStoreSupplier
+        static AgenticScopeStore store() {
+            return supplied;
+        }
+    }
+
+    @Test
+    void supplier_on_a_registry_agent_is_rejected() {
+        assertThatThrownBy(() -> AgenticServices.sequenceBuilder().subAgents(RegistryAgentWithAStore.class))
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining("@AgenticScopeStoreSupplier is not supported on the @RegistryAgent")
+                .hasMessageContaining("'greeter'");
     }
 
     private static void assertRejected(ThrowingCallable creation) {

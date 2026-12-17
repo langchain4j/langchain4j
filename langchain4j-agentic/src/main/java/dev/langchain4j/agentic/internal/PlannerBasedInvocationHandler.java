@@ -1027,11 +1027,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 if (trackInvocation == null) {
                     saveExecutionState();
                 } else {
+                    tracked = true;
                     agenticScope.withoutBeingSaved(() -> {
                         trackInvocation.run();
                         saveExecutionState();
                     });
-                    tracked = true;
                 }
                 saveStep(savedFor(agentInvocation), agentInvocation.agentName(), agentInvocation.agentId());
             } finally {

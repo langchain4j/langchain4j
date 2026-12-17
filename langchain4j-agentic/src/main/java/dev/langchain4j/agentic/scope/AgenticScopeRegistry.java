@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.jspecify.annotations.Nullable;
@@ -290,14 +291,16 @@ public class AgenticScopeRegistry {
     private DefaultAgenticScope loadCheckpoint(DefaultAgenticScope agenticScope, long checkpointId, String operation) {
         AgenticScopeCheckpointStore checkpointStore = (AgenticScopeCheckpointStore) store;
         AgenticScopeKey key = new AgenticScopeKey(agentId, agenticScope.memoryId());
-        DefaultAgenticScope content = checkpointStore
-                .loadCheckpoint(key, checkpointId)
-                .orElseThrow(() -> new IllegalArgumentException("The AgenticScope '" + agenticScope.memoryId()
-                        + "' has no checkpoint with id " + checkpointId + ": its store holds the checkpoints "
-                        + history(agenticScope).stream()
-                                .map(AgenticScopeCheckpoint::id)
-                                .toList()));
-        checkNotCompensated(history(agenticScope), checkpointId, operation);
+        Optional<DefaultAgenticScope> loaded = checkpointStore.loadCheckpoint(key, checkpointId);
+        // read after the checkpoint, so that the failure guarding it cannot have been discarded after it was checked
+        List<AgenticScopeCheckpoint> history = history(agenticScope);
+        if (loaded.isEmpty() || history.stream().noneMatch(checkpoint -> checkpoint.id() == checkpointId)) {
+            throw new IllegalArgumentException("The AgenticScope '" + agenticScope.memoryId()
+                    + "' has no checkpoint with id " + checkpointId + ": its store holds the checkpoints "
+                    + history.stream().map(AgenticScopeCheckpoint::id).toList());
+        }
+        DefaultAgenticScope content = loaded.get();
+        checkNotCompensated(history, checkpointId, operation);
         content.attach(this);
         return content;
     }
