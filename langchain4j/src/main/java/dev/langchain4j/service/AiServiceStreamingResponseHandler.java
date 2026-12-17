@@ -1,19 +1,12 @@
 package dev.langchain4j.service;
 
-import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Exceptions.runtime;
+import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
 import static java.util.Comparator.comparingInt;
 
-import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
-import java.util.Optional;
-import dev.langchain4j.service.tool.policy.ToolCallPolicy;
-import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
-import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
-import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
-import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
@@ -50,9 +43,15 @@ import dev.langchain4j.service.tool.ToolExecutionRound;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolService.CompensableToolExecution;
 import dev.langchain4j.service.tool.ToolServiceContext;
+import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
@@ -533,7 +532,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         AiMessage suspendedAiMessage;
         try {
             suspendedAiMessage = context.toolService
-                    .startResume(response, invocationContext.chatMemoryId(), getMemory(), messages -> toolServiceContext)
+                    .startResume(
+                            response, invocationContext.chatMemoryId(), getMemory(), messages -> toolServiceContext)
                     .suspendedAiMessage();
             resumedReply = suspendedAiMessage;
             context.toolService.applyApprovals(
@@ -550,7 +550,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         }
         resumed = true;
         try {
-            onCompleteResponse(ChatResponse.builder().aiMessage(suspendedAiMessage).build());
+            onCompleteResponse(
+                    ChatResponse.builder().aiMessage(suspendedAiMessage).build());
         } catch (VirtualMachineError e) {
             throw e;
         } catch (Throwable t) {
@@ -809,7 +810,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                 ChatMemory memory = getMemory();
                 Set<Integer> skippedPositions = toolRound.skippedOnCancellation();
                 // in the order of the LLM: some providers match the results to the tool calls by position
-                Iterator<ToolExecutionResultMessage> results = outcome.resultMessages().iterator();
+                Iterator<ToolExecutionResultMessage> results =
+                        outcome.resultMessages().iterator();
                 List<StartedTool> inOrder = startedTools.stream()
                         .sorted(comparingInt(StartedTool::index))
                         .toList();
@@ -920,7 +922,9 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             return;
         }
 
-        CurrentInvocation.runWith(invocationContext, () -> streamingChatModel().chat(next.chatRequest(), HandlerWithoutInvocation.wrap(handler)));
+        CurrentInvocation.runWith(
+                invocationContext,
+                () -> streamingChatModel().chat(next.chatRequest(), HandlerWithoutInvocation.wrap(handler)));
     }
 
     /**
@@ -951,8 +955,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                             .chatRequest(chatRequest)
                             .build();
 
-                    finalChatResponse =
-                            context.guardrailService().executeGuardrails(methodKey, outputGuardrailParams);
+                    finalChatResponse = context.guardrailService().executeGuardrails(methodKey, outputGuardrailParams);
                 }
 
                 // If we have output guardrails, we should process all of the partial responses first before
@@ -1071,8 +1074,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         CompletableFuture.allOf(drained.stream().map(StartedTool::execution).toArray(CompletableFuture<?>[]::new))
                 .handle((ignored, ignoredError) -> null)
                 .thenCompose(ignored -> toolRound.completeAsync())
-                .whenComplete((round, error) -> runRollback(
-                        () -> compensateOnCancellation(round, (round != null) ? round.requests() : null)));
+                .whenComplete((round, error) ->
+                        runRollback(() -> compensateOnCancellation(round, (round != null) ? round.requests() : null)));
     }
 
     /**
