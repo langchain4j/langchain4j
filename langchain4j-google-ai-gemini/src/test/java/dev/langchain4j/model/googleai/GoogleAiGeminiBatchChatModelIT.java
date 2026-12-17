@@ -14,7 +14,10 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.googleai.BatchRequestResponse.BatchFileRequest;
 import dev.langchain4j.model.googleai.jsonl.JsonLinesWriters;
 import java.nio.file.Files;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -25,6 +28,9 @@ class GoogleAiGeminiBatchChatModelIT {
 
     private static final String GOOGLE_AI_GEMINI_API_KEY = System.getenv("GOOGLE_AI_GEMINI_API_KEY");
     public static final String MODEL_NAME = "gemini-3.8-flash";
+
+    private static final Duration LIST_BATCHES_TIMEOUT = Duration.ofSeconds(60);
+    private static final Duration LIST_BATCHES_POLL_INTERVAL = Duration.ofSeconds(2);
 
     @Test
     @Order(1)
@@ -183,7 +189,7 @@ class GoogleAiGeminiBatchChatModelIT {
 
     @Test
     @Order(6)
-    void should_delete_just_created_batch() {
+    void should_delete_just_created_batch() throws InterruptedException {
         // given
         var subject = GoogleAiGeminiBatchChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
@@ -202,8 +208,7 @@ class GoogleAiGeminiBatchChatModelIT {
         subject.deleteBatchJob(response.batchId());
 
         // then - no longer exists
-        var list = subject.list(null);
-        var batchIds = list.batches().stream().map(BatchResponse::batchId).toList();
+        var batchIds = listBatchIdsUntil(subject, ids -> !ids.contains(response.batchId()));
         assertThat(batchIds).doesNotContain(response.batchId());
     }
 
@@ -271,6 +276,22 @@ class GoogleAiGeminiBatchChatModelIT {
 
         var secondList = subject.list(new BatchPagination(1, list.nextPageToken()));
         assertThat(secondList.batches()).hasSize(1);
+    }
+
+    private static List<String> listBatchIdsUntil(
+            GoogleAiGeminiBatchChatModel subject, Predicate<List<String>> condition) throws InterruptedException {
+        // the list endpoint is eventually consistent: a just deleted batch can take a few seconds to disappear
+        Instant deadline = Instant.now().plus(LIST_BATCHES_TIMEOUT);
+        List<String> batchIds = listBatchIds(subject);
+        while (!condition.test(batchIds) && Instant.now().isBefore(deadline)) {
+            Thread.sleep(LIST_BATCHES_POLL_INTERVAL.toMillis());
+            batchIds = listBatchIds(subject);
+        }
+        return batchIds;
+    }
+
+    private static List<String> listBatchIds(GoogleAiGeminiBatchChatModel subject) {
+        return subject.list(null).batches().stream().map(BatchResponse::batchId).toList();
     }
 
     private static ChatRequest createChatRequest(String message) {
