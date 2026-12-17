@@ -209,6 +209,11 @@ class AiServiceStreamingPublisherTest {
             started.countDown();
             return "42";
         }
+
+        @Tool
+        String currentHumidity(String city) {
+            return "69";
+        }
     }
 
     private static ToolSpecification temperatureSpecification() {
@@ -489,13 +494,14 @@ class AiServiceStreamingPublisherTest {
 
     @Test
     void starts_tools_eagerly_on_complete_tool_call_by_default() throws Exception {
-        // The Publisher path executes tools concurrently by default, starting each on its CompleteToolCall.
-        // The model waits for the tool to start before completing the tool-calling round, so this only
-        // completes if the tool is started eagerly (on CompleteToolCall) rather than after the model response
-        // finishes; otherwise it would deadlock. No executeToolsConcurrently() call -> proves the default.
+        // The Publisher path executes tools concurrently by default, starting a call once the next call is
+        // announced (the last call waits for the complete response, as the output token limit can still cut it off).
+        // The model waits for the first tool to start before completing the tool-calling round, so this only
+        // completes if that tool is started eagerly rather than after the model response finishes; otherwise it
+        // would deadlock. No executeToolsConcurrently() call -> proves the default.
         CountDownLatch toolStarted = new CountDownLatch(1);
         StreamingEventChatModelMock model = StreamingEventChatModelMock.thatStreams(
-                        AiMessage.from(temperatureRequest()), AiMessage.from("It is 42 degrees"))
+                        AiMessage.from(temperatureRequest(), humidityRequest()), AiMessage.from("It is 42 degrees"))
                 .withToolRoundCompletionGate(toolStarted);
 
         EventStreamer assistant = AiServices.builder(EventStreamer.class)
@@ -507,7 +513,7 @@ class AiServiceStreamingPublisherTest {
 
         assertThat(collected.error).isNull();
         assertThat(finalText(collected)).isEqualTo("It is 42 degrees");
-        assertToolResultsSentToLlm(model.requests(), 1, "42");
+        assertToolResultsSentToLlm(model.requests(), 1, "42", "69");
     }
 
     @Test

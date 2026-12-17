@@ -272,8 +272,9 @@ back before the caller receives the error.
 
 ### Event ordering
 
-On the reactive path a tool starts as soon as its `CompleteToolCallEvent` is emitted, so it overlaps the rest of
-the round. A round's `BeforeToolExecutionEvent` / `AfterToolExecutionEvent` may therefore arrive **before** that
+On the reactive path a tool starts while the round is still streaming: once the `CompleteToolCallEvent` of the next
+tool call is emitted, or, for the last tool call, once the round's response is complete (the output token limit can
+still cut off the last call until then). So it overlaps the rest of the round. A round's `BeforeToolExecutionEvent` / `AfterToolExecutionEvent` may therefore arrive **before** that
 round's `IntermediateResponseEvent`. Treat `IntermediateResponseEvent` as a per-round marker, not as a barrier
 that all of the round's tool events precede. The callback-based `TokenStream` always reports the intermediate
 response first.
