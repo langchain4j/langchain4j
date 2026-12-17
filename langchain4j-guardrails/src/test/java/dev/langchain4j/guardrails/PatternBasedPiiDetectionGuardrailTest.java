@@ -84,12 +84,7 @@ class PatternBasedPiiDetectionGuardrailTest {
     // ========== SSN detection ==========
 
     @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "My SSN is 123-45-6789",
-                "SSN: 234-56-7890",
-                "Social security number 345-67-8901"
-            })
+    @ValueSource(strings = {"My SSN is 123-45-6789", "SSN: 234-56-7890", "Social security number 345-67-8901"})
     void should_block_input_containing_ssn(String input) {
         assertInputBlocked(input);
     }
@@ -126,11 +121,7 @@ class PatternBasedPiiDetectionGuardrailTest {
 
     @ParameterizedTest
     @ValueSource(
-            strings = {
-                "Card number 4111111111111112",
-                "Not a card 1234567890123456",
-                "Random digits 9999888877776666"
-            })
+            strings = {"Card number 4111111111111112", "Not a card 1234567890123456", "Random digits 9999888877776666"})
     void should_allow_input_with_invalid_credit_card(String input) {
         assertInputAllowed(input);
     }
@@ -138,12 +129,7 @@ class PatternBasedPiiDetectionGuardrailTest {
     // ========== IP address detection ==========
 
     @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "Server at 8.8.8.8 is responding",
-                "Connect to 203.0.113.42",
-                "The IP is 198.51.100.1"
-            })
+    @ValueSource(strings = {"Server at 8.8.8.8 is responding", "Connect to 203.0.113.42", "The IP is 198.51.100.1"})
     void should_block_input_containing_public_ip(String input) {
         assertInputBlocked(input);
     }
@@ -164,23 +150,13 @@ class PatternBasedPiiDetectionGuardrailTest {
     // ========== Passport detection ==========
 
     @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "Passport: C12345678",
-                "My passport number is A98765432",
-                "US passport B11223344"
-            })
+    @ValueSource(strings = {"Passport: C12345678", "My passport number is A98765432", "US passport B11223344"})
     void should_block_input_containing_passport(String input) {
         assertInputBlocked(input);
     }
 
     @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "Variable name myVariable1",
-                "The hash is AB12CD34EF",
-                "12345678X is not a passport"
-            })
+    @ValueSource(strings = {"Variable name myVariable1", "The hash is AB12CD34EF", "12345678X is not a passport"})
     void should_allow_input_without_passport(String input) {
         assertInputAllowed(input);
     }
@@ -189,22 +165,20 @@ class PatternBasedPiiDetectionGuardrailTest {
 
     @Test
     void should_block_output_containing_email() {
-        OutputGuardrailResult result = guardrail.validateOutput(
-                AiMessage.from("You can contact John at john@example.com"));
+        OutputGuardrailResult result =
+                guardrail.validateOutput(AiMessage.from("You can contact John at john@example.com"));
         assertThat(result).extracting(OutputGuardrailResult::result).isEqualTo(Result.FATAL);
     }
 
     @Test
     void should_block_output_containing_ssn() {
-        OutputGuardrailResult result = guardrail.validateOutput(
-                AiMessage.from("The SSN on file is 123-45-6789"));
+        OutputGuardrailResult result = guardrail.validateOutput(AiMessage.from("The SSN on file is 123-45-6789"));
         assertThat(result).extracting(OutputGuardrailResult::result).isEqualTo(Result.FATAL);
     }
 
     @Test
     void should_allow_clean_output() {
-        OutputGuardrailResult result = guardrail.validateOutput(
-                AiMessage.from("Here is a summary of the document."));
+        OutputGuardrailResult result = guardrail.validateOutput(AiMessage.from("Here is a summary of the document."));
         assertThat(result).extracting(OutputGuardrailResult::result).isEqualTo(Result.SUCCESS);
     }
 
@@ -212,29 +186,27 @@ class PatternBasedPiiDetectionGuardrailTest {
 
     @Test
     void asInputGuardrail_should_block_pii() {
-        InputGuardrailResult result = guardrail.asInputGuardrail()
-                .validate(UserMessage.from("My SSN is 123-45-6789"));
+        InputGuardrailResult result = guardrail.asInputGuardrail().validate(UserMessage.from("My SSN is 123-45-6789"));
         assertThat(result).extracting(InputGuardrailResult::result).isEqualTo(Result.FATAL);
     }
 
     @Test
     void asOutputGuardrail_should_block_pii() {
-        OutputGuardrailResult result = guardrail.asOutputGuardrail()
-                .validate(AiMessage.from("The SSN is 123-45-6789"));
+        OutputGuardrailResult result = guardrail.asOutputGuardrail().validate(AiMessage.from("The SSN is 123-45-6789"));
         assertThat(result).extracting(OutputGuardrailResult::result).isEqualTo(Result.FATAL);
     }
 
     @Test
     void asInputGuardrail_should_allow_clean_messages() {
-        InputGuardrailResult result = guardrail.asInputGuardrail()
-                .validate(UserMessage.from("Tell me about Java generics"));
+        InputGuardrailResult result =
+                guardrail.asInputGuardrail().validate(UserMessage.from("Tell me about Java generics"));
         assertThat(result).extracting(InputGuardrailResult::result).isEqualTo(Result.SUCCESS);
     }
 
     @Test
     void asOutputGuardrail_should_allow_clean_messages() {
-        OutputGuardrailResult result = guardrail.asOutputGuardrail()
-                .validate(AiMessage.from("Java generics provide type safety."));
+        OutputGuardrailResult result =
+                guardrail.asOutputGuardrail().validate(AiMessage.from("Java generics provide type safety."));
         assertThat(result).extracting(OutputGuardrailResult::result).isEqualTo(Result.SUCCESS);
     }
 
@@ -242,22 +214,18 @@ class PatternBasedPiiDetectionGuardrailTest {
 
     @Test
     void anonymize_mode_should_succeed_with_message_on_input() {
-        PatternBasedPiiDetectionGuardrail anonymizer =
-                new PatternBasedPiiDetectionGuardrail(PiiAction.ANONYMIZE);
+        PatternBasedPiiDetectionGuardrail anonymizer = new PatternBasedPiiDetectionGuardrail(PiiAction.ANONYMIZE);
 
-        InputGuardrailResult result = anonymizer.validateInput(
-                UserMessage.from("My email is test@example.com"));
+        InputGuardrailResult result = anonymizer.validateInput(UserMessage.from("My email is test@example.com"));
         assertThat(result).extracting(InputGuardrailResult::result).isEqualTo(Result.SUCCESS_WITH_RESULT);
         assertThat(result.successfulText()).contains("EMAIL");
     }
 
     @Test
     void anonymize_mode_should_reprompt_on_output() {
-        PatternBasedPiiDetectionGuardrail anonymizer =
-                new PatternBasedPiiDetectionGuardrail(PiiAction.ANONYMIZE);
+        PatternBasedPiiDetectionGuardrail anonymizer = new PatternBasedPiiDetectionGuardrail(PiiAction.ANONYMIZE);
 
-        OutputGuardrailResult result = anonymizer.validateOutput(
-                AiMessage.from("Contact them at user@example.com"));
+        OutputGuardrailResult result = anonymizer.validateOutput(AiMessage.from("Contact them at user@example.com"));
         assertThat(result.isReprompt()).isTrue();
         assertThat(result.getReprompt()).isPresent();
         assertThat(result.getReprompt().get()).contains("personally identifiable information");
@@ -265,21 +233,17 @@ class PatternBasedPiiDetectionGuardrailTest {
 
     @Test
     void anonymize_mode_should_allow_clean_input() {
-        PatternBasedPiiDetectionGuardrail anonymizer =
-                new PatternBasedPiiDetectionGuardrail(PiiAction.ANONYMIZE);
+        PatternBasedPiiDetectionGuardrail anonymizer = new PatternBasedPiiDetectionGuardrail(PiiAction.ANONYMIZE);
 
-        InputGuardrailResult result = anonymizer.validateInput(
-                UserMessage.from("Tell me about Java generics"));
+        InputGuardrailResult result = anonymizer.validateInput(UserMessage.from("Tell me about Java generics"));
         assertThat(result).extracting(InputGuardrailResult::result).isEqualTo(Result.SUCCESS);
     }
 
     @Test
     void anonymize_mode_should_allow_clean_output() {
-        PatternBasedPiiDetectionGuardrail anonymizer =
-                new PatternBasedPiiDetectionGuardrail(PiiAction.ANONYMIZE);
+        PatternBasedPiiDetectionGuardrail anonymizer = new PatternBasedPiiDetectionGuardrail(PiiAction.ANONYMIZE);
 
-        OutputGuardrailResult result = anonymizer.validateOutput(
-                AiMessage.from("Java generics provide type safety."));
+        OutputGuardrailResult result = anonymizer.validateOutput(AiMessage.from("Java generics provide type safety."));
         assertThat(result).extracting(OutputGuardrailResult::result).isEqualTo(Result.SUCCESS);
     }
 
@@ -287,16 +251,17 @@ class PatternBasedPiiDetectionGuardrailTest {
 
     @Test
     void should_only_detect_enabled_types() {
-        PatternBasedPiiDetectionGuardrail emailOnly =
-                new PatternBasedPiiDetectionGuardrail(EnumSet.of(PiiType.EMAIL));
+        PatternBasedPiiDetectionGuardrail emailOnly = new PatternBasedPiiDetectionGuardrail(EnumSet.of(PiiType.EMAIL));
 
         // Should block email
         assertThat(emailOnly.validateInput(UserMessage.from("Contact test@example.com")))
-                .extracting(InputGuardrailResult::result).isEqualTo(Result.FATAL);
+                .extracting(InputGuardrailResult::result)
+                .isEqualTo(Result.FATAL);
 
         // Should allow SSN when only EMAIL is enabled
         assertThat(emailOnly.validateInput(UserMessage.from("SSN is 123-45-6789")))
-                .extracting(InputGuardrailResult::result).isEqualTo(Result.SUCCESS);
+                .extracting(InputGuardrailResult::result)
+                .isEqualTo(Result.SUCCESS);
     }
 
     @Test
@@ -305,7 +270,8 @@ class PatternBasedPiiDetectionGuardrailTest {
                 new PatternBasedPiiDetectionGuardrail(EnumSet.of(PiiType.EMAIL, PiiType.SSN));
 
         assertThat(emailAndSsn.validateInput(UserMessage.from("Email: a@b.com, SSN: 123-45-6789")))
-                .extracting(InputGuardrailResult::result).isEqualTo(Result.FATAL);
+                .extracting(InputGuardrailResult::result)
+                .isEqualTo(Result.FATAL);
     }
 
     // ========== Additional custom patterns ==========
@@ -317,20 +283,18 @@ class PatternBasedPiiDetectionGuardrailTest {
                 PiiAction.BLOCK,
                 List.of(Pattern.compile("EMPLOYEE-ID-\\d+", Pattern.CASE_INSENSITIVE)));
 
-        InputGuardrailResult result = withCustom.validateInput(
-                UserMessage.from("My employee-id-12345 is here"));
+        InputGuardrailResult result = withCustom.validateInput(UserMessage.from("My employee-id-12345 is here"));
         assertThat(result).extracting(InputGuardrailResult::result).isEqualTo(Result.FATAL);
     }
 
     @Test
     void should_still_detect_built_in_types_with_additional_patterns() {
         PatternBasedPiiDetectionGuardrail withCustom = new PatternBasedPiiDetectionGuardrail(
-                EnumSet.allOf(PiiType.class),
-                PiiAction.BLOCK,
-                List.of(Pattern.compile("some-custom-pattern")));
+                EnumSet.allOf(PiiType.class), PiiAction.BLOCK, List.of(Pattern.compile("some-custom-pattern")));
 
         assertThat(withCustom.validateInput(UserMessage.from("My SSN is 123-45-6789")))
-                .extracting(InputGuardrailResult::result).isEqualTo(Result.FATAL);
+                .extracting(InputGuardrailResult::result)
+                .isEqualTo(Result.FATAL);
     }
 
     // ========== Edge cases ==========
@@ -338,19 +302,22 @@ class PatternBasedPiiDetectionGuardrailTest {
     @Test
     void should_allow_blank_input() {
         assertThat(guardrail.validateInput(UserMessage.from("   ")))
-                .extracting(InputGuardrailResult::result).isEqualTo(Result.SUCCESS);
+                .extracting(InputGuardrailResult::result)
+                .isEqualTo(Result.SUCCESS);
     }
 
     @Test
     void should_allow_empty_input() {
         assertThat(guardrail.validateInput(UserMessage.from("")))
-                .extracting(InputGuardrailResult::result).isEqualTo(Result.SUCCESS);
+                .extracting(InputGuardrailResult::result)
+                .isEqualTo(Result.SUCCESS);
     }
 
     @Test
     void should_allow_blank_output() {
         assertThat(guardrail.validateOutput(AiMessage.from("   ")))
-                .extracting(OutputGuardrailResult::result).isEqualTo(Result.SUCCESS);
+                .extracting(OutputGuardrailResult::result)
+                .isEqualTo(Result.SUCCESS);
     }
 
     @Test
@@ -390,8 +357,8 @@ class PatternBasedPiiDetectionGuardrailTest {
 
     @Test
     void should_throw_when_additional_patterns_is_null() {
-        assertThatThrownBy(() -> new PatternBasedPiiDetectionGuardrail(
-                EnumSet.allOf(PiiType.class), PiiAction.BLOCK, null))
+        assertThatThrownBy(() ->
+                        new PatternBasedPiiDetectionGuardrail(EnumSet.allOf(PiiType.class), PiiAction.BLOCK, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("additionalPatterns cannot be null");
     }
@@ -417,22 +384,30 @@ class PatternBasedPiiDetectionGuardrailTest {
 
     @Test
     void luhn_check_should_pass_for_valid_card_numbers() {
-        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("4111111111111111")).isTrue();
-        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("5500000000000004")).isTrue();
-        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("371449635398431")).isTrue();
-        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("6011111111111117")).isTrue();
+        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("4111111111111111"))
+                .isTrue();
+        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("5500000000000004"))
+                .isTrue();
+        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("371449635398431"))
+                .isTrue();
+        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("6011111111111117"))
+                .isTrue();
     }
 
     @Test
     void luhn_check_should_fail_for_invalid_numbers() {
-        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("4111111111111112")).isFalse();
-        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("1234567890123456")).isFalse();
+        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("4111111111111112"))
+                .isFalse();
+        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("1234567890123456"))
+                .isFalse();
     }
 
     @Test
     void luhn_check_should_handle_separators() {
-        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("4111 1111 1111 1111")).isTrue();
-        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("4111-1111-1111-1111")).isTrue();
+        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("4111 1111 1111 1111"))
+                .isTrue();
+        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("4111-1111-1111-1111"))
+                .isTrue();
     }
 
     @Test
@@ -442,7 +417,8 @@ class PatternBasedPiiDetectionGuardrailTest {
 
     @Test
     void luhn_check_should_reject_too_long_numbers() {
-        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("41111111111111111111")).isFalse();
+        assertThat(PatternBasedPiiDetectionGuardrail.passesLuhnCheck("41111111111111111111"))
+                .isFalse();
     }
 
     // ========== Logging ==========
@@ -472,16 +448,14 @@ class PatternBasedPiiDetectionGuardrailTest {
 
     @Test
     void input_failure_message_should_list_detected_types() {
-        InputGuardrailResult result = guardrail.validateInput(
-                UserMessage.from("Email me at test@example.com"));
+        InputGuardrailResult result = guardrail.validateInput(UserMessage.from("Email me at test@example.com"));
         assertThat(result.failures()).isNotEmpty();
         assertThat(result.failures().get(0).message()).contains("EMAIL");
     }
 
     @Test
     void output_failure_message_should_list_detected_types() {
-        OutputGuardrailResult result = guardrail.validateOutput(
-                AiMessage.from("The SSN is 123-45-6789"));
+        OutputGuardrailResult result = guardrail.validateOutput(AiMessage.from("The SSN is 123-45-6789"));
         assertThat(result.failures()).isNotEmpty();
         assertThat(result.failures().get(0).message()).contains("SSN");
     }
@@ -497,8 +471,7 @@ class PatternBasedPiiDetectionGuardrailTest {
             }
         };
 
-        InputGuardrailResult result = custom.validateInput(
-                UserMessage.from("My email is x@y.com"));
+        InputGuardrailResult result = custom.validateInput(UserMessage.from("My email is x@y.com"));
         assertThat(result.failures().get(0).message()).startsWith("Custom input block:");
     }
 
@@ -511,8 +484,7 @@ class PatternBasedPiiDetectionGuardrailTest {
             }
         };
 
-        OutputGuardrailResult result = custom.validateOutput(
-                AiMessage.from("SSN is 123-45-6789"));
+        OutputGuardrailResult result = custom.validateOutput(AiMessage.from("SSN is 123-45-6789"));
         assertThat(result.failures().get(0).message()).startsWith("Custom output block:");
     }
 
@@ -520,8 +492,7 @@ class PatternBasedPiiDetectionGuardrailTest {
 
     @Test
     void should_report_multiple_pii_types_in_failure_message() {
-        InputGuardrailResult result = guardrail.validateInput(
-                UserMessage.from("Email: a@b.com, SSN: 123-45-6789"));
+        InputGuardrailResult result = guardrail.validateInput(UserMessage.from("Email: a@b.com, SSN: 123-45-6789"));
         assertThat(result).extracting(InputGuardrailResult::result).isEqualTo(Result.FATAL);
         String failureMessage = result.failures().get(0).message();
         assertThat(failureMessage).contains("EMAIL");
