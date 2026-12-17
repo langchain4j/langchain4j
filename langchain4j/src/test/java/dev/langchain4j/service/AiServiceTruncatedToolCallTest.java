@@ -499,8 +499,8 @@ class AiServiceTruncatedToolCallTest {
                 .arguments("{\"arg0\": \"/var\"}")
                 .build();
         TokenStreamAssistant assistant = AiServices.builder(TokenStreamAssistant.class)
-                .streamingChatModel(MockStreamingChatModel.thatResponds(AiMessage.from(PURGE_TMP, purgeVar))
-                        .thenResponds("done"))
+                .streamingChatModel(
+                        MockStreamingChatModel.thatResponds(AiMessage.from(PURGE_TMP, purgeVar)).thenResponds("done"))
                 .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
                 .tools(tools)
                 .executeToolsConcurrently(Runnable::run)
@@ -526,8 +526,8 @@ class AiServiceTruncatedToolCallTest {
                 .arguments("{\"arg0\": \"/var\"}")
                 .build();
         ReactiveAssistant assistant = AiServices.builder(ReactiveAssistant.class)
-                .streamingChatModel(MockStreamingChatModel.thatResponds(AiMessage.from(PURGE_TMP, purgeVar))
-                        .thenResponds("done"))
+                .streamingChatModel(
+                        MockStreamingChatModel.thatResponds(AiMessage.from(PURGE_TMP, purgeVar)).thenResponds("done"))
                 .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
                 .tools(tools)
                 .build();
@@ -764,8 +764,7 @@ class AiServiceTruncatedToolCallTest {
                 .contains("rolled back because tool 'block' failed");
     }
 
-    // Scenario: compensation is on, the response holds a complete tool call whose tool takes a while, on a thread of
-    // its
+    // Scenario: compensation is on, the response holds a complete tool call whose tool takes a while, on a thread of its
     // own, and then a tool call cut off by the output token limit.
     // Expected: the caller gets the failure only once the tool has finished and has been rolled back.
     @ParameterizedTest
