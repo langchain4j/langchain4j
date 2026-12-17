@@ -32,6 +32,8 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class ToolSpecificationHelperTest {
 
@@ -2061,6 +2063,28 @@ class ToolSpecificationHelperTest {
         assertThat(JsonSchemaElementUtils.toMap(enabled))
                 .containsEntry("type", "boolean")
                 .containsEntry("enum", List.of(true));
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {"integer | [1, 1.5]", "number | [0.5, \"unexpected\"]", "boolean | [true, null]", "number | 0.5"})
+    void invalidPrimitiveEnumIsOmittedWithoutNarrowingTheSchema(String type, String enumJson) {
+        String schema = """
+                {
+                  "type": "object",
+                  "properties": {
+                    "param": {"type": "%s", "enum": %s, "description": "A parameter"}
+                  }
+                }
+                """.formatted(type, enumJson);
+
+        JsonSchemaElement param = property(tool("invalid_enum", schema), "param");
+
+        assertThat(JsonSchemaElementUtils.toMap(param))
+                .containsEntry("type", type)
+                .containsEntry("description", "A parameter")
+                .doesNotContainKey("enum");
     }
 
     @Test

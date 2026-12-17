@@ -26,6 +26,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -41,6 +43,22 @@ class ToolSpecificationHelper {
     private static final int SCHEMA_NODE_SIZE = 20;
     private static final int MAX_NESTED_REFS = 64;
     private static final int MAX_INLINING_DEPTH = 500;
+
+    private static <T> void applyTypedEnum(
+            Map<String, Object> node,
+            String nodeType,
+            Class<T> valueClass,
+            Predicate<Object> fitsType,
+            Consumer<List<T>> setEnumValues) {
+        if (!node.containsKey("enum")) {
+            return;
+        }
+        if (node.get("enum") instanceof List<?> values && values.stream().allMatch(fitsType)) {
+            setEnumValues.accept(values.stream().map(valueClass::cast).toList());
+        } else {
+            log.warn("Ignoring MCP tool schema enum: expected an array of values of type '{}'", nodeType);
+        }
+    }
 
     /**
      * Converts the 'tools' element from a ListToolsResult MCP message
@@ -246,36 +264,22 @@ class ToolSpecificationHelper {
                 }
             } else if (nodeType.equals("number")) {
                 JsonNumberSchema.Builder builder = JsonNumberSchema.builder();
-                if (node.get("enum") instanceof List<?> values) {
-                    builder.enumValues(values.stream()
-                            .filter(Number.class::isInstance)
-                            .map(Number.class::cast)
-                            .toList());
-                }
+                applyTypedEnum(node, nodeType, Number.class, Number.class::isInstance, builder::enumValues);
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
                 return builder.build();
             } else if (nodeType.equals("integer")) {
                 JsonIntegerSchema.Builder builder = JsonIntegerSchema.builder();
-                if (node.get("enum") instanceof List<?> values) {
-                    builder.enumValues(values.stream()
-                            .filter(JsonSchemaElementJsonUtils::isIntegerValue)
-                            .map(Number.class::cast)
-                            .toList());
-                }
+                applyTypedEnum(
+                        node, nodeType, Number.class, JsonSchemaElementJsonUtils::isIntegerValue, builder::enumValues);
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
                 return builder.build();
             } else if (nodeType.equals("boolean")) {
                 JsonBooleanSchema.Builder builder = JsonBooleanSchema.builder();
-                if (node.get("enum") instanceof List<?> values) {
-                    builder.enumValues(values.stream()
-                            .filter(Boolean.class::isInstance)
-                            .map(Boolean.class::cast)
-                            .toList());
-                }
+                applyTypedEnum(node, nodeType, Boolean.class, Boolean.class::isInstance, builder::enumValues);
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
