@@ -1,16 +1,19 @@
 package dev.langchain4j.model.chat.request.json;
 
-import static dev.langchain4j.internal.Utils.copy;
+import static dev.langchain4j.internal.Exceptions.illegalArgument;
 import static dev.langchain4j.internal.Utils.quoted;
 
 import dev.langchain4j.Experimental;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
 public class JsonIntegerSchema implements JsonSchemaElement {
 
     private final String description;
-    private final List<Number> enumValues;
+    private final List<Long> enumValues;
 
     public JsonIntegerSchema() {
         this.description = null;
@@ -19,7 +22,7 @@ public class JsonIntegerSchema implements JsonSchemaElement {
 
     public JsonIntegerSchema(Builder builder) {
         this.description = builder.description;
-        this.enumValues = copy(builder.enumValues);
+        this.enumValues = toLongValues(builder.enumValues);
     }
 
     @Override
@@ -32,8 +35,31 @@ public class JsonIntegerSchema implements JsonSchemaElement {
      * or an empty list when any value of this type is allowed.
      */
     @Experimental
-    public List<Number> enumValues() {
+    public List<Long> enumValues() {
         return enumValues;
+    }
+
+    private static List<Long> toLongValues(List<? extends Number> values) {
+        if (values == null) {
+            return List.of();
+        }
+        List<Long> longValues = new ArrayList<>(values.size());
+        for (Number value : values) {
+            longValues.add(toLongValue(value));
+        }
+        return Collections.unmodifiableList(longValues);
+    }
+
+    private static Long toLongValue(Number value) {
+        if (value instanceof Long || value instanceof Integer || value instanceof Short || value instanceof Byte) {
+            return value.longValue();
+        }
+        try {
+            return new BigDecimal(String.valueOf(value)).longValueExact();
+        } catch (NumberFormatException | ArithmeticException e) {
+            throw illegalArgument(
+                    "JsonIntegerSchema enum value %s is not a whole number in the range of long", value);
+        }
     }
 
     public static Builder builder() {
@@ -47,7 +73,8 @@ public class JsonIntegerSchema implements JsonSchemaElement {
 
         /**
          * Limits this element to the given values (the JSON Schema {@code enum} keyword).
-         * The values should be whole numbers; they are not checked.
+         * Each value must be a whole number in the range of {@code long}, for example {@code 1} or {@code 2.0};
+         * it is stored as a {@link Long}. Otherwise {@link #build()} throws an {@link IllegalArgumentException}.
          * When not set, or set to an empty list, any value of this type is allowed.
          *
          * @param enumValues the allowed values

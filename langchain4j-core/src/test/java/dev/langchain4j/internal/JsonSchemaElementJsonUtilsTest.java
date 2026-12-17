@@ -15,6 +15,7 @@ import dev.langchain4j.model.chat.request.json.JsonRawSchema;
 import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
+import java.math.BigInteger;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -385,17 +386,33 @@ class JsonSchemaElementJsonUtilsTest {
     // ---- enum type validation ----
 
     @Test
+    void should_read_whole_integer_enum_values_as_longs() {
+        Map<String, Object> schema = Map.of("type", "integer", "enum", List.of(1, 2.0, 3L));
+
+        assertThat(JsonSchemaElementJsonUtils.fromMap(schema))
+                .isEqualTo(JsonIntegerSchema.builder().enumValues(List.of(1L, 2L, 3L)).build());
+    }
+
+    @Test
+    void should_keep_integer_enum_outside_long_range_as_raw_schema() {
+        Map<String, Object> schema =
+                Map.of("type", "integer", "enum", List.of(1, new BigInteger("9223372036854775808")));
+
+        assertThat(JsonSchemaElementJsonUtils.fromMap(schema)).isInstanceOf(JsonRawSchema.class);
+    }
+
+    @Test
     void should_round_trip_typed_primitive_enums() {
-        Map<String, Object> integer = Map.of("type", "integer", "enum", List.of(1, 2));
+        Map<String, Object> integer = Map.of("type", "integer", "enum", List.of(1L, 2L));
         Map<String, Object> number = Map.of("type", "number", "enum", List.of(0.25, 0.5));
         Map<String, Object> bool = Map.of("type", "boolean", "enum", List.of(true));
 
         assertThat(JsonSchemaElementJsonUtils.fromMap(integer))
-                .isInstanceOf(dev.langchain4j.model.chat.request.json.JsonIntegerSchema.class);
+                .isInstanceOf(JsonIntegerSchema.class);
         assertThat(JsonSchemaElementJsonUtils.fromMap(number))
-                .isInstanceOf(dev.langchain4j.model.chat.request.json.JsonNumberSchema.class);
+                .isInstanceOf(JsonNumberSchema.class);
         assertThat(JsonSchemaElementJsonUtils.fromMap(bool))
-                .isInstanceOf(dev.langchain4j.model.chat.request.json.JsonBooleanSchema.class);
+                .isInstanceOf(JsonBooleanSchema.class);
         for (Map<String, Object> schema : List.of(integer, number, bool)) {
             assertThat(JsonSchemaElementJsonUtils.toMap(JsonSchemaElementJsonUtils.fromMap(schema)))
                     .isEqualTo(schema);

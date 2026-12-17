@@ -7,6 +7,7 @@ import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.agent.tool.ToolSpecifications;
 import dev.langchain4j.model.chat.request.json.JsonArraySchema;
+import dev.langchain4j.model.chat.request.json.JsonIntegerSchema;
 import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonRawSchema;
@@ -367,7 +368,7 @@ class FunctionMapperTest {
         JsonObjectSchema parameters = JsonObjectSchema.builder()
                 .addProperty(
                         "count",
-                        dev.langchain4j.model.chat.request.json.JsonIntegerSchema.builder()
+                        JsonIntegerSchema.builder()
                                 .enumValues(List.of(2, 4))
                                 .build())
                 .build();
@@ -377,7 +378,7 @@ class FunctionMapperTest {
         assertThat((Map<String, Object>)
                         propertiesOf(declaration.parametersJsonSchema()).get("count"))
                 .containsEntry("type", "integer")
-                .containsEntry("enum", List.of(2, 4));
+                .containsEntry("enum", List.of(2L, 4L));
     }
 
     @Test

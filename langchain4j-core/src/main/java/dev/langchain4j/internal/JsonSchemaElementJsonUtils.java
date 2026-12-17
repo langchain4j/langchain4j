@@ -100,13 +100,18 @@ public class JsonSchemaElementJsonUtils {
         throw new IllegalArgumentException("Unknown JsonSchemaElement type: " + element.getClass());
     }
 
+    /**
+     * Returns whether the value is a whole number in the range of {@code long} (for example {@code 1} or
+     * {@code 2.0}), so that it can be used as an enum value of a {@link JsonIntegerSchema}.
+     */
     public static boolean isIntegerValue(Object value) {
         if (!(value instanceof Number number)) {
             return false;
         }
         try {
-            return new BigDecimal(number.toString()).stripTrailingZeros().scale() <= 0;
-        } catch (NumberFormatException e) {
+            new BigDecimal(number.toString()).longValueExact();
+            return true;
+        } catch (NumberFormatException | ArithmeticException e) {
             return false;
         }
     }

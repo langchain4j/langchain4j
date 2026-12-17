@@ -2030,7 +2030,7 @@ class ToolSpecificationHelperTest {
         // the path used when sending the tool to the model must still carry type and enum
         assertThat(JsonSchemaElementUtils.toMap(shift))
                 .containsEntry("type", "integer")
-                .containsEntry("enum", List.of(1, 2, 3))
+                .containsEntry("enum", List.of(1L, 2L, 3L))
                 .containsEntry("description", "Shift number")
                 .doesNotContainKeys("examples", "x-doc-note");
     }
@@ -2059,7 +2059,13 @@ class ToolSpecificationHelperTest {
     @ParameterizedTest
     @CsvSource(
             delimiter = '|',
-            value = {"integer | [1, 1.5]", "number | [0.5, \"unexpected\"]", "boolean | [true, null]", "number | 0.5"})
+            value = {
+                "integer | [1, 1.5]",
+                "integer | [1, 9223372036854775808]",
+                "number | [0.5, \"unexpected\"]",
+                "boolean | [true, null]",
+                "number | 0.5"
+            })
     void invalidPrimitiveEnumIsOmittedWithoutNarrowingTheSchema(String type, String enumJson) {
         String schema = """
                 {
@@ -2084,8 +2090,8 @@ class ToolSpecificationHelperTest {
         Map<String, Object> mapped = JsonSchemaElementUtils.toMap(shift, true, false);
 
         assertThat((String[]) mapped.get("type")).containsExactly("integer", "null");
-        assertThat(mapped).containsEntry("enum", Arrays.asList(1, 2, 3, null));
-        assertThat(JsonSchemaElementUtils.toMap(shift, true, true)).containsEntry("enum", List.of(1, 2, 3));
+        assertThat(mapped).containsEntry("enum", Arrays.asList(1L, 2L, 3L, null));
+        assertThat(JsonSchemaElementUtils.toMap(shift, true, true)).containsEntry("enum", List.of(1L, 2L, 3L));
     }
 
     @Test
