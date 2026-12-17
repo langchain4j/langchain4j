@@ -3,6 +3,8 @@ package dev.langchain4j.agentic.checkpoints;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
@@ -18,6 +20,7 @@ import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
 import dev.langchain4j.agentic.scope.AgenticScopeKey;
+import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
@@ -123,6 +126,45 @@ class AgenticScopeChatMemoryRecordTest {
                 .findFirst()
                 .orElseThrow()
                 .id();
+    }
+
+    public static class ClockTool {
+
+        private final Assistant clock;
+
+        ClockTool(Assistant clock) {
+            this.clock = clock;
+        }
+
+        @Tool
+        public String time() {
+            return clock.answer("clock", "private question of the clock");
+        }
+    }
+
+    @Test
+    void conversation_of_an_agent_called_by_a_tool_is_not_recorded_in_the_scope_of_the_caller() {
+        Assistant clock = assistant(
+                "clock", MockChatModel.thatResponds("It is noon"), memoryId -> MessageWindowChatMemory.withMaxMessages(10));
+        Assistant assistant = AgenticServices.agentBuilder(Assistant.class)
+                .name("assistant")
+                .chatModel(MockChatModel.thatResponds(
+                        AiMessage.from(ToolExecutionRequest.builder()
+                                .id("1")
+                                .name("time")
+                                .arguments("{}")
+                                .build()),
+                        AiMessage.from("it is noon")))
+                .chatMemoryProvider(memoryId -> MessageWindowChatMemory.withMaxMessages(10))
+                .tools(new ClockTool(clock))
+                .build();
+        Conversation conversation = conversationWith(assistant, new InMemoryAgenticScopeStore());
+
+        assertThat(conversation.ask(MEMORY_ID, "what time is it?")).isEqualTo("it is noon");
+
+        DefaultAgenticScope scope = (DefaultAgenticScope) conversation.getAgenticScope(MEMORY_ID);
+        assertThat(scope.recordedChatMemory("assistant$0")).isNotNull();
+        assertThat(AgenticScopeSerializer.toJson(scope)).doesNotContain("private question of the clock");
     }
 
     // ── Chat memories that outlive the JVM ──

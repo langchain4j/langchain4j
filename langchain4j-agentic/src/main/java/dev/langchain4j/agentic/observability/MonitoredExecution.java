@@ -116,11 +116,17 @@ public class MonitoredExecution {
 
     private void addNestedInvocation(AgentInstance agent, AgentInvocation newInvocation) {
         String parentId = agent.parent().agentId();
-        AgentInvocation parentInvocation = ongoingInvocations.get(parentId);
-        if (parentInvocation == null) {
-            // the retry of an asynchronous agent is invoked after its parent completed: it is nested under the last
-            // invocation of that parent
-            parentInvocation = latestInvocationOf(topLevelInvocations, parentId);
+        AgentInvocation parentInvocation = null;
+        // the retry of an asynchronous agent is invoked after its parent completed: it is nested under the last
+        // invocation of that parent. An asynchronous agent invoked again when its scope is resumed, whose parent is
+        // not invoked again, is nested under the closest ancestor that was.
+        for (AgentInstance ancestor = agent.parent();
+                ancestor != null && parentInvocation == null;
+                ancestor = ancestor.parent()) {
+            parentInvocation = ongoingInvocations.get(ancestor.agentId());
+            if (parentInvocation == null) {
+                parentInvocation = latestInvocationOf(topLevelInvocations, ancestor.agentId());
+            }
         }
         if (parentInvocation == null) {
             throw new IllegalStateException("No ongoing parent invocation found for agent ID: " + parentId);

@@ -380,6 +380,42 @@ class AsyncInvocationReplayTest {
         assertThat(invoked).containsExactly("b", "a(one)");
     }
 
+    @Test
+    void asynchronous_agent_of_a_nested_system_is_invoked_again_with_an_agent_monitor() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+        Predicate<AgenticScopeCheckpoint> submission = checkpoint -> "a".equals(checkpoint.agentName());
+        parallelWithANestedAsyncAgent(
+                        this::awaitRelease,
+                        () -> await().atMost(10, SECONDS)
+                                .until(() -> store.checkpoints(KEY).stream().anyMatch(submission)),
+                        store)
+                .run(MEMORY_ID, "one");
+        AgenticScopeCheckpoint submitted =
+                store.checkpoints(KEY).stream().filter(submission).findFirst().orElseThrow();
+        InMemoryAgenticScopeStore afterTheCrash = new InMemoryAgenticScopeStore();
+        afterTheCrash.saveCheckpoint(
+                KEY, submitted, store.loadCheckpoint(KEY, submitted.id()).orElseThrow());
+
+        // the agent of the first run is still blocked: the restarted system records its invocations apart
+        List<String> invokedAfterTheCrash = new CopyOnWriteArrayList<>();
+        AgentMonitor monitor = new AgentMonitor();
+        Workflow restarted = AgenticServices.parallelBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.sequenceBuilder()
+                                .subAgents(new AsyncAgent(invokedAfterTheCrash, () -> {}))
+                                .build(),
+                        AgenticServices.agentAction(scope -> invokedAfterTheCrash.add("b")))
+                .output(scope -> "done")
+                .agenticScopeStore(afterTheCrash)
+                .listener(monitor)
+                .build();
+
+        assertThat(restarted.run(MEMORY_ID, "one")).isEqualTo("done");
+        await().atMost(10, SECONDS).until(() -> invokedAfterTheCrash.contains("a(one)"));
+        assertThat(invokedAfterTheCrash).containsExactlyInAnyOrder("a(one)", "b");
+        await().atMost(10, SECONDS).until(() -> monitor.successfulExecutions().size() == 1);
+    }
+
     /** An asynchronous agent that reads the scope itself, so that its record has no arguments. */
     private Object readingTheScope(String name, Runnable beforeCompleting) {
         return AgenticServices.<Object>nonAiAgentBuilder(scope -> {

@@ -663,8 +663,8 @@ public class DefaultAgenticScope implements AgenticScope {
      * the agentic system by one of them, which the call returned without noticing, is notified to the listener.
      */
     public void rootCallEnded(AgenticScopeRegistry registry, AgentListener agentListener, boolean failed) {
-        rootCallRunning = false;
-        // ensure that all pending streaming and deferred responses are completed before ending the root call
+        // ensure that all pending streaming and deferred responses are completed before ending the root call, which
+        // keeps running until then, so that the scope is not rolled back while the call waits for them
         List<String> stillRunning = new ArrayList<>();
         Map.copyOf(state).forEach((key, value) -> {
             if (value instanceof AsyncResponse<?> unread) {
@@ -682,6 +682,7 @@ public class DefaultAgenticScope implements AgenticScope {
                     memoryId,
                     stillRunning);
         }
+        rootCallRunning = false;
 
         if (kind == Kind.EPHEMERAL) {
             // Ephemeral agenticScope are for single-use and can be evicted immediately

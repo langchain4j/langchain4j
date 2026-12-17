@@ -8,6 +8,7 @@ import static org.awaitility.Awaitility.await;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
+import dev.langchain4j.agentic.internal.PendingResponse;
 import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
@@ -23,6 +24,7 @@ import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -114,6 +116,51 @@ class AgenticScopeRollbackTest {
                 .map(checkpoint -> checkpoint.id() + " " + checkpoint.event()
                         + (checkpoint.agentName() == null ? "" : " " + checkpoint.agentName()))
                 .toList();
+    }
+
+    @Test
+    void rollback_is_refused_while_the_call_waits_for_a_pending_response_before_it_returns() throws Exception {
+        PendingResponse<String> approval = new PendingResponse<>("approval");
+        AtomicReference<AgenticScope> scopeOfTheCall = new AtomicReference<>();
+        Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(AgenticServices.humanInTheLoopBuilder()
+                        .description("Requests an approval")
+                        .outputKey("approval")
+                        .responseProvider(scope -> {
+                            scopeOfTheCall.set(scope);
+                            return approval;
+                        })
+                        .build())
+                .output(scope -> "done")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        AtomicReference<String> result = new AtomicReference<>();
+        Thread caller = new Thread(() -> result.set(workflow.run(MEMORY_ID, "one")));
+        caller.setDaemon(true);
+        caller.start();
+        try {
+            await().atMost(5, SECONDS).until(() -> caller.getState() == Thread.State.WAITING
+                    && Arrays.stream(caller.getStackTrace())
+                            .anyMatch(frame -> frame.getMethodName().equals("rootCallEnded")));
+            AgenticScope scope = scopeOfTheCall.get();
+            long afterTheRequest = scope.history().stream()
+                    .filter(checkpoint -> checkpoint.event() == Event.AGENT_COMPLETED)
+                    .findFirst()
+                    .orElseThrow()
+                    .id();
+
+            assertThatThrownBy(() -> scope.rollback(afterTheRequest))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("while a call of the root agent is running on it");
+
+            approval.complete("yes");
+            caller.join(5_000);
+            assertThat(result.get()).isEqualTo("done");
+            scope.rollback(afterTheRequest);
+        } finally {
+            approval.complete("cleanup");
+            caller.join(5_000);
+        }
     }
 
     @Test

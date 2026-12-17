@@ -343,6 +343,9 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
         Map<?, ?> managedParameters = event.invocationContext().managedParameters();
         Object chatMemoryId = event.invocationContext().chatMemoryId();
         if (managedParameters == null
+                // an agent called by a tool of an agent of the scope sees that scope, but is not one of its agents
+                || !(managedParameters.get(AgentModelResponse.class) instanceof AgentModelResponse modelResponse)
+                || !modelResponse.isOwnedBy(this)
                 || !(managedParameters.get(AgenticScope.class) instanceof DefaultAgenticScope agenticScope)
                 || !agenticScope.recordsChatMemories()
                 || (ChatMemoryService.DEFAULT.equals(chatMemoryId) && !keepsAChatMemoryForEachScope())) {
