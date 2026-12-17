@@ -320,7 +320,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
         } else {
             assertThat(httpRequests.get(1).body())
                     .doesNotContain(jsonify(thinking1))
-                    .doesNotContain(jsonify(signature1));
+                    .contains(jsonify(signature1)); // thought signatures are always sent back
         }
 
         if (sendThinking) {
@@ -328,7 +328,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
         } else {
             assertThat(httpRequests.get(3).body())
                     .doesNotContain(jsonify(thinking2))
-                    .doesNotContain(jsonify(signature2));
+                    .contains(jsonify(signature2)); // thought signatures are always sent back
         }
     }
 

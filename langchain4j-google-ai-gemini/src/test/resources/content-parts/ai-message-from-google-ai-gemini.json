@@ -1,0 +1,66 @@
+{
+  "text": "The user wants the weather in two cities.\n\nChecking Paris and Tokyo.",
+  "toolExecutionRequests": [
+    {
+      "id": "call-1",
+      "name": "get_weather",
+      "arguments": "{\"city\":\"Paris\",\"days\":2}"
+    },
+    {
+      "name": "get_weather",
+      "arguments": "{\"city\":\"Tokyo\",\"days\":2}"
+    }
+  ],
+  "attributes": {
+    "content_parts": [
+      {
+        "text": "The user wants the weather in two cities.",
+        "thought": true,
+        "thoughtSignature": "c2lnLXRob3VnaHQ="
+      },
+      {
+        "text": "Checking Paris and Tokyo."
+      },
+      {
+        "functionCall": {
+          "id": "call-1",
+          "name": "get_weather",
+          "args": {
+            "city": "Paris",
+            "days": 2
+          }
+        },
+        "thoughtSignature": "c2lnLWNhbGwtMQ=="
+      },
+      {
+        "functionCall": {
+          "name": "get_weather",
+          "args": {
+            "city": "Tokyo",
+            "days": 2
+          }
+        }
+      },
+      {
+        "toolCall": {
+          "id": "srv-1",
+          "toolType": "GOOGLE_SEARCH",
+          "args": {
+            "query": "weather"
+          }
+        },
+        "thoughtSignature": "c2lnLXNlcnZlcg=="
+      },
+      {
+        "toolResponse": {
+          "id": "srv-1",
+          "toolType": "GOOGLE_SEARCH",
+          "response": {
+            "ok": true
+          }
+        }
+      }
+    ]
+  },
+  "type": "AI"
+}

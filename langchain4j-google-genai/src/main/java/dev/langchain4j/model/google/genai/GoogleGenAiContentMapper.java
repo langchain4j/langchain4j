@@ -4,7 +4,10 @@ import static dev.langchain4j.data.message.AiMessage.GENERATED_AUDIO_KEY;
 import static dev.langchain4j.data.message.AiMessage.GENERATED_IMAGES_KEY;
 import static dev.langchain4j.internal.Exceptions.illegalArgument;
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
+import static java.util.Collections.unmodifiableList;
+import static java.util.Collections.unmodifiableMap;
 
 import com.google.genai.types.Blob;
 import com.google.genai.types.Candidate;
@@ -40,13 +43,16 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 
 class GoogleGenAiContentMapper {
 
@@ -125,6 +131,14 @@ class GoogleGenAiContentMapper {
     // Built-in tool calls and responses, executed code and its result, as JSON in the order they were received.
     static final String SERVER_SIDE_TOOL_PARTS_KEY =
             "server_side_tool_parts"; // do not change, will break backward compatibility!
+
+    /**
+     * Every part of the response, in order, exactly as returned by Gemini (as plain maps with the field names of the
+     * API). Gemini needs each thought signature back in the part that carried it, so these parts are sent back as
+     * they are, as long as the text, thinking and tool calls of the message were not changed. The same attribute, in
+     * the same format, is used by {@code langchain4j-google-ai-gemini}.
+     */
+    static final String CONTENT_PARTS_KEY = "content_parts"; // do not change, will break backward compatibility!
 
     static Content toSystemInstruction(List<ChatMessage> messages) {
         String systemInstructions = messages.stream()
@@ -218,6 +232,10 @@ class GoogleGenAiContentMapper {
             return Content.builder().role(USER_ROLE).parts(toParts(userMessage)).build();
 
         } else if (message instanceof AiMessage aiMsg) {
+            List<Part> contentParts = unchangedContentParts(aiMsg, sendThinking);
+            if (contentParts != null) {
+                return Content.builder().role(MODEL_ROLE).parts(contentParts).build();
+            }
             List<Part> parts = new ArrayList<>();
             if (sendThinking && !isNullOrEmpty(aiMsg.thinking())) {
                 parts.add(Part.builder().text(aiMsg.thinking()).thought(true).build());
@@ -441,7 +459,7 @@ class GoogleGenAiContentMapper {
         if (!attributes.isEmpty()) {
             aiMessageBuilder.attributes(attributes);
         }
-        AiMessage aiMessage = aiMessageBuilder.build();
+        AiMessage aiMessage = withContentParts(aiMessageBuilder.build(), toPartMaps(content), returnThinking);
 
         FinishReason finishReason = !toolRequests.isEmpty()
                 ? FinishReason.TOOL_EXECUTION
@@ -458,6 +476,260 @@ class GoogleGenAiContentMapper {
                 .build();
 
         return ChatResponse.builder().aiMessage(aiMessage).metadata(metadata).build();
+    }
+
+    static List<Map<String, Object>> toPartMaps(GenerateContentResponse response) {
+        return toPartMaps(response.candidates()
+                .flatMap(candidates -> candidates.stream().findFirst())
+                .flatMap(Candidate::content)
+                .orElse(null));
+    }
+
+    private static List<Map<String, Object>> toPartMaps(@Nullable Content content) {
+        if (content == null) {
+            return List.of();
+        }
+        List<Map<String, Object>> partMaps = new ArrayList<>();
+        for (Part part : content.parts().orElse(List.of())) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> partMap = Json.fromJson(part.toJson(), Map.class);
+            partMaps.add(partMap);
+        }
+        return partMaps;
+    }
+
+    /**
+     * Adds the parts of the response to the message (see {@link #CONTENT_PARTS_KEY}) when at least one of them carries
+     * a thought signature, which Gemini needs back. The text of thought parts is left out unless
+     * {@code returnThinking} is {@code true}.
+     */
+    static AiMessage withContentParts(AiMessage aiMessage, List<Map<String, Object>> partMaps, boolean returnThinking) {
+        if (partMaps.stream().noneMatch(GoogleGenAiContentMapper::hasThoughtSignature)) {
+            return aiMessage;
+        }
+        Map<String, Object> attributes = new HashMap<>(aiMessage.attributes());
+        attributes.put(CONTENT_PARTS_KEY, toUnmodifiable(withoutThoughtText(partMaps, returnThinking)));
+        return aiMessage.toBuilder().attributes(attributes).build();
+    }
+
+    private static boolean hasThoughtSignature(@Nullable Map<String, Object> partMap) {
+        return partMap != null && partMap.get("thoughtSignature") != null;
+    }
+
+    /**
+     * Removes the text of thought parts, unless {@code keepThoughtText} is {@code true}. A thought part that carries a
+     * thought signature stays in its position with an empty text; other thought parts are left out.
+     */
+    private static List<Map<String, Object>> withoutThoughtText(
+            List<Map<String, Object>> partMaps, boolean keepThoughtText) {
+        if (keepThoughtText) {
+            return partMaps;
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map<String, Object> partMap : partMaps) {
+            if (partMap == null || !Boolean.TRUE.equals(partMap.get("thought"))) {
+                result.add(partMap);
+            } else if (hasThoughtSignature(partMap)) {
+                Map<String, Object> withoutText = new LinkedHashMap<>(partMap);
+                withoutText.put("text", "");
+                result.add(withoutText);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Returns the stored parts of the message (see {@link #CONTENT_PARTS_KEY}) ready to be sent back, or {@code null}
+     * when the message has no usable stored parts or was changed after it was received.
+     */
+    private static @Nullable List<Part> unchangedContentParts(AiMessage aiMessage, boolean sendThinking) {
+        if (!(aiMessage.attributes().get(CONTENT_PARTS_KEY) instanceof List<?> list) || list.isEmpty()) {
+            return null;
+        }
+        // a snapshot, so that the checked parts are the sent parts
+        List<?> snapshot = (List<?>) toUnmodifiable(list);
+        List<Map<String, Object>> partMaps = new ArrayList<>();
+        List<Part> parts = new ArrayList<>();
+        try {
+            for (Object element : snapshot) {
+                if (!(element instanceof Map<?, ?> map) || !hasExpectedTypes(map)) {
+                    return null;
+                }
+                @SuppressWarnings("unchecked")
+                Map<String, Object> partMap = (Map<String, Object>) map;
+                partMaps.add(partMap);
+                parts.add(toPart(partMap));
+            }
+            if (!isUnchanged(aiMessage, parts)) {
+                return null;
+            }
+            List<Part> result = new ArrayList<>();
+            for (Map<String, Object> partMap :
+                    withoutThoughtText(withToolCallIds(partMaps, aiMessage.toolExecutionRequests()), sendThinking)) {
+                result.add(toPart(partMap));
+            }
+            return result;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static Part toPart(Map<String, Object> partMap) {
+        return Part.fromJson(Json.toJson(partMap));
+    }
+
+    private static boolean hasExpectedTypes(Map<?, ?> partMap) {
+        for (Map.Entry<?, ?> entry : partMap.entrySet()) {
+            if (!(entry.getKey() instanceof String key)) {
+                return false;
+            }
+            Object value = entry.getValue();
+            boolean expected =
+                    switch (key) {
+                        case "text", "thoughtSignature" -> value instanceof String;
+                        case "thought" -> value instanceof Boolean;
+                        case "functionCall" -> value instanceof Map<?, ?> functionCall
+                                && functionCall.get("name") instanceof String
+                                && (functionCall.get("id") == null || functionCall.get("id") instanceof String)
+                                && (functionCall.get("args") == null || functionCall.get("args") instanceof Map);
+                        default -> true;
+                    };
+            if (!expected) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Gives each stored function call without an id the id of the matching tool request of the message (Gemini does
+     * not always send ids, and an id is then generated), so that the call and its result carry the same id.
+     */
+    private static List<Map<String, Object>> withToolCallIds(
+            List<Map<String, Object>> partMaps, List<ToolExecutionRequest> toolExecutionRequests) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        int toolCallIndex = 0;
+        for (Map<String, Object> partMap : partMaps) {
+            if (partMap.get("functionCall") instanceof Map<?, ?> functionCall) {
+                String id = toolExecutionRequests.get(toolCallIndex++).id();
+                if (functionCall.get("id") == null && id != null) {
+                    Map<Object, Object> withId = new LinkedHashMap<>(functionCall);
+                    withId.put("id", id);
+                    Map<String, Object> partWithId = new LinkedHashMap<>(partMap);
+                    partWithId.put("functionCall", withId);
+                    result.add(partWithId);
+                    continue;
+                }
+            }
+            result.add(partMap);
+        }
+        return result;
+    }
+
+    /**
+     * Checks that the text, thinking and tool calls of the message are still what the stored parts give. The text
+     * and thinking are compared with every way a response could have been mapped: with or without the code execution
+     * output, with or without the thinking, and as {@code langchain4j-google-ai-gemini} maps them. Line breaks are
+     * ignored, because they depend on how the parts were joined: in one response or in a stream, and by which module.
+     */
+    private static boolean isUnchanged(AiMessage aiMessage, List<Part> parts) {
+        List<FunctionCall> functionCalls =
+                parts.stream().flatMap(part -> part.functionCall().stream()).toList();
+        if (!haveSameToolCalls(aiMessage.toolExecutionRequests(), functionCalls)) {
+            return false;
+        }
+        GenerateContentResponse response = GenerateContentResponse.builder()
+                .candidates(Candidate.builder()
+                        .content(Content.builder().role(MODEL_ROLE).parts(parts).build())
+                        .build())
+                .build();
+        for (boolean includeCodeExecutionOutput : new boolean[] {false, true}) {
+            for (boolean returnThinking : new boolean[] {false, true}) {
+                AiMessage fromResponse = toChatResponse(response, null, returnThinking, includeCodeExecutionOutput)
+                        .aiMessage();
+                if (hasSameTextAndThinking(aiMessage, fromResponse.text(), fromResponse.thinking())) {
+                    return true;
+                }
+            }
+        }
+        return isUnchangedAsMappedByGoogleAiGemini(aiMessage, parts);
+    }
+
+    private static boolean isUnchangedAsMappedByGoogleAiGemini(AiMessage aiMessage, List<Part> parts) {
+        List<String> texts = new ArrayList<>();
+        List<String> thoughts = new ArrayList<>();
+        List<String> textsAndThoughts = new ArrayList<>();
+        for (Part part : parts) {
+            String text = part.text().orElse("");
+            if (text.isEmpty()) {
+                continue;
+            }
+            (part.thought().orElse(false) ? thoughts : texts).add(text);
+            textsAndThoughts.add(text);
+        }
+        String text = emptyToNull(String.join("\n\n", texts));
+        String thinking = emptyToNull(String.join("\n\n", thoughts));
+        return hasSameTextAndThinking(aiMessage, text, thinking)
+                || hasSameTextAndThinking(aiMessage, text, null)
+                || hasSameTextAndThinking(aiMessage, emptyToNull(String.join("\n\n", textsAndThoughts)), null);
+    }
+
+    private static boolean hasSameTextAndThinking(
+            AiMessage aiMessage, @Nullable String text, @Nullable String thinking) {
+        return Objects.equals(withoutLineBreaks(aiMessage.text()), withoutLineBreaks(text))
+                && Objects.equals(withoutLineBreaks(aiMessage.thinking()), withoutLineBreaks(thinking));
+    }
+
+    private static @Nullable String withoutLineBreaks(@Nullable String text) {
+        return emptyToNull(text == null ? null : text.replace("\n", ""));
+    }
+
+    private static @Nullable String emptyToNull(@Nullable String text) {
+        return isNullOrEmpty(text) ? null : text;
+    }
+
+    private static boolean haveSameToolCalls(List<ToolExecutionRequest> requests, List<FunctionCall> functionCalls) {
+        if (requests.size() != functionCalls.size()) {
+            return false;
+        }
+        for (int i = 0; i < requests.size(); i++) {
+            ToolExecutionRequest request = requests.get(i);
+            FunctionCall functionCall = functionCalls.get(i);
+            if ((functionCall.id().isPresent() && !functionCall.id().get().equals(request.id()))
+                    || !Objects.equals(functionCall.name().orElse(null), request.name())
+                    || !Objects.equals(
+                            normalizedArguments(Json.toJson(functionCall.args().orElse(Map.of()))),
+                            normalizedArguments(request.arguments()))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static @Nullable Object normalizedArguments(@Nullable String arguments) {
+        if (isNullOrBlank(arguments)) {
+            return null;
+        }
+        try {
+            Object normalized = Json.fromJson(arguments, Object.class);
+            return normalized instanceof Map<?, ?> map && map.isEmpty() ? null : normalized;
+        } catch (RuntimeException e) {
+            return arguments;
+        }
+    }
+
+    private static Object toUnmodifiable(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<Object, Object> copy = new LinkedHashMap<>();
+            map.forEach((key, element) -> copy.put(key, toUnmodifiable(element)));
+            return unmodifiableMap(copy);
+        }
+        if (value instanceof List<?> list) {
+            List<Object> copy = new ArrayList<>();
+            list.forEach(element -> copy.add(toUnmodifiable(element)));
+            return unmodifiableList(copy);
+        }
+        return value;
     }
 
     private static boolean isServerSideToolPart(Part part) {

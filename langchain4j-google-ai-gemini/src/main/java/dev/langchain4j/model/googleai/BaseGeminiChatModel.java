@@ -7,7 +7,7 @@ import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.model.googleai.FinishReasonMapper.fromGFinishReasonToFinishReason;
 import static dev.langchain4j.model.googleai.FunctionMapper.fromToolSpecsToGTools;
-import static dev.langchain4j.model.googleai.PartsAndContentsMapper.fromGPartsToAiMessage;
+import static dev.langchain4j.model.googleai.PartsAndContentsMapper.fromGContentToAiMessage;
 import static dev.langchain4j.model.googleai.PartsAndContentsMapper.fromMessageToGContent;
 import static dev.langchain4j.model.googleai.SchemaMapper.canBeMapped;
 import static dev.langchain4j.model.googleai.SchemaMapper.fromJsonSchemaToGSchema;
@@ -314,11 +314,8 @@ class BaseGeminiChatModel {
     }
 
     protected AiMessage createAiMessage(GeminiCandidate candidate) {
-        if (candidate == null || candidate.content() == null) {
-            return fromGPartsToAiMessage(List.of(), includeCodeExecutionOutput, returnThinking);
-        }
-
-        return fromGPartsToAiMessage(candidate.content().parts(), includeCodeExecutionOutput, returnThinking);
+        return fromGContentToAiMessage(
+                candidate == null ? null : candidate.content(), includeCodeExecutionOutput, returnThinking);
     }
 
     protected TokenUsage createTokenUsage(GeminiUsageMetadata tokenCounts) {
@@ -689,10 +686,15 @@ class BaseGeminiChatModel {
          * <p>
          * Disabled by default.
          * If enabled, the thinking text will be stored within the {@link AiMessage} and may be persisted.
-         * If enabled, thinking signatures will also be stored and returned inside the {@link AiMessage#attributes()}.
          * <p>
          * Please note that when {@code returnThinking} is not set (is {@code null}) and {@code thinkingConfig} is set,
          * thinking/reasoning text will be prepended to the actual response inside the {@link AiMessage#text()} field.
+         * <p>
+         * This option only controls the thinking text. Gemini also returns thought signatures, which it needs back in
+         * follow-up requests (for example, during tool calling). These signatures and the parts of the response that
+         * carry them are always kept in the {@code "content_parts"} attribute of the {@link AiMessage}
+         * (see {@link AiMessage#attributes()}), whatever this option is set to. When this option is set to
+         * {@code false}, the thinking text is not kept there either.
          *
          * @see #thinkingConfig(GeminiThinkingConfig)
          * @see #sendThinking(Boolean)
@@ -707,8 +709,13 @@ class BaseGeminiChatModel {
          *
          * <p>
          * Disabled by default.
-         * If enabled, the contents of {@link AiMessage#thinking()} will be sent in the API request.
-         * If enabled, thinking signatures (inside the {@link AiMessage#attributes()}) will also be sent.</p>
+         * If enabled, the thinking text of previous responses is sent in the API request.</p>
+         * <p>
+         * This option only controls the thinking text. The thought signatures and the other parts of a previous
+         * response (kept in the {@code "content_parts"} attribute of the {@link AiMessage}) are always sent back
+         * exactly as Gemini returned them, because Gemini requires them (for example, during tool calling).
+         * If the text or the tool calls of an {@link AiMessage} were changed after it was received,
+         * the message is sent with its current text and tool calls, without the stored parts.</p>
          *
          * @see #thinkingConfig(GeminiThinkingConfig)
          * @see #returnThinking(Boolean)

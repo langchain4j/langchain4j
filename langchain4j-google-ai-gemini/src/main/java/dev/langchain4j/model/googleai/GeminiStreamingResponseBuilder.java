@@ -4,6 +4,7 @@ import static dev.langchain4j.data.message.AiMessage.GENERATED_IMAGES_KEY;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.model.googleai.FinishReasonMapper.fromGFinishReasonToFinishReason;
 import static dev.langchain4j.model.googleai.PartsAndContentsMapper.fromGPartsToAiMessage;
+import static dev.langchain4j.model.googleai.PartsAndContentsMapper.withContentParts;
 import static dev.langchain4j.model.output.FinishReason.TOOL_EXECUTION;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -27,6 +28,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -42,6 +44,7 @@ class GeminiStreamingResponseBuilder {
     private final StringBuilder thoughtBuilder;
     private final Map<String, Object> attributes = new ConcurrentHashMap<>();
     private final List<ToolExecutionRequest> functionCalls;
+    private final List<Map<String, Object>> rawParts = new CopyOnWriteArrayList<>();
 
     private final AtomicReference<String> id = new AtomicReference<>();
     private final AtomicReference<String> modelName = new AtomicReference<>();
@@ -98,6 +101,9 @@ class GeminiStreamingResponseBuilder {
 
         AiMessage message = fromGPartsToAiMessage(content.parts(), includeCodeExecutionOutput, returnThinking);
         updateContentAndFunctionCalls(message);
+        if (content.rawParts() != null) {
+            rawParts.addAll(content.rawParts());
+        }
 
         return new TextAndTools(
                 Optional.ofNullable(message.text()),
@@ -225,12 +231,16 @@ class GeminiStreamingResponseBuilder {
         String text = contentBuilder.toString();
         String thought = thoughtBuilder.toString();
 
-        return AiMessage.builder()
+        AiMessage aiMessage = AiMessage.builder()
                 .text(text.isEmpty() ? null : text)
                 .thinking(thought.isEmpty() ? null : thought)
                 .toolExecutionRequests(functionCalls)
                 .attributes(attributes)
                 .build();
+
+        // the parts of all events, in the order they came, without merging: Gemini needs each thought signature back
+        // in the part that carried it, and a signature can come in an event of its own (a part with empty text)
+        return withContentParts(aiMessage, new ArrayList<>(rawParts), returnThinking);
     }
 
     /**

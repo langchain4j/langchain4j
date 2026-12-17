@@ -12,6 +12,7 @@ import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.model.chat.Capability.RESPONSE_FORMAT_JSON_SCHEMA;
 import static dev.langchain4j.model.google.genai.GoogleGenAiClientFactory.DEFAULT_TIMEOUT;
+import static dev.langchain4j.model.google.genai.GoogleGenAiContentMapper.CONTENT_PARTS_KEY;
 import static dev.langchain4j.model.google.genai.GoogleGenAiContentMapper.SERVER_SIDE_TOOL_PARTS_KEY;
 
 import com.google.auth.oauth2.GoogleCredentials;
@@ -208,6 +209,7 @@ public class GoogleGenAiStreamingChatModel implements StreamingChatModel {
                 StringBuilder thinkingBuilder = new StringBuilder();
                 List<ToolExecutionRequest> toolRequests = new ArrayList<>();
                 Map<String, Object> attributes = new java.util.HashMap<>();
+                List<Map<String, Object>> partMaps = new ArrayList<>();
                 TokenUsage tokenUsage = GoogleGenAiTokenUsage.builder().build();
                 FinishReason finishReason = null;
                 GenerateContentResponse lastChunk = null;
@@ -220,6 +222,7 @@ public class GoogleGenAiStreamingChatModel implements StreamingChatModel {
                     }
                     trackingHandler.resetMappingTracking();
                     lastChunk = chunk;
+                    partMaps.addAll(GoogleGenAiContentMapper.toPartMaps(chunk));
                     ChatResponse partialResponse = GoogleGenAiContentMapper.toChatResponse(
                             chunk, modelName, returnThinking, includeCodeExecutionOutput, textBuilder);
                     AiMessage aiMessage = partialResponse.aiMessage();
@@ -290,6 +293,8 @@ public class GoogleGenAiStreamingChatModel implements StreamingChatModel {
                     finalAiMessage =
                             finalAiMessage.toBuilder().attributes(attributes).build();
                 }
+                // the parts of all chunks, not merged, because a signature can come in a chunk of its own
+                finalAiMessage = GoogleGenAiContentMapper.withContentParts(finalAiMessage, partMaps, returnThinking);
 
                 GoogleGenAiChatResponseMetadata metadata = GoogleGenAiChatResponseMetadata.builder()
                         .modelName(modelName)
@@ -376,9 +381,13 @@ public class GoogleGenAiStreamingChatModel implements StreamingChatModel {
      * Copies the attributes of one chunk into the attributes accumulated so far. Generated images,
      * audio segments and server-side tool parts are concatenated rather than replaced, because each
      * chunk carries its own parts and the last chunk would otherwise discard the ones before it.
+     * The content parts of a chunk are skipped: they are built once from the parts of all chunks.
      */
     private static void mergeAttributes(Map<String, Object> accumulated, Map<String, Object> partial) {
         partial.forEach((key, value) -> {
+            if (CONTENT_PARTS_KEY.equals(key)) {
+                return;
+            }
             if (GENERATED_IMAGES_KEY.equals(key)
                     || GENERATED_AUDIO_KEY.equals(key)
                     || SERVER_SIDE_TOOL_PARTS_KEY.equals(key)) {
@@ -651,6 +660,10 @@ public class GoogleGenAiStreamingChatModel implements StreamingChatModel {
          * <p>
          * Disabled by default.
          * If enabled, the thinking text will be stored within the {@link AiMessage} and may be persisted.
+         * <p>
+         * Thought signatures do not depend on this option: the parts of the response that carry them are always kept
+         * in the {@code content_parts} attribute of the {@link AiMessage}. When disabled, the thinking text is not
+         * kept there.
          *
          * @see #includeThoughts(Boolean)
          * @see #sendThinking(Boolean)
@@ -664,12 +677,12 @@ public class GoogleGenAiStreamingChatModel implements StreamingChatModel {
          * Controls whether to send thinking/reasoning text to the LLM in follow-up requests.
          * <p>
          * Disabled by default.
-         * If enabled, the contents of {@link AiMessage#thinking()} will be sent in the API request,
-         * together with the thought signature that Gemini returned for the answer, if there was one.
-         * A thought signature is an opaque token that lets the model resume its own reasoning
-         * on the next turn; sending it back keeps reasoning continuous across turns.
+         * If enabled, the thinking text of previous responses will be sent in the API request.
          * <p>
-         * Thought signatures required for function calling are handled independently of this setting.
+         * Thought signatures do not depend on this option. A thought signature is an opaque token that lets the model
+         * resume its own reasoning on the next turn. The parts of a previous response that carry them (see
+         * {@link #returnThinking(Boolean)}) are always sent back exactly as they were received. A message whose text
+         * or tool calls were changed is sent with its current text and tool calls, without these parts.
          *
          * @see #includeThoughts(Boolean)
          * @see #returnThinking(Boolean)

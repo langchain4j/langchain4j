@@ -1,0 +1,72 @@
+{
+  "text": "Checking Paris and Tokyo.",
+  "toolExecutionRequests": [
+    {
+      "id": "call-1",
+      "name": "get_weather",
+      "arguments": "{\"city\":\"Paris\",\"days\":2}"
+    },
+    {
+      "id": "generated-id-1",
+      "name": "get_weather",
+      "arguments": "{\"city\":\"Tokyo\",\"days\":2}"
+    }
+  ],
+  "attributes": {
+    "server_side_tool_parts": [
+      "{\"thoughtSignature\":\"c2lnLXNlcnZlcg==\",\"toolCall\":{\"id\":\"srv-1\",\"toolType\":\"GOOGLE_SEARCH\",\"args\":{\"query\":\"weather\"}}}",
+      "{\"toolResponse\":{\"id\":\"srv-1\",\"toolType\":\"GOOGLE_SEARCH\",\"response\":{\"ok\":true}}}"
+    ],
+    "content_parts": [
+      {
+        "text": "",
+        "thought": true,
+        "thoughtSignature": "c2lnLXRob3VnaHQ="
+      },
+      {
+        "text": "Checking Paris and Tokyo."
+      },
+      {
+        "functionCall": {
+          "id": "call-1",
+          "args": {
+            "city": "Paris",
+            "days": 2
+          },
+          "name": "get_weather"
+        },
+        "thoughtSignature": "c2lnLWNhbGwtMQ=="
+      },
+      {
+        "functionCall": {
+          "args": {
+            "city": "Tokyo",
+            "days": 2
+          },
+          "name": "get_weather"
+        }
+      },
+      {
+        "thoughtSignature": "c2lnLXNlcnZlcg==",
+        "toolCall": {
+          "id": "srv-1",
+          "toolType": "GOOGLE_SEARCH",
+          "args": {
+            "query": "weather"
+          }
+        }
+      },
+      {
+        "toolResponse": {
+          "id": "srv-1",
+          "toolType": "GOOGLE_SEARCH",
+          "response": {
+            "ok": true
+          }
+        }
+      }
+    ],
+    "thought_signature_call-1": "c2lnLWNhbGwtMQ=="
+  },
+  "type": "AI"
+}
