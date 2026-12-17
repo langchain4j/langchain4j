@@ -14,12 +14,10 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -128,36 +126,20 @@ class StdioMcpTransportTest {
     @Test
     void send_request_should_fail_fast_when_subprocess_has_already_exited() throws Exception {
         ExecutorService executorService = Executors.newCachedThreadPool();
-        Map<Long, CompletableFuture<String>> pending = new ConcurrentHashMap<>();
         try (StdioMcpTransport transport =
                 javaProcessBuilder(executorService, ExitingProcess.class).build()) {
-            CountDownLatch exitHandled = new CountDownLatch(1);
-            McpOperationHandler messageHandler =
-                    new McpOperationHandler(
-                            pending,
-                            Collections::emptyList,
-                            transport,
-                            msg -> {},
-                            () -> {},
-                            () -> {},
-                            () -> {},
-                            uri -> {},
-                            null,
-                            () -> {},
-                            () -> {},
-                            (id, reason) -> {},
-                            (id, message) -> {}) {
-                        @Override
-                        public synchronized void cancelAllPendingOperations(String reason) {
-                            super.cancelAllPendingOperations(reason);
-                            exitHandled.countDown();
-                        }
-                    };
+            // the transport cancels all pending operations once it has handled the exit of the process
+            CompletableFuture<String> exitHandled = new CompletableFuture<>();
+            Map<Long, CompletableFuture<String>> pendingOperations = new ConcurrentHashMap<>(Map.of(0L, exitHandled));
+            McpOperationHandler messageHandler = McpOperationHandler.builder()
+                    .transport(transport)
+                    .pendingOperations(pendingOperations)
+                    .build();
 
             transport.start(messageHandler);
             Process process = transport.getProcess();
             assertThat(process.waitFor(5, TimeUnit.SECONDS)).isTrue();
-            assertThat(exitHandled.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(exitHandled).failsWithin(5, TimeUnit.SECONDS);
 
             CompletableFuture<String> future = transport.sendRequest(new McpPingRequest(1L));
 
