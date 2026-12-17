@@ -104,14 +104,14 @@ public class PatternBasedPiiDetectionGuardrail {
         Map<PiiType, Pattern> map = new EnumMap<>(PiiType.class);
 
         // Email: simplified RFC 5322
-        map.put(PiiType.EMAIL, Pattern.compile(
-                "\\b[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}\\b"));
+        map.put(PiiType.EMAIL, Pattern.compile("\\b[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}\\b"));
 
         // Phone: US formats and international
         // Matches: (xxx) xxx-xxxx, xxx-xxx-xxxx, xxx.xxx.xxxx, +1xxxxxxxxxx, +xx xxx xxx xxxx, etc.
         // Uses lookbehind to avoid matching date-like sequences
-        map.put(PiiType.PHONE, Pattern.compile(
-                "(?<!\\d[\\-/])"
+        map.put(
+                PiiType.PHONE,
+                Pattern.compile("(?<!\\d[\\-/])"
                         + "(?:"
                         + "\\+\\d{1,3}[\\s.\\-]?\\(?\\d{1,4}\\)?[\\s.\\-]?\\d{1,4}[\\s.\\-]?\\d{1,9}"
                         + "|"
@@ -121,16 +121,15 @@ public class PatternBasedPiiDetectionGuardrail {
 
         // SSN: exactly xxx-xx-xxxx with dashes, not embedded in longer numbers
         // Excludes known invalid ranges: 000, 666, 900-999 in area number
-        map.put(PiiType.SSN, Pattern.compile(
-                "(?<!\\d)"
-                        + "(?!000|666|9\\d{2})"
-                        + "\\d{3}-(?!00)\\d{2}-(?!0000)\\d{4}"
-                        + "(?!\\d)"));
+        map.put(
+                PiiType.SSN,
+                Pattern.compile("(?<!\\d)" + "(?!000|666|9\\d{2})" + "\\d{3}-(?!00)\\d{2}-(?!0000)\\d{4}" + "(?!\\d)"));
 
         // Credit card: 13-19 digit sequences with optional separators (spaces or dashes)
         // Covers Visa (4xxx), MasterCard (5[1-5]xx, 2[2-7]xx), Amex (3[47]xx), Discover (6xxx)
-        map.put(PiiType.CREDIT_CARD, Pattern.compile(
-                "(?<!\\d)"
+        map.put(
+                PiiType.CREDIT_CARD,
+                Pattern.compile("(?<!\\d)"
                         + "(?:"
                         + "4\\d{3}|5[1-5]\\d{2}|2[2-7]\\d{2}|3[47]\\d{2}|6(?:011|5\\d{2})"
                         + ")"
@@ -139,8 +138,9 @@ public class PatternBasedPiiDetectionGuardrail {
                         + "(?!\\d)"));
 
         // IPv4: exclude private ranges (10.x.x.x, 172.16-31.x.x, 192.168.x.x) and localhost (127.x.x.x)
-        map.put(PiiType.IP_ADDRESS, Pattern.compile(
-                "(?<!\\d)"
+        map.put(
+                PiiType.IP_ADDRESS,
+                Pattern.compile("(?<!\\d)"
                         + "(?!"
                         + "10\\."
                         + "|172\\.(?:1[6-9]|2\\d|3[01])\\."
@@ -153,20 +153,16 @@ public class PatternBasedPiiDetectionGuardrail {
 
         // US Passport: exactly 9 alphanumeric characters, typically starting with a letter
         // Must be bounded by non-alphanumeric characters
-        map.put(PiiType.PASSPORT, Pattern.compile(
-                "(?<![A-Za-z0-9])"
-                        + "[A-Za-z]\\d{8}"
-                        + "(?![A-Za-z0-9])"));
+        map.put(PiiType.PASSPORT, Pattern.compile("(?<![A-Za-z0-9])" + "[A-Za-z]\\d{8}" + "(?![A-Za-z0-9])"));
 
         DEFAULT_PATTERNS = Collections.unmodifiableMap(map);
     }
 
     private static final String DEFAULT_INPUT_FAILURE_MESSAGE = "PII detected in input";
     private static final String DEFAULT_OUTPUT_FAILURE_MESSAGE = "PII detected in LLM response";
-    private static final String REPROMPT_MESSAGE =
-            "Your response contains personally identifiable information (PII). "
-                    + "Please rephrase your response without including any email addresses, phone numbers, "
-                    + "Social Security numbers, credit card numbers, IP addresses, or passport numbers.";
+    private static final String REPROMPT_MESSAGE = "Your response contains personally identifiable information (PII). "
+            + "Please rephrase your response without including any email addresses, phone numbers, "
+            + "Social Security numbers, credit card numbers, IP addresses, or passport numbers.";
 
     private final Set<PiiType> enabledTypes;
     private final List<Pattern> additionalPatterns;
@@ -208,8 +204,8 @@ public class PatternBasedPiiDetectionGuardrail {
      * @param additionalPatterns extra patterns to check in addition to the built-in PII patterns.
      *     Must not be {@code null}.
      */
-    public PatternBasedPiiDetectionGuardrail(Set<PiiType> enabledTypes, PiiAction action,
-                                             List<Pattern> additionalPatterns) {
+    public PatternBasedPiiDetectionGuardrail(
+            Set<PiiType> enabledTypes, PiiAction action, List<Pattern> additionalPatterns) {
         ensureNotNull(enabledTypes, "enabledTypes");
         ensureNotNull(action, "action");
         ensureNotNull(additionalPatterns, "additionalPatterns");
@@ -275,8 +271,7 @@ public class PatternBasedPiiDetectionGuardrail {
         LOGGER.warn("PII detected in input. types=[{}]", typeSummary);
 
         if (action == PiiAction.ANONYMIZE) {
-            return InputGuardrailResult.successWith(
-                    "PII detected (" + typeSummary + ") but allowed in ANONYMIZE mode");
+            return InputGuardrailResult.successWith("PII detected (" + typeSummary + ") but allowed in ANONYMIZE mode");
         }
         return inputGuardrail.fatal(buildInputFailureMessage(detectedTypes));
     }
