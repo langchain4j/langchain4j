@@ -339,6 +339,7 @@ public class BedrockStreamingChatModel extends AbstractBedrockChatModel implemen
     private BedrockRuntimeAsyncClient createClient(boolean logRequests, boolean logResponses, Logger logger) {
         return BedrockRuntimeAsyncClient.builder()
                 .region(this.region)
+                .endpointOverride(this.baseUrl)
                 .credentialsProvider(DefaultCredentialsProvider.create())
                 .overrideConfiguration(config -> {
                     config.apiCallTimeout(this.timeout);

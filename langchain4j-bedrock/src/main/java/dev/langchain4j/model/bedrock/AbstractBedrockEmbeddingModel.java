@@ -15,6 +15,7 @@ import dev.langchain4j.model.output.TokenUsage;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.net.URI;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -37,6 +38,7 @@ abstract class AbstractBedrockEmbeddingModel<T extends BedrockEmbeddingResponse>
     private volatile BedrockRuntimeClient client;
 
     private final Region region;
+    private final URI baseUrl;
     private final AwsCredentialsProvider credentialsProvider;
     private final Integer maxRetries;
     private final List<EmbeddingModelListener> listeners;
@@ -44,6 +46,7 @@ abstract class AbstractBedrockEmbeddingModel<T extends BedrockEmbeddingResponse>
     protected AbstractBedrockEmbeddingModel(AbstractBedrockEmbeddingModelBuilder<T, ?, ?> builder) {
         this.client = builder.client;
         this.listeners = copy(builder.listeners);
+        this.baseUrl = builder.baseUrl == null ? null : URI.create(builder.baseUrl);
 
         if (builder.isRegionSet) {
             this.region = builder.region;
@@ -168,6 +171,7 @@ abstract class AbstractBedrockEmbeddingModel<T extends BedrockEmbeddingResponse>
     private BedrockRuntimeClient initClient() {
         return BedrockRuntimeClient.builder()
                 .region(region)
+                .endpointOverride(baseUrl)
                 .credentialsProvider(credentialsProvider)
                 .build();
     }
@@ -191,6 +195,7 @@ abstract class AbstractBedrockEmbeddingModel<T extends BedrockEmbeddingResponse>
         private BedrockRuntimeClient client;
         private Region region;
         private boolean isRegionSet;
+        private String baseUrl;
         private AwsCredentialsProvider credentialsProvider;
         private boolean isCredentialsProviderSet;
         private Integer maxRetries;
@@ -210,6 +215,15 @@ abstract class AbstractBedrockEmbeddingModel<T extends BedrockEmbeddingResponse>
         public B region(Region region) {
             this.region = region;
             this.isRegionSet = true;
+            return self();
+        }
+
+        /**
+         * Overrides the Bedrock endpoint URL, for example a VPC interface endpoint used with AWS PrivateLink.
+         * If not set, the default regional endpoint is used.
+         */
+        public B baseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
             return self();
         }
 
