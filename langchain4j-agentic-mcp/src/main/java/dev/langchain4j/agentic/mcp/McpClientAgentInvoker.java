@@ -130,6 +130,23 @@ public class McpClientAgentInvoker implements AgentInvoker {
         }
     }
 
+    /**
+     * A typed agent is invoked again with the arguments it was given, which hold the item of a mapped copy, an
+     * untyped one reads them from the scope.
+     */
+    @Override
+    public boolean replaysRecordedArguments() {
+        return !isUntyped();
+    }
+
+    @Override
+    public AgentInvocationArguments toInvocationArguments(
+            AgenticScope agenticScope, Map<String, Object> recordedArguments) {
+        return isUntyped()
+                ? toInvocationArguments(agenticScope)
+                : agentInvocationArguments(agenticScope, arguments(), recordedArguments);
+    }
+
     private boolean isUntyped() {
         return method.getDeclaringClass() == UntypedAgent.class;
     }

@@ -17,11 +17,13 @@ import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.UntypedAgent;
 import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.MissingArgumentException;
+import dev.langchain4j.agentic.internal.AgentInvocationArguments;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentRequest;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.internal.Json;
 import dev.langchain4j.mcp.client.McpClient;
@@ -500,6 +502,24 @@ class McpAgentTest {
         assertThat(invokerArguments)
                 .extracting(AgentArgument::description)
                 .containsExactly("Fields to include in the search", "IDs selected by the caller");
+    }
+
+    @Test
+    void typed_mcp_agent_invoked_again_receives_the_recorded_arguments() throws Exception {
+        McpClient mcpClient = mockMcpClient("translate", "Translate text to a target language", "text", "language");
+        TypedTranslator translator =
+                McpAgent.builder(mcpClient, TypedTranslator.class).build();
+        Method translate = TypedTranslator.class.getMethod("translate", String.class, String.class);
+        McpClientAgentInvoker invoker = new McpClientAgentInvoker((McpClientInstance) translator, translate);
+        DefaultAgenticScope agenticScope = DefaultAgenticScope.ephemeralAgenticScope();
+        agenticScope.writeState("text", "what the scope holds now");
+        agenticScope.writeState("language", "es");
+
+        AgentInvocationArguments args =
+                invoker.toInvocationArguments(agenticScope, Map.of("text", "the item of a mapped copy"));
+
+        assertThat(invoker.replaysRecordedArguments()).isTrue();
+        assertThat(args.namedArgs()).containsEntry("text", "the item of a mapped copy");
     }
 
     @Test
