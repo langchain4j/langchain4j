@@ -20,18 +20,21 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * Handles incoming messages from the MCP server.
  *
- * <p>A transport calls {@link #onMessage(String)} for every message it receives, and
- * {@link #expectResponse(Long, java.util.concurrent.CompletableFuture)} before sending a request,
- * to register the id whose response it is waiting for.
+ * <p>A transport receives its handler in {@link McpTransport#start(McpOperationHandler)} and uses
+ * that instance; it never creates one. It calls {@link #onMessage(String)} for every message it
+ * receives, {@link #expectResponse(Long, java.util.concurrent.CompletableFuture)} before sending a
+ * request, to register the id whose response it is waiting for, and
+ * {@link #cancelAllPendingOperations(String)} when its connection fails.
  *
- * <p>Create it with {@link #builder()}. Only the transport is required; every callback that is
- * not set does nothing.
+ * <p>The MCP client creates the handler with {@link #builder()}. Only the transport is required;
+ * every callback that is not set does nothing.
  */
 @Internal
 public class McpOperationHandler {
@@ -48,14 +51,11 @@ public class McpOperationHandler {
     private final McpProgressHandler progressHandler;
     private final Runnable onServerPing;
     private final Runnable onServerRootsList;
-    private final BiConsumer<Long, String> onServerCancelled;
+    private final BiConsumer<Long, @Nullable String> onServerCancelled;
     private final BiConsumer<Long, Map<String, Object>> onSubscriptionAcknowledged;
     private final Consumer<McpServerMessageContext> onServerMessage;
 
-    /**
-     * For subclasses; everyone else uses {@link #builder()}.
-     */
-    protected McpOperationHandler(Builder builder) {
+    McpOperationHandler(Builder builder) {
         this.pendingOperations = getOrDefault(builder.pendingOperations, ConcurrentHashMap::new);
         this.transport = ensureNotNull(builder.transport, "transport");
         this.roots = builder.roots != null ? builder.roots : List::of;
@@ -73,6 +73,9 @@ public class McpOperationHandler {
         this.onServerMessage = getOrDefault(builder.onServerMessage, context -> {});
     }
 
+    /**
+     * Creates a builder. Only {@link Builder#transport(McpTransport)} is required.
+     */
     public static Builder builder() {
         return new Builder();
     }
@@ -317,6 +320,10 @@ public class McpOperationHandler {
         pendingOperations.clear();
     }
 
+    /**
+     * Builds a {@link McpOperationHandler}. A setting that is not set, or set to {@code null}, keeps
+     * its default: a new map for the pending operations, no roots, and a callback that does nothing.
+     */
     public static class Builder {
 
         private Map<Long, CompletableFuture<String>> pendingOperations;
@@ -330,15 +337,17 @@ public class McpOperationHandler {
         private McpProgressHandler progressHandler;
         private Runnable onServerPing;
         private Runnable onServerRootsList;
-        private BiConsumer<Long, String> onServerCancelled;
+        private BiConsumer<Long, @Nullable String> onServerCancelled;
         private BiConsumer<Long, Map<String, Object>> onSubscriptionAcknowledged;
         private Consumer<McpServerMessageContext> onServerMessage;
 
         /**
          * The map of client-initiated requests awaiting a response, keyed by request id. Pass one
-         * when something else also needs to see the pending requests. Defaults to a new, empty map.
+         * when something else also needs to see the pending requests. The handler keeps this map,
+         * not a copy, and adds and removes entries from the threads of the transport, so it must be
+         * mutable and safe for concurrent use. Defaults to a new {@link ConcurrentHashMap}.
          */
-        public Builder pendingOperations(Map<Long, CompletableFuture<String>> pendingOperations) {
+        public Builder pendingOperations(@Nullable Map<Long, CompletableFuture<String>> pendingOperations) {
             this.pendingOperations = pendingOperations;
             return this;
         }
@@ -354,7 +363,7 @@ public class McpOperationHandler {
         /**
          * The roots returned to a {@code roots/list} request. Defaults to no roots.
          */
-        public Builder roots(Supplier<List<McpRoot>> roots) {
+        public Builder roots(@Nullable Supplier<List<McpRoot>> roots) {
             this.roots = roots;
             return this;
         }
@@ -362,7 +371,7 @@ public class McpOperationHandler {
         /**
          * Called with every log message from the server.
          */
-        public Builder onLogMessage(Consumer<McpLogMessage> onLogMessage) {
+        public Builder onLogMessage(@Nullable Consumer<McpLogMessage> onLogMessage) {
             this.onLogMessage = onLogMessage;
             return this;
         }
@@ -370,7 +379,7 @@ public class McpOperationHandler {
         /**
          * Called when the server reports that its list of tools changed.
          */
-        public Builder onToolListUpdate(Runnable onToolListUpdate) {
+        public Builder onToolListUpdate(@Nullable Runnable onToolListUpdate) {
             this.onToolListUpdate = onToolListUpdate;
             return this;
         }
@@ -378,7 +387,7 @@ public class McpOperationHandler {
         /**
          * Called when the server reports that its list of resources changed.
          */
-        public Builder onResourceListUpdate(Runnable onResourceListUpdate) {
+        public Builder onResourceListUpdate(@Nullable Runnable onResourceListUpdate) {
             this.onResourceListUpdate = onResourceListUpdate;
             return this;
         }
@@ -386,7 +395,7 @@ public class McpOperationHandler {
         /**
          * Called when the server reports that its list of prompts changed.
          */
-        public Builder onPromptListUpdate(Runnable onPromptListUpdate) {
+        public Builder onPromptListUpdate(@Nullable Runnable onPromptListUpdate) {
             this.onPromptListUpdate = onPromptListUpdate;
             return this;
         }
@@ -394,7 +403,7 @@ public class McpOperationHandler {
         /**
          * Called with the URI of a resource the server reports as updated.
          */
-        public Builder onResourceUpdate(Consumer<String> onResourceUpdate) {
+        public Builder onResourceUpdate(@Nullable Consumer<String> onResourceUpdate) {
             this.onResourceUpdate = onResourceUpdate;
             return this;
         }
@@ -402,7 +411,7 @@ public class McpOperationHandler {
         /**
          * Called with every progress notification from the server.
          */
-        public Builder progressHandler(McpProgressHandler progressHandler) {
+        public Builder progressHandler(@Nullable McpProgressHandler progressHandler) {
             this.progressHandler = progressHandler;
             return this;
         }
@@ -410,7 +419,7 @@ public class McpOperationHandler {
         /**
          * Called after the handler answered a ping from the server.
          */
-        public Builder onServerPing(Runnable onServerPing) {
+        public Builder onServerPing(@Nullable Runnable onServerPing) {
             this.onServerPing = onServerPing;
             return this;
         }
@@ -418,7 +427,7 @@ public class McpOperationHandler {
         /**
          * Called after the handler answered a {@code roots/list} request from the server.
          */
-        public Builder onServerRootsList(Runnable onServerRootsList) {
+        public Builder onServerRootsList(@Nullable Runnable onServerRootsList) {
             this.onServerRootsList = onServerRootsList;
             return this;
         }
@@ -427,7 +436,7 @@ public class McpOperationHandler {
          * Called with the request id and the reason, which may be null, when the server cancels a
          * request.
          */
-        public Builder onServerCancelled(BiConsumer<Long, String> onServerCancelled) {
+        public Builder onServerCancelled(@Nullable BiConsumer<Long, @Nullable String> onServerCancelled) {
             this.onServerCancelled = onServerCancelled;
             return this;
         }
@@ -436,7 +445,8 @@ public class McpOperationHandler {
          * Called with the subscription id and the whole notification when the server acknowledges
          * a subscription.
          */
-        public Builder onSubscriptionAcknowledged(BiConsumer<Long, Map<String, Object>> onSubscriptionAcknowledged) {
+        public Builder onSubscriptionAcknowledged(
+                @Nullable BiConsumer<Long, Map<String, Object>> onSubscriptionAcknowledged) {
             this.onSubscriptionAcknowledged = onSubscriptionAcknowledged;
             return this;
         }
@@ -444,11 +454,14 @@ public class McpOperationHandler {
         /**
          * Called with every request and notification from the server, before it is handled.
          */
-        public Builder onServerMessage(Consumer<McpServerMessageContext> onServerMessage) {
+        public Builder onServerMessage(@Nullable Consumer<McpServerMessageContext> onServerMessage) {
             this.onServerMessage = onServerMessage;
             return this;
         }
 
+        /**
+         * @throws IllegalArgumentException if no transport is set
+         */
         public McpOperationHandler build() {
             return new McpOperationHandler(this);
         }

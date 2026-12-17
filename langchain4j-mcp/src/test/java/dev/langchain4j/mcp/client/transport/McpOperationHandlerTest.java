@@ -256,6 +256,25 @@ class McpOperationHandlerTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"ping", "roots/list"})
+    void callsCallbackOfRequestFromServerAfterRespondingToIt(String method) {
+        List<String> events = new ArrayList<>();
+        McpTransport transport = Mockito.mock(McpTransport.class);
+        Mockito.doAnswer(invocation -> events.add("response"))
+                .when(transport)
+                .sendMessage(Mockito.any(McpClientMessage.class));
+        McpOperationHandler handler = McpOperationHandler.builder()
+                .transport(transport)
+                .onServerPing(() -> events.add("ping"))
+                .onServerRootsList(() -> events.add("roots/list"))
+                .build();
+
+        handler.onMessage("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"" + method + "\"}");
+
+        assertThat(events).containsExactly("response", method);
+    }
+
+    @ParameterizedTest
     @ValueSource(
             strings = {
                 "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\",\"data\":\"hi\"}}",

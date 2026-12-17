@@ -8,7 +8,7 @@
           "ignore": true,
           "code": "java.class.removed",
           "old": "class dev.langchain4j.mcp.client.transport.McpOperationHandler",
-          "justification": "McpOperationHandler is now annotated @Internal: it is plumbing between DefaultMcpClient and the transports, which only receive it through McpTransport.start(...) and never construct it. Its two positional constructors (13 and 14 callbacks) are replaced by McpOperationHandler.builder()."
+          "justification": "McpOperationHandler is now annotated @Internal: it is plumbing between DefaultMcpClient and the transports, which only receive it through McpTransport.start(...) and never construct it. Its two positional constructors (13 and 14 arguments) are replaced by McpOperationHandler.builder(). The class itself is still present; it is only absent from the analysed API because @dev.langchain4j.Internal-annotated elements are excluded from Revapi, and the released baseline does not carry the annotation yet. This entry can go once a release carries it."
         },
         {
           "ignore": true,
