@@ -14,7 +14,12 @@ class OllamaChatResponse {
     private Message message;
     private String doneReason;
     private Boolean done;
+    private Long totalDuration;
+    private Long loadDuration;
     private Integer promptEvalCount;
+    private Integer promptEvalCachedCount;
+    private Long promptEvalDuration;
+    private Long evalDuration;
     private Integer evalCount;
     private String error;
 
@@ -83,12 +88,52 @@ class OllamaChatResponse {
         this.done = done;
     }
 
+    public Long getTotalDuration() {
+        return totalDuration;
+    }
+
+    public void setTotalDuration(Long totalDuration) {
+        this.totalDuration = totalDuration;
+    }
+
+    public Long getLoadDuration() {
+        return loadDuration;
+    }
+
+    public void setLoadDuration(Long loadDuration) {
+        this.loadDuration = loadDuration;
+    }
+
     public Integer getPromptEvalCount() {
         return promptEvalCount;
     }
 
     public void setPromptEvalCount(Integer promptEvalCount) {
         this.promptEvalCount = promptEvalCount;
+    }
+
+    public Integer getPromptEvalCachedCount() {
+        return promptEvalCachedCount;
+    }
+
+    public void setPromptEvalCachedCount(Integer promptEvalCachedCount) {
+        this.promptEvalCachedCount = promptEvalCachedCount;
+    }
+
+    public Long getPromptEvalDuration() {
+        return promptEvalDuration;
+    }
+
+    public void setPromptEvalDuration(Long promptEvalDuration) {
+        this.promptEvalDuration = promptEvalDuration;
+    }
+
+    public Long getEvalDuration() {
+        return evalDuration;
+    }
+
+    public void setEvalDuration(Long evalDuration) {
+        this.evalDuration = evalDuration;
     }
 
     public Integer getEvalCount() {
