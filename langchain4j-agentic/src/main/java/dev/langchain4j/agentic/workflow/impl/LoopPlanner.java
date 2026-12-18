@@ -1,5 +1,7 @@
 package dev.langchain4j.agentic.workflow.impl;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiPredicate;
@@ -24,6 +26,8 @@ public class LoopPlanner implements Planner {
 
     private List<AgentInstance> agents;
     private int agentCursor = 0;
+    // whether the agent under the cursor completed and the loop waits for an answer, for instance from a human
+    private boolean pending;
 
     public LoopPlanner(int maxIterations, boolean testExitAtLoopEnd, BiPredicate<AgenticScope, Integer> exitCondition, String exitConditionDescription) {
         this.maxIterations = maxIterations;
@@ -39,11 +43,21 @@ public class LoopPlanner implements Planner {
 
     @Override
     public Action firstAction(PlanningContext planningContext) {
+        if (pending) {
+            // resumed now that the answer is there
+            pending = false;
+            return nextAction(planningContext);
+        }
         return call(agents.get(agentCursor));
     }
 
     @Override
     public Action nextAction(PlanningContext planningContext) {
+        if (hasSuspendedResponses(planningContext.agenticScope())) {
+            // the exit condition can read the answer, so it is tested when the system is resumed
+            pending = true;
+            return suspend();
+        }
         agentCursor = (agentCursor+1) % agents.size();
         if (agentCursor == 0) {
             if (iterationsCounter >= maxIterations || exitCondition.test(planningContext.agenticScope(), iterationsCounter)) {
@@ -86,7 +100,9 @@ public class LoopPlanner implements Planner {
         // Save the current cursor and iteration counter.
         // LoopPlanner's firstAction() does NOT advance state (it just calls agents.get(agentCursor)),
         // so the saved values can be restored directly.
-        return Map.of("cursor", agentCursor, "iteration", iterationsCounter);
+        return pending
+                ? Map.of("cursor", agentCursor, "iteration", iterationsCounter, "pending", true)
+                : Map.of("cursor", agentCursor, "iteration", iterationsCounter);
     }
 
     @Override
@@ -99,5 +115,6 @@ public class LoopPlanner implements Planner {
         if (savedIteration instanceof Number n) {
             this.iterationsCounter = n.intValue();
         }
+        this.pending = Boolean.TRUE.equals(state.get("pending"));
     }
 }

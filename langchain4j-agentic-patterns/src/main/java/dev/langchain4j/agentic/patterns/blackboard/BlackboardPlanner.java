@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic.patterns.blackboard;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static java.util.stream.Collectors.toMap;
 
@@ -127,6 +128,11 @@ public class BlackboardPlanner implements Planner {
         // a skipped agent didn't change the state, so it doesn't activate other agents
         if (lastExecutedAgent != null && !lastInvocation.skipped()) {
             agentActivators.values().forEach(a -> a.onStateChanged(lastExecutedAgent.agent.outputKey()));
+        }
+
+        if (hasSuspendedResponses(scope)) {
+            // the goal can depend on the answer, so it is tested when the system is resumed
+            return suspend();
         }
 
         if (goalPredicate.test(scope)) {

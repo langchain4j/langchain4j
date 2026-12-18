@@ -4016,6 +4016,8 @@ try {
 }
 ```
 
+Once the response is completed, as shown below, invoking the agent method again with the same memory id resumes the workflow from the answer. The question is asked only once: invoking the agent before the answer is there just suspends the workflow again. The human-in-the-loop step can be anywhere in the workflow, also as its last step, for instance when the result of the workflow is the approval itself, or inside a loop that goes on until the human is satisfied: the exit condition of the loop is evaluated when the workflow is resumed, so that it can read the answer. When the step is in a branch of a parallel workflow, the other branches run to their end before the workflow suspends, and the call ends as suspended also when the answer arrives while they are still running: the agents following the human-in-the-loop step are invoked by the next call, which has to be made after the suspended one returned.
+
 In alternative to `SuspendedResponse`, the human-in-the-loop can return an instance of the `PendingResponse` class to block the calling thread until the human response is provided. In essence:
 
 | Response type | Behavior |

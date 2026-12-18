@@ -416,6 +416,16 @@ public class AgentUtil {
     }
 
     /**
+     * Whether the scope holds a response that suspends the agentic system until somebody, like a human, completes it.
+     * A planner must not test a condition of its user then, which could read that response: it would block the calling
+     * thread instead of suspending the system.
+     */
+    public static boolean hasSuspendedResponses(AgenticScope agenticScope) {
+        return agenticScope.state().values().stream()
+                .anyMatch(value -> value instanceof SuspendedResponse<?> response && !response.isDone());
+    }
+
+    /**
      * Builds the arguments for an untyped agent, which receives the whole {@link AgenticScope} state as a single
      * {@link Map}. The map is a filtered copy rather than the state itself: a copy so that the recorded
      * {@link dev.langchain4j.agentic.scope.AgentInvocation#input()} keeps the state as it was at invocation time
