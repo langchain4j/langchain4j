@@ -93,4 +93,9 @@ class VertexAiGeminiChatModelIT extends AbstractChatModelIT {
             Thread.sleep(Integer.parseInt(ciDelaySeconds) * 1000L);
         }
     }
+
+    @Override
+    protected boolean supportsCustomHttpHeaders() {
+        return false; // the Vertex AI SDK sets headers only when the model is built
+    }
 }

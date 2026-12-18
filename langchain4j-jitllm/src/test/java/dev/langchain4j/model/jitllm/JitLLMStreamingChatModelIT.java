@@ -158,4 +158,9 @@ class JitLLMStreamingChatModelIT extends AbstractStreamingChatModelIT {
     protected boolean assertThreads() {
         return false; // the handler is called on the thread that called chat(...)
     }
+
+    @Override
+    protected boolean supportsCustomHttpHeaders() {
+        return false; // not supported by JitLLM
+    }
 }

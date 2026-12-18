@@ -195,4 +195,9 @@ class VertexAiAnthropicStreamingChatModelIT extends AbstractStreamingChatModelIT
             Thread.sleep(Integer.parseInt(ciDelaySeconds) * 1000L);
         }
     }
+
+    @Override
+    protected boolean supportsCustomHttpHeaders() {
+        return false; // not supported by Vertex AI Anthropic
+    }
 }
