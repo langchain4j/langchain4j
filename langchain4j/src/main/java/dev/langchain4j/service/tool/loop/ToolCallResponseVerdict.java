@@ -22,9 +22,9 @@ public sealed interface ToolCallResponseVerdict permits ProceedVerdict, FailVerd
     }
 
     /**
-     * Fails the run with the supplied exception. The runner throws this exact instance and can add suppressed
-     * exceptions to it, for example failures of tools that were already running. Create a new exception for each
-     * call instead of sharing one between runs.
+     * Completes the runner's future exceptionally with this exact instance, even when it is a
+     * {@link java.util.concurrent.CompletionException}. The runner can add suppressed exceptions to it,
+     * such as failures of tools that were already running. Create a new exception for each call.
      *
      * @since 1.26.0
      */

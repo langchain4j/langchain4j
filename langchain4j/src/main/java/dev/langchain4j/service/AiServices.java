@@ -664,18 +664,16 @@ public abstract class AiServices<T> {
      *         <ul>
      *             <li>When the LLM calls multiple tools, they are executed concurrently in separate threads
      *                 using the {@link Executor}.
-     *                 An eligible tool starts
-     *                 once {@link StreamingChatResponseHandler#onCompleteToolCall(CompleteToolCall)} is called
-     *                 for the next tool call, or, for the last tool call, once the response is complete.
-     *                 The last tool call waits for the complete response because the output token limit
-     *                 can still cut it off.
+     *                 An eligible call can start when
+     *                 {@link StreamingChatResponseHandler#onCompleteToolCall(CompleteToolCall)} announces
+     *                 the next distinct position. The last call waits for the complete response because the
+     *                 output token limit can still cut it off.
      *                 A tool call policy defers all calls until the full response arrives.
      *                 A call that would exceed {@code maxToolCallingRoundTrips} never starts.
      *                 A custom {@link ToolRoundGatekeeper} can defer calls until the full response arrives.
      *                 Unannounced calls run after the full response arrives.</li>
      *             <li>When the LLM calls a single tool, it is executed in a separate thread using the {@link Executor}.
-     *                 We cannot execute it in the same thread because, at that point,
-     *                 we do not yet know how many tools the LLM will call.</li>
+     *                 It waits for the complete response.</li>
      *             <li>During a default {@link TokenStream} output guardrail reprompt, the whole response
      *                 is available before dispatch. A single tool runs inline. Multiple tools use the
      *                 executor without holding the worker that delivered the draft. A framework-supplied
@@ -740,9 +738,8 @@ public abstract class AiServices<T> {
      * allowed response can start.
      *
      * <p>
-     * The limit applies to each tool loop, not to the whole call of the AI Service method: the loop that resumes
-     * a suspended invocation after an approval, and each output guardrail retry or reprompt that requests tools,
-     * start counting again.
+     * The limit applies per tool loop. Each approval resume and each output guardrail retry or reprompt
+     * that requests tools starts with a fresh budget.
      *
      * <p>
      * The default value is 100. A negative value means that the number of responses is not limited.
@@ -759,6 +756,7 @@ public abstract class AiServices<T> {
      * Sets the size of the bounded back-pressure buffer used by the reactive ({@code Flow.Publisher}) streaming
      * path. Events are relayed to the subscriber through this buffer; if the subscriber consumes slower than the
      * model produces and the buffer overflows, the stream terminates with an {@link IllegalStateException}.
+     * Overflow stops the active tool loop. Tools already running finish before any cancellation rollback.
      * <p>
      * The default is {@value AiServiceStreamingEventPublisher#DEFAULT_BUFFER_SIZE}. Raise it for a slow-but-correct
      * consumer on long responses, or set it to {@link Integer#MAX_VALUE} for an effectively unbounded buffer
@@ -1743,16 +1741,18 @@ public abstract class AiServices<T> {
 
     /**
      * Enables or disables compensating actions on tool errors and on cancellation.
-     * When enabled, if a tool fails or the invocation is cancelled, the compensating actions (declared with
-     * {@link CompensateFor}, or set with {@link AiServiceTool.Builder#compensatingAction(ToolCompensatingAction)})
-     * of the tool calls that succeeded in the same invocation are called in reverse order, to undo their effects.
+     * When enabled, a tool failure or cancellation triggers rollback of successful compensable calls in reverse
+     * order. A registered {@link CompensateFor} method takes precedence over an action set with
+     * {@link AiServiceTool.Builder#compensatingAction(ToolCompensatingAction)}.
+     * If a {@link TokenStream} is canceled while validating a completed reprompt's answer,
+     * successful calls from that reprompt can remain in effect.
      * A tool error starts the rollback also when it ends the invocation (for example when the
      * {@link ToolExecutionErrorHandler} or the {@link ToolArgumentsErrorHandler} rethrows it, or when the LLM calls a
      * tool that does not exist): the tool calls are rolled back before the error reaches the caller.
      * A tool guardrail that rejects a call or turns a result into an error result starts the rollback too.
      *
      * @param compensateOnToolErrors whether to run compensating actions when a tool fails or the invocation is
-     *                               cancelled
+     *                               canceled
      * @return builder
      */
     public AiServices<T> compensateOnToolErrors(boolean compensateOnToolErrors) {

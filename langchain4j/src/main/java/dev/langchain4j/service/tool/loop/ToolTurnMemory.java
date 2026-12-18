@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -21,6 +22,7 @@ final class ToolTurnMemory implements ChatMemory {
     private final ChatMemory memory;
     private final List<ChatMessage> preceding;
     private final int turnStart;
+    private final List<ChatMessage> turn;
     private final Optional<AiMessage> reply;
     private Optional<Snapshot> snapshot = Optional.empty();
 
@@ -32,6 +34,9 @@ final class ToolTurnMemory implements ChatMemory {
                 .filter(i -> preceding.get(i) instanceof UserMessage)
                 .max()
                 .orElse(0);
+        // While waiting for a follow-up, preceding already contains the reply and its results.
+        this.turn = Stream.concat(preceding.subList(turnStart, preceding.size()).stream(), reply.stream())
+                .toList();
     }
 
     OptionalInt storedReplyPosition() {
@@ -49,61 +54,78 @@ final class ToolTurnMemory implements ChatMemory {
     }
 
     private Optional<Snapshot> findSnapshot(List<ChatMessage> messages) {
-        // A persistent store returns copies. The original prefix distinguishes identical
-        // prompts, replies and results in turns before and after this one.
-        if (!preceding.isEmpty()
-                && (messages.size() >= preceding.size())
-                && messages.subList(0, preceding.size()).equals(preceding)) {
-            return Optional.of(snapshotAt(messages, turnStart, preceding.size()));
-        }
-        // A rolling window can evict the prefix. Prefer an unambiguous reference when available.
+        // A shifted window can still equal the old prefix when the user repeats a turn.
         if (!preceding.isEmpty()) {
-            var original = uniquePosition(messages, preceding.get(turnStart));
+            var original = uniquePosition(messages, turn.get(0));
             if (original.isPresent()) {
-                int from = original.orElseThrow();
-                return Optional.of(snapshotAt(messages, from, from + preceding.size() - turnStart));
+                return findVerifiedTurnAt(messages, original.orElseThrow());
             }
         }
-        if ((turnStart > 0) && reply.isPresent()) {
-            var retained = findRetainedTurn(messages, reply.orElseThrow());
-            if (retained.isPresent()) {
-                return retained;
+        var lastReply = IntStream.range(0, turn.size())
+                .filter(i -> turn.get(i) instanceof AiMessage)
+                .max();
+        if (lastReply.isPresent()) {
+            var offset = lastReply.orElseThrow();
+            var position = uniquePosition(messages, turn.get(offset));
+            if (position.isPresent()) {
+                var index = position.orElseThrow();
+                // A small window may retain only the reply, with no user message left.
+                if (reply.isPresent() && messages.subList(0, index).stream().noneMatch(UserMessage.class::isInstance)) {
+                    return Optional.of(snapshotAt(messages, 0, index));
+                }
+                return findVerifiedTurnAt(messages, index - offset);
             }
         }
-        // A small window may retain only the reply, with no user message left.
-        if (reply.isPresent()) {
-            var position = uniquePosition(messages, reply.orElseThrow());
-            if (position.isPresent()
-                    && messages.subList(0, position.orElseThrow()).stream().noneMatch(UserMessage.class::isInstance)) {
-                return Optional.of(snapshotAt(messages, 0, position.orElseThrow()));
-            }
-        }
-        return Optional.empty();
+        return findCopiedTurn(messages);
     }
 
-    private Optional<Snapshot> findRetainedTurn(List<ChatMessage> messages, AiMessage expected) {
-        // Match the complete current turn through its reply, never just an equal user prompt.
-        var turn = preceding.subList(turnStart, preceding.size());
-        var candidates = IntStream.range(0, messages.size() - turn.size())
-                .filter(i -> expected.equals(messages.get(i + turn.size())))
-                .filter(i -> messages.subList(i, i + turn.size()).equals(turn))
+    private boolean matchesTurnAt(List<ChatMessage> messages, int from) {
+        return (from >= 0)
+                && (from + turn.size() <= messages.size())
+                && messages.subList(from, from + turn.size()).equals(turn);
+    }
+
+    private Optional<Snapshot> findVerifiedTurnAt(List<ChatMessage> messages, int from) {
+        if (matchesTurnAt(messages, from)) {
+            return Optional.of(snapshotAt(messages, from, from + preceding.size() - turnStart));
+        } else {
+            return Optional.empty();
+        }
+    }
+
+    private Optional<Snapshot> findCopiedTurn(List<ChatMessage> messages) {
+        if (preceding.isEmpty()) {
+            return Optional.empty();
+        }
+        // Eviction can move the turn earlier. An identical later append cannot be the original.
+        var candidates = IntStream.rangeClosed(0, Math.min(turnStart, messages.size() - turn.size()))
+                .filter(i -> matchesTurnAt(messages, i))
                 .limit(2)
                 .toArray();
-        if ((candidates.length != 1) || !(turn.get(0) instanceof UserMessage)) {
+        if ((candidates.length == 1) && matchesRetainedHistory(messages, candidates[0])) {
+            var from = candidates[0];
+            return Optional.of(snapshotAt(messages, from, from + preceding.size() - turnStart));
+        } else {
             return Optional.empty();
         }
-        int from = candidates[0];
-        int start = (!messages.isEmpty() && (messages.get(0) instanceof SystemMessage)) ? 1 : 0;
+    }
+
+    private boolean matchesRetainedHistory(List<ChatMessage> messages, int from) {
+        // A failed write can leave the entire original history without the expected reply.
+        if ((messages.size() >= preceding.size())
+                && messages.subList(0, preceding.size()).equals(preceding)) {
+            return from == turnStart;
+        }
+        if (from == turnStart) {
+            return false;
+        }
+        int start = (messages.get(0) instanceof SystemMessage) ? 1 : 0;
         if ((start == 1) && !messages.get(0).equals(preceding.get(0))) {
-            return Optional.empty();
+            return false;
         }
         int retained = from - start;
-        if ((retained >= 0)
-                && (retained < turnStart)
-                && messages.subList(start, from).equals(preceding.subList(turnStart - retained, turnStart))) {
-            return Optional.of(snapshotAt(messages, from, from + turn.size()));
-        }
-        return Optional.empty();
+        return (retained >= 0)
+                && messages.subList(start, from).equals(preceding.subList(turnStart - retained, turnStart));
     }
 
     private static OptionalInt uniquePosition(List<ChatMessage> messages, ChatMessage original) {

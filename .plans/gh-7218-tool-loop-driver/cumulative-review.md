@@ -325,9 +325,9 @@ The service, agentic and test modules pass (4,877, 861 and 406 tests, 0 failures
 
 The service, agentic and test modules pass (4,883, 861 and 406 tests, 0 failures). `git diff --check` passes and Spotless checked the new and reformatted test files.
 
-### Still open
+### Task 06 follow-up (2026-12-18)
 
-- **D18**: the dead `unsavedRequests` parameter waits for Task 06's removal of the deprecated methods, which is the plan's own step. Nothing to do before then.
+- **D18 is complete.** Both cancellation paths now accept a nullable current round. Removed `unsavedRequests`, `withoutToolsOf` and its identity search. The caller audit confirmed that the deprecated framework dispatch methods do not depend on them. See the [Task 06 outcome](PLAN.md#task-06--retire-unused-steps-and-verify-compatibility).
 
 ### Checked without new findings
 

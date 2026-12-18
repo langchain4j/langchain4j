@@ -139,7 +139,6 @@ sealed interface ToolLoopOperations extends ToolLoopExecutionProfile
         context.service()
                 .compensateOnCancellation(
                         uncollected,
-                        List.of(),
                         context.compensableExecutions(),
                         memory,
                         context.request().invocationContext(),
@@ -294,7 +293,6 @@ enum AsyncProfile implements ToolLoopOperations {
         return context.service()
                 .compensateOnCancellationAsync(
                         uncollected,
-                        List.of(),
                         context.compensableExecutions(),
                         memory,
                         null,

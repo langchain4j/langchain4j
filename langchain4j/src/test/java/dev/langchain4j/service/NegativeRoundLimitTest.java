@@ -63,8 +63,7 @@ class NegativeRoundLimitTest {
                 .build();
         var completed = new CompletableFuture<Void>();
 
-        assistant
-                .stream("hi")
+        assistant.stream("hi")
                 .onPartialResponse(ignored -> {})
                 .onCompleteResponse(ignored -> completed.complete(null))
                 .onError(completed::completeExceptionally)
@@ -82,8 +81,7 @@ class NegativeRoundLimitTest {
                 .tools(new Tools())
                 .build();
 
-        assertThatThrownBy(() -> assistant.chat("hi"))
-                .hasMessageContaining("exceeded 0 tool calling round trips");
+        assertThatThrownBy(() -> assistant.chat("hi")).hasMessageContaining("exceeded 0 tool calling round trips");
 
         assertThat(lookups).hasValue(0);
     }

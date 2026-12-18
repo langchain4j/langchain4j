@@ -27,6 +27,7 @@ import dev.langchain4j.observability.api.listener.AiServiceRequestIssuedListener
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
 import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.tool.ToolService.CompensableToolExecution;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -46,6 +47,21 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ToolServiceTest {
+
+    @Test
+    void a_call_limit_keeps_separate_histories_for_empty_tool_contexts() {
+        var service = new ToolService();
+        service.toolCallPolicy(ToolCallPolicy.limitCalls("test", 1));
+        service.toolProvider(request -> new ToolProviderResult(List.of()));
+        var user = UserMessage.from("Run it");
+
+        var first = service.createContext(DUMMY_CONTEXT, user, List.of(user));
+        ToolService.recordCallsOfTheTurn(first, List.of(DUMMY_REQUEST));
+        var next = service.createContext(DUMMY_CONTEXT, user, List.of(user));
+
+        assertThat(first.callsOfTheTurn()).containsExactly(DUMMY_REQUEST);
+        assertThat(next.callsOfTheTurn()).isEmpty();
+    }
 
     @Test
     void tools_with_immediate_return_names_registers_through_the_overridable_tools_method() {
@@ -120,7 +136,7 @@ class ToolServiceTest {
     }
 
     @Test
-    void compensateCollectedRoundAsync_should_return_a_failed_future_when_collecting_the_tools_throws_an_error() {
+    void compensateIfNeededAsync_should_return_a_failed_future_when_collecting_the_tools_throws_an_error() {
         ToolService toolService = new ToolService();
         toolService.compensateOnToolErrors(true);
         AssertionError error = new AssertionError("broken list of compensable tools");
@@ -129,19 +145,20 @@ class ToolServiceTest {
                 .completeAsync(List.of())
                 .join();
 
-        CompletableFuture<Void> future = toolService.compensateCollectedRoundAsync(
+        var future = toolService.compensateIfNeededAsync(
                 emptyRound,
-                List.of(),
+                new ToolService.ToolResultsOutcome(true, List.of(), List.of()),
                 failingOnEveryCall(error),
-                true,
                 null,
-                null,
+                List.of(),
                 DUMMY_CONTEXT,
-                AiServiceListenerRegistrar.newInstance(),
-                null,
-                null);
+                AiServiceListenerRegistrar.newInstance());
 
-        assertThat(future).failsWithin(Duration.ofSeconds(1)).withThrowableThat().havingCause().isSameAs(error);
+        assertThat(future)
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableThat()
+                .havingCause()
+                .isSameAs(error);
     }
 
     @Test
@@ -151,7 +168,7 @@ class ToolServiceTest {
         AssertionError error = new AssertionError("broken list of compensable tools");
 
         CompletableFuture<Void> future = toolService.compensateOnCancellationAsync(
-                null, null, failingOnEveryCall(error), null, null, DUMMY_CONTEXT,
+                null, failingOnEveryCall(error), null, null, DUMMY_CONTEXT,
                 AiServiceListenerRegistrar.newInstance());
 
         assertThat(future).failsWithin(Duration.ofSeconds(1)).withThrowableThat().havingCause().isSameAs(error);

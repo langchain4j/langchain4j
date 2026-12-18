@@ -78,6 +78,10 @@ class TokenStreamDeliveryTest {
             .id("1")
             .arguments("{}")
             .build();
+    private static final ToolExecutionRequest HELD =
+            CREDIT.toBuilder().id("held").build();
+    private static final ChatResponse TWO_CALLS =
+            ChatResponse.builder().aiMessage(AiMessage.from(CREDIT, HELD)).build();
     private static final ChatResponse CALL =
             ChatResponse.builder().aiMessage(AiMessage.from(CREDIT)).build();
     private static final ChatResponse ANSWER =
@@ -884,6 +888,60 @@ class TokenStreamDeliveryTest {
         assertThat(listenerErrors).containsExactly(failure);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void a_processor_that_accepts_the_final_handoff_then_throws_delivers_only_one_outcome(boolean runsInline)
+            throws Exception {
+        var failure = new IllegalStateException("processor threw after accepting the final handoff");
+        var releaseResult = new CompletableFuture<Void>();
+        context.toolLoopRunner = request -> ToolLoopRunner.instance()
+                .run(request)
+                .thenCompose(result -> releaseResult.thenApply(ignored -> result));
+        var trace = new CopyOnWriteArrayList<String>();
+        context.guardrailServiceBuilder.outputGuardrails(List.of(rejectingTheDraft(trace)));
+        context.eventListenerRegistrar.register((AiServiceCompletedListener) event -> trace.add("completed"));
+        Executor processor = task -> {
+            if (processorSubmissions.incrementAndGet() == 1) {
+                task.run();
+            } else {
+                if (runsInline) {
+                    task.run();
+                } else {
+                    queued.add(task);
+                }
+                throw failure;
+            }
+        };
+        createFrameworkStream(processor, null)
+                .onPartialResponse(text -> trace.add(text))
+                .onCompleteResponse(response -> trace.add("answer"))
+                .onError(error -> {
+                    errors.add(error);
+                    trace.add("error");
+                })
+                .start();
+        var handler = model.nextCall();
+        handler.onPartialResponse("partial");
+        handler.onCompleteResponse(ANSWER);
+        assertThat(trace).isEmpty();
+
+        var log = AiServiceTokenStreamEarlyFailuresTest.captureErrorLog(() -> releaseResult.complete(null));
+
+        assertThat(processorSubmissions).hasValue(2);
+        if (runsInline) {
+            assertThat(trace).containsExactly("done", "partial", "completed", "answer");
+            assertThat(errors).isEmpty();
+            assertThat(listenerErrors).isEmpty();
+            assertThat(log).contains("WARN", failure.getMessage());
+        } else {
+            assertThat(trace).containsExactly("error");
+            queued.remove().run();
+            assertThat(trace).containsExactly("error");
+            assertThat(errors).containsExactly(failure);
+            assertThat(listenerErrors).containsExactly(failure);
+        }
+    }
+
     @Test
     void a_fatal_completion_callback_error_escapes_on_the_model_thread_after_one_completed_event() throws Exception {
         var fatal = new StackOverflowError("simulated");
@@ -989,6 +1047,11 @@ class TokenStreamDeliveryTest {
         assertThat(listenerErrors).isEmpty();
     }
 
+    private static void announceTwoCalls(StreamingChatResponseHandler handler) {
+        handler.onCompleteToolCall(new CompleteToolCall(0, CREDIT));
+        handler.onCompleteToolCall(new CompleteToolCall(1, HELD));
+    }
+
     @Test
     void a_fatal_error_handler_failure_after_eager_settlement_is_logged_once() throws Exception {
         var modelFailure = new IllegalArgumentException("model failed");
@@ -999,7 +1062,7 @@ class TokenStreamDeliveryTest {
                 })
                 .start();
         var handler = model.nextCall();
-        handler.onCompleteToolCall(new CompleteToolCall(0, CREDIT));
+        announceTwoCalls(handler);
         handler.onError(modelFailure);
         assertThat(errors).isEmpty();
 
@@ -1023,12 +1086,12 @@ class TokenStreamDeliveryTest {
                 },
                 queued::add);
         var handler = model.nextCall();
-        handler.onCompleteToolCall(new CompleteToolCall(0, CREDIT));
+        announceTwoCalls(handler);
         var tool = queued.remove();
         if (completed) {
             tool.run();
         }
-        handler.onCompleteResponse(CALL);
+        handler.onCompleteResponse(TWO_CALLS);
         if (!completed) {
             assertThat(errors).isEmpty();
             tool.run();
@@ -1051,8 +1114,8 @@ class TokenStreamDeliveryTest {
                 },
                 queued::add);
         var handler = model.nextCall();
-        handler.onCompleteToolCall(new CompleteToolCall(0, CREDIT));
-        handler.onCompleteResponse(CALL);
+        announceTwoCalls(handler);
+        handler.onCompleteResponse(TWO_CALLS);
         stream.cancel();
         queued.remove().run();
         assertThat(errors).isEmpty();
@@ -1086,7 +1149,7 @@ class TokenStreamDeliveryTest {
         var events = new CopyOnWriteArrayList<CompensationReason>();
         context.eventListenerRegistrar.register((ToolCompensatedEventListener) event -> events.add(event.reason()));
         var stream = startFrameworkStream(processor, Runnable::run);
-        model.nextCall().onCompleteToolCall(new CompleteToolCall(0, CREDIT));
+        announceTwoCalls(model.nextCall());
         stream.cancel();
         for (var task : queued) {
             task.run();

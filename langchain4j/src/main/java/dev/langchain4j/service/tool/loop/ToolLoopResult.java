@@ -152,7 +152,8 @@ public interface ToolLoopResult {
             private Builder(Completed source) {
                 this.intermediateResponses = source.intermediateResponses();
                 this.toolExecutions = source.toolExecutions();
-                this.aggregateTokenUsage = ((RunnerResult) source).explicitAggregateTokenUsage().orElse(null);
+                this.aggregateTokenUsage =
+                        ((RunnerResult) source).explicitAggregateTokenUsage().orElse(null);
                 this.lastChatRequest = source.lastChatRequest().orElse(null);
                 this.returnBehaviors = ((RunnerResult) source).returnBehaviors();
                 this.toolLoopContexts = ToolLoopContexts.of(source).orElse(null);
@@ -324,7 +325,8 @@ public interface ToolLoopResult {
             private Builder(ReturnedImmediately source) {
                 this.intermediateResponses = source.intermediateResponses();
                 this.toolExecutions = source.toolExecutions();
-                this.aggregateTokenUsage = ((RunnerResult) source).explicitAggregateTokenUsage().orElse(null);
+                this.aggregateTokenUsage =
+                        ((RunnerResult) source).explicitAggregateTokenUsage().orElse(null);
                 this.lastChatRequest = source.lastChatRequest().orElse(null);
                 this.returnBehaviors = ((RunnerResult) source).returnBehaviors();
                 this.toolLoopContexts = ToolLoopContexts.of(source).orElse(null);
@@ -495,7 +497,8 @@ public interface ToolLoopResult {
             private Builder(Suspended source) {
                 this.intermediateResponses = source.intermediateResponses();
                 this.toolExecutions = source.toolExecutions();
-                this.aggregateTokenUsage = ((RunnerResult) source).explicitAggregateTokenUsage().orElse(null);
+                this.aggregateTokenUsage =
+                        ((RunnerResult) source).explicitAggregateTokenUsage().orElse(null);
                 this.lastChatRequest = source.lastChatRequest().orElse(null);
                 this.returnBehaviors = ((RunnerResult) source).returnBehaviors();
                 this.toolLoopContexts = ToolLoopContexts.of(source).orElse(null);
@@ -606,6 +609,16 @@ public interface ToolLoopResult {
 }
 
 record InitialTools(ToolServiceContext context, Optional<ToolSearchService> search) {
+
+    InitialTools withPolicyHistory(ToolLoopConfig config) {
+        // A framework may supply the singleton. Allocate once so reprompts share this invocation's calls.
+        if ((context instanceof ToolServiceContext.Empty)
+                && (config.toolCallPolicy().isPresent() || config.isToolApprovalEnabled())) {
+            return new InitialTools(ToolServiceContext.builder().build(), search);
+        } else {
+            return this;
+        }
+    }
 
     boolean acceptsGuardrailService(Optional<ToolGuardrailService> service) {
         var hasBindings = !context.toolExecutors().isEmpty()

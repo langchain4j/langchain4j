@@ -106,7 +106,16 @@ class ToolLoopCleanupExecutorTest {
 
     private CompletableFuture<ToolLoopResult> startEagerCredit(ToolLoopExecutionProfile profile) {
         var streaming = new CompletableFuture<ToolLoopModelRequest>();
-        var config = ToolLoopConfig.builder().compensateOnToolErrors(true);
+        var config = ToolLoopConfig.builder()
+                .compensateOnToolErrors(true)
+                .gatekeepers(List.of(new ToolRoundGatekeeper() {
+                    @Override
+                    public AnnouncedToolCallVerdict decideOnAnnouncedCall(AnnouncedToolCall input) {
+                        return (input.position() == 0)
+                                ? AnnouncedToolCallVerdict.start()
+                                : AnnouncedToolCallVerdict.waitForResponse();
+                    }
+                }));
         var accepted = new AtomicBoolean();
         config.toolExecutor(task -> {
             if (accepted.compareAndSet(false, true)) {
@@ -155,6 +164,7 @@ class ToolLoopCleanupExecutorTest {
                 .build();
         var result = ToolLoopRunner.instance().run(request);
         streaming.join().announce(0, first);
+        streaming.join().announce(1, second);
         assertThat(toolThread).succeedsWithin(TIMEOUT);
         return result;
     }

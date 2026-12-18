@@ -1,7 +1,6 @@
 package dev.langchain4j.service;
 
 import dev.langchain4j.Internal;
-import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.invocation.InvocationContext;
@@ -10,13 +9,10 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
-import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.loop.ToolLoopRunner;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
-import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executor;
 import org.jspecify.annotations.Nullable;
@@ -90,50 +86,6 @@ public class AiServiceTokenStreamParameters {
     @Deprecated(since = "1.26.0", forRemoval = true)
     public ToolServiceContext toolServiceContext() {
         return toolServiceContext;
-    }
-
-    /**
-     * Returns <b>effective</b> tool specifications that should be included in the next {@link ChatRequest}.
-     *
-     * @see #availableTools()
-     * @deprecated There is no direct replacement.
-     */
-    @Deprecated(since = "1.13.0")
-    public List<ToolSpecification> effectiveTools() {
-        return toolServiceContext != null ? toolServiceContext.effectiveTools() : null;
-    }
-
-    /**
-     * Returns <b>effective</b> tool specifications that should be included in the next {@link ChatRequest}.
-     *
-     * @see #effectiveTools()
-     * @deprecated There is no direct replacement.
-     */
-    @Deprecated(since = "1.12.0")
-    public List<ToolSpecification> toolSpecifications() {
-        return effectiveTools();
-    }
-
-    /**
-     * Returns <b>all available</b> tool specifications configured for AI service.
-     * These tool specifications can be discovered/found by the LLM (see {@link ToolSearchStrategy})
-     * and included in the next {@link ChatRequest}.
-     *
-     * @see #effectiveTools()
-     * @deprecated There is no direct replacement.
-     */
-    @Deprecated(since = "1.13.0")
-    public List<ToolSpecification> availableTools() {
-        return toolServiceContext != null ? toolServiceContext.availableTools() : null;
-    }
-
-    /**
-     * @return the tool executors
-     * @deprecated There is no direct replacement.
-     */
-    @Deprecated(since = "1.13.0")
-    public Map<String, ToolExecutor> toolExecutors() {
-        return toolServiceContext != null ? toolServiceContext.toolExecutors() : null;
     }
 
     /**
@@ -291,68 +243,6 @@ public class AiServiceTokenStreamParameters {
         }
 
         /**
-         * Sets <b>effective</b> tool specifications that should be included in the next {@link ChatRequest}.
-         *
-         * @see #availableTools(List)
-         * @deprecated There is no direct replacement.
-         */
-        @Deprecated(since = "1.13.0")
-        public Builder effectiveTools(List<ToolSpecification> effectiveTools) {
-            ensureToolServiceContext();
-            this.toolServiceContext = this.toolServiceContext.toBuilder()
-                    .effectiveTools(effectiveTools)
-                    .build();
-            return this;
-        }
-
-        /**
-         * Sets tool specifications that should be included in the next {@link ChatRequest}.
-         *
-         * @deprecated There is no direct replacement.
-         */
-        @Deprecated(since = "1.12.0")
-        public Builder toolSpecifications(List<ToolSpecification> toolSpecifications) {
-            effectiveTools(toolSpecifications);
-            availableTools(toolSpecifications);
-            return this;
-        }
-
-        /**
-         * Sets <b>all available</b> tool specifications configured for AI service.
-         *
-         * @see #effectiveTools(List)
-         * @deprecated There is no direct replacement.
-         */
-        @Deprecated(since = "1.13.0")
-        public Builder availableTools(List<ToolSpecification> availableTools) {
-            ensureToolServiceContext();
-            this.toolServiceContext = this.toolServiceContext.toBuilder()
-                    .availableTools(availableTools)
-                    .build();
-            return this;
-        }
-
-        /**
-         * Sets the tool executors.
-         *
-         * @deprecated There is no direct replacement.
-         */
-        @Deprecated(since = "1.13.0")
-        public Builder toolExecutors(Map<String, ToolExecutor> toolExecutors) {
-            ensureToolServiceContext();
-            this.toolServiceContext = this.toolServiceContext.toBuilder()
-                    .toolExecutors(toolExecutors)
-                    .build();
-            return this;
-        }
-
-        private void ensureToolServiceContext() {
-            if (this.toolServiceContext == null) {
-                this.toolServiceContext = ToolServiceContext.builder().build();
-            }
-        }
-
-        /**
          * @since 1.4.0
          * @deprecated Ignored and retained only for compatibility. Configure the handler on the AI Service with
          *             {@link AiServices#toolArgumentsErrorHandler(ToolArgumentsErrorHandler)}.
@@ -398,7 +288,8 @@ public class AiServiceTokenStreamParameters {
          * Cancellation cleanup also uses this executor when configured, otherwise the tool executor.
          * If the selected executor rejects cleanup or runs it inline, the default executor takes over.
          * Cleanup may finish after {@link TokenStream#cancel()} returns.
-         * Partial responses are still delivered on the thread of the {@code StreamingChatModel}.
+         * Unbuffered partial responses are delivered on the thread of the {@code StreamingChatModel}.
+         * This executor can replay partial responses buffered for output guardrail validation.
          * <p>
          * If not set (or {@code null}), the response is processed on the thread that delivers it, which is usually
          * a thread of the HTTP client used by the {@code StreamingChatModel}.
@@ -419,6 +310,9 @@ public class AiServiceTokenStreamParameters {
          * the last call to settle can deliver the failure.
          * If a tool has already failed and the executor rejects the continuation, the error handler
          * receives the tool failure with the rejection suppressed.
+         * If the executor throws a nonfatal exception after accepting the final delivery task,
+         * a task that has already started keeps delivering the outcome and the exception is logged at WARN.
+         * If the exception wins before the task starts, the queued task skips all callbacks.
          * <p>
          * Ignored by {@link AiServiceStreamingEventPublisher}, which does not block the thread that delivers
          * the response.

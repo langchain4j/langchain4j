@@ -155,8 +155,9 @@ public interface TokenStream {
      * The provided consumer will be invoked when a language model finishes streaming the <i>intermediate</i> chat response,
      * as opposed to the final response (see {@link #onCompleteResponse(Consumer)}).
      * Intermediate responses contain {@link ToolExecutionRequest}s. The AI Service runs pending calls
-     * after this consumer returns. With concurrent tool execution, eligible calls can start as soon
-     * as the model announces them, before this consumer runs. A tool call policy defers execution
+     * after this consumer returns. With concurrent tool execution, an eligible call can start when the model
+     * announces the next distinct call. The last call waits for the complete response because the output token
+     * limit can still cut it off. Both can start before this consumer runs. A tool call policy defers execution
      * until the complete response arrives. A complete response can request tools without announcing
      * them first. Every call announced through {@code onCompleteToolCall} must have a matching position
      * in that response. Otherwise the invocation fails with an {@link IllegalStateException} identifying
@@ -374,18 +375,18 @@ public interface TokenStream {
      * that gives no {@link StreamingHandle}. Cancelling the {@link StreamingHandle} that a callback of this token
      * stream got does the same, whichever call of the LLM it came from.
      * <p>
-     * Once cancelled, the token stream invokes {@link #onCancelled(Runnable)} and then no callback any more,
-     * {@link #onError(Consumer)} included (a failure that follows the cancellation is logged). It sends no further
-     * request to the LLM and starts no further tool: the tool calls of the current LLM response that have not started
-     * get a result that says so, in the chat memory, so that the conversation can go on. An
-     * {@code AiServiceCancelledEvent} is fired, and the tools that ran are rolled back when the AI Service compensates
-     * on tool errors ({@link AiServices#compensateOnToolErrors(boolean)}).
+     * Once canceled, the token stream invokes {@link #onCancelled(Runnable)} and fires an
+     * {@code AiServiceCancelledEvent}. It sends no further request to the LLM and starts no further tool.
+     * A later failure is logged without invoking {@link #onError(Consumer)}.
+     * Cleanup tries to record missing results in chat memory. With {@link AiServices#compensateOnToolErrors(boolean)}
+     * enabled, it also attempts to roll back successful compensable tools. If cancellation occurs during validation
+     * of a completed reprompt's answer, tools from that reprompt can remain in effect.
      * <p>
      * The calling thread invokes {@link #onCancelled(Runnable)}, notifies cancellation listeners
      * and cancels the model call. Memory cleanup and rollback can finish after this method returns.
      * A stored call keeps its recorded result, including a denial or rejection.
      * If cleanup cannot identify the canceled turn, it logs a warning and leaves memory unchanged.
-     * The tools that ran are still rolled back.
+     * This does not prevent rollback attempts.
      * <p>
      * What it cannot stop:
      * <ul>

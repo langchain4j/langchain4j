@@ -33,7 +33,9 @@ final class ToolLoopRound implements ToolCallAnnouncer {
     private final ToolLoopOperations operations;
     private final @Nullable ToolCallPolicy policy;
     private final List<ToolRoundGatekeeper> gatekeepers;
-    // The round monitor guards both collections. Gatekeepers and tool dispatch run outside it.
+    // The monitor guards announcements and starts. Gatekeepers and tool dispatch run outside it.
+    private int latestPosition = -1;
+    private @Nullable HeldBackToolCall heldBack;
     private final Set<Integer> announced = new TreeSet<>();
     private final Map<Integer, CompletableFuture<?>> started = new TreeMap<>();
     private final CompletableFuture<ChatResponse> response = new CompletableFuture<>();
@@ -79,20 +81,48 @@ final class ToolLoopRound implements ToolCallAnnouncer {
 
     @Override
     public void announce(int position, ToolExecutionRequest call) {
-        if (tryClaimAnnouncement(position)
-                && operations.canProfileStartEagerly(context)
-                && doGatekeepersAllowEagerStart(position, call)) {
+        HeldBackToolCall previous;
+        synchronized (this) {
+            if (isModelFutureDone()) {
+                throw new IllegalStateException(
+                        "Cannot announce a tool call after the model response future completed");
+            }
+            if (response.isDone() || context.isCanceled() || !announced.add(position)) {
+                return;
+            }
+            latestPosition = position;
+            previous = heldBack;
+            heldBack = null;
+        }
+
+        // The output token limit can still cut off the most recently announced call.
+        if (previous != null) {
+            startToolOnce(previous.position(), previous.request(), ToolStartTiming.EAGER);
+        }
+        if (operations.canProfileStartEagerly(context) && doGatekeepersAllowEagerStart(position, call)) {
+            synchronized (this) {
+                if ((position == latestPosition) && !response.isDone() && !context.isCanceled()) {
+                    heldBack = new HeldBackToolCall(position, call);
+                    return;
+                }
+            }
+            // Another announcement arrived while the gatekeepers decided this one.
             startToolOnce(position, call, ToolStartTiming.EAGER);
         }
     }
 
-    private synchronized boolean tryClaimAnnouncement(int position) {
-        // The invoker can announce inline before returning its future, or from another completion callback.
-        if (isModelFutureDone()) {
-            throw new IllegalStateException("Cannot announce a tool call after the model response future completed");
+    void startHeldBackCall() {
+        HeldBackToolCall pending;
+        synchronized (this) {
+            pending = heldBack;
+            heldBack = null;
         }
-        return !response.isDone() && !context.isCanceled() && announced.add(position);
+        if (pending != null) {
+            startToolOnce(pending.position(), pending.request(), ToolStartTiming.AFTER_RESPONSE);
+        }
     }
+
+    private record HeldBackToolCall(int position, ToolExecutionRequest request) {}
 
     private void startToolOnce(int position, ToolExecutionRequest call, ToolStartTiming timing) {
         var dispatch = new CompletableFuture<Void>();
@@ -143,7 +173,7 @@ final class ToolLoopRound implements ToolCallAnnouncer {
         }
     }
 
-    void checkToolCallResponse(ChatResponse value) {
+    Optional<RuntimeException> findToolCallResponseError(ChatResponse value) {
         var input = ToolCallResponse.builder()
                 .response(value)
                 .round(number)
@@ -155,9 +185,10 @@ final class ToolLoopRound implements ToolCallAnnouncer {
                 throw missingVerdictError(gatekeeper, "decideOnResponse");
             }
             if (verdict instanceof FailVerdict failure) {
-                throw failure.error();
+                return Optional.of(failure.error());
             }
         }
+        return Optional.empty();
     }
 
     private static IllegalStateException missingVerdictError(ToolRoundGatekeeper gatekeeper, String method) {

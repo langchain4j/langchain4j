@@ -11,6 +11,7 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.exception.ResponseTruncatedException;
 import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
@@ -58,9 +59,15 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
 
     @Override
     public CompletableFuture<ToolLoopResult> run(ToolLoopRequest request) {
-        return failOnThrow(() -> request.cancellation().isCancelled()
-                ? failedFuture(new CancellationException())
-                : new Run((DefaultToolLoopRequest) request).startRun());
+        return failOnThrow(() -> {
+            var input = (DefaultToolLoopRequest) request;
+            // A framework claim already removed the mark. Start the round so cancellation repairs its missing results.
+            if (input.cancellation().isCancelled() && input.claimedSuspension().isEmpty()) {
+                return failedFuture(new CancellationException());
+            } else {
+                return new Run(input).startRun();
+            }
+        });
     }
 
     static InitialTools resolveInitialTools(DefaultToolLoopRequest request, List<ChatMessage> messages) {
@@ -92,6 +99,7 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
     private static ToolService createToolBindingService(ToolLoopConfig config, @Nullable ToolSearchService search) {
         var service = new ToolService();
         service.toolApprovalEnabled(config.isToolApprovalEnabled());
+        config.toolCallPolicy().ifPresent(service::toolCallPolicy);
         config.toolGuardrailService().ifPresent(service::toolGuardrailService);
         if (search != null) {
             service.toolSearchService(search);
@@ -166,12 +174,11 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
             }
         }
 
-        private void initializeTools(InitialTools initialTools) {
-            this.initialTools = initialTools;
+        private void initializeTools(InitialTools suppliedTools) {
+            this.initialTools = suppliedTools.withPolicyHistory(config);
             var context = initialTools.context();
-            this.tools = ((context instanceof ToolServiceContext.Empty) && !config.isToolApprovalEnabled())
-                    ? context
-                    : withInvocationInputs(context, request);
+            this.tools =
+                    (context instanceof ToolServiceContext.Empty) ? context : withInvocationInputs(context, request);
         }
 
         private ToolService createToolService() {
@@ -180,7 +187,6 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
             service.executionErrorHandler(request.executionErrorHandler());
             service.hallucinatedToolNameStrategy(config.unknownToolHandler()::handle);
             service.compensateOnToolErrors(config.compensateOnToolErrors());
-            config.toolCallPolicy().ifPresent(service::toolCallPolicy);
             config.toolCallApprover().ifPresent(service::toolCallApprover);
             config.toolExecutor().ifPresent(service::executeToolsConcurrently);
             registerObservers(service);
@@ -246,9 +252,7 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
         }
 
         private static ToolServiceContext withInvocationInputs(ToolServiceContext context, ToolLoopRequest request) {
-            var builder =
-                    (context instanceof ToolServiceContext.Empty) ? ToolServiceContext.builder() : context.toBuilder();
-            builder.retrievedTextsForReview(request.retrievedTextsForReview());
+            var builder = context.toBuilder().retrievedTextsForReview(request.retrievedTextsForReview());
             request.guardrailRequestParams()
                     .map(params -> params.toBuilder()
                             .aiServiceListenerRegistrar(request.config().eventListenerRegistrar())
@@ -611,20 +615,46 @@ final class DefaultToolLoopRunner implements ToolLoopRunner {
             checkCancellationBeforeToolDispatch();
             var message = response.aiMessage();
             if (message.hasToolExecutionRequests()) {
+                Optional<RuntimeException> rejection;
                 try {
-                    round.checkToolCallResponse(response);
+                    rejection = round.findToolCallResponseError(response);
                 } catch (VirtualMachineError fatal) {
                     throw fatal;
                 } catch (Throwable failure) {
                     restoreInterruptIfInterrupted(failure);
                     return failAfterEagerStarts(failure, false);
                 }
+                if (rejection.isPresent()) {
+                    return failAfterEagerStarts(rejection.orElseThrow(), true);
+                }
+                var truncation = ToolService.truncatedToolCallsError(response, round.hasStartedTools());
+                if (truncation != null) {
+                    return failTruncatedRound(round, truncation);
+                }
             }
 
+            round.startHeldBackCall();
             return round.findAnnouncementPositionError(
                             message.toolExecutionRequests().size())
                     .<CompletableFuture<LoopStep>>map(error -> failRound(context, List.of(), error))
                     .orElseGet(() -> processToolCallsOrFinalAnswer(context, response));
+        }
+
+        private CompletableFuture<LoopStep> failTruncatedRound(ToolLoopRound round, ResponseTruncatedException error) {
+            if (!round.hasStartedTools()) {
+                return failedFuture(error);
+            }
+            var cleanup = settleFailedRound(
+                    List.of(),
+                    Optional.empty(),
+                    outcome -> service.settleTruncatedRoundAsync(
+                            round.context().round(),
+                            outcome,
+                            error,
+                            compensableExecutions,
+                            request.chatMemory().orElse(null),
+                            history));
+            return propagateAfterCleanup(error, cleanup);
         }
 
         private CompletableFuture<LoopStep> processToolCallsOrFinalAnswer(RoundContext context, ChatResponse response) {

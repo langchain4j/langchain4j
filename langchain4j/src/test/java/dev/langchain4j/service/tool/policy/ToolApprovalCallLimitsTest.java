@@ -17,6 +17,9 @@ import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.TokenStream;
+import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.ToolProviderRequest;
+import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.Arrays;
@@ -24,7 +27,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * {@link ToolCallPolicy#limitCalls(String, int)} in AI Services: calls over the limit do not run, across rounds, across a
@@ -339,6 +345,72 @@ class ToolApprovalCallLimitsTest {
                                 ToolCallPolicy.limitCalls("search", 2), ToolCallPolicy.requireApprovalFor("sendEmail"))
                         .canRequireApproval())
                 .isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void an_empty_provider_preserves_the_call_limit_after_memory_eviction(boolean isDynamic) {
+        var handled = new AtomicInteger();
+        var lookups = new AtomicInteger();
+        var provider = new ToolProvider() {
+            @Override
+            public boolean isDynamic() {
+                return isDynamic;
+            }
+
+            @Override
+            public ToolProviderResult provideTools(ToolProviderRequest request) {
+                lookups.incrementAndGet();
+                return new ToolProviderResult(List.of());
+            }
+        };
+        var model = MockChatModel.thatResponds(search("a"), search("b"), search("c"), AiMessage.from("Done."));
+        var assistant = AiServices.builder(AssistantWithoutResume.class)
+                .chatModel(model)
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(2))
+                .toolCallPolicy(ToolCallPolicy.limitCalls("search", 2))
+                .toolProvider(provider)
+                .hallucinatedToolNameStrategy(request -> {
+                    handled.incrementAndGet();
+                    return ToolExecutionResultMessage.from(request, "unknown");
+                })
+                .build();
+
+        assertThat(assistant.chat("Research this")).isEqualTo("Done.");
+        assertThat(lookups).hasValue(isDynamic ? 4 : 1);
+        assertThat(handled).hasValue(2);
+        assertThat(toolResults(model.requests().get(3))).containsExactly(OVER_THE_LIMIT);
+    }
+
+    @Test
+    void a_policy_that_cannot_require_approval_gets_fresh_history_per_invocation_with_an_empty_provider() {
+        var counts = new CopyOnWriteArrayList<Integer>();
+        var policy = new ToolCallPolicy() {
+            @Override
+            public boolean canRequireApproval() {
+                return false;
+            }
+
+            @Override
+            public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
+                assertThat(request.callsOfTheTurn()).isNotNull();
+                counts.add(request.callsOfTheTurn().size());
+                return ToolCallPolicyResult.from(ToolCallPolicyDecision.deny("denied"));
+            }
+        };
+        var model = MockChatModel.thatResponds(search("a"), search("b"), search("c"), AiMessage.from("Done."))
+                .thenResponds(search("d"))
+                .thenResponds("Next answer.");
+        var assistant = AiServices.builder(AssistantWithoutResume.class)
+                .chatModel(model)
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(2))
+                .toolCallPolicy(policy)
+                .toolProvider(request -> new ToolProviderResult(List.of()))
+                .build();
+
+        assertThat(assistant.chat("Research this")).isEqualTo("Done.");
+        assertThat(assistant.chat("And this")).isEqualTo("Next answer.");
+        assertThat(counts).containsExactly(0, 1, 2, 0);
     }
 
     @Test

@@ -482,6 +482,64 @@ class FrameworkToolLoopTest {
     }
 
     @Test
+    void canceling_an_unclaimed_resume_before_dispatch_leaves_the_suspension_available() {
+        var serviceContext = createFrameworkServiceContext();
+        var tools = context(false, true);
+        var request = suspend(serviceContext.toolService, tools);
+        var chatMemory = suspendedConversation(request);
+        var messages = List.copyOf(chatMemory.messages());
+        var cancellation = new CompletableFuture<Void>();
+        cancellation.cancel(false);
+
+        var resume = serviceContext.toolService.resumeInferenceAndToolsLoopAsync(
+                serviceContext,
+                MEMORY_ID,
+                (AiMessage) messages.get(messages.size() - 1),
+                request.approveAll(),
+                ChatRequestParameters.builder()
+                        .build(),
+                messages,
+                chatMemory,
+                INVOCATION,
+                tools,
+                cancellation);
+
+        assertThat(resume)
+                .failsWithin(TIMEOUT)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseInstanceOf(CancellationException.class);
+        assertThat(chatMemory.messages()).containsExactlyElementsOf(messages);
+        assertThat(executedTools).isEmpty();
+    }
+
+    @Test
+    void canceling_a_claimed_resume_before_dispatch_stores_each_result_once_without_running_tools() {
+        var serviceContext = createFrameworkServiceContext();
+        var request = suspend(serviceContext.toolService, context(false, true));
+        var chatMemory = suspendedConversation(request);
+        var response = request.approveAll();
+        var start = claimSuspension(serviceContext.toolService, response, chatMemory, true);
+        var cancellation = new CompletableFuture<Void>();
+        cancellation.cancel(false);
+
+        assertClaimedResumeIsCanceled(serviceContext, response, chatMemory, start, cancellation);
+
+        Awaitility.await()
+                .atMost(TIMEOUT)
+                .untilAsserted(() -> assertThat(chatMemory.messages())
+                        .hasSize(4)
+                        .startsWith(UserMessage.from("Look it up and send Bob the money"), start.suspendedAiMessage())
+                        .filteredOn(ToolExecutionResultMessage.class::isInstance)
+                        .map(ToolExecutionResultMessage.class::cast)
+                        .allSatisfy(result -> assertThat(result.text())
+                                .startsWith("The call was not completed"))
+                        .extracting(ToolExecutionResultMessage::id)
+                        .containsExactly("1", "2"));
+        assertThat(executedTools).isEmpty();
+        assertThat(route).isEmpty();
+    }
+
+    @Test
     void canceling_a_claimed_resume_during_the_approved_transfer_stores_each_result_once() {
         var serviceContext = createFrameworkServiceContext();
         // Finish lookup before the transfer starts and cancels the invocation.
@@ -493,6 +551,24 @@ class FrameworkToolLoopTest {
         var cancellation = new CompletableFuture<Void>();
         transferStarted.thenRun(() -> cancellation.cancel(false));
 
+        assertClaimedResumeIsCanceled(serviceContext, response, chatMemory, start, cancellation);
+
+        Awaitility.await()
+                .atMost(TIMEOUT)
+                .untilAsserted(() -> assertThat(chatMemory.messages())
+                        .filteredOn(ToolExecutionResultMessage.class::isInstance)
+                        .map(ToolExecutionResultMessage.class::cast)
+                        .extracting(ToolExecutionResultMessage::id, ToolExecutionResultMessage::text)
+                        .containsExactly(tuple("1", "lookup done"), tuple("2", "transfer done")));
+        assertThat(executedTools).containsExactly("lookup", "transfer");
+    }
+
+    private static void assertClaimedResumeIsCanceled(
+            AiServiceContext serviceContext,
+            ToolApprovalResponse response,
+            ChatMemory chatMemory,
+            ToolService.ResumeStart start,
+            CompletableFuture<?> cancellation) {
         var resume = serviceContext.toolService.resumeInferenceAndToolsLoopAsync(
                 serviceContext,
                 MEMORY_ID,
@@ -510,14 +586,6 @@ class FrameworkToolLoopTest {
                 .failsWithin(TIMEOUT)
                 .withThrowableOfType(ExecutionException.class)
                 .withCauseInstanceOf(CancellationException.class);
-        Awaitility.await()
-                .atMost(TIMEOUT)
-                .untilAsserted(() -> assertThat(chatMemory.messages())
-                        .filteredOn(ToolExecutionResultMessage.class::isInstance)
-                        .map(ToolExecutionResultMessage.class::cast)
-                        .extracting(ToolExecutionResultMessage::id, ToolExecutionResultMessage::text)
-                        .containsExactly(tuple("1", "lookup done"), tuple("2", "transfer done")));
-        assertThat(executedTools).containsExactly("lookup", "transfer");
     }
 
     private AiServiceContext createFrameworkServiceContext() {

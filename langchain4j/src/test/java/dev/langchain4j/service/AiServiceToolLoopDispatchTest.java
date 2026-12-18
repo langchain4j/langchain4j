@@ -14,6 +14,7 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.guardrail.OutputGuardrail;
 import dev.langchain4j.guardrail.OutputGuardrailRequest;
 import dev.langchain4j.guardrail.OutputGuardrailResult;
@@ -40,18 +41,23 @@ import dev.langchain4j.service.tool.loop.ToolLoopRequest;
 import dev.langchain4j.service.tool.loop.ToolLoopResult;
 import dev.langchain4j.service.tool.loop.ToolLoopRunner;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
+import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
 import dev.langchain4j.service.tool.search.ToolSearchService;
 import dev.langchain4j.service.tool.search.simple.SimpleToolSearchStrategy;
 import dev.langchain4j.test.mock.MockChatModel;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.BeforeEach;
@@ -147,6 +153,43 @@ class AiServiceToolLoopDispatchTest {
         assertThat(assistant.resumeAsync(response).join()).returns("Found it", Result::content);
         assertThat(service.dispatchCounts()).containsExactly(0, 1, 0, 1);
         assertResumeStart(response, ToolLoopExecutionProfile.async());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void overlapping_resumes_with_live_history_execute_the_approved_tool_only_once(boolean isAsync) {
+        var executions = new AtomicInteger();
+        var transfer = new Object() {
+            @Tool
+            String transfer() {
+                executions.incrementAndGet();
+                return "Done";
+            }
+        };
+        var resumeDuringLookup = new AtomicReference<Runnable>(() -> {});
+        var call = AiMessage.from(toolCall("transfer", Map.of()));
+        var assistant = builder.chatMemory(new LiveChatMemory())
+                .chatModel(MockChatModel.thatResponds(call, ANSWER, ANSWER))
+                .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
+                .tools(transfer)
+                .toolProvider(request -> {
+                    resumeDuringLookup.getAndSet(() -> {}).run();
+                    return new ToolProviderResult(List.of());
+                })
+                .build();
+        var response = chat(assistant, isAsync).toolApprovalRequest().approveAll();
+        resumeDuringLookup.set(
+                () -> assertThat(resume(assistant, response, isAsync)).returns("Found it", Result::content));
+
+        if (isAsync) {
+            assertThat(assistant.resumeAsync(response))
+                    .failsWithin(Duration.ofSeconds(5))
+                    .withThrowableOfType(ExecutionException.class)
+                    .withCauseInstanceOf(ToolApprovalStateException.class);
+        } else {
+            assertThatThrownBy(() -> assistant.resume(response)).isInstanceOf(ToolApprovalStateException.class);
+        }
+        assertThat(executions).hasValue(1);
     }
 
     @ParameterizedTest
@@ -299,6 +342,74 @@ class AiServiceToolLoopDispatchTest {
                 .build();
         service.toolCallPolicy((ToolCallPolicy) null);
         assertThat(chat(assistant, isAsync).toolApprovalRequest()).isNotNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void clearing_the_live_policy_during_provider_lookup_keeps_approval_for_unknown_tools(boolean isAsync) {
+        var assistant = builder.chatModel(MockChatModel.thatResponds(CALL))
+                .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
+                .toolProvider(request -> {
+                    service.toolCallPolicy((ToolCallPolicy) null);
+                    return new ToolProviderResult(List.of());
+                })
+                .build();
+
+        var approval = chat(assistant, isAsync).toolApprovalRequest();
+
+        assertThat(approval.toolCalls()).singleElement().returns("lookup", ToolCallWithStatus::toolName);
+        assertThat(requests)
+                .singleElement()
+                .returns(Optional.of(approval.suspendedMethodKey()), ToolLoopRequest::methodKey);
+    }
+
+    @Test
+    void enabling_approval_during_lookup_cannot_admit_a_tool_that_requires_it() {
+        var user = UserMessage.from("Find it");
+        var invocation = InvocationContext.builder().userMessage(user).build();
+        var lookup = ToolService.findTools(new Lookup()).get(0).toBuilder()
+                .requiresApproval(true)
+                .build();
+        service.toolProvider(request -> {
+            service.toolApprovalEnabled(true);
+            return new ToolProviderResult(List.of(lookup));
+        });
+
+        assertThatThrownBy(() -> service.createContext(invocation, user, List.of(user), null, false))
+                .isInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("requires approval");
+        // The failed invocation must release its captured flag before a direct framework call.
+        assertThat(service.createContext(invocation, user, List.of(user)).tools())
+                .containsEntry("lookup", lookup);
+    }
+
+    @Test
+    void nested_context_creation_in_a_framework_override_restores_the_outer_approval_setting() {
+        var user = UserMessage.from("Find it");
+        var outer = InvocationContext.builder().userMessage(user).build();
+        var inner = InvocationContext.builder().userMessage(user).build();
+        var tools = new ToolService() {
+            @Override
+            public ToolServiceContext createContext(
+                    InvocationContext invocation,
+                    UserMessage message,
+                    List<ChatMessage> messages,
+                    GuardrailRequestParams params) {
+                if (invocation == outer) {
+                    toolApprovalEnabled(false);
+                    assertThat(createContext(inner, message, messages)).isSameAs(ToolServiceContext.Empty.INSTANCE);
+                    assertThat(createContext(inner, message, messages, params, false))
+                            .isSameAs(ToolServiceContext.Empty.INSTANCE);
+                }
+                return super.createContext(invocation, message, messages, params);
+            }
+        };
+        tools.toolApprovalEnabled(true);
+
+        var prepared = tools.createContext(outer, user, List.of(user), null, true);
+
+        assertThat(prepared).isNotInstanceOf(ToolServiceContext.Empty.class);
+        assertThat(tools.createContext(outer, user, List.of(user))).isSameAs(ToolServiceContext.Empty.INSTANCE);
     }
 
     @ParameterizedTest
@@ -619,6 +730,47 @@ class AiServiceToolLoopDispatchTest {
         @Override
         public CompletableFuture<List<Content>> retrieveAsync(Query query) {
             return CompletableFuture.completedFuture(retrieve(query));
+        }
+    }
+
+    private static class LiveChatMemory implements ChatMemory {
+        private final List<ChatMessage> history = new CopyOnWriteArrayList<>();
+
+        @Override
+        public Object id() {
+            return "default";
+        }
+
+        @Override
+        public void add(ChatMessage message) {
+            history.add(message);
+        }
+
+        @Override
+        public List<ChatMessage> messages() {
+            return Collections.unmodifiableList(history);
+        }
+
+        @Override
+        public void clear() {
+            history.clear();
+        }
+
+        @Override
+        public CompletableFuture<Void> addAsync(List<ChatMessage> messages) {
+            add(messages);
+            return CompletableFuture.completedFuture(null);
+        }
+
+        @Override
+        public CompletableFuture<Void> setAsync(List<ChatMessage> messages) {
+            set(messages);
+            return CompletableFuture.completedFuture(null);
+        }
+
+        @Override
+        public CompletableFuture<List<ChatMessage>> messagesAsync() {
+            return CompletableFuture.completedFuture(messages());
         }
     }
 

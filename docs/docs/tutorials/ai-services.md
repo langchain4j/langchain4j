@@ -721,6 +721,9 @@ If a future would otherwise hide it, LangChain4j logs it once at ERROR. The invo
 ended, so there is no second terminal callback, error event, or rollback.
 A fatal failure of the response executor that a framework supplies stops processing immediately. LangChain4j
 cannot guarantee that stored calls have results or that compensation runs after such a failure.
+If that executor accepts the final delivery task and then throws a nonfatal exception, only one outcome
+reaches your callbacks. If delivery has started, it continues and LangChain4j logs the exception at WARN.
+Otherwise the queued task skips validation and callbacks, and the error follows the usual `onError` rules.
 
 If you call `ignoreErrors()` instead of `onError(...)`, failures during streaming are only logged,
 and after a failure of the model call no other callback is called,
@@ -813,9 +816,11 @@ response, canceling still lets the service store the response and report the too
 Calls waiting in the executor queue stay skipped. These writes and any rollback can finish after
 `cancel()` returns.
 
-No further request is sent to the LLM. If the AI Service is built with `.compensateOnToolErrors(true)`,
-cancelling also rolls back the tool calls that already succeeded
-(see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)).
+Cancellation during input validation prevents the tool from running, even if a callback has already run.
+No further request is sent to the LLM. With `.compensateOnToolErrors(true)`, cancellation triggers
+[rollback of successful compensable calls](/tutorials/tools#compensating-tool-actions).
+If you cancel while an output guardrail validates the answer from a completed reprompt,
+the reprompt's tool effects can remain in place.
 
 ### Flux
 You can also use `Flux<String>` instead of `TokenStream`.
@@ -938,9 +943,10 @@ LangChain4j will execute these methods automatically.
 More details about tools can be found [here](/tutorials/tools#high-level-tool-api).
 
 `AiServices.maxToolCallingRoundTrips(...)` (default: 100) limits how many LLM responses that contain tool calls one
-tool loop accepts. The limit applies to each loop, not to the whole call of the AI Service method: a loop that resumes
-an invocation after a [tool approval](/tutorials/tool-approval), and each [output guardrail](/tutorials/guardrails)
-retry or reprompt that requests tools, start counting again. A negative value removes the limit.
+tool loop accepts. A response requesting several tools counts once. A final answer without tool calls is
+accepted even after the last allowed round. Each [approval resume](/tutorials/tool-approval) and each
+[output guardrail](/tutorials/guardrails) retry or reprompt that requests tools gets a fresh budget.
+A negative value removes the limit.
 
 
 ## RAG

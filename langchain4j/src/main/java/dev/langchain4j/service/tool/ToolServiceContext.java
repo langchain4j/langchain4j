@@ -38,6 +38,7 @@ public class ToolServiceContext {
     private final ToolGuardrailService toolGuardrailService;
     private final GuardrailRequestParams guardrailRequestParams;
     private final Map<String, AiServiceTool> tools;
+    private final Map<String, ToolCompensatingAction> registeredCompensatingActions;
     private final String methodKey;
     private final UserMessage userMessageForReview;
     private final List<String> retrievedTextsForReview;
@@ -54,6 +55,7 @@ public class ToolServiceContext {
         this.toolGuardrailService = builder.toolGuardrailService;
         this.guardrailRequestParams = builder.guardrailRequestParams;
         this.tools = copy(builder.tools);
+        this.registeredCompensatingActions = Map.copyOf(builder.registeredCompensatingActions);
         this.methodKey = builder.methodKey;
         this.userMessageForReview = builder.userMessageForReview;
         this.retrievedTextsForReview = copy(builder.retrievedTextsForReview);
@@ -76,6 +78,7 @@ public class ToolServiceContext {
         this.toolGuardrailService = null;
         this.guardrailRequestParams = null;
         this.tools = Map.of();
+        this.registeredCompensatingActions = Map.of();
         this.methodKey = null;
         this.userMessageForReview = null;
         this.retrievedTextsForReview = List.of();
@@ -212,6 +215,10 @@ public class ToolServiceContext {
         return tools;
     }
 
+    Map<String, ToolCompensatingAction> registeredCompensatingActions() {
+        return registeredCompensatingActions;
+    }
+
     /**
      * The key of the AI service method of the invocation, which a suspended invocation reports as
      * {@code ToolApprovalRequest.suspendedMethodKey()}.
@@ -284,6 +291,7 @@ public class ToolServiceContext {
                 .toolGuardrailService(toolGuardrailService)
                 .guardrailRequestParams(guardrailRequestParams)
                 .tools(tools)
+                .registeredCompensatingActions(registeredCompensatingActions)
                 .methodKey(methodKey)
                 .userMessageForReview(userMessageForReview)
                 .retrievedTextsForReview(retrievedTextsForReview)
@@ -351,6 +359,7 @@ public class ToolServiceContext {
         private ToolGuardrailService toolGuardrailService;
         private GuardrailRequestParams guardrailRequestParams;
         private Map<String, AiServiceTool> tools;
+        private Map<String, ToolCompensatingAction> registeredCompensatingActions = Map.of();
         private String methodKey;
         private UserMessage userMessageForReview;
         private List<String> retrievedTextsForReview;
@@ -491,6 +500,11 @@ public class ToolServiceContext {
          */
         public Builder tools(@Nullable Map<String, AiServiceTool> tools) {
             this.tools = tools;
+            return this;
+        }
+
+        Builder registeredCompensatingActions(Map<String, ToolCompensatingAction> actions) {
+            this.registeredCompensatingActions = actions;
             return this;
         }
 

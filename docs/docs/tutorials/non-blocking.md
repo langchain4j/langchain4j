@@ -126,6 +126,8 @@ for the token-level events, or the thread that completed a tool call for the too
 per-event work to your own `Executor`. Events are relayed through a bounded buffer, so a subscriber that falls far
 enough behind terminates with an `IllegalStateException` instead of buffering without limit; the size defaults to 16384 events and is
 configurable with `AiServices.builder(...).streamingBufferSize(int)`.
+Overflow stops the active tool loop. No new tool or model call starts. Running tools finish, and
+[cancellation cleanup](/tutorials/tools#compensating-tool-actions) can continue after `onError`.
 :::
 
 ## Third-party reactive types
@@ -273,11 +275,14 @@ time. If your tools are not safe to run concurrently, pass a single-threaded exe
 If the executor rejects a tool call, the other tool calls of the response still run, and the invocation fails once
 all of them have finished (see [Executing Tools Concurrently](/tutorials/tools#executing-tools-concurrently)).
 
-A model can request a tool in the complete response without announcing it first. The AI Service runs it once.
-Every call announced through `CompleteToolCallEvent` or `onCompleteToolCall` must have a matching position
-in that response, even with sequential `TokenStream` execution or a policy that defers all calls.
-For example, announcing a call and then returning only text fails
-both `TokenStream` and the publisher with an `IllegalStateException` identifying the unmatched position.
+A model can request a tool in the complete response without announcing it first.
+When announcing only some calls through `CompleteToolCallEvent` or `onCompleteToolCall`, use each
+call's zero-based index in the final list. An offset can associate an eager result with the wrong call.
+For example, announcing A at position 1 and then returning `[A, B]` can run A twice and assign its
+first result to B. The service checks positions even with sequential `TokenStream` execution or a
+policy that defers all calls.
+Announcing a call and then returning only text fails both `TokenStream` and the publisher
+with an `IllegalStateException` identifying the unmatched position.
 The AI Service waits for tools that already started before reporting the failure.
 With [compensation](/tutorials/tools#compensating-tool-actions) enabled, successful compensable calls are rolled
 back before the caller receives the error.
@@ -291,14 +296,16 @@ failure, the service also tries to save the missing tool results.
 ### Canceling a buffered response or approval request
 
 A final response or approval request can wait in the publisher's buffer for demand. Canceling before
-delivery still triggers cancellation cleanup, including rollback when enabled. An undelivered approval
-request no longer waits for a reply. Once the terminal `onNext` callback begins, canceling from that
-callback leaves the delivered answer or pending approval intact.
+delivery triggers cleanup, including rollback when enabled. Cleanup tries to remove a buffered
+approval from memory. Once the terminal `onNext` callback begins, canceling from that callback
+leaves the delivered answer or pending approval intact. A store that writes a new approval and
+then throws can leave a [pending approval](/tutorials/tool-approval#frameworks-with-their-own-tool-loop)
+even when the application never receives the request.
 
 ### Event ordering
 
 The publisher emits `CompleteToolCallEvent` before requesting execution. An eligible tool can start when
-the model announces the next tool call. The last call waits for the full response because the output
+the model announces the next distinct call. The last call waits for the full response because the output
 token limit can still cut it off. Their `BeforeToolExecutionEvent` and `AfterToolExecutionEvent` can arrive
 before the round's `IntermediateResponseEvent`. The same ordering is possible on `TokenStream` with
 `executeToolsConcurrently()`. A tool call policy makes both modes wait for the full response before

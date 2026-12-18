@@ -31,6 +31,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -52,7 +53,7 @@ class ToolLoopAsyncTest {
 
         assertThat(started).succeedsWithin(TIMEOUT).isNotSameAs(Thread.currentThread());
         assertThat(result).isNotDone();
-        response.complete(responseWithToolCalls(toolCall("1", "weather")));
+        response.complete(responseWithToolCalls(toolCall("1", "weather"), toolCall("2", "weather")));
         assertThat(result).succeedsWithin(TIMEOUT);
     }
 
@@ -65,7 +66,7 @@ class ToolLoopAsyncTest {
         var result = announceWeatherWithoutConfiguredExecutor(profile, started, response);
 
         assertThat(started).isNotDone();
-        response.complete(responseWithToolCalls(toolCall("1", "weather")));
+        response.complete(responseWithToolCalls(toolCall("1", "weather"), toolCall("2", "weather")));
         assertThat(result).succeedsWithin(TIMEOUT);
         assertThat(started.join()).isSameAs(Thread.currentThread());
     }
@@ -85,6 +86,7 @@ class ToolLoopAsyncTest {
                 .build();
         var result = ToolLoopRunner.instance().run(request);
         streaming.join().announce(0, toolCall("1", "weather"));
+        streaming.join().announce(1, toolCall("2", "weather"));
         return result;
     }
 
@@ -141,16 +143,16 @@ class ToolLoopAsyncTest {
     @ParameterizedTest
     @EnumSource
     void async_search_runs_on_the_configured_tool_executor(SearchTiming timing) {
-        var worker = new CompletableFuture<Thread>();
+        var workers = new CopyOnWriteArrayList<Thread>();
         var config = ToolLoopConfig.builder().toolExecutor(task -> {
             var thread = new Thread(task);
-            worker.complete(thread);
+            workers.add(thread);
             thread.start();
         });
 
         var searchThread = runAsyncSearch(config, timing);
 
-        assertThat(worker).isCompletedWithValue(searchThread);
+        assertThat(workers).contains(searchThread);
         assertThat(searchThread).isNotSameAs(Thread.currentThread());
     }
 
@@ -182,15 +184,20 @@ class ToolLoopAsyncTest {
         // Both timings share the executor and result contract. Only an eager search can start before delivery.
         if (timing == SearchTiming.EAGER) {
             streaming.join().announce(0, search);
+            streaming.join().announce(1, toolCall("2", "search"));
             assertThat(searchedOn).succeedsWithin(TIMEOUT);
             assertThat(result).isNotDone();
+            delivery.complete(responseWithToolCalls(search, toolCall("2", "search")));
+        } else {
+            delivery.complete(responseWithToolCalls(search));
         }
-        delivery.complete(responseWithToolCalls(search));
 
         assertThat(result)
                 .succeedsWithin(TIMEOUT)
-                .satisfies(ending ->
-                        assertThat(ending.toolExecutions()).singleElement().returns("found", ToolExecution::result));
+                .satisfies(ending -> assertThat(ending.toolExecutions())
+                        .hasSize((timing == SearchTiming.EAGER) ? 2 : 1)
+                        .extracting(ToolExecution::result)
+                        .containsOnly("found"));
         assertThat(model.requests)
                 .singleElement()
                 .satisfies(sent -> assertThat(sent.toolSpecifications())
