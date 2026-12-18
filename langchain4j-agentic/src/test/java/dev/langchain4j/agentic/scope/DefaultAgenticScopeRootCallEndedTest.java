@@ -9,6 +9,7 @@ import dev.langchain4j.agentic.internal.AsyncResponse;
 import dev.langchain4j.agentic.internal.PendingResponse;
 import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.observability.AgentListener;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -217,7 +218,9 @@ class DefaultAgenticScopeRootCallEndedTest {
         try {
             Awaitility.await()
                     .atMost(5, TimeUnit.SECONDS)
-                    .until(() -> nextCall.getState() == Thread.State.WAITING);
+                    .until(() -> nextCall.getState() == Thread.State.WAITING
+                            && Arrays.stream(nextCall.getStackTrace())
+                                    .anyMatch(frame -> frame.getMethodName().equals("awaitRunningAsyncAgents")));
             AsyncResponse<String> second = new AsyncResponse<>(() -> {
                 await(releaseSecond);
                 return "second";

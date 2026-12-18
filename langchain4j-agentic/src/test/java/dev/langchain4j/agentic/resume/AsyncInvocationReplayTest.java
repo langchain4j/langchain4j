@@ -697,18 +697,22 @@ class AsyncInvocationReplayTest {
     void asynchronous_agent_of_the_previous_call_that_suspends_when_invoked_again_does_not_break_the_next_calls(
             boolean monitored) {
         RecordingStore store = new RecordingStore();
+        // the first agent only takes the place that an asynchronous one has in the system that is restarted: one
+        // that is asynchronous here too could still be running when the call ends, and be invoked again as well
         AgenticServices.sequenceBuilder(WorkflowWithScope.class)
-                .subAgents(detached("audit", () -> {}), new Remote(this::awaitRelease, new AtomicBoolean()), step("b"))
+                .subAgents(step("audit"), new Remote(this::awaitRelease, new AtomicBoolean()), step("b"))
                 .output(scope -> "done")
                 .agenticScopeStore(store)
                 .build()
                 .run(MEMORY_ID, "one");
+        String savedWhenTheCallEnded = store.lastSavedScope();
+        assertThat(savedWhenTheCallEnded).contains(RECORD).contains("remote");
 
         AgentMonitor monitor = new AgentMonitor();
         var builder = AgenticServices.sequenceBuilder(WorkflowWithScope.class)
                 .subAgents(detached("audit", () -> {}), new Remote(() -> {}, new AtomicBoolean(true)), step("b"))
                 .output(scope -> scope.readState("fix"))
-                .agenticScopeStore(store.holdingOnly(store.lastSavedScope()));
+                .agenticScopeStore(store.holdingOnly(savedWhenTheCallEnded));
         if (monitored) {
             builder.listener(monitor);
         }
