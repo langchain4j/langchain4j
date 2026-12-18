@@ -191,6 +191,54 @@ class DefaultAgenticScopeRootCallEndedTest {
         assertThat(compensated).isEmpty();
     }
 
+    /**
+     * Nothing prevents an agent from being submitted while the next root call waits for the ones still running, as an
+     * agentic system that outlives its call does. Its output key holds its own response, and not what somebody else
+     * wrote since it was submitted: it is still pending.
+     */
+    @Test
+    void async_agent_submitted_while_the_next_root_call_waits_is_still_recorded_as_pending() throws Exception {
+        AgenticScopeRegistry registry = new AgenticScopeRegistry("root", new JsonInMemoryAgenticScopeStore());
+        DefaultAgenticScope scope = registry.create("session-1");
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        CountDownLatch releaseSecond = new CountDownLatch(1);
+        AsyncResponse<String> first = new AsyncResponse<>(() -> {
+            await(releaseFirst);
+            return "first";
+        });
+        scope.rootCallStarted();
+        scope.writeState("first", first);
+        scope.asyncPending(pending("firstAgent", "first"), first);
+        scope.rootCallEnded(null, false);
+
+        Thread nextCall = new Thread(scope::rootCallStarted);
+        nextCall.setDaemon(true);
+        nextCall.start();
+        try {
+            Awaitility.await()
+                    .atMost(5, TimeUnit.SECONDS)
+                    .until(() -> nextCall.getState() == Thread.State.WAITING);
+            AsyncResponse<String> second = new AsyncResponse<>(() -> {
+                await(releaseSecond);
+                return "second";
+            });
+            scope.writeState("second", second);
+            scope.asyncPending(pending("secondAgent", "second"), second);
+            releaseFirst.countDown();
+            nextCall.join(5_000);
+            assertThat(nextCall.isAlive()).isFalse();
+
+            // a copy saved now, and loaded after a crash, has the agent to invoke again
+            DefaultAgenticScope loaded = AgenticScopeSerializer.fromJson(AgenticScopeSerializer.toJson(scope));
+            assertThat(loaded.lostAsyncInvocations())
+                    .extracting(PendingAsyncInvocation::agentName)
+                    .containsExactly("secondAgent");
+        } finally {
+            releaseFirst.countDown();
+            releaseSecond.countDown();
+        }
+    }
+
     @Test
     void failed_async_response_is_dropped_at_the_start_of_the_next_root_call() {
         DefaultAgenticScope scope = new DefaultAgenticScope(DefaultAgenticScope.Kind.REGISTERED);

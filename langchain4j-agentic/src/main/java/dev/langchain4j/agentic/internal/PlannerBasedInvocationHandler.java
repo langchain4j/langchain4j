@@ -792,7 +792,10 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 nextAction = filterCompletedAgents(planner.firstAction(
                         new PlanningContext(agenticScope, null, PlannerBasedInvocationHandler.this)));
                 if (savedState.isEmpty()) {
-                    writeFirstExecutionState();
+                    // without waiting for an agent to complete: an agentic system nested in this one saves the
+                    // scope at each of its own steps, and a planner resumed from the first of those copies would
+                    // otherwise choose again, possibly another agent than the one whose state is saved there
+                    writeExecutionState(new HashMap<>(planner.executionState()));
                 }
             }
 
@@ -840,19 +843,6 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             forgetExecutionStates(agenticScope);
 
             return result();
-        }
-
-        /**
-         * Writes to the scope what the planner of a new run chose for its first action, without waiting for one of
-         * its agents to complete. An agentic system nested in this one saves the scope at each of its own steps, so
-         * the copy saved at the first of them has to hold the state of this planner too: without it, a planner
-         * resumed from that copy would choose again, possibly another agent, as a supervisor asking its model
-         * would, while the state of the nested system is the one of the agent chosen before. This is not one more
-         * save: a system without nested systems saves for the first time after its first agent completed, which
-         * writes the state again.
-         */
-        private void writeFirstExecutionState() {
-            writeExecutionState(new HashMap<>(planner.executionState()));
         }
 
         /**

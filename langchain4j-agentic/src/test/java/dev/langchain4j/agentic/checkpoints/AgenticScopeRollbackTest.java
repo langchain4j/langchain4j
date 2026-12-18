@@ -959,6 +959,44 @@ class AgenticScopeRollbackTest {
         assertRollbackRefused(scope, 3);
     }
 
+    /**
+     * The failure is told apart as not saved only once its save failed: while it is being saved, another thread
+     * reading the history must not take it for one to save itself.
+     */
+    @Test
+    void history_read_while_the_failure_of_a_compensated_call_is_being_saved_does_not_save_it_again()
+            throws Exception {
+        CountDownLatch savingTheFailure = new CountDownLatch(1);
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore() {
+            @Override
+            public void saveCheckpoint(
+                    AgenticScopeKey key, AgenticScopeCheckpoint checkpoint, DefaultAgenticScope agenticScope) {
+                if (checkpoint.event() == Event.CALL_FAILED) {
+                    savingTheFailure.countDown();
+                    try {
+                        release.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                super.saveCheckpoint(key, checkpoint, agenticScope);
+            }
+        };
+        Workflow workflow = transfer(store);
+        CompletableFuture<Void> call = CompletableFuture.runAsync(() -> workflow.run(MEMORY_ID, "in"));
+        assertThat(savingTheFailure.await(5, SECONDS)).isTrue();
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        assertThat(CompletableFuture.supplyAsync(() -> described(scope.history())))
+                .succeedsWithin(5, SECONDS)
+                .isEqualTo(List.of(
+                        "1 CREATED", "2 AGENT_COMPLETED check", "3 AGENT_COMPLETED withdraw", "4 AGENT_COMPLETED notify"));
+
+        release.countDown();
+        assertThat(call).failsWithin(5, SECONDS);
+        assertThat(described(scope.history())).filteredOn(c -> c.endsWith("CALL_FAILED")).containsExactly("5 CALL_FAILED");
+    }
+
     @Test
     void fork_of_a_checkpoint_holding_the_result_of_an_agent_whose_tool_was_compensated_is_refused() {
         Workflow workflow = transfer(new InMemoryAgenticScopeStore());
