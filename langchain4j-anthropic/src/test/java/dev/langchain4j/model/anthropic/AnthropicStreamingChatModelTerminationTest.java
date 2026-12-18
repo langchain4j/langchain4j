@@ -57,6 +57,7 @@ class AnthropicStreamingChatModelTerminationTest {
             "message_delta",
             "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}");
     private static final String MESSAGE_STOP = event("message_stop", "{\"type\":\"message_stop\"}");
+    private static final String MALFORMED_MESSAGE_STOP = event("message_stop", "{\"type\":\"message_stop\"");
     private static final String OVERLOADED_ERROR =
             event("error", "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}");
 
@@ -184,8 +185,7 @@ class AnthropicStreamingChatModelTerminationTest {
     void should_fail_when_message_stop_cannot_be_parsed() {
 
         // given
-        String malformedMessageStop = event("message_stop", "{\"type\":\"message_stop\"");
-        respondWith(STREAM_WITHOUT_MESSAGE_STOP + malformedMessageStop);
+        respondWith(STREAM_WITHOUT_MESSAGE_STOP + MALFORMED_MESSAGE_STOP);
         RecordingHandler handler = new RecordingHandler();
 
         // when
@@ -320,6 +320,37 @@ class AnthropicStreamingChatModelTerminationTest {
         assertThat(subscriber.errors.get(0))
                 .isExactlyInstanceOf(RetriableException.class)
                 .hasMessageContaining("message_stop");
+    }
+
+    @Test
+    void should_fail_publisher_when_stream_ends_mid_event_json() {
+        String truncatedDelta = """
+                event: content_block_delta
+                data: {"type":"content_block_delta","index":0,"delta":{"type":"text_de\
+                """;
+        assertPublisherFailsWithParsingError(MESSAGE_START + CONTENT_BLOCK_START + truncatedDelta);
+    }
+
+    @Test
+    void should_fail_publisher_when_message_stop_cannot_be_parsed() {
+        assertPublisherFailsWithParsingError(STREAM_WITHOUT_MESSAGE_STOP + MALFORMED_MESSAGE_STOP);
+    }
+
+    private void assertPublisherFailsWithParsingError(String body) {
+
+        // given
+        respondWith(body);
+        RecordingSubscriber subscriber = new RecordingSubscriber();
+
+        // when
+        model().chat(request()).subscribe(subscriber);
+
+        // then
+        awaitExactlyOneTerminalSignal(subscriber);
+        assertThat(subscriber.completions).hasValue(0);
+        assertThat(subscriber.events).noneMatch(event -> event instanceof CompleteResponse);
+        assertThat(subscriber.errors).hasSize(1);
+        assertThat(subscriber.errors.get(0)).rootCause().hasMessageContaining("end-of-input");
     }
 
     @Test

@@ -18,11 +18,11 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.anthropic.internal.client.Json.fromJson;
 import static dev.langchain4j.model.anthropic.internal.client.Json.toJson;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.SERVER_TOOL_RESULTS_KEY;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toCacheDiagnostics;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toFinishReason;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toText;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toThinking;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toThinkingAttributes;
-import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toCacheDiagnostics;
-import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toFinishReason;
 import static java.util.Collections.synchronizedList;
 
 import dev.langchain4j.Internal;
@@ -670,7 +670,10 @@ public class DefaultAnthropicClient extends AnthropicClient {
                     contentBlock.id = completeToolCall.toolExecutionRequest().id();
 
                     if (argumentsFromStart
-                            || completeToolCall.toolExecutionRequest().arguments().equals("{}")) {
+                            || completeToolCall
+                                    .toolExecutionRequest()
+                                    .arguments()
+                                    .equals("{}")) {
                         PartialToolCall partialToolRequest = PartialToolCall.builder()
                                 .index(completeToolCall.index())
                                 .id(completeToolCall.toolExecutionRequest().id())
@@ -840,8 +843,13 @@ public class DefaultAnthropicClient extends AnthropicClient {
                             if (item instanceof HttpResponseReceived responseReceived) {
                                 eventListener.onOpen(responseReceived.response());
                             } else if (item instanceof ServerSentEvent serverSentEvent) {
-                                eventListener.onEvent(
-                                        serverSentEvent, new ServerSentEventContext(NO_OP_PARSING_HANDLE));
+                                try {
+                                    eventListener.onEvent(
+                                            serverSentEvent, new ServerSentEventContext(NO_OP_PARSING_HANDLE));
+                                } catch (Exception e) {
+                                    // A parsing exception escaping onNext would leave the subscriber waiting forever.
+                                    eventListener.onError(e);
+                                }
                             }
                         }
 
