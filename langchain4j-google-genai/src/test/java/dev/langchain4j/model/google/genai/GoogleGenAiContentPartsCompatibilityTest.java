@@ -1,5 +1,6 @@
 package dev.langchain4j.model.google.genai;
 
+import static dev.langchain4j.model.google.genai.GoogleGenAiContentMapper.CONTENT_PARTS_FINGERPRINT_KEY;
 import static dev.langchain4j.model.google.genai.GoogleGenAiContentMapper.CONTENT_PARTS_KEY;
 import static dev.langchain4j.model.google.genai.GoogleGenAiContentMapper.toChatResponse;
 import static dev.langchain4j.model.google.genai.GoogleGenAiContentMapper.toContents;
@@ -45,6 +46,8 @@ class GoogleGenAiContentPartsCompatibilityTest {
         AiMessage aiMessage = aiMessageOfResponse(false);
 
         assertThat(aiMessage.attributes().get(CONTENT_PARTS_KEY)).isEqualTo(stored.attributes().get(CONTENT_PARTS_KEY));
+        assertThat(aiMessage.attributes().get(CONTENT_PARTS_FINGERPRINT_KEY))
+                .isEqualTo(stored.attributes().get(CONTENT_PARTS_FINGERPRINT_KEY));
     }
 
     @Test

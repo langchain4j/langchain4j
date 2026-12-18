@@ -812,9 +812,11 @@ and when `sendThinking` is `false`, the thinking text is not sent back.
 
 For this to work, keep the `AiMessage` as it was returned, for example in a `ChatMemory`.
 A chat memory store that serializes messages with `ChatMessageSerializer` keeps the attributes.
-If you change the text or the tool calls of an `AiMessage`, it is sent with the changed text and tool calls,
-and some of its thought signatures can be lost.
-The `langchain4j-google-genai` module stores the `content_parts` attribute in the same format,
+The `content_parts_fingerprint` attribute holds a hash of the text and thinking of the `AiMessage`,
+to see later whether they were changed.
+If you change the text, the thinking or the tool calls of an `AiMessage`, it is sent with the changed text,
+thinking and tool calls, and some of its thought signatures can be lost.
+The `langchain4j-google-genai` module stores both attributes in the same format,
 so a conversation can continue with either module when both call the Gemini Developer API.
 
 Messages created by earlier versions of LangChain4j do not have the `content_parts` attribute.

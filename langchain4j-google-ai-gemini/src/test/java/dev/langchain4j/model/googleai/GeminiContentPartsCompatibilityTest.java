@@ -1,5 +1,6 @@
 package dev.langchain4j.model.googleai;
 
+import static dev.langchain4j.model.googleai.PartsAndContentsMapper.CONTENT_PARTS_FINGERPRINT_KEY;
 import static dev.langchain4j.model.googleai.PartsAndContentsMapper.CONTENT_PARTS_KEY;
 import static dev.langchain4j.model.googleai.PartsAndContentsMapper.fromGContentToAiMessage;
 import static dev.langchain4j.model.googleai.PartsAndContentsMapper.fromMessageToGContent;
@@ -43,6 +44,8 @@ class GeminiContentPartsCompatibilityTest {
         AiMessage aiMessage = fromGContentToAiMessage(responseContent(), false, null);
 
         assertThat(aiMessage.attributes().get(CONTENT_PARTS_KEY)).isEqualTo(stored.attributes().get(CONTENT_PARTS_KEY));
+        assertThat(aiMessage.attributes().get(CONTENT_PARTS_FINGERPRINT_KEY))
+                .isEqualTo(stored.attributes().get(CONTENT_PARTS_FINGERPRINT_KEY));
     }
 
     @Test

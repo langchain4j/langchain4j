@@ -6,6 +6,7 @@ import static dev.langchain4j.internal.Exceptions.illegalArgument;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Collections.unmodifiableList;
 import static java.util.Collections.unmodifiableMap;
 
@@ -42,9 +43,13 @@ import dev.langchain4j.internal.ProviderJsonSpec;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.FinishReason;
 import java.net.URI;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -143,6 +148,15 @@ class GoogleGenAiContentMapper {
      * the same format, is used by {@code langchain4j-google-ai-gemini}.
      */
     static final String CONTENT_PARTS_KEY = "content_parts"; // do not change, will break backward compatibility!
+
+    /**
+     * A fingerprint (a SHA-256 hash) of the text and thinking of the message as it was returned, stored next to
+     * {@link #CONTENT_PARTS_KEY}. The stored parts are sent back only when the text and thinking of the message still
+     * give the same fingerprint, so that any change to them is respected. The same attribute, in the same format, is
+     * used by {@code langchain4j-google-ai-gemini}.
+     */
+    static final String CONTENT_PARTS_FINGERPRINT_KEY =
+            "content_parts_fingerprint"; // do not change, will break backward compatibility!
 
     static Content toSystemInstruction(List<ChatMessage> messages) {
         String systemInstructions = messages.stream()
@@ -510,6 +524,7 @@ class GoogleGenAiContentMapper {
         }
         Map<String, Object> attributes = new HashMap<>(aiMessage.attributes());
         attributes.put(CONTENT_PARTS_KEY, toUnmodifiable(withoutThoughtText(partMaps, returnThinking)));
+        attributes.put(CONTENT_PARTS_FINGERPRINT_KEY, fingerprint(aiMessage));
         return aiMessage.toBuilder().attributes(attributes).build();
     }
 
@@ -545,7 +560,9 @@ class GoogleGenAiContentMapper {
      * when the message has no usable stored parts or was changed after it was received.
      */
     private static @Nullable List<Part> unchangedContentParts(AiMessage aiMessage, boolean sendThinking) {
-        if (!(aiMessage.attributes().get(CONTENT_PARTS_KEY) instanceof List<?> list) || list.isEmpty()) {
+        if (!(aiMessage.attributes().get(CONTENT_PARTS_KEY) instanceof List<?> list)
+                || list.isEmpty()
+                || !fingerprint(aiMessage).equals(aiMessage.attributes().get(CONTENT_PARTS_FINGERPRINT_KEY))) {
             return null;
         }
         // a snapshot, so that the checked parts are the sent parts
@@ -566,7 +583,9 @@ class GoogleGenAiContentMapper {
                 partMaps.add(partMap);
                 parts.add(toPart(partMap));
             }
-            if (!isUnchanged(aiMessage, parts)) {
+            List<FunctionCall> functionCalls =
+                    parts.stream().flatMap(part -> part.functionCall().stream()).toList();
+            if (!haveSameToolCalls(aiMessage.toolExecutionRequests(), functionCalls)) {
                 return null;
             }
             List<Part> result = new ArrayList<>();
@@ -633,65 +652,26 @@ class GoogleGenAiContentMapper {
     }
 
     /**
-     * Checks that the text, thinking and tool calls of the message are still what the stored parts give. The text
-     * and thinking are compared with every way a response could have been mapped: with or without the code execution
-     * output, with or without the thinking, and as {@code langchain4j-google-ai-gemini} maps them. Line breaks are
-     * ignored, because they depend on how the parts were joined: in one response or in a stream, and by which module.
+     * The fingerprint of the text and thinking of the message (see {@link #CONTENT_PARTS_FINGERPRINT_KEY}). An empty
+     * text or thinking counts as none. {@code langchain4j-google-ai-gemini} computes it in the same way, so that a
+     * conversation can continue with either module.
      */
-    private static boolean isUnchanged(AiMessage aiMessage, List<Part> parts) {
-        List<FunctionCall> functionCalls =
-                parts.stream().flatMap(part -> part.functionCall().stream()).toList();
-        if (!haveSameToolCalls(aiMessage.toolExecutionRequests(), functionCalls)) {
-            return false;
+    static String fingerprint(AiMessage aiMessage) {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e); // every Java platform supports SHA-256
         }
-        GenerateContentResponse response = GenerateContentResponse.builder()
-                .candidates(Candidate.builder()
-                        .content(Content.builder().role(MODEL_ROLE).parts(parts).build())
-                        .build())
-                .build();
-        for (boolean includeCodeExecutionOutput : new boolean[] {false, true}) {
-            for (boolean returnThinking : new boolean[] {false, true}) {
-                AiMessage fromResponse = toChatResponse(response, null, returnThinking, includeCodeExecutionOutput)
-                        .aiMessage();
-                if (hasSameTextAndThinking(aiMessage, fromResponse.text(), fromResponse.thinking())) {
-                    return true;
-                }
-            }
-        }
-        return isUnchangedAsMappedByGoogleAiGemini(aiMessage, parts);
+        addToFingerprint(digest, aiMessage.text());
+        addToFingerprint(digest, aiMessage.thinking());
+        return HexFormat.of().formatHex(digest.digest());
     }
 
-    private static boolean isUnchangedAsMappedByGoogleAiGemini(AiMessage aiMessage, List<Part> parts) {
-        List<String> texts = new ArrayList<>();
-        List<String> thoughts = new ArrayList<>();
-        List<String> textsAndThoughts = new ArrayList<>();
-        for (Part part : parts) {
-            String text = part.text().orElse("");
-            if (text.isEmpty()) {
-                continue;
-            }
-            (part.thought().orElse(false) ? thoughts : texts).add(text);
-            textsAndThoughts.add(text);
-        }
-        String text = emptyToNull(String.join("\n\n", texts));
-        String thinking = emptyToNull(String.join("\n\n", thoughts));
-        return hasSameTextAndThinking(aiMessage, text, thinking)
-                || hasSameTextAndThinking(aiMessage, text, null)
-                || hasSameTextAndThinking(aiMessage, emptyToNull(String.join("\n\n", textsAndThoughts)), null);
-    }
-
-    private static boolean hasSameTextAndThinking(
-            AiMessage aiMessage, @Nullable String text, @Nullable String thinking) {
-        return Objects.equals(withoutLineBreaks(aiMessage.text()), withoutLineBreaks(text))
-                && Objects.equals(withoutLineBreaks(aiMessage.thinking()), withoutLineBreaks(thinking));
-    }
-
-    private static @Nullable String withoutLineBreaks(@Nullable String text) {
-        return emptyToNull(text == null ? null : text.replace("\n", ""));
-    }
-
-    private static @Nullable String emptyToNull(@Nullable String text) {
-        return isNullOrEmpty(text) ? null : text;
+    private static void addToFingerprint(MessageDigest digest, @Nullable String value) {
+        byte[] bytes = isNullOrEmpty(value) ? new byte[0] : value.getBytes(UTF_8);
+        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(bytes.length).array());
+        digest.update(bytes);
     }
 
     private static boolean haveSameToolCalls(List<ToolExecutionRequest> requests, List<FunctionCall> functionCalls) {

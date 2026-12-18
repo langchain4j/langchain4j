@@ -1,7 +1,9 @@
 package dev.langchain4j.model.google.genai;
 
+import static dev.langchain4j.model.google.genai.GoogleGenAiContentMapper.CONTENT_PARTS_FINGERPRINT_KEY;
 import static dev.langchain4j.model.google.genai.GoogleGenAiContentMapper.CONTENT_PARTS_KEY;
 import static dev.langchain4j.model.google.genai.GoogleGenAiContentMapper.SERVER_SIDE_TOOL_PARTS_KEY;
+import static dev.langchain4j.model.google.genai.GoogleGenAiContentMapper.fingerprint;
 import static dev.langchain4j.model.google.genai.GoogleGenAiContentMapper.toChatResponse;
 import static dev.langchain4j.model.google.genai.GoogleGenAiContentMapper.toContents;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -177,6 +179,44 @@ class GoogleGenAiContentPartsTest {
     }
 
     @Test
+    void should_rebuild_message_when_thinking_was_cleared() {
+        AiMessage aiMessage = aiMessageOf(RESPONSE_WITH_SIGNATURES, true);
+        AiMessage cleared = aiMessage.toBuilder().thinking(null).build();
+
+        List<Map<String, Object>> sent = sentModelParts(cleared, true);
+
+        assertThat(sent).isNotEqualTo(rawPartsOf(RESPONSE_WITH_SIGNATURES));
+        assertThat(sent.toString()).doesNotContain("Let me check the weather.");
+    }
+
+    @Test
+    void should_rebuild_message_when_a_line_break_was_removed() {
+        String response =
+                """
+                {"candidates": [{"content": {"role": "model", "parts": [
+                  {"text": "first\\nsecond", "thoughtSignature": "c2lnLXRleHQ="}
+                ]}}]}
+                """;
+        AiMessage aiMessage = aiMessageOf(response, true);
+        AiMessage changed = aiMessage.toBuilder().text("firstsecond").build();
+
+        assertThat(sentModelParts(aiMessage, false)).isEqualTo(rawPartsOf(response));
+        assertThat(sentModelParts(changed, false))
+                .first()
+                .satisfies(part -> assertThat(part).containsEntry("text", "firstsecond"));
+    }
+
+    @Test
+    void should_rebuild_message_when_the_fingerprint_is_missing() {
+        AiMessage aiMessage = aiMessageOf(RESPONSE_WITH_SIGNATURES, true);
+        Map<String, Object> attributes = new HashMap<>(aiMessage.attributes());
+        attributes.remove(CONTENT_PARTS_FINGERPRINT_KEY);
+        AiMessage withoutFingerprint = aiMessage.toBuilder().attributes(attributes).build();
+
+        assertThat(sentModelParts(withoutFingerprint, true)).isNotEqualTo(rawPartsOf(RESPONSE_WITH_SIGNATURES));
+    }
+
+    @Test
     void should_rebuild_message_when_tool_arguments_were_changed() {
         AiMessage aiMessage = aiMessageOf(RESPONSE_WITH_SIGNATURES, true);
         List<ToolExecutionRequest> requests = new ArrayList<>(aiMessage.toolExecutionRequests());
@@ -260,7 +300,9 @@ class GoogleGenAiContentPartsTest {
                         CONTENT_PARTS_KEY,
                         List.of(
                                 Map.of("text", "Hello"),
-                                Map.of("inlineData", Map.of("mimeType", "image/png", "data", "AAAA")))))
+                                Map.of("inlineData", Map.of("mimeType", "image/png", "data", "AAAA"))),
+                        CONTENT_PARTS_FINGERPRINT_KEY,
+                        fingerprint(AiMessage.from("Hello"))))
                 .build();
 
         assertThat(sentModelParts(aiMessage, false)).containsExactly(Map.of("text", "Hello"));

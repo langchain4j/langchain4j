@@ -7,6 +7,7 @@ import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.model.googleai.FunctionMapper.toToolExecutionRequests;
 import static dev.langchain4j.model.googleai.Json.fromJson;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Collections.unmodifiableList;
 import static java.util.Collections.unmodifiableMap;
 import static java.util.stream.Collectors.joining;
@@ -35,9 +36,12 @@ import dev.langchain4j.model.googleai.GeminiContent.GeminiPart.GeminiFileData;
 import dev.langchain4j.model.googleai.GeminiContent.GeminiPart.GeminiFunctionCall;
 import dev.langchain4j.model.googleai.GeminiContent.GeminiPart.GeminiFunctionResponse;
 import java.net.URI;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,6 +64,14 @@ final class PartsAndContentsMapper {
      * they are, as long as the text, thinking and tool calls of the message were not changed.
      */
     static final String CONTENT_PARTS_KEY = "content_parts"; // do not change, will break backward compatibility!
+
+    /**
+     * A fingerprint (a SHA-256 hash) of the text and thinking of the message as it was returned, stored next to
+     * {@link #CONTENT_PARTS_KEY}. The stored parts are sent back only when the text and thinking of the message still
+     * give the same fingerprint, so that any change to them is respected.
+     */
+    static final String CONTENT_PARTS_FINGERPRINT_KEY =
+            "content_parts_fingerprint"; // do not change, will break backward compatibility!
 
     private static final CustomMimeTypesFileTypeDetector mimeTypeDetector = new CustomMimeTypesFileTypeDetector();
 
@@ -206,6 +218,7 @@ final class PartsAndContentsMapper {
         List<Map<String, Object>> storedParts = withoutThoughtText(rawParts, keepThoughtText);
         Map<String, Object> attributes = new HashMap<>(aiMessage.attributes());
         attributes.put(CONTENT_PARTS_KEY, toUnmodifiable(storedParts));
+        attributes.put(CONTENT_PARTS_FINGERPRINT_KEY, fingerprint(aiMessage));
         return aiMessage.toBuilder().attributes(attributes).build();
     }
 
@@ -462,7 +475,9 @@ final class PartsAndContentsMapper {
      * or {@code null} when the message has no usable stored parts or was changed after it was received.
      */
     private static @Nullable List<Map<String, Object>> unchangedContentParts(AiMessage aiMessage) {
-        if (!(aiMessage.attributes().get(CONTENT_PARTS_KEY) instanceof List<?> list) || list.isEmpty()) {
+        if (!(aiMessage.attributes().get(CONTENT_PARTS_KEY) instanceof List<?> list)
+                || list.isEmpty()
+                || !fingerprint(aiMessage).equals(aiMessage.attributes().get(CONTENT_PARTS_FINGERPRINT_KEY))) {
             return null;
         }
         // a snapshot, so that the checked parts are the sent parts
@@ -483,7 +498,7 @@ final class PartsAndContentsMapper {
                 contentParts.add(contentPart);
                 parts.add(Json.toPart(contentPart));
             }
-            return isUnchanged(aiMessage, parts) ? contentParts : null;
+            return haveSameToolCalls(aiMessage, parts) ? contentParts : null;
         } catch (RuntimeException e) {
             return null;
         }
@@ -513,42 +528,34 @@ final class PartsAndContentsMapper {
     }
 
     /**
-     * Checks that the text, thinking and tool calls of the message are still what the stored parts give. The text
-     * and thinking are compared with every way a response could have been mapped: with or without the code execution
-     * output, and with each {@code returnThinking} value. Line breaks are ignored, because they depend on how the parts
-     * were joined: in one response, or in a stream where one event can carry one or several parts.
+     * The fingerprint of the text and thinking of the message (see {@link #CONTENT_PARTS_FINGERPRINT_KEY}). An empty
+     * text or thinking counts as none. {@code langchain4j-google-genai} computes it in the same way, so that a
+     * conversation can continue with either module.
      */
-    private static boolean isUnchanged(AiMessage aiMessage, List<GeminiContent.GeminiPart> parts) {
+    static String fingerprint(AiMessage aiMessage) {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e); // every Java platform supports SHA-256
+        }
+        addToFingerprint(digest, aiMessage.text());
+        addToFingerprint(digest, aiMessage.thinking());
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static void addToFingerprint(MessageDigest digest, @Nullable String value) {
+        byte[] bytes = isNullOrEmpty(value) ? new byte[0] : value.getBytes(UTF_8);
+        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(bytes.length).array());
+        digest.update(bytes);
+    }
+
+    private static boolean haveSameToolCalls(AiMessage aiMessage, List<GeminiContent.GeminiPart> parts) {
         List<GeminiFunctionCall> functionCalls = parts.stream()
                 .map(GeminiContent.GeminiPart::functionCall)
                 .filter(Objects::nonNull)
                 .toList();
-        if (!haveSameToolCalls(aiMessage.toolExecutionRequests(), toToolExecutionRequests(functionCalls))) {
-            return false;
-        }
-        for (boolean includeCodeExecutionOutput : new boolean[] {false, true}) {
-            for (Boolean returnThinking : Arrays.asList(Boolean.TRUE, Boolean.FALSE, null)) {
-                AiMessage fromResponse = fromGPartsToAiMessage(parts, includeCodeExecutionOutput, returnThinking);
-                if (hasSameTextAndThinking(aiMessage, fromResponse.text(), fromResponse.thinking())) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private static boolean hasSameTextAndThinking(
-            AiMessage aiMessage, @Nullable String text, @Nullable String thinking) {
-        return Objects.equals(withoutLineBreaks(aiMessage.text()), withoutLineBreaks(text))
-                && Objects.equals(withoutLineBreaks(aiMessage.thinking()), withoutLineBreaks(thinking));
-    }
-
-    private static @Nullable String withoutLineBreaks(@Nullable String text) {
-        return emptyToNull(text == null ? null : text.replace("\n", ""));
-    }
-
-    private static @Nullable String emptyToNull(@Nullable String text) {
-        return isNullOrEmpty(text) ? null : text;
+        return haveSameToolCalls(aiMessage.toolExecutionRequests(), toToolExecutionRequests(functionCalls));
     }
 
     private static boolean haveSameToolCalls(List<ToolExecutionRequest> actual, List<ToolExecutionRequest> stored) {

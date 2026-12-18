@@ -1,6 +1,8 @@
 package dev.langchain4j.model.googleai;
 
+import static dev.langchain4j.model.googleai.PartsAndContentsMapper.CONTENT_PARTS_FINGERPRINT_KEY;
 import static dev.langchain4j.model.googleai.PartsAndContentsMapper.CONTENT_PARTS_KEY;
+import static dev.langchain4j.model.googleai.PartsAndContentsMapper.fingerprint;
 import static dev.langchain4j.model.googleai.PartsAndContentsMapper.THINKING_SIGNATURE_KEY;
 import static dev.langchain4j.model.googleai.PartsAndContentsMapper.fromGContentToAiMessage;
 import static dev.langchain4j.model.googleai.PartsAndContentsMapper.fromMessageToGContent;
@@ -177,6 +179,44 @@ class GeminiContentPartsTest {
     }
 
     @Test
+    void should_rebuild_message_when_thinking_was_cleared() {
+        AiMessage aiMessage = fromGContentToAiMessage(contentOf(RESPONSE_WITH_SIGNATURES), false, true);
+        AiMessage cleared = aiMessage.toBuilder().thinking(null).build();
+
+        List<Map<String, Object>> sent = sentModelParts(cleared, true);
+
+        assertThat(sent).isNotEqualTo(rawPartsOf(RESPONSE_WITH_SIGNATURES));
+        assertThat(sent.toString()).doesNotContain("Let me check the weather.");
+    }
+
+    @Test
+    void should_rebuild_message_when_a_line_break_was_removed() {
+        String response =
+                """
+                {"candidates": [{"content": {"role": "model", "parts": [
+                  {"text": "first\\nsecond", "thoughtSignature": "c2lnLXRleHQ="}
+                ]}}]}
+                """;
+        AiMessage aiMessage = fromGContentToAiMessage(contentOf(response), false, true);
+        AiMessage changed = aiMessage.toBuilder().text("firstsecond").build();
+
+        assertThat(sentModelParts(aiMessage, false)).isEqualTo(rawPartsOf(response));
+        assertThat(sentModelParts(changed, false))
+                .first()
+                .satisfies(part -> assertThat(part).containsEntry("text", "firstsecond"));
+    }
+
+    @Test
+    void should_rebuild_message_when_the_fingerprint_is_missing() {
+        AiMessage aiMessage = fromGContentToAiMessage(contentOf(RESPONSE_WITH_SIGNATURES), false, true);
+        Map<String, Object> attributes = new HashMap<>(aiMessage.attributes());
+        attributes.remove(CONTENT_PARTS_FINGERPRINT_KEY);
+        AiMessage withoutFingerprint = aiMessage.toBuilder().attributes(attributes).build();
+
+        assertThat(sentModelParts(withoutFingerprint, true)).isNotEqualTo(rawPartsOf(RESPONSE_WITH_SIGNATURES));
+    }
+
+    @Test
     void should_rebuild_message_when_tool_arguments_were_changed() {
         AiMessage aiMessage = fromGContentToAiMessage(contentOf(RESPONSE_WITH_SIGNATURES), false, true);
         List<ToolExecutionRequest> requests = new ArrayList<>(aiMessage.toolExecutionRequests());
@@ -225,7 +265,8 @@ class GeminiContentPartsTest {
     void should_rebuild_message_when_stored_parts_are_not_usable(Object storedParts) {
         AiMessage aiMessage = AiMessage.builder()
                 .text("Hello")
-                .attributes(Map.of(CONTENT_PARTS_KEY, storedParts))
+                .attributes(Map.of(
+                        CONTENT_PARTS_KEY, storedParts, CONTENT_PARTS_FINGERPRINT_KEY, fingerprint(AiMessage.from("Hello"))))
                 .build();
 
         assertThat(sentModelParts(aiMessage, false)).containsExactly(Map.of("text", "Hello"));
@@ -253,6 +294,7 @@ class GeminiContentPartsTest {
         storedParts.add(part);
         Map<String, Object> attributes = new HashMap<>();
         attributes.put(CONTENT_PARTS_KEY, storedParts);
+        attributes.put(CONTENT_PARTS_FINGERPRINT_KEY, fingerprint(AiMessage.from("Hello")));
         AiMessage aiMessage = AiMessage.builder().text("Hello").attributes(attributes).build();
 
         List<GeminiContent> contents = fromMessageToGContent(List.of(UserMessage.from("Hi"), aiMessage), null, false);
