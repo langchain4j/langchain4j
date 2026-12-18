@@ -30,6 +30,35 @@ class McpProtocolSerializationTest {
     }
 
     @Test
+    void should_deserialize_and_serialize_error_response_with_64_bit_error_code() throws Exception {
+        String raw =
+                """
+                {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "error": {
+                    "code": 10990201005,
+                    "message": "Moderation blocked"
+                  }
+                }
+                """;
+
+        McpErrorResponse deserialized = McpJson.deserialize(raw, McpErrorResponse.class);
+
+        assertThat(deserialized.getId()).isEqualTo(1L);
+        assertThat(deserialized.getError().getCode()).isEqualTo(10990201005L);
+        assertThat(deserialized.getError().getMessage()).isEqualTo("Moderation blocked");
+
+        JsonNode reserialized = parse(McpJson.serialize(deserialized));
+        assertThat(reserialized.get("error").get("code").asLong()).isEqualTo(10990201005L);
+
+        McpErrorResponse minMaxResponse = McpJson.deserialize(
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":" + Long.MIN_VALUE + ",\"message\":\"min\"}}",
+                McpErrorResponse.class);
+        assertThat(minMaxResponse.getError().getCode()).isEqualTo(Long.MIN_VALUE);
+    }
+
+    @Test
     void should_serialize_call_tool_result_omitting_null_fields() throws Exception {
         // given
         McpCallToolResult response = new McpCallToolResult(
