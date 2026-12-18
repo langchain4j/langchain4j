@@ -38,7 +38,7 @@ import java.util.concurrent.Flow.Publisher;
 
 import java.util.function.Supplier;
 import org.slf4j.Logger;
-import dev.langchain4j.model.HttpParameters;
+import dev.langchain4j.http.HttpParameters;
 import org.jspecify.annotations.Nullable;
 
 public abstract class OpenAiClient {

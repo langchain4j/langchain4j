@@ -33,7 +33,7 @@ import org.junit.jupiter.api.Test;
 import dev.langchain4j.model.anthropic.internal.client.DefaultAnthropicClient;
 import dev.langchain4j.model.anthropic.internal.client.ParsedAndRawResponse;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
-import dev.langchain4j.model.HttpParameters;
+import dev.langchain4j.http.HttpParameters;
 import java.util.Arrays;
 import java.util.HashMap;
 

@@ -91,7 +91,7 @@ import java.util.concurrent.Flow.Publisher;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
-import dev.langchain4j.model.HttpParameters;
+import dev.langchain4j.http.HttpParameters;
 import org.jspecify.annotations.Nullable;
 
 /**

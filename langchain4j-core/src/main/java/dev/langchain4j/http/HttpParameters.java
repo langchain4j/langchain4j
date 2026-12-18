@@ -1,4 +1,4 @@
-package dev.langchain4j.model;
+package dev.langchain4j.http;
 
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
@@ -17,8 +17,8 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Parts of the HTTP request that are sent to the LLM provider with a single {@link ChatRequest},
- * on top of the request body that the other {@link ChatRequestParameters} make up.
+ * Parts of the HTTP request that are sent with a single request, for example with one {@link ChatRequest}
+ * to the LLM provider, on top of the request body that the other {@link ChatRequestParameters} make up.
  * <p>
  * It holds custom HTTP headers. Use them for values that change from call to call,
  * for example a correlation ID, a tracing header or a tenant ID:
@@ -47,6 +47,11 @@ import org.jspecify.annotations.Nullable;
  */
 @Experimental
 public final class HttpParameters {
+
+    /**
+     * No HTTP parameters: no custom headers.
+     */
+    public static final HttpParameters EMPTY = builder().build();
 
     private final Map<String, String> customHeaders;
 

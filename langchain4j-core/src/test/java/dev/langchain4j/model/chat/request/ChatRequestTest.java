@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import dev.langchain4j.model.HttpParameters;
+import dev.langchain4j.http.HttpParameters;
 
 class ChatRequestTest {
 
@@ -754,7 +754,7 @@ class ChatRequestTest {
                 .customHeaders(Map.of())
                 .build();
 
-        assertThat(chatRequest.parameters().httpParameters()).isNull();
+        assertThat(chatRequest.parameters().httpParameters()).isSameAs(HttpParameters.EMPTY);
     }
 
     @Test
@@ -773,7 +773,7 @@ class ChatRequestTest {
     }
 
     @Test
-    void custom_headers_accessor_should_return_headers_or_empty_map() {
+    void http_parameters_should_hold_the_headers_or_be_empty() {
 
         ChatRequest withHeaders = ChatRequest.builder()
                 .messages(UserMessage.from("hi"))
@@ -782,8 +782,10 @@ class ChatRequestTest {
         ChatRequest withoutHeaders =
                 ChatRequest.builder().messages(UserMessage.from("hi")).build();
 
-        assertThat(withHeaders.customHeaders()).containsOnly(entry("X-Correlation-Id", "123"));
-        assertThat(withoutHeaders.customHeaders()).isEmpty();
+        assertThat(withHeaders.parameters().httpParameters().customHeaders())
+                .containsOnly(entry("X-Correlation-Id", "123"));
+        assertThat(withoutHeaders.parameters().httpParameters()).isSameAs(HttpParameters.EMPTY);
+        assertThat(withoutHeaders.parameters().httpParameters().customHeaders()).isEmpty();
     }
 }
 

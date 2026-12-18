@@ -8,7 +8,7 @@ import dev.langchain4j.agent.tool.ToolSpecification;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
-import dev.langchain4j.model.HttpParameters;
+import dev.langchain4j.http.HttpParameters;
 
 class DefaultChatRequestParametersTest {
 
@@ -242,8 +242,80 @@ class DefaultChatRequestParametersTest {
     }
 
     @Test
-    void http_parameters_should_be_null_by_default() {
+    void http_parameters_should_be_empty_by_default() {
         assertThat(DefaultChatRequestParameters.builder().build().httpParameters())
-                .isNull();
+                .isSameAs(HttpParameters.EMPTY);
+        assertThat(DefaultChatRequestParameters.builder()
+                        .httpParameters(null)
+                        .build()
+                        .httpParameters())
+                .isSameAs(HttpParameters.EMPTY);
+    }
+
+    @Test
+    void http_parameters_should_be_empty_in_default_method_of_the_interface() {
+        ChatRequestParameters parameters = new ChatRequestParameters() {
+            @Override
+            public String modelName() {
+                return null;
+            }
+
+            @Override
+            public Double temperature() {
+                return null;
+            }
+
+            @Override
+            public Double topP() {
+                return null;
+            }
+
+            @Override
+            public Integer topK() {
+                return null;
+            }
+
+            @Override
+            public Double frequencyPenalty() {
+                return null;
+            }
+
+            @Override
+            public Double presencePenalty() {
+                return null;
+            }
+
+            @Override
+            public Integer maxOutputTokens() {
+                return null;
+            }
+
+            @Override
+            public List<String> stopSequences() {
+                return null;
+            }
+
+            @Override
+            public List<ToolSpecification> toolSpecifications() {
+                return null;
+            }
+
+            @Override
+            public ToolChoice toolChoice() {
+                return null;
+            }
+
+            @Override
+            public ResponseFormat responseFormat() {
+                return null;
+            }
+
+            @Override
+            public ChatRequestParameters overrideWith(ChatRequestParameters parameters) {
+                return this;
+            }
+        };
+
+        assertThat(parameters.httpParameters()).isSameAs(HttpParameters.EMPTY);
     }
 }

@@ -4,8 +4,7 @@ import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolSpecification;
 
 import java.util.List;
-import org.jspecify.annotations.Nullable;
-import dev.langchain4j.model.HttpParameters;
+import dev.langchain4j.http.HttpParameters;
 
 /**
  * Represents common chat request parameters supported by most LLM providers.
@@ -40,18 +39,18 @@ public interface ChatRequestParameters {
     /**
      * Returns the parts of the HTTP request (for example custom HTTP headers) to send with this request,
      * on top of the request body that the other parameters make up.
-     *
+     * <p>
      * When parameters are combined with {@link #overrideWith(ChatRequestParameters)} or
      * {@link #defaultedBy(ChatRequestParameters)}, custom HTTP headers are merged by name (ignoring case)
      * instead of being replaced as a whole.
      *
-     * @return the HTTP parameters, or {@code null} if none are set
+     * @return the HTTP parameters; {@link HttpParameters#EMPTY} if none are set, never {@code null}
      * @see HttpParameters
      * @since 1.26.0
      */
     @Experimental
-    default @Nullable HttpParameters httpParameters() {
-        return null;
+    default HttpParameters httpParameters() {
+        return HttpParameters.EMPTY;
     }
 
     /**

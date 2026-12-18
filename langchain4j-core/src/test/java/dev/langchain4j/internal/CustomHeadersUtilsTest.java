@@ -9,7 +9,7 @@ import static org.assertj.core.api.Assertions.entry;
 
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
-import dev.langchain4j.model.HttpParameters;
+import dev.langchain4j.http.HttpParameters;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;

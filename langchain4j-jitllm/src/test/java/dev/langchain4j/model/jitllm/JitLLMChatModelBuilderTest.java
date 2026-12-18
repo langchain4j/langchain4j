@@ -6,7 +6,7 @@ import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
-import dev.langchain4j.model.HttpParameters;
+import dev.langchain4j.http.HttpParameters;
 import java.util.Map;
 import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 

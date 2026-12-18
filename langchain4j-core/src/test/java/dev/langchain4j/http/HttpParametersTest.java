@@ -1,4 +1,4 @@
-package dev.langchain4j.model;
+package dev.langchain4j.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

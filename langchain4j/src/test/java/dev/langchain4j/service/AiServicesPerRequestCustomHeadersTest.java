@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import dev.langchain4j.model.chat.mock.StreamingChatModelMock;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
-import dev.langchain4j.model.HttpParameters;
+import dev.langchain4j.http.HttpParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import java.util.concurrent.CompletableFuture;
 
@@ -67,7 +67,7 @@ class AiServicesPerRequestCustomHeadersTest {
     }
 
     private static Map<String, String> customHeadersOf(ChatRequest chatRequest) {
-        return chatRequest.customHeaders();
+        return chatRequest.parameters().httpParameters().customHeaders();
     }
 
     interface AssistantWithParameters {

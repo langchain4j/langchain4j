@@ -3,7 +3,7 @@ package dev.langchain4j.internal;
 import dev.langchain4j.Internal;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
-import dev.langchain4j.model.HttpParameters;
+import dev.langchain4j.http.HttpParameters;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;

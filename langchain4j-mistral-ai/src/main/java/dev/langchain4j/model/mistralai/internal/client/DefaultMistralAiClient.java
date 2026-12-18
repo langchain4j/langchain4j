@@ -26,7 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 import dev.langchain4j.internal.CustomHeadersUtils;
-import dev.langchain4j.model.HttpParameters;
+import dev.langchain4j.http.HttpParameters;
 import org.jspecify.annotations.Nullable;
 
 @Internal

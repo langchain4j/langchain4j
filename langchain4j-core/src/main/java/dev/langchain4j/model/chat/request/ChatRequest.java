@@ -1,6 +1,5 @@
 package dev.langchain4j.model.chat.request;
 
-import static dev.langchain4j.internal.CustomHeadersUtils.customHeadersOf;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
@@ -15,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
-import dev.langchain4j.model.HttpParameters;
+import dev.langchain4j.http.HttpParameters;
 
 public class ChatRequest {
 
@@ -116,19 +115,6 @@ public class ChatRequest {
 
     public ResponseFormat responseFormat() {
         return parameters.responseFormat();
-    }
-
-    /**
-     * Returns the custom HTTP headers to send with this request only, as an unmodifiable map;
-     * empty if there are none. A shortcut for {@link HttpParameters#customHeaders()}
-     * in {@link ChatRequestParameters#httpParameters()}.
-     *
-     * @see HttpParameters
-     * @since 1.26.0
-     */
-    @Experimental
-    public Map<String, String> customHeaders() {
-        return customHeadersOf(parameters);
     }
 
     @Override

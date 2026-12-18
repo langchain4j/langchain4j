@@ -13,7 +13,7 @@ import dev.langchain4j.model.chat.request.json.JsonSchema;
 import java.util.List;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
-import dev.langchain4j.model.HttpParameters;
+import dev.langchain4j.http.HttpParameters;
 
 public class DefaultChatRequestParameters implements ChatRequestParameters {
 
@@ -31,7 +31,7 @@ public class DefaultChatRequestParameters implements ChatRequestParameters {
     private final List<ToolSpecification> toolSpecifications;
     private final ToolChoice toolChoice;
     private final ResponseFormat responseFormat;
-    private final @Nullable HttpParameters httpParameters;
+    private final HttpParameters httpParameters;
 
     protected DefaultChatRequestParameters(Builder<?> builder) {
         this.modelName = builder.modelName;
@@ -45,7 +45,7 @@ public class DefaultChatRequestParameters implements ChatRequestParameters {
         this.toolSpecifications = copy(builder.toolSpecifications);
         this.toolChoice = builder.toolChoice;
         this.responseFormat = builder.responseFormat;
-        this.httpParameters = builder.httpParameters;
+        this.httpParameters = getOrDefault(builder.httpParameters, HttpParameters.EMPTY);
     }
 
     @Override
@@ -105,7 +105,7 @@ public class DefaultChatRequestParameters implements ChatRequestParameters {
 
     @Override
     @Experimental
-    public @Nullable HttpParameters httpParameters() {
+    public HttpParameters httpParameters() {
         return httpParameters;
     }
 
