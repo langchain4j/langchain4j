@@ -18,11 +18,11 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.anthropic.internal.client.Json.fromJson;
 import static dev.langchain4j.model.anthropic.internal.client.Json.toJson;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.SERVER_TOOL_RESULTS_KEY;
-import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toCacheDiagnostics;
-import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toFinishReason;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toText;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toThinking;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toThinkingAttributes;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toCacheDiagnostics;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toFinishReason;
 import static java.util.Collections.synchronizedList;
 
 import dev.langchain4j.Internal;
@@ -65,16 +65,16 @@ import dev.langchain4j.model.anthropic.internal.api.AnthropicStreamingData;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicStreamingException;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicUsage;
 import dev.langchain4j.model.anthropic.internal.api.MessageTokenCountResponse;
-import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.model.chat.response.CompleteToolCall;
 import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.StreamingHandle;
-import dev.langchain4j.model.output.FinishReason;
-import dev.langchain4j.reactive.streaming.HttpStreamingChatPublisher;
 import dev.langchain4j.reactive.streaming.TubeBackedStreamingChatResponseHandler;
+import dev.langchain4j.reactive.streaming.HttpStreamingChatPublisher;
+import dev.langchain4j.model.output.FinishReason;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -270,8 +270,7 @@ public class DefaultAnthropicClient extends AnthropicClient {
      * without ever parking a thread.
      */
     @Override
-    public CompletableFuture<ParsedAndRawResponse> createMessageWithRawResponseAsync(
-            AnthropicCreateMessageRequest request) {
+    public CompletableFuture<ParsedAndRawResponse> createMessageWithRawResponseAsync(AnthropicCreateMessageRequest request) {
         HttpRequest httpRequest = toHttpRequest(toJson(request), "messages");
         return httpClient.executeAsync(httpRequest).thenApply(rawResponse -> {
             AnthropicCreateMessageResponse parsedResponse =
@@ -438,8 +437,6 @@ public class DefaultAnthropicClient extends AnthropicClient {
             final AtomicReference<SuccessfulHttpResponse> rawHttpResponse = new AtomicReference<>();
             final Queue<ServerSentEvent> rawServerSentEvents = new ConcurrentLinkedQueue<>();
 
-            // Guards the single terminal signal of this stream: whichever comes first (message_stop, an "error"
-            // event, a transport failure or the end of the HTTP body) is delivered, everything after it is dropped.
             final AtomicBoolean terminated = new AtomicBoolean();
 
             @Override
@@ -455,7 +452,6 @@ public class DefaultAnthropicClient extends AnthropicClient {
             @Override
             public void onEvent(ServerSentEvent event, ServerSentEventContext context) {
                 if (terminated.get()) {
-                    // A terminal signal has already been delivered; anything received afterwards is ignored.
                     return;
                 }
 
@@ -670,10 +666,7 @@ public class DefaultAnthropicClient extends AnthropicClient {
                     contentBlock.id = completeToolCall.toolExecutionRequest().id();
 
                     if (argumentsFromStart
-                            || completeToolCall
-                                    .toolExecutionRequest()
-                                    .arguments()
-                                    .equals("{}")) {
+                            || completeToolCall.toolExecutionRequest().arguments().equals("{}")) {
                         PartialToolCall partialToolRequest = PartialToolCall.builder()
                                 .index(completeToolCall.index())
                                 .id(completeToolCall.toolExecutionRequest().id())
@@ -707,8 +700,7 @@ public class DefaultAnthropicClient extends AnthropicClient {
                 try {
                     completeResponse = build();
                 } catch (Exception e) {
-                    // Exceptions thrown from onEvent() are only logged by the SSE parser, so a failure to build the
-                    // response must be reported here, otherwise the stream would end without a terminal signal.
+                    // the SSE parser only logs exceptions thrown from onEvent()
                     failOnce(e);
                     return;
                 }
@@ -801,11 +793,8 @@ public class DefaultAnthropicClient extends AnthropicClient {
                     return;
                 }
                 if (streamingHandle != null && streamingHandle.isCancelled()) {
-                    // The caller cancelled the stream, so ending before message_stop is expected and not an error.
                     return;
                 }
-                // The HTTP body ended before message_stop (e.g. the connection was cut by a proxy or the network).
-                // Without a terminal signal here, the caller would wait forever.
                 String message = "Anthropic stream ended before the message_stop event";
                 if (stopReason != null) {
                     message += " (stop_reason '" + stopReason + "' was received)";
@@ -834,7 +823,9 @@ public class DefaultAnthropicClient extends AnthropicClient {
 
         HttpRequest httpRequest = toHttpRequest(toJson(request), "messages");
         return HttpStreamingChatPublisher.create(
-                bufferSize, () -> httpClient.stream(httpRequest, new DefaultServerSentEventParser()), tube -> {
+                bufferSize,
+                () -> httpClient.stream(httpRequest, new DefaultServerSentEventParser()),
+                tube -> {
                     ServerSentEventListener eventListener =
                             buildStreamingEventListener(new TubeBackedStreamingChatResponseHandler(tube), options);
                     return new HttpStreamingChatPublisher.Sink() {
@@ -847,7 +838,6 @@ public class DefaultAnthropicClient extends AnthropicClient {
                                     eventListener.onEvent(
                                             serverSentEvent, new ServerSentEventContext(NO_OP_PARSING_HANDLE));
                                 } catch (Exception e) {
-                                    // A parsing exception escaping onNext would leave the subscriber waiting forever.
                                     eventListener.onError(e);
                                 }
                             }
