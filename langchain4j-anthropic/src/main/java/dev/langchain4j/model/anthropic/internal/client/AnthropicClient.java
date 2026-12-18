@@ -66,7 +66,7 @@ public abstract class AnthropicClient {
      * it fails with an {@link UnsupportedFeatureException} when there are headers to send.
      *
      * @param httpParameters the per-request HTTP parameters; {@code null} means none
-     * @since 1.24.0
+     * @since 1.26.0
      */
     @Experimental
     public ParsedAndRawResponse createMessageWithRawResponse(
@@ -87,7 +87,7 @@ public abstract class AnthropicClient {
      * it returns a future failed with an {@link UnsupportedFeatureException} when there are headers to send.
      *
      * @param httpParameters the per-request HTTP parameters; {@code null} means none
-     * @since 1.24.0
+     * @since 1.26.0
      */
     @Experimental
     public CompletableFuture<ParsedAndRawResponse> createMessageWithRawResponseAsync(
@@ -120,7 +120,7 @@ public abstract class AnthropicClient {
      * it reports an {@link UnsupportedFeatureException} to the handler when there are headers to send.
      *
      * @param httpParameters the per-request HTTP parameters; {@code null} means none
-     * @since 1.24.0
+     * @since 1.26.0
      */
     @Experimental
     public void createMessage(
@@ -159,7 +159,7 @@ public abstract class AnthropicClient {
      * it returns a {@code Publisher} that fails with an {@link UnsupportedFeatureException}.
      *
      * @param httpParameters the per-request HTTP parameters; {@code null} means none
-     * @since 1.24.0
+     * @since 1.26.0
      */
     @Experimental
     public Publisher<ChatModelStreamingEvent> createMessagePublisher(

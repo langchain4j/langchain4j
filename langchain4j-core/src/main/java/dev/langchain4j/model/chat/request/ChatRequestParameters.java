@@ -47,7 +47,7 @@ public interface ChatRequestParameters {
      *
      * @return the HTTP parameters, or {@code null} if none are set
      * @see HttpParameters
-     * @since 1.24.0
+     * @since 1.26.0
      */
     @Experimental
     default @Nullable HttpParameters httpParameters() {

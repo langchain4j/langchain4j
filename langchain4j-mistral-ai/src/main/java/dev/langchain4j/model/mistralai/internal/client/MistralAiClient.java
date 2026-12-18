@@ -41,7 +41,7 @@ public abstract class MistralAiClient {
      * it fails with an {@link UnsupportedFeatureException} when there are headers to send.
      *
      * @param httpParameters the per-request HTTP parameters; {@code null} means none
-     * @since 1.24.0
+     * @since 1.26.0
      */
     @Experimental
     public ParsedAndRawResponse<MistralAiChatCompletionResponse> chatCompletionWithRawResponse(
@@ -75,7 +75,7 @@ public abstract class MistralAiClient {
      * it reports an {@link UnsupportedFeatureException} to the handler when there are headers to send.
      *
      * @param httpParameters the per-request HTTP parameters; {@code null} means none
-     * @since 1.24.0
+     * @since 1.26.0
      */
     @Experimental
     public void streamingChatCompletion(

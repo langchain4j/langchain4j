@@ -331,7 +331,7 @@ public class DefaultChatRequestParameters implements ChatRequestParameters {
          *
          * @param httpParameters the HTTP parameters; {@code null} means none
          * @see HttpParameters
-         * @since 1.24.0
+         * @since 1.26.0
          */
         @Experimental
         public T httpParameters(@Nullable HttpParameters httpParameters) {

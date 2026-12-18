@@ -124,7 +124,7 @@ public class ChatRequest {
      * in {@link ChatRequestParameters#httpParameters()}.
      *
      * @see HttpParameters
-     * @since 1.24.0
+     * @since 1.26.0
      */
     @Experimental
     public Map<String, String> customHeaders() {
@@ -304,7 +304,7 @@ public class ChatRequest {
          *
          * @param customHeaders the headers; {@code null} or empty means that no headers are added
          * @see HttpParameters
-         * @since 1.24.0
+         * @since 1.26.0
          */
         @Experimental
         public Builder customHeaders(@Nullable Map<String, String> customHeaders) {

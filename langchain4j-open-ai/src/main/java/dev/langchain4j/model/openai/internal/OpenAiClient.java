@@ -62,7 +62,7 @@ public abstract class OpenAiClient {
      * it fails with an {@link UnsupportedFeatureException} when there are headers to send.
      *
      * @param httpParameters the per-request HTTP parameters; {@code null} means none
-     * @since 1.24.0
+     * @since 1.26.0
      */
     @Experimental
     public SyncOrAsyncOrStreaming<ChatCompletionResponse> chatCompletion(
@@ -95,7 +95,7 @@ public abstract class OpenAiClient {
      * it returns a {@link Publisher} that fails with an {@link UnsupportedFeatureException}.
      *
      * @param httpParameters the per-request HTTP parameters; {@code null} means none
-     * @since 1.24.0
+     * @since 1.26.0
      */
     @Experimental
     public Publisher<ChatModelStreamingEvent> chatCompletionPublisher(

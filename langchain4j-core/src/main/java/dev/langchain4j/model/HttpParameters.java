@@ -43,7 +43,7 @@ import org.jspecify.annotations.Nullable;
  * if it is ignored, the request is sent with the credentials of the model.
  *
  * @see ChatRequestParameters#httpParameters()
- * @since 1.24.0
+ * @since 1.26.0
  */
 @Experimental
 public final class HttpParameters {
