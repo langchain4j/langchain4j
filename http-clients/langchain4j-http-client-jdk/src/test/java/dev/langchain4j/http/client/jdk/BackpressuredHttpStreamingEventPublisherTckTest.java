@@ -11,6 +11,6 @@ public class BackpressuredHttpStreamingEventPublisherTckTest extends AbstractHtt
     @Override
     protected Flow.Publisher<HttpStreamingEvent> createHttpPublisher(
             HttpClient client, HttpRequest request, ServerSentEventParser parser) {
-        return new BackpressuredHttpStreamingEventPublisher(client, request, parser);
+        return new BackpressuredHttpStreamingEventPublisher(client, request, parser, null);
     }
 }
