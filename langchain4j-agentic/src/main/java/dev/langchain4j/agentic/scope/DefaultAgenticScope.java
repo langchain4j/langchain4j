@@ -1,11 +1,13 @@
 package dev.langchain4j.agentic.scope;
 
+import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT;
 import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
 import static dev.langchain4j.agentic.internal.AgentUtil.keyDefaultValue;
 import static dev.langchain4j.agentic.internal.AgentUtil.keyName;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.onAgenticSystemSuspended;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import dev.langchain4j.Internal;
@@ -54,6 +56,7 @@ import org.slf4j.LoggerFactory;
 
 @Internal
 @JsonInclude(NON_NULL)
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class DefaultAgenticScope implements AgenticScope {
 
     private static final Logger LOG = LoggerFactory.getLogger(DefaultAgenticScope.class);
@@ -94,7 +97,21 @@ public class DefaultAgenticScope implements AgenticScope {
      */
     private final transient Map<CompletableFuture<Void>, String> runningAsyncAgents = new ConcurrentHashMap<>();
 
+    /**
+     * The output keys of the asynchronous agents submitted on this instance of the scope, see
+     * {@link #asyncResponseLost(String)}.
+     */
+    private final transient Set<String> asyncOutputKeysSubmitted = ConcurrentHashMap.newKeySet();
+
     private transient boolean evicted;
+
+    /**
+     * The version of the copy of this scope in the store that this instance was loaded from or last saved as, 0 when
+     * it was never saved or its store does not check versions: see {@link AgenticScopeStore#checksVersion()}. Left out
+     * of the saved copy while 0, so that the copies saved by a store not checking versions are read by older releases.
+     */
+    @JsonInclude(NON_DEFAULT)
+    private volatile long version;
 
     private static Predicate<Object> serializableStateFilter = Predicate.not(DefaultAgenticScope::isProxy)
             .and(Predicate.not(DefaultAgenticScope::isTokenStream))
@@ -147,6 +164,7 @@ public class DefaultAgenticScope implements AgenticScope {
         });
         agentInvocations.forEach(invocation -> copy.agentInvocations.add(invocation.persistable()));
         copy.context.addAll(context);
+        copy.version = version;
         return copy;
     }
 
@@ -185,6 +203,18 @@ public class DefaultAgenticScope implements AgenticScope {
     @Override
     public Object memoryId() {
         return memoryId;
+    }
+
+    /**
+     * @return the version of the copy of this scope in the store that this instance was loaded from or last saved
+     *         as, 0 when it was never saved or its store does not check versions
+     */
+    public long version() {
+        return version;
+    }
+
+    void version(long version) {
+        this.version = version;
     }
 
     @Override
@@ -443,6 +473,9 @@ public class DefaultAgenticScope implements AgenticScope {
      * settled anyway.
      */
     public void asyncPending(String agentName, String outputKey, AsyncResponse<?> response) {
+        if (outputKey != null && !outputKey.isBlank()) {
+            asyncOutputKeysSubmitted.add(outputKey);
+        }
         CompletableFuture<Void> ended = new CompletableFuture<>();
         runningAsyncAgents.put(ended, agentName);
         response.onComplete(completed -> {
@@ -453,6 +486,17 @@ public class DefaultAgenticScope implements AgenticScope {
                 ended.complete(null);
             }
         });
+    }
+
+    /**
+     * Tells whether the response of an asynchronous agent writing to the given output key, which was pending when
+     * this scope was saved, was lost with the instance of the scope that held it. That is the case when this
+     * instance was loaded from the store afterwards: it does not hold that response, which a saved copy never
+     * contains, and it has not seen that agent submitted. An instance that submitted the agent itself still holds
+     * its response or its result, or dropped its failure.
+     */
+    public boolean asyncResponseLost(String outputKey) {
+        return !state.containsKey(outputKey) && !asyncOutputKeysSubmitted.contains(outputKey);
     }
 
     /**
@@ -484,8 +528,9 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
-     * Called by the registry when it evicts this scope, before deleting it from the store, so that an asynchronous
-     * agent completing afterwards does not save it again.
+     * Called by the registry when it evicts this scope, before deleting it from the store, or when the store refused
+     * to save it because another instance saved it first, so that an asynchronous agent completing afterwards, or
+     * the end of the root call, does not save it again.
      */
     void markEvicted() {
         if (kind != Kind.PERSISTENT) {

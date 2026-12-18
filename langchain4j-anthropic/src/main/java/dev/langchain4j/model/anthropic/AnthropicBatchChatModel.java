@@ -417,7 +417,7 @@ public final class AnthropicBatchChatModel implements BatchChatModel {
          * See {@link AnthropicChatModelName} for available model constants. It can be overridden per request
          * via {@link ChatRequestParameters#modelName()}.
          *
-         * @param modelName the model ID, e.g. {@code "claude-opus-4-5"}
+         * @param modelName the model ID, e.g. {@code "claude-opus-4-8"}
          * @return {@code this}
          */
         public Builder modelName(String modelName) {
@@ -595,6 +595,9 @@ public final class AnthropicBatchChatModel implements BatchChatModel {
          * <p>
          * Please note that {@link AiMessage#thinking()} stays empty when the API returns no thinking text,
          * which is the default for recent Claude models. See {@link #thinkingDisplay(String)}.
+         * <p>
+         * If enabled, the content blocks needed to send the thinking back in a follow-up request
+         * are also stored in {@link AiMessage#attributes()} under the {@code "content_blocks"} key.
          *
          * @param returnThinking whether to return thinking
          * @return {@code this}
@@ -610,6 +613,10 @@ public final class AnthropicBatchChatModel implements BatchChatModel {
          * inside {@link AiMessage#attributes()} under the key "server_tool_results".
          * <p>
          * Disabled by default to avoid returning potentially large data.
+         * <p>
+         * Please note that when {@link #returnThinking(Boolean)} is enabled, a response with thinking
+         * also stores its server tool results in the {@code "content_blocks"} attribute,
+         * because they are needed to send the thinking back. This option does not change that.
          *
          * @param returnServerToolResults whether to return server tool results
          * @return {@code this}

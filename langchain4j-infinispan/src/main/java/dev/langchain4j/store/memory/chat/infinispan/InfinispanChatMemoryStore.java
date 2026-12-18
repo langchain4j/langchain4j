@@ -9,6 +9,8 @@ import dev.langchain4j.data.message.ChatMessageSerializer;
 import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.infinispan.client.hotrod.RemoteCache;
 import org.infinispan.client.hotrod.RemoteCacheManager;
 import org.infinispan.client.hotrod.configuration.ConfigurationBuilder;
@@ -21,7 +23,7 @@ import org.infinispan.commons.configuration.StringConfiguration;
  * following the same approach as the other ChatMemoryStore implementations (Coherence, Cassandra, Oracle).
  * The cache uses {@code application/x-protostream} encoding since strings are a native ProtoStream type.
  */
-public class InfinispanChatMemoryStore implements ChatMemoryStore {
+public class InfinispanChatMemoryStore implements ChatMemoryStore, AutoCloseable {
 
     public static final String DEFAULT_CACHE_NAME = "chat-memory";
 
@@ -33,6 +35,8 @@ public class InfinispanChatMemoryStore implements ChatMemoryStore {
             + "</distributed-cache>";
 
     private final RemoteCache<String, String> remoteCache;
+    private final RemoteCacheManager ownedRemoteCacheManager;
+    private final AtomicBoolean closed = new AtomicBoolean();
 
     /**
      * Creates an InfinispanChatMemoryStore from a pre-configured RemoteCacheManager.
@@ -47,6 +51,7 @@ public class InfinispanChatMemoryStore implements ChatMemoryStore {
             RemoteCacheManager remoteCacheManager, String cacheName, boolean createCache, String cacheConfig) {
         ensureNotNull(remoteCacheManager, "remoteCacheManager");
         ensureNotBlank(cacheName, "cacheName");
+        this.ownedRemoteCacheManager = null;
 
         if (createCache) {
             String config = cacheConfig != null ? cacheConfig : DEFAULT_CACHE_CONFIG.replace("CACHE_NAME", cacheName);
@@ -77,7 +82,13 @@ public class InfinispanChatMemoryStore implements ChatMemoryStore {
         }
 
         RemoteCacheManager remoteCacheManager = new RemoteCacheManager(builder.build());
-        this.remoteCache = getExistingCache(remoteCacheManager, cacheName);
+        try {
+            this.remoteCache = getExistingCache(remoteCacheManager, cacheName);
+        } catch (RuntimeException e) {
+            remoteCacheManager.close();
+            throw e;
+        }
+        this.ownedRemoteCacheManager = remoteCacheManager;
     }
 
     private static RemoteCache<String, String> getExistingCache(
@@ -93,8 +104,7 @@ public class InfinispanChatMemoryStore implements ChatMemoryStore {
     @Override
     public List<ChatMessage> getMessages(Object memoryId) {
         ensureNotNull(memoryId, "memoryId");
-        String json = remoteCache.get(memoryId.toString());
-        return json == null ? new ArrayList<>() : ChatMessageDeserializer.messagesFromJson(json);
+        return toMessages(remoteCache.get(memoryId.toString()));
     }
 
     @Override
@@ -109,6 +119,54 @@ public class InfinispanChatMemoryStore implements ChatMemoryStore {
     public void deleteMessages(Object memoryId) {
         ensureNotNull(memoryId, "memoryId");
         remoteCache.remove(memoryId.toString());
+    }
+
+    @Override
+    public CompletableFuture<List<ChatMessage>> getMessagesAsync(Object memoryId) {
+        try {
+            ensureNotNull(memoryId, "memoryId");
+            return remoteCache.getAsync(memoryId.toString()).thenApply(InfinispanChatMemoryStore::toMessages);
+        } catch (Throwable t) {
+            return CompletableFuture.failedFuture(t);
+        }
+    }
+
+    @Override
+    public CompletableFuture<Void> updateMessagesAsync(Object memoryId, List<ChatMessage> messages) {
+        try {
+            ensureNotNull(memoryId, "memoryId");
+            ensureNotNull(messages, "messages");
+            String json = ChatMessageSerializer.messagesToJson(messages);
+            return remoteCache.putAsync(memoryId.toString(), json).thenApply(ignored -> null);
+        } catch (Throwable t) {
+            return CompletableFuture.failedFuture(t);
+        }
+    }
+
+    @Override
+    public CompletableFuture<Void> deleteMessagesAsync(Object memoryId) {
+        try {
+            ensureNotNull(memoryId, "memoryId");
+            return remoteCache.removeAsync(memoryId.toString()).thenApply(ignored -> null);
+        } catch (Throwable t) {
+            return CompletableFuture.failedFuture(t);
+        }
+    }
+
+    /**
+     * Closes the {@link RemoteCacheManager} that this store created from a {@link ConfigurationBuilder},
+     * releasing its connections and threads. Repeated calls have no effect.
+     * A {@link RemoteCacheManager} passed to the constructor is never closed: its owner closes it.
+     */
+    @Override
+    public void close() {
+        if (ownedRemoteCacheManager != null && closed.compareAndSet(false, true)) {
+            ownedRemoteCacheManager.close();
+        }
+    }
+
+    private static List<ChatMessage> toMessages(String json) {
+        return json == null ? new ArrayList<>() : ChatMessageDeserializer.messagesFromJson(json);
     }
 
     public static Builder builder() {

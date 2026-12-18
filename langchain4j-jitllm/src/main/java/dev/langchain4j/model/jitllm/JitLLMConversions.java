@@ -93,9 +93,8 @@ final class JitLLMConversions {
         if (parameters.maxOutputTokens() != null) {
             builder.maxNewTokens(parameters.maxOutputTokens());
         }
-        if (!parameters.stopSequences().isEmpty()) {
-            builder.stopSequences(parameters.stopSequences());
-        }
+        // stop sequences are not passed to jitLLM: it also matches them in the thinking, while
+        // JitLLMOutputParser applies them to the answer only
         if (!chatRequest.toolSpecifications().isEmpty()) {
             builder.tools(toEngineTools(chatRequest.toolSpecifications()));
         }
@@ -128,8 +127,7 @@ final class JitLLMConversions {
                                 toolResult.toolName(),
                                 unwrapToolResult(toolResult.text())))));
             } else {
-                throw new UnsupportedFeatureException(
-                        String.format(NOT_SUPPORTED, message.type() + " message type"));
+                throw new UnsupportedFeatureException(String.format(NOT_SUPPORTED, message.type() + " message type"));
             }
         }
         return converted;
@@ -177,6 +175,14 @@ final class JitLLMConversions {
                     .build());
         }
         return toolExecutionRequests;
+    }
+
+    static FinishReason toFinishReason(
+            org.beehive.jitllm.api.FinishReason finishReason, boolean stopSequenceFoundInAnswer) {
+        if (stopSequenceFoundInAnswer && finishReason != org.beehive.jitllm.api.FinishReason.TOOL_CALL) {
+            return FinishReason.STOP;
+        }
+        return toFinishReason(finishReason);
     }
 
     static FinishReason toFinishReason(org.beehive.jitllm.api.FinishReason finishReason) {

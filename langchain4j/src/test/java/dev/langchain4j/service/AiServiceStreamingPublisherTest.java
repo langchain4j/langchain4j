@@ -4,6 +4,7 @@ import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.Tool;
@@ -18,10 +19,16 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.guardrail.GuardrailRequestParams;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.RawStreamingEvent;
@@ -31,10 +38,12 @@ import dev.langchain4j.rag.query.Query;
 import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
+import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.AiServiceStreamingEvent.AfterToolExecutionEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.BeforeToolExecutionEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.FinalResponseEvent;
@@ -42,12 +51,20 @@ import dev.langchain4j.service.AiServiceStreamingEvent.IntermediateResponseEvent
 import dev.langchain4j.service.AiServiceStreamingEvent.PartialResponseEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.RawEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.RetrievedContentsEvent;
+import dev.langchain4j.service.AiServiceStreamingEvent.ToolApprovalRequestedEvent;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
 import java.util.concurrent.CyclicBarrier;
@@ -151,6 +168,26 @@ class AiServiceStreamingPublisherTest {
         }
     }
 
+    static class ToolsWithFailingCompensation {
+
+        final IllegalStateException uncreditFailure = new IllegalStateException("uncredit failed");
+
+        @Tool
+        String credit(String city) {
+            return "credited";
+        }
+
+        @CompensateFor("credit")
+        void uncredit(String city) {
+            throw uncreditFailure;
+        }
+
+        @Tool
+        String withdraw(String city) {
+            throw new RuntimeException("insufficient funds");
+        }
+    }
+
     static class WeatherTool {
 
         @Tool
@@ -171,6 +208,11 @@ class AiServiceStreamingPublisherTest {
         String currentTemperature(String city) {
             started.countDown();
             return "42";
+        }
+
+        @Tool
+        String currentHumidity(String city) {
+            return "69";
         }
     }
 
@@ -452,13 +494,14 @@ class AiServiceStreamingPublisherTest {
 
     @Test
     void starts_tools_eagerly_on_complete_tool_call_by_default() throws Exception {
-        // The Publisher path executes tools concurrently by default, starting each on its CompleteToolCall.
-        // The model waits for the tool to start before completing the tool-calling round, so this only
-        // completes if the tool is started eagerly (on CompleteToolCall) rather than after the model response
-        // finishes; otherwise it would deadlock. No executeToolsConcurrently() call -> proves the default.
+        // The Publisher path executes tools concurrently by default, starting a call once the next call is
+        // announced (the last call waits for the complete response, as the output token limit can still cut it off).
+        // The model waits for the first tool to start before completing the tool-calling round, so this only
+        // completes if that tool is started eagerly rather than after the model response finishes; otherwise it
+        // would deadlock. No executeToolsConcurrently() call -> proves the default.
         CountDownLatch toolStarted = new CountDownLatch(1);
         StreamingEventChatModelMock model = StreamingEventChatModelMock.thatStreams(
-                        AiMessage.from(temperatureRequest()), AiMessage.from("It is 42 degrees"))
+                        AiMessage.from(temperatureRequest(), humidityRequest()), AiMessage.from("It is 42 degrees"))
                 .withToolRoundCompletionGate(toolStarted);
 
         EventStreamer assistant = AiServices.builder(EventStreamer.class)
@@ -470,7 +513,7 @@ class AiServiceStreamingPublisherTest {
 
         assertThat(collected.error).isNull();
         assertThat(finalText(collected)).isEqualTo("It is 42 degrees");
-        assertToolResultsSentToLlm(model.requests(), 1, "42");
+        assertToolResultsSentToLlm(model.requests(), 1, "42", "69");
     }
 
     @Test
@@ -878,6 +921,75 @@ class AiServiceStreamingPublisherTest {
         assertThat(compensated).singleElement().satisfies(e -> {
             assertThat(e.toolExecution().request().name()).isEqualTo("credit");
             assertThat(e.reason()).isEqualTo(CompensationReason.TOOL_EXECUTION_FAILED);
+            assertThat(e.compensationError()).isNull();
+        });
+    }
+
+    @Test
+    void tool_compensated_event_in_the_stream_carries_the_result_the_llm_saw_after_the_tool_output_guardrails()
+            throws Exception {
+        CompensatingTools tools = new CompensatingTools();
+        MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
+                AiMessage.builder()
+                        .toolExecutionRequests(List.of(toolRequest("1", "credit"), toolRequest("2", "withdraw")))
+                        .build(),
+                AiMessage.from("unreachable"));
+        ToolOutputGuardrail sanitizing = new ToolOutputGuardrail() {
+
+            @Override
+            public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+                return request.toolName().equals("credit") ? successWith("credited <redacted>") : success();
+            }
+
+            @Override
+            public CompletableFuture<ToolOutputGuardrailResult> validateAsync(ToolOutputGuardrailRequest request) {
+                return CompletableFuture.completedFuture(validate(request));
+            }
+        };
+
+        EventStreamer assistant = AiServices.builder(EventStreamer.class)
+                .streamingChatModel(model)
+                .tools(tools)
+                .compensateOnToolErrors(true)
+                .toolOutputGuardrails(sanitizing)
+                .build();
+
+        Collected<AiServiceStreamingEvent> collected = collect(assistant.chat("transfer"));
+
+        assertThat(tools.calls).contains("credit", "withdraw", "uncredit");
+        assertThat(collected.items)
+                .filteredOn(AiServiceStreamingEvent.ToolCompensatedEvent.class::isInstance)
+                .map(AiServiceStreamingEvent.ToolCompensatedEvent.class::cast)
+                .singleElement()
+                .extracting(event -> event.toolExecution().result())
+                .isEqualTo("credited <redacted>");
+    }
+
+    @Test
+    void tool_compensated_event_in_the_stream_carries_the_error_of_a_failed_compensating_action() throws Exception {
+        ToolsWithFailingCompensation tools = new ToolsWithFailingCompensation();
+        StreamingEventChatModelMock model = StreamingEventChatModelMock.thatStreams(
+                AiMessage.builder()
+                        .toolExecutionRequests(List.of(toolRequest("1", "credit"), toolRequest("2", "withdraw")))
+                        .build(),
+                AiMessage.from("unreachable"));
+
+        EventStreamer assistant = AiServices.builder(EventStreamer.class)
+                .streamingChatModel(model)
+                .tools(tools)
+                .compensateOnToolErrors(true)
+                .build();
+
+        Collected<AiServiceStreamingEvent> collected = collect(assistant.chat("transfer"));
+
+        assertThat(collected.error).isNotNull().hasMessageContaining("insufficient funds");
+        List<AiServiceStreamingEvent.ToolCompensatedEvent> compensated = collected.items.stream()
+                .filter(e -> e instanceof AiServiceStreamingEvent.ToolCompensatedEvent)
+                .map(e -> (AiServiceStreamingEvent.ToolCompensatedEvent) e)
+                .toList();
+        assertThat(compensated).singleElement().satisfies(e -> {
+            assertThat(e.toolExecution().request().name()).isEqualTo("credit");
+            assertThat(e.compensationError()).isSameAs(tools.uncreditFailure);
         });
     }
 
@@ -1124,6 +1236,71 @@ class AiServiceStreamingPublisherTest {
         });
     }
 
+    @Test
+    void cancelling_rolls_back_each_of_two_equal_started_tool_calls() throws Exception {
+
+        List<String> calls = new CopyOnWriteArrayList<>();
+
+        class CompensatingTool {
+
+            @Tool
+            String credit(String city) {
+                calls.add("credit");
+                return "credited";
+            }
+
+            @CompensateFor("credit")
+            void uncredit(String city) {
+                calls.add("uncredit");
+            }
+        }
+
+        // two equal calls, as a provider without tool call ids sends them
+        ToolExecutionRequest credit = MockChatModel.toolCall("credit", Map.of("city", "Berlin"));
+        MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
+                        AiMessage.from(credit, credit), AiMessage.from("unreachable"))
+                .withToolCallIdsAsGiven();
+        GatedAsyncMemory memory = new GatedAsyncMemory();
+        List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+        EventStreamer assistant = AiServices.builder(EventStreamer.class)
+                .streamingChatModel(model)
+                .chatMemory(memory)
+                .tools(new CompensatingTool())
+                .compensateOnToolErrors(true)
+                .registerListener((ToolCompensatedEventListener) compensatedEvents::add)
+                .build();
+
+        AtomicReference<Flow.Subscription> subscription = new AtomicReference<>();
+        assistant.chat("transfer").subscribe(new Flow.Subscriber<>() {
+            @Override
+            public void onSubscribe(Flow.Subscription s) {
+                subscription.set(s);
+                s.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(AiServiceStreamingEvent event) {}
+
+            @Override
+            public void onError(Throwable throwable) {}
+
+            @Override
+            public void onComplete() {}
+        });
+
+        // both calls were started eagerly, and the round is not assembled yet (parked in the memory add)
+        assertThat(memory.addAsyncEntered.await(5, TimeUnit.SECONDS)).isTrue();
+        await().atMost(Duration.ofSeconds(5)).until(() -> calls.size() == 2);
+        subscription.get().cancel();
+        memory.releaseAddAsync.countDown();
+
+        await().atMost(Duration.ofSeconds(5)).until(() -> compensatedEvents.size() == 2);
+        assertThat(calls).containsExactly("credit", "credit", "uncredit", "uncredit");
+        assertThat(compensatedEvents)
+                .extracting(ToolCompensatedEvent::reason)
+                .containsOnly(CompensationReason.INVOCATION_CANCELLED);
+    }
+
     /**
      * A {@link ChatMemory} (backed by an in-memory window) whose {@link #addAsync(List)} blocks until
      * {@link #releaseAddAsync} is counted down, signalling {@link #addAsyncEntered} when entered. Lets a test park the
@@ -1191,87 +1368,203 @@ class AiServiceStreamingPublisherTest {
     @Test
     void concurrent_cancellation_and_round_completion_never_double_compensate() throws Exception {
         // Regression guard for the accumulator data race: a subscriber cancel and a round's completion touch the
-        // shared compensable-tools accumulator on different threads. Aligning the tool's return with the cancel via
-        // a barrier maximises the overlap; the compensating action must never run twice for one tool (no double
-        // refund) and the accumulator access must not throw.
-        for (int i = 0; i < 60; i++) {
-            AtomicInteger creditCount = new AtomicInteger();
-            AtomicInteger uncreditCount = new AtomicInteger();
-            CyclicBarrier barrier = new CyclicBarrier(2);
+        // shared compensable-tools accumulator on different threads. Credit always succeeds and withdraw always
+        // fails, so both the round completion and the cancellation want to roll credit back. Withdraw waits until
+        // credit has returned, then meets the canceller at a barrier, so that its failure lands together with the
+        // cancel. The compensating action must run exactly once in every iteration (no double refund), whichever
+        // path claims the round first, and the accumulator access must not throw.
+        Duration timeout = Duration.ofSeconds(10);
+        ExecutorService pool = Executors.newCachedThreadPool();
+        List<AtomicInteger> uncreditCounts = new ArrayList<>();
+        try {
+            for (int i = 0; i < 60; i++) {
+                AtomicInteger creditCount = new AtomicInteger();
+                AtomicInteger uncreditCount = new AtomicInteger();
+                uncreditCounts.add(uncreditCount);
+                CountDownLatch creditReturned = new CountDownLatch(1);
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                List<Throwable> gateFailures = new CopyOnWriteArrayList<>();
+                List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
+                // completed by the compensation listener, which is called once the compensating action has run
+                CompletableFuture<ToolCompensatedEvent> rolledBack = new CompletableFuture<>();
+                TrackingExecutor toolExecutor = new TrackingExecutor(pool);
 
-            class RacyTools {
+                class RacyTools {
 
-                @Tool
-                String credit(String city) {
-                    creditCount.incrementAndGet();
-                    return "credited";
-                }
-
-                @CompensateFor("credit")
-                void uncredit(String city) {
-                    uncreditCount.incrementAndGet();
-                }
-
-                // fails, so the round-completion path also compensates 'credit' - racing the cancel path on the
-                // same tool. Blocks on the barrier so its failure lands together with the cancel.
-                @Tool
-                String withdraw(String city) {
-                    try {
-                        barrier.await(1, TimeUnit.SECONDS);
-                    } catch (Exception e) {
-                        // barrier broken/timeout - fine for the race window
+                    @Tool
+                    String credit(String city) {
+                        creditCount.incrementAndGet();
+                        creditReturned.countDown();
+                        return "credited";
                     }
-                    throw new RuntimeException("insufficient funds");
+
+                    @CompensateFor("credit")
+                    void uncredit(String city) {
+                        uncreditCount.incrementAndGet();
+                    }
+
+                    // fails, so the round-completion path also compensates 'credit' - racing the cancel path on the
+                    // same tool
+                    @Tool
+                    String withdraw(String city) {
+                        try {
+                            if (!creditReturned.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                                gateFailures.add(new AssertionError("credit did not return"));
+                            }
+                            barrier.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
+                        } catch (Exception e) {
+                            gateFailures.add(e);
+                        }
+                        throw new RuntimeException("insufficient funds");
+                    }
                 }
+
+                MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
+                        AiMessage.builder()
+                                .toolExecutionRequests(
+                                        List.of(toolRequest("1", "credit"), toolRequest("2", "withdraw")))
+                                .build(),
+                        AiMessage.from("done"));
+                EventStreamer assistant = AiServices.builder(EventStreamer.class)
+                        .streamingChatModel(model)
+                        .tools(new RacyTools())
+                        .executeToolsConcurrently(toolExecutor)
+                        .compensateOnToolErrors(true)
+                        .registerListener((ToolCompensatedEventListener) event -> {
+                            compensatedEvents.add(event);
+                            rolledBack.complete(event);
+                        })
+                        .build();
+
+                AtomicReference<Flow.Subscription> subscription = new AtomicReference<>();
+                assistant.chat("go").subscribe(new Flow.Subscriber<>() {
+                    @Override
+                    public void onSubscribe(Flow.Subscription s) {
+                        subscription.set(s);
+                        s.request(Long.MAX_VALUE);
+                    }
+
+                    @Override
+                    public void onNext(AiServiceStreamingEvent event) {}
+
+                    @Override
+                    public void onError(Throwable throwable) {}
+
+                    @Override
+                    public void onComplete() {}
+                });
+
+                // cancel exactly as the tool returns, so whenCancelled races the round-completion callback
+                barrier.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
+                subscription.get().cancel();
+
+                assertThat(rolledBack).succeedsWithin(timeout);
+                // both paths have ended: they run on the thread that cancels and on the threads of the tools
+                await().atMost(timeout).until(toolExecutor::isIdle);
+                assertThat(gateFailures).as("iteration %d: the tools met the canceller", i).isEmpty();
+                assertThat(creditCount).as("iteration %d: credit runs once", i).hasValue(1);
+                assertThat(uncreditCount)
+                        .as("iteration %d: a compensable tool that ran is rolled back exactly once", i)
+                        .hasValue(1);
+                assertThat(compensatedEvents)
+                        .as("iteration %d: one rollback is reported", i)
+                        .singleElement()
+                        .returns("credit", event -> event.request().name());
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        // checked again once all iterations ran, so that a second rollback that comes late is seen too
+        assertThat(uncreditCounts).allSatisfy(uncreditCount -> assertThat(uncreditCount)
+                .as("a compensable tool that ran is rolled back exactly once")
+                .hasValue(1));
+    }
+
+    /** Runs the tasks on a pool, and tells whether a task it was given has not ended yet. */
+    private static final class TrackingExecutor implements Executor {
+
+        private final Executor pool;
+        private final AtomicInteger unfinishedTasks = new AtomicInteger();
+
+        TrackingExecutor(Executor pool) {
+            this.pool = pool;
+        }
+
+        @Override
+        public void execute(Runnable task) {
+            unfinishedTasks.incrementAndGet();
+            try {
+                pool.execute(() -> {
+                    try {
+                        task.run();
+                    } finally {
+                        unfinishedTasks.decrementAndGet();
+                    }
+                });
+            } catch (RuntimeException rejected) {
+                unfinishedTasks.decrementAndGet();
+                throw rejected;
+            }
+        }
+
+        boolean isIdle() {
+            return unfinishedTasks.get() == 0;
+        }
+    }
+
+    @Test
+    void cancelling_while_a_tool_runs_inline_rolls_that_tool_back() throws Exception {
+        AtomicReference<Flow.Subscription> subscription = new AtomicReference<>();
+        List<String> calls = new CopyOnWriteArrayList<>();
+        CountDownLatch rolledBack = new CountDownLatch(1);
+
+        class CancellingTools {
+
+            @Tool
+            String credit(String city) {
+                calls.add("credit");
+                subscription.get().cancel(); // the call is cancelled while this tool runs
+                return "credited";
             }
 
-            MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
-                    AiMessage.builder()
-                            .toolExecutionRequests(List.of(toolRequest("1", "credit"), toolRequest("2", "withdraw")))
-                            .build(),
-                    AiMessage.from("done"));
-            EventStreamer assistant = AiServices.builder(EventStreamer.class)
-                    .streamingChatModel(model)
-                    .tools(new RacyTools())
-                    .compensateOnToolErrors(true)
-                    .build();
-
-            AtomicReference<Flow.Subscription> subscription = new AtomicReference<>();
-            assistant.chat("go").subscribe(new Flow.Subscriber<>() {
-                @Override
-                public void onSubscribe(Flow.Subscription s) {
-                    subscription.set(s);
-                    s.request(Long.MAX_VALUE);
-                }
-
-                @Override
-                public void onNext(AiServiceStreamingEvent event) {}
-
-                @Override
-                public void onError(Throwable throwable) {}
-
-                @Override
-                public void onComplete() {}
-            });
-
-            // cancel exactly as the tool returns, so whenCancelled races the round-completion callback
-            Thread canceller = new Thread(() -> {
-                try {
-                    barrier.await(1, TimeUnit.SECONDS);
-                } catch (Exception e) {
-                    return;
-                }
-                subscription.get().cancel();
-            });
-            canceller.start();
-            canceller.join(2000);
-
-            // let any rollback settle
-            Thread.sleep(25);
-            assertThat(uncreditCount.get())
-                    .as("iteration %d: a compensable tool must be rolled back at most once (no double refund)", i)
-                    .isLessThanOrEqualTo(1);
+            @CompensateFor("credit")
+            void uncredit(String city) {
+                calls.add("uncredit");
+                rolledBack.countDown();
+            }
         }
+
+        StreamingEventChatModelMock model = StreamingEventChatModelMock.thatStreams(
+                AiMessage.builder()
+                        .toolExecutionRequests(List.of(toolRequest("1", "credit")))
+                        .build(),
+                AiMessage.from("done"));
+        EventStreamer assistant = AiServices.builder(EventStreamer.class)
+                .streamingChatModel(model)
+                .tools(new CancellingTools())
+                .executeToolsConcurrently(Runnable::run) // the tool runs on the thread that starts it
+                .compensateOnToolErrors(true)
+                .build();
+
+        assistant.chat("go").subscribe(new Flow.Subscriber<>() {
+            @Override
+            public void onSubscribe(Flow.Subscription s) {
+                subscription.set(s);
+                s.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(AiServiceStreamingEvent event) {}
+
+            @Override
+            public void onError(Throwable throwable) {}
+
+            @Override
+            public void onComplete() {}
+        });
+
+        assertThat(rolledBack.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(calls).containsExactly("credit", "uncredit");
     }
 
     @Test
@@ -1495,6 +1788,187 @@ class AiServiceStreamingPublisherTest {
         assertThat(error.get()).isExactlyInstanceOf(UnsupportedFeatureException.class);
     }
 
+    @Test
+    void calls_the_streaming_model_of_its_parameters_for_every_request() throws Exception {
+        MockStreamingChatModel modelOfTheService = MockStreamingChatModel.thatResponds("not expected");
+        MockStreamingChatModel modelOfTheInvocation = MockStreamingChatModel.thatResponds(
+                AiMessage.from(temperatureRequest()), AiMessage.from("It is 42 degrees"));
+        AiServiceContext context = contextWithTools(modelOfTheService);
+
+        Collected<AiServiceStreamingEvent> collected =
+                collect(eventPublisher(parametersWithTools(context).streamingChatModel(modelOfTheInvocation)));
+
+        assertThat(collected.error).isNull();
+        assertThat(finalText(collected)).isEqualTo("It is 42 degrees");
+        assertThat(modelOfTheInvocation.requests()).hasSize(2); // the first one, and the one after the tool ran
+        assertThat(modelOfTheService.requests()).isEmpty();
+    }
+
+    @Test
+    void isolates_models_of_publishers_created_on_the_same_context() throws Exception {
+        MockStreamingChatModel firstModel = MockStreamingChatModel.thatResponds(
+                AiMessage.from(temperatureRequest()), AiMessage.from("first"));
+        MockStreamingChatModel secondModel = MockStreamingChatModel.thatResponds(
+                AiMessage.from(temperatureRequest()), AiMessage.from("second"));
+        MockStreamingChatModel contextModel = MockStreamingChatModel.thatResponds("context");
+        AiServiceContext context = contextWithTools(contextModel);
+        UserMessage firstMessage = UserMessage.from("first question");
+        UserMessage secondMessage = UserMessage.from("second question");
+        UserMessage thirdMessage = UserMessage.from("third question");
+        var first = eventPublisher(parametersWithTools(context, firstMessage).streamingChatModel(firstModel));
+        var second = eventPublisher(parametersWithTools(context, secondMessage).streamingChatModel(secondModel));
+        var third = eventPublisher(parametersWithTools(context, thirdMessage));
+
+        Collected<AiServiceStreamingEvent> firstEvents = collect(first);
+        Collected<AiServiceStreamingEvent> secondEvents = collect(second);
+        Collected<AiServiceStreamingEvent> thirdEvents = collect(third);
+
+        assertThat(firstEvents.error).isNull();
+        assertThat(secondEvents.error).isNull();
+        assertThat(thirdEvents.error).isNull();
+        assertThat(finalText(firstEvents)).isEqualTo("first");
+        assertThat(finalText(secondEvents)).isEqualTo("second");
+        assertThat(finalText(thirdEvents)).isEqualTo("context");
+        assertThat(firstModel.requests()).hasSize(2).allSatisfy(request ->
+                assertThat(request.messages()).contains(firstMessage).doesNotContain(secondMessage, thirdMessage));
+        assertThat(secondModel.requests()).hasSize(2).allSatisfy(request ->
+                assertThat(request.messages()).contains(secondMessage).doesNotContain(firstMessage, thirdMessage));
+        assertThat(contextModel.requests()).singleElement().satisfies(request ->
+                assertThat(request.messages()).containsExactly(thirdMessage));
+    }
+
+    @Test
+    void calls_the_streaming_model_of_its_parameters_when_an_output_guardrail_reprompts() throws Exception {
+        MockStreamingChatModel modelOfTheService = MockStreamingChatModel.thatResponds("not expected");
+        // the answer the guardrail rejects, the answer to its reprompt, and the answer after the tool ran
+        MockStreamingChatModel modelOfTheInvocation = MockStreamingChatModel.thatResponds(
+                AiMessage.from("a bad answer"), AiMessage.from(temperatureRequest()), AiMessage.from("It is 42 degrees"));
+        AiServiceContext context = contextWithTools(modelOfTheService);
+        context.guardrailServiceBuilder.outputGuardrails(
+                List.of(new AiServiceStreamingPublisherGuardrailTest.RepromptOnBadOutputGuardrail()));
+
+        Collected<AiServiceStreamingEvent> collected =
+                collect(eventPublisher(parametersWithTools(context).streamingChatModel(modelOfTheInvocation)));
+
+        assertThat(collected.error).isNull();
+        assertThat(finalText(collected)).isEqualTo("It is 42 degrees");
+        assertThat(modelOfTheInvocation.requests()).hasSize(3);
+        assertThat(modelOfTheService.requests()).isEmpty();
+    }
+
+    @Test
+    void calls_the_streaming_model_of_its_parameters_when_resuming_an_approved_tool_call() throws Exception {
+        MockStreamingChatModel modelOfTheService = MockStreamingChatModel.thatResponds("not expected");
+        MockStreamingChatModel modelOfTheInvocation = MockStreamingChatModel.thatResponds(
+                AiMessage.from(temperatureRequest()), AiMessage.from("It is 42 degrees"));
+        AiServiceContext context = contextWithTools(modelOfTheService);
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
+        context.initChatMemories(memory);
+        context.toolService.toolCallPolicy(ToolCallPolicy.requireApprovalFor("currentTemperature"));
+        AiServiceTokenStreamParameters parameters = parametersWithTools(context).build();
+        ToolServiceContext toolServiceContext =
+                parameters.toolServiceContext().toBuilder().methodKey("chat").build();
+        memory.add(parameters.messages().get(0));
+
+        Collected<AiServiceStreamingEvent> suspended = collect(eventPublisher(parametersWithTools(context)
+                .streamingChatModel(modelOfTheInvocation)
+                .toolServiceContext(toolServiceContext)));
+        assertThat(suspended.error).isNull();
+        ToolApprovalRequest approvalRequest = suspended.items.stream()
+                .filter(ToolApprovalRequestedEvent.class::isInstance)
+                .map(event -> ((ToolApprovalRequestedEvent) event).toolApprovalRequest())
+                .findFirst()
+                .orElseThrow();
+        Collected<AiServiceStreamingEvent> resumed = collect(eventPublisher(parametersWithTools(context)
+                .messages(memory.messages())
+                .streamingChatModel(modelOfTheInvocation)
+                .toolServiceContext(toolServiceContext)
+                .toolApprovalResponse(approvalRequest.approveAll())));
+
+        assertThat(resumed.error).isNull();
+        assertThat(finalText(resumed)).isEqualTo("It is 42 degrees");
+        assertThat(modelOfTheInvocation.requests()).hasSize(2); // the one that suspended, and the one after approval
+        assertThat(modelOfTheService.requests()).isEmpty();
+    }
+
+    @Test
+    void calls_the_current_streaming_model_of_the_ai_service_when_its_parameters_have_none() throws Exception {
+        MockStreamingChatModel modelWhenCreated = MockStreamingChatModel.thatResponds("not expected");
+        MockStreamingChatModel modelWhenSubscribed = MockStreamingChatModel.thatResponds(AiMessage.from("Hello"));
+        AiServiceContext context = contextWithTools(modelWhenCreated);
+        Flow.Publisher<AiServiceStreamingEvent> publisher = eventPublisher(parametersWithTools(context));
+
+        context.streamingChatModel = modelWhenSubscribed;
+        Collected<AiServiceStreamingEvent> collected = collect(publisher);
+
+        assertThat(collected.error).isNull();
+        assertThat(finalText(collected)).isEqualTo("Hello");
+        assertThat(modelWhenSubscribed.requests()).hasSize(1);
+        assertThat(modelWhenCreated.requests()).isEmpty();
+    }
+
+    @Test
+    void calls_the_streaming_model_of_its_parameters_when_the_ai_service_has_none() throws Exception {
+        MockStreamingChatModel modelOfTheInvocation = MockStreamingChatModel.thatResponds(AiMessage.from("Hello"));
+        AiServiceContext context = contextWithTools(null);
+
+        Collected<AiServiceStreamingEvent> collected =
+                collect(eventPublisher(parametersWithTools(context).streamingChatModel(modelOfTheInvocation)));
+
+        assertThat(collected.error).isNull();
+        assertThat(finalText(collected)).isEqualTo("Hello");
+    }
+
+    @Test
+    void fails_when_neither_its_parameters_nor_the_ai_service_have_a_streaming_model() throws Exception {
+        AiServiceTokenStreamParameters.Builder parameters = parametersWithTools(contextWithTools(null));
+
+        assertThatThrownBy(() -> eventPublisher(parameters))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("streamingChatModel cannot be null");
+    }
+
+    private static AiServiceContext contextWithTools(StreamingChatModel modelOfTheService) {
+        AiServiceContext context = AiServiceContext.create(EventStreamer.class);
+        context.streamingChatModel = modelOfTheService;
+        context.toolService.tools(List.of(new Tools()));
+        return context;
+    }
+
+    // the publisher as an integration builds it, without AiServices
+    private static AiServiceTokenStreamParameters.Builder parametersWithTools(AiServiceContext context)
+            throws NoSuchMethodException {
+        return parametersWithTools(context, UserMessage.from("What is the temperature in Berlin?"));
+    }
+
+    private static AiServiceTokenStreamParameters.Builder parametersWithTools(
+            AiServiceContext context, UserMessage userMessage) throws NoSuchMethodException {
+        List<ChatMessage> messages = List.of(userMessage);
+        InvocationContext invocationContext = InvocationContext.builder()
+                .interfaceName(EventStreamer.class.getName())
+                .methodName("chat")
+                .chatMemoryId("default")
+                .userMessage(userMessage)
+                .build();
+        return AiServiceTokenStreamParameters.builder()
+                .messages(messages)
+                .toolServiceContext(context.toolService.createContext(invocationContext, userMessage, messages))
+                .context(context)
+                .invocationContext(invocationContext)
+                .commonGuardrailParams(GuardrailRequestParams.builder()
+                        .userMessageTemplate("")
+                        .variables(Map.of())
+                        .invocationContext(invocationContext)
+                        .build())
+                .methodKey(EventStreamer.class.getMethod("chat", String.class));
+    }
+
+    private static Flow.Publisher<AiServiceStreamingEvent> eventPublisher(
+            AiServiceTokenStreamParameters.Builder parameters) {
+        return new AiServiceStreamingEventPublisher(
+                parameters.build(), AiServiceStreamingEventPublisher.DEFAULT_BUFFER_SIZE);
+    }
+
     private static <T> Collected<T> collect(Flow.Publisher<T> publisher) throws InterruptedException {
         List<T> items = new ArrayList<>();
         AtomicReference<Throwable> error = new AtomicReference<>();
@@ -1528,4 +2002,28 @@ class AiServiceStreamingPublisherTest {
     }
 
     private record Collected<T>(List<T> items, Throwable error) {}
+
+    @Test
+    @SuppressWarnings("removal")
+    void tool_compensated_event_from_the_deprecated_constructor_does_not_report_the_compensation_error() {
+        InvocationContext invocationContext = InvocationContext.builder()
+                .interfaceName("Assistant")
+                .methodName("chat")
+                .build();
+        ToolExecution toolExecution = ToolExecution.builder()
+                .request(ToolExecutionRequest.builder()
+                        .name("credit")
+                        .arguments("{}")
+                        .build())
+                .result(ToolExecutionResult.builder().resultText("credited").build())
+                .invocationContext(invocationContext)
+                .build();
+
+        AiServiceStreamingEvent.ToolCompensatedEvent event = new AiServiceStreamingEvent.ToolCompensatedEvent(
+                toolExecution, CompensationReason.TOOL_EXECUTION_FAILED, invocationContext);
+
+        assertThatThrownBy(event::compensationError)
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("does not report whether the compensating action failed");
+    }
 }

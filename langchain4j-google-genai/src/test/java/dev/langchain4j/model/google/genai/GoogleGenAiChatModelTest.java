@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.google.genai.AsyncModels;
@@ -20,6 +21,8 @@ import com.google.genai.types.GenerateContentResponse;
 import com.google.genai.types.Part;
 import com.google.genai.types.SafetySetting;
 import com.google.genai.types.SpeechConfig;
+import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.CustomMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.chat.Capability;
@@ -514,6 +517,50 @@ class GoogleGenAiChatModelTest {
                         + "6 times 7 is 42.");
     }
 
+    @Test
+    void should_include_server_side_tool_invocations_on_the_gemini_developer_api() throws Exception {
+        Models models = mockModels();
+        ArgumentCaptor<GenerateContentConfig> configCaptor = ArgumentCaptor.forClass(GenerateContentConfig.class);
+        when(models.generateContent(any(String.class), anyList(), configCaptor.capture()))
+                .thenReturn(responseWithParts(Part.fromText("42")));
+
+        modelWithGoogleSearch(clientWith(models)).chat(chatRequestWithFunction());
+
+        assertThat(configCaptor.getValue().toolConfig().orElseThrow().includeServerSideToolInvocations())
+                .hasValue(true);
+    }
+
+    @Test
+    void should_not_include_server_side_tool_invocations_on_vertex_ai() throws Exception {
+        Models models = mockModels();
+        ArgumentCaptor<GenerateContentConfig> configCaptor = ArgumentCaptor.forClass(GenerateContentConfig.class);
+        when(models.generateContent(any(String.class), anyList(), configCaptor.capture()))
+                .thenReturn(responseWithParts(Part.fromText("42")));
+        Client client = clientWith(models);
+        when(client.vertexAI()).thenReturn(true);
+
+        modelWithGoogleSearch(client).chat(chatRequestWithFunction());
+
+        assertThat(configCaptor.getValue().toolConfig().orElseThrow().includeServerSideToolInvocations())
+                .isEmpty();
+    }
+
+    private static GoogleGenAiChatModel modelWithGoogleSearch(Client client) {
+        return GoogleGenAiChatModel.builder()
+                .client(client)
+                .modelName("gemini-3.8-flash")
+                .enableGoogleSearch(true)
+                .build();
+    }
+
+    private static ChatRequest chatRequestWithFunction() {
+        return ChatRequest.builder()
+                .messages(UserMessage.from("When was the Eiffel Tower completed?"))
+                .toolSpecifications(
+                        ToolSpecification.builder().name("record_fact").build())
+                .build();
+    }
+
     private static Models mockModels() {
         return mock(Models.class);
     }
@@ -535,5 +582,39 @@ class GoogleGenAiChatModelTest {
                                 .build())
                         .build()))
                 .build();
+    }
+
+    @Test
+    void doChatAsync_reports_an_unsupported_message_through_the_future_without_calling_the_api() throws Exception {
+        Client client = mock(Client.class);
+        Client.Async async = mock(Client.Async.class);
+        AsyncModels asyncModels = mock(AsyncModels.class);
+
+        Field asyncField = Client.class.getDeclaredField("async");
+        asyncField.setAccessible(true);
+        asyncField.set(client, async);
+
+        Field asyncModelsField = Client.Async.class.getDeclaredField("models");
+        asyncModelsField.setAccessible(true);
+        asyncModelsField.set(async, asyncModels);
+
+        GoogleGenAiChatModel model = GoogleGenAiChatModel.builder()
+                .client(client)
+                .modelName("gemini-3.1-flash-lite")
+                .build();
+        ChatRequest request = ChatRequest.builder()
+                .messages(CustomMessage.from(Map.of("key", "value")))
+                .parameters(model.defaultRequestParameters())
+                .build();
+
+        CompletableFuture<ChatResponse> future = model.doChatAsync(request);
+
+        assertThat(future)
+                .failsWithin(Duration.ofSeconds(10))
+                .withThrowableThat()
+                .havingCause()
+                .isInstanceOf(IllegalArgumentException.class)
+                .withMessageContaining("Unknown message type");
+        verifyNoInteractions(asyncModels);
     }
 }

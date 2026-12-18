@@ -13,6 +13,8 @@ import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -81,11 +83,14 @@ class SchemaMapper {
             schemaBuilder.type(GeminiType.OBJECT);
 
             if (jsonObjectSchema.properties() != null) {
-                Map<String, JsonSchemaElement> properties = jsonObjectSchema.properties();
-                Map<String, GeminiSchema> mappedProperties = properties.entrySet().stream()
-                        .collect(Collectors.toMap(
-                                Map.Entry::getKey, entry -> fromJsonSchemaToGSchema(entry.getValue())));
+                Map<String, GeminiSchema> mappedProperties = new LinkedHashMap<>();
+                jsonObjectSchema
+                        .properties()
+                        .forEach((name, property) -> mappedProperties.put(name, fromJsonSchemaToGSchema(property)));
                 schemaBuilder.properties(mappedProperties);
+                if (mappedProperties.size() > 1) {
+                    schemaBuilder.propertyOrdering(new ArrayList<>(mappedProperties.keySet()));
+                }
             }
 
             if (jsonObjectSchema.required() != null) {
