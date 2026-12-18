@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic.patterns.blackboard;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static java.util.stream.Collectors.toMap;
 
@@ -140,6 +141,11 @@ public class BlackboardPlanner implements Planner {
             if (scope instanceof DefaultAgenticScope agenticScope) {
                 agenticScope.recordComputedKeys(plannerAgent.agentId(), lastExecutedAgent.agent);
             }
+        }
+
+        if (hasSuspendedResponses(scope)) {
+            // the goal can depend on the answer, so it is tested when the system is resumed
+            return suspend();
         }
 
         if (goalPredicate.test(scope)) {

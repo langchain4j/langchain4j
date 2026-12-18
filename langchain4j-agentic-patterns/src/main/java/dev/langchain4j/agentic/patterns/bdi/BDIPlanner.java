@@ -1,5 +1,7 @@
 package dev.langchain4j.agentic.patterns.bdi;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
@@ -106,6 +108,12 @@ public class BDIPlanner implements Planner {
                 && !planningContext.previousAgentInvocation().skipped()
                 && scope instanceof DefaultAgenticScope agenticScope) {
             agenticScope.recordComputedKeys(plannerAgent.agentId(), dispatchedAgent);
+        }
+
+        if (currentDesire != null && hasSuspendedResponses(scope)) {
+            // the desires can depend on the answer, so they are tested when the system is resumed
+            desireProgress.put(currentDesire.name(), intentionCursor + 1);
+            return suspend();
         }
 
         if (currentDesire != null && !currentDesire.satisfied().test(scope)) {

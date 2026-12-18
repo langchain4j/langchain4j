@@ -2,6 +2,7 @@ package dev.langchain4j.agentic.internal;
 
 import static dev.langchain4j.agentic.internal.AgentUtil.agenticSystemDataTypes;
 import static dev.langchain4j.agentic.internal.AgentUtil.argumentsFromMethod;
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
 import static dev.langchain4j.agentic.internal.AgentUtil.rawType;
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.composeWithInherited;
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.listenerOfType;
@@ -748,6 +749,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         private static final String CALL_STARTED_KEY = "__callStarted";
         // where 1.25.0 saved the ids of the asynchronous subagents that were still running
         private static final String PENDING_ASYNC_AGENTS_OF_1_25_KEY = "__pendingAsyncAgents";
+        private static final String UNANSWERED_AGENT_KEY = "__unansweredAgent";
 
         private final Planner planner;
         private final DefaultAgenticScope agenticScope;
@@ -757,6 +759,10 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         private final Set<String> completedAgentIds = new java.util.HashSet<>();
         // the agents of the action in flight that did not notify the planner yet
         private int agentsInFlight;
+        // the last agent that completed, if it left a question that a human did not answer yet
+        private String unansweredAgentId;
+        // whether a subagent suspended: it goes on only in the next call, so this one ends suspended
+        private boolean subagentSuspended;
 
         private volatile Action nextAction = null;
         // whether this invocation compensates on error, which every invocation of its subagents is told
@@ -772,6 +778,10 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         public Object loop() {
             Map<String, Object> savedState = agenticScope.readState(executionStateId(), Map.of());
             warnAboutAsyncAgentsSavedBy125(savedState);
+            if (hasSuspendedResponses(agenticScope)) {
+                // called again before the human answered: the planner, which can need the answer, is not asked
+                return planner.suspend();
+            }
             if (savedState.containsKey(CALL_STARTED_KEY)) {
                 // it only tells that the call had started, which the caller of this loop needs to know: there is
                 // nothing to restore
@@ -861,7 +871,31 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             agenticScope.writeState(executionStateId(), execState.isEmpty() ? null : execState);
         }
 
+        /**
+         * The first action of a resumed planner, without the agents that had completed already. A planner that had
+         * completed with an agent that asked something to a human, like a sequence ending with it, returns that agent
+         * again, since its completion could not be saved without the answer: now that the human answered, the planner
+         * goes on from the answer, instead of asking the same question again.
+         */
         private Action filterCompletedAgents(Action action) {
+            if (unansweredAgentId != null
+                    && action instanceof Action.AgentCallAction aca
+                    && aca.agentsToCall().size() == 1
+                    && aca.agentsToCall().get(0).agentId().equals(unansweredAgentId)) {
+                AgentExecutor agent = aca.agentsToCall().get(0);
+                unansweredAgentId = null;
+                // the planner chooses another action: the agents restored as completed are the ones of the action
+                // that this agent ended
+                completedAgentIds.clear();
+                AgentInvocation answered = new AgentInvocation(
+                        agent.type(),
+                        agent.name(),
+                        agent.agentId(),
+                        Map.of(),
+                        agenticScope.readState(agent.outputKey()));
+                return planner.nextAction(
+                        new PlanningContext(agenticScope, answered, PlannerBasedInvocationHandler.this));
+            }
             if (completedAgentIds.isEmpty()
                     || !(action instanceof Action.AgentCallAction aca)
                     || aca.agentsToCall().size() <= 1) {
@@ -907,6 +941,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                     completedAgentIds.add(id.toString());
                 }
             }
+            unansweredAgentId = (String) savedState.get(UNANSWERED_AGENT_KEY);
         }
 
         /**
@@ -1014,6 +1049,10 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 if (!choseAnotherAction && !completedAgentIds.isEmpty()) {
                     execState.put(COMPLETED_AGENTS_KEY, new ArrayList<>(completedAgentIds));
                 }
+                if (unansweredAgentId != null && action != null && action.isDone() && !action.isSuspended()) {
+                    // not for a planner that suspended by itself, which knows how to go on from the answer
+                    execState.put(UNANSWERED_AGENT_KEY, unansweredAgentId);
+                }
             }
             writeExecutionState(execState);
         }
@@ -1051,6 +1090,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         public void onSubagentSuspended(AgentInstance subagent) {
             lock.lock();
             try {
+                subagentSuspended = true;
                 this.nextAction = planner.suspend();
                 saveExecutionState();
                 saveStep(Event.SUSPENDED, subagent.name(), subagent.agentId());
@@ -1070,10 +1110,14 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             try {
                 completedAgentIds.add(agentInvocation.agentId());
                 agentsInFlight--;
-                this.nextAction = composeActions(
-                        this.nextAction,
-                        planner.nextAction(new PlanningContext(
-                                agenticScope, agentInvocation, PlannerBasedInvocationHandler.this)));
+                unansweredAgentId = leftAQuestion(agentInvocation) ? agentInvocation.agentId() : null;
+                Action chosenAction = planner.nextAction(
+                        new PlanningContext(agenticScope, agentInvocation, PlannerBasedInvocationHandler.this));
+                if (!subagentSuspended) {
+                    // otherwise the suspension stays, whatever the agents still running make the planner choose,
+                    // and also when the human answered in the meantime
+                    this.nextAction = composeActions(this.nextAction, chosenAction);
+                }
                 settled = true;
                 agenticScope.withoutBeingSaved(() -> {
                     settleInvocation.run();
@@ -1110,17 +1154,20 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             if (agentInvocation.skipped()) {
                 return Event.AGENT_SKIPPED;
             }
-            for (AgentInstance subagent : subagents) {
-                if (subagent.agentId().equals(agentInvocation.agentId())) {
-                    String subagentOutputKey = subagent.outputKey();
-                    return subagentOutputKey != null
-                                    && agenticScope.state().get(subagentOutputKey) instanceof SuspendedResponse<?> suspended
-                                    && !suspended.isDone()
-                            ? Event.SUSPENDED
-                            : Event.AGENT_COMPLETED;
-                }
-            }
-            return Event.AGENT_COMPLETED;
+            return leftAQuestion(agentInvocation) ? Event.SUSPENDED : Event.AGENT_COMPLETED;
+        }
+
+        /**
+         * Whether the given invocation of a subagent left a question that a human has still to answer.
+         */
+        private boolean leftAQuestion(AgentInvocation agentInvocation) {
+            return !agentInvocation.skipped()
+                    && subagents.stream()
+                            .filter(subagent -> subagent.agentId().equals(agentInvocation.agentId()))
+                            .map(AgentInstance::outputKey)
+                            .anyMatch(key -> key != null
+                                    && agenticScope.state().get(key) instanceof SuspendedResponse<?> response
+                                    && !response.isDone());
         }
 
         @Override
@@ -1146,11 +1193,6 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             return action instanceof Action.AgentCallAction aca
                     && aca.agentsToCall().isEmpty();
         }
-    }
-
-    private static boolean hasSuspendedResponses(AgenticScope agenticScope) {
-        return agenticScope.state().values().stream()
-                .anyMatch(v -> v instanceof SuspendedResponse<?> sr && !sr.isDone());
     }
 
     private boolean isRootCall() {

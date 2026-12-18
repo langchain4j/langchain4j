@@ -1,6 +1,7 @@
 package dev.langchain4j.agentic.workflow.impl;
 
-import dev.langchain4j.agentic.internal.SuspendedResponse;
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
@@ -65,13 +66,8 @@ public final class ConditionalPlanner implements Planner {
 
     @Override
     public Action nextAction(PlanningContext planningContext) {
-        selectedAgentCompleted = !hasIncompleteSuspendedResponse(planningContext.agenticScope());
+        selectedAgentCompleted = !hasSuspendedResponses(planningContext.agenticScope());
         return done();
-    }
-
-    private static boolean hasIncompleteSuspendedResponse(AgenticScope agenticScope) {
-        return agenticScope.state().values().stream()
-                .anyMatch(v -> v instanceof SuspendedResponse<?> sr && !sr.isDone());
     }
 
     @Override
