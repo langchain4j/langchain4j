@@ -1,8 +1,10 @@
 package dev.langchain4j.memory.chat;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -15,9 +17,12 @@ import dev.langchain4j.model.TokenCountEstimator;
 import dev.langchain4j.service.memory.ChatMemoryService;
 import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.ListIterator;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 
@@ -46,15 +51,29 @@ import java.util.function.Function;
  * to avoid problems with some LLM providers (such as OpenAI)
  * that prohibit sending orphan {@code ToolExecutionResultMessage}(s) in the request.
  * <p>
+ * Optionally (see {@link Builder#clearOldToolResults(int)}), when the window is exceeded, the text of older
+ * {@link ToolExecutionResultMessage}s is first replaced with a short placeholder, keeping the most recent ones
+ * intact. The messages themselves stay, so tool calls and their results remain paired. Messages are evicted
+ * only if clearing old tool results does not free enough space.
+ * <p>
  * The state of chat memory is stored in {@link ChatMemoryStore} ({@link SingleSlotChatMemoryStore} is used by default).
  */
 public class TokenWindowChatMemory implements ChatMemory {
+
+    /**
+     * The text that replaces an old tool result when {@link Builder#clearOldToolResults(int)} is enabled
+     * and no custom placeholder is configured.
+     */
+    public static final String DEFAULT_CLEARED_TOOL_RESULT_PLACEHOLDER = "[old tool result cleared]";
 
     private final Object id;
     private final Function<Object, Integer> maxTokensProvider;
     private final TokenCountEstimator tokenCountEstimator;
     private final ChatMemoryStore store;
     private final boolean alwaysKeepSystemMessageFirst;
+    private final Integer toolResultsToKeep;
+    private final String clearedToolResultPlaceholder;
+    private final Set<String> toolsExcludedFromClearing;
 
     private TokenWindowChatMemory(Builder builder) {
         this.id = ensureNotNull(builder.id, "id");
@@ -63,6 +82,14 @@ public class TokenWindowChatMemory implements ChatMemory {
         this.tokenCountEstimator = ensureNotNull(builder.tokenCountEstimator, "tokenCountEstimator");
         this.store = ensureNotNull(builder.store(), "store");
         this.alwaysKeepSystemMessageFirst = getOrDefault(builder.alwaysKeepSystemMessageFirst, false);
+        this.toolResultsToKeep = builder.toolResultsToKeep;
+        if (this.toolResultsToKeep != null && this.toolResultsToKeep < 0) {
+            throw new IllegalArgumentException("toolResultsToKeep must be 0 or greater, but is: " + toolResultsToKeep);
+        }
+        this.clearedToolResultPlaceholder = ensureNotBlank(
+                getOrDefault(builder.clearedToolResultPlaceholder, DEFAULT_CLEARED_TOOL_RESULT_PLACEHOLDER),
+                "clearedToolResultPlaceholder");
+        this.toolsExcludedFromClearing = copy(builder.toolsExcludedFromClearing);
     }
 
     @Override
@@ -119,7 +146,7 @@ public class TokenWindowChatMemory implements ChatMemory {
 
         Integer maxTokens = maxTokensProvider.apply(id);
         ensureGreaterThanZero(maxTokens, "maxTokens");
-        ensureCapacity(messages, maxTokens, tokenCountEstimator);
+        ensureCapacity(messages, maxTokens);
 
         return true;
     }
@@ -139,7 +166,7 @@ public class TokenWindowChatMemory implements ChatMemory {
         Integer maxTokens = maxTokensProvider.apply(id);
         ensureGreaterThanZero(maxTokens, "maxTokens");
         messages = new ArrayList<>(messages);
-        ensureCapacity(messages, maxTokens, tokenCountEstimator);
+        ensureCapacity(messages, maxTokens);
         store.updateMessages(id, messages);
     }
 
@@ -149,7 +176,7 @@ public class TokenWindowChatMemory implements ChatMemory {
             Integer maxTokens = maxTokensProvider.apply(id);
             ensureGreaterThanZero(maxTokens, "maxTokens");
             List<ChatMessage> windowed = new ArrayList<>(messages);
-            ensureCapacity(windowed, maxTokens, tokenCountEstimator);
+            ensureCapacity(windowed, maxTokens);
             return updateStoredMessagesAsync(windowed);
         });
     }
@@ -176,17 +203,21 @@ public class TokenWindowChatMemory implements ChatMemory {
         Integer maxTokens = maxTokensProvider.apply(id);
         ensureGreaterThanZero(maxTokens, "maxTokens");
         List<ChatMessage> messages = new LinkedList<>(stored);
-        ensureCapacity(messages, maxTokens, tokenCountEstimator);
+        ensureCapacity(messages, maxTokens);
         return messages;
     }
 
-    private static void ensureCapacity(List<ChatMessage> messages, int maxTokens, TokenCountEstimator estimator) {
+    private void ensureCapacity(List<ChatMessage> messages, int maxTokens) {
 
         if (messages.isEmpty()) {
             return;
         }
 
+        TokenCountEstimator estimator = tokenCountEstimator;
         int currentTokenCount = estimator.estimateTokenCountInMessages(messages);
+        if (currentTokenCount > maxTokens && toolResultsToKeep != null) {
+            currentTokenCount = clearOldToolResults(messages, maxTokens, currentTokenCount);
+        }
         while (currentTokenCount > maxTokens && !messages.isEmpty()) {
 
             int messageToEvictIndex = 0;
@@ -213,6 +244,50 @@ public class TokenWindowChatMemory implements ChatMemory {
         }
     }
 
+    /**
+     * Replaces the text of the oldest {@link ToolExecutionResultMessage}s with {@link #clearedToolResultPlaceholder},
+     * oldest first, until the messages fit into {@code maxTokens}.
+     * The most recent {@link #toolResultsToKeep} tool results, results of excluded tools
+     * and results that are already cleared are left untouched.
+     *
+     * @return the token count after clearing
+     */
+    private int clearOldToolResults(List<ChatMessage> messages, int maxTokens, int currentTokenCount) {
+        int toolResultCount = 0;
+        for (ChatMessage message : messages) {
+            if (message instanceof ToolExecutionResultMessage) {
+                toolResultCount++;
+            }
+        }
+        int clearable = toolResultCount - toolResultsToKeep;
+
+        ListIterator<ChatMessage> iterator = messages.listIterator();
+        while (iterator.hasNext() && clearable > 0 && currentTokenCount > maxTokens) {
+            if (!(iterator.next() instanceof ToolExecutionResultMessage toolResult)) {
+                continue;
+            }
+            clearable--;
+            if (toolsExcludedFromClearing.contains(toolResult.toolName()) || isCleared(toolResult)) {
+                continue;
+            }
+            ToolExecutionResultMessage cleared = ToolExecutionResultMessage.builder()
+                    .id(toolResult.id())
+                    .toolName(toolResult.toolName())
+                    .text(clearedToolResultPlaceholder)
+                    .isError(toolResult.isError())
+                    .attributes(toolResult.attributes())
+                    .build();
+            iterator.set(cleared);
+            currentTokenCount -= tokenCountEstimator.estimateTokenCountInMessage(toolResult);
+            currentTokenCount += tokenCountEstimator.estimateTokenCountInMessage(cleared);
+        }
+        return currentTokenCount;
+    }
+
+    private boolean isCleared(ToolExecutionResultMessage toolResult) {
+        return toolResult.hasSingleText() && clearedToolResultPlaceholder.equals(toolResult.text());
+    }
+
     @Override
     public void clear() {
         store.deleteMessages(id);
@@ -229,6 +304,9 @@ public class TokenWindowChatMemory implements ChatMemory {
         private TokenCountEstimator tokenCountEstimator;
         private ChatMemoryStore store;
         private Boolean alwaysKeepSystemMessageFirst;
+        private Integer toolResultsToKeep;
+        private String clearedToolResultPlaceholder;
+        private Set<String> toolsExcludedFromClearing;
 
         /**
          * @param id The ID of the {@link ChatMemory}.
@@ -288,6 +366,44 @@ public class TokenWindowChatMemory implements ChatMemory {
          */
         public Builder alwaysKeepSystemMessageFirst(Boolean alwaysKeepSystemMessageFirst) {
             this.alwaysKeepSystemMessageFirst = alwaysKeepSystemMessageFirst;
+            return this;
+        }
+
+        /**
+         * Enables clearing of old tool results. When the messages no longer fit into the window,
+         * the text of the oldest {@link ToolExecutionResultMessage}s is replaced with a short placeholder
+         * (see {@link #clearedToolResultPlaceholder(String)}) before any message is evicted.
+         * The messages stay in place, so each tool call keeps its result.
+         * Whole messages are evicted only if clearing does not free enough space.
+         * <p>
+         * Disabled by default.
+         *
+         * @param toolResultsToKeep how many of the most recent tool results are never cleared. Must be 0 or greater.
+         * @return builder
+         */
+        public Builder clearOldToolResults(int toolResultsToKeep) {
+            this.toolResultsToKeep = toolResultsToKeep;
+            return this;
+        }
+
+        /**
+         * @param clearedToolResultPlaceholder The text that replaces a cleared tool result.
+         *                                     Default: {@link #DEFAULT_CLEARED_TOOL_RESULT_PLACEHOLDER}.
+         *                                     Used only when {@link #clearOldToolResults(int)} is enabled.
+         * @return builder
+         */
+        public Builder clearedToolResultPlaceholder(String clearedToolResultPlaceholder) {
+            this.clearedToolResultPlaceholder = clearedToolResultPlaceholder;
+            return this;
+        }
+
+        /**
+         * @param toolNames Names of tools whose results are never cleared.
+         *                  Used only when {@link #clearOldToolResults(int)} is enabled.
+         * @return builder
+         */
+        public Builder toolsExcludedFromClearing(Collection<String> toolNames) {
+            this.toolsExcludedFromClearing = toolNames == null ? null : Set.copyOf(toolNames);
             return this;
         }
 
