@@ -716,11 +716,20 @@ If you send the response to a client (for example through a server-sent events e
 forward the failure to it in `onError`, otherwise the client waits until it times out.
 If your `onError` callback throws an exception on the thread that called `start()`, before `start()` returns,
 the exception comes out of `start()`. If it throws later, or on another thread, the exception is logged.
+A `VirtualMachineError` from a terminal callback propagates on the delivering thread when possible.
+If a future would otherwise hide it, LangChain4j logs it once at ERROR. The invocation has already
+ended, so there is no second terminal callback, error event, or rollback.
+A fatal failure of the response executor that a framework supplies stops processing immediately. LangChain4j
+cannot guarantee that stored calls have results or that compensation runs after such a failure.
 
 If you call `ignoreErrors()` instead of `onError(...)`, failures during streaming are only logged,
 and after a failure of the model call no other callback is called,
 so code that waits for `onCompleteResponse` (like the `futureResponse.join()` above) would wait forever.
-A failure that happens before the model is called is not ignored: with `ignoreErrors()`, `start()` throws it.
+With `ignoreErrors()`, `start()` throws preparation failures, including a tool provider failure on an ordinary
+call or a stale approval detected by the preliminary check. Once a resume starts resolving tools,
+`ignoreErrors()` logs provider and model failures at WARN and `start()` returns normally.
+With `onError(...)`, the callback receives those failures.
+Both rules apply whether the model throws from `chat()` or reports the failure through its handler.
 
 In both cases, `start()` throws an `IllegalConfigurationException` if the `TokenStream` itself is not configured
 correctly, for example if neither or both of `onError(...)` and `ignoreErrors()` are called.
@@ -797,8 +806,12 @@ tool call that is running still finishes after it, and the rollback of the tool 
 A tool call that has not started when you cancel does not start: its tool does not run, and it calls neither
 `beforeToolExecution` nor `onToolExecuted`. This holds for a call that is still waiting for a thread of the tool
 executor of `executeToolsConcurrently(..)`, and for the calls that come after the one that is running when the
-tool calls are executed one after the other (the default). In the `ChatMemory`, such a call gets a result that says
-that the call was cancelled, so that the conversation can go on.
+tool calls are executed one after the other (the default). A stored call keeps any result already recorded.
+If the executor never ran and the call has no result, LangChain4j stores a cancellation message.
+When an eager tool has started and the `TokenStream` is already notifying listeners of the complete
+response, canceling still lets the service store the response and report the tool's execution.
+Calls waiting in the executor queue stay skipped. These writes and any rollback can finish after
+`cancel()` returns.
 
 No further request is sent to the LLM. If the AI Service is built with `.compensateOnToolErrors(true)`,
 cancelling also rolls back the tool calls that already succeeded
@@ -923,6 +936,11 @@ before providing a final answer.
 LangChain4j will execute these methods automatically.
 
 More details about tools can be found [here](/tutorials/tools#high-level-tool-api).
+
+`AiServices.maxToolCallingRoundTrips(...)` (default: 100) limits how many LLM responses that contain tool calls one
+tool loop accepts. The limit applies to each loop, not to the whole call of the AI Service method: a loop that resumes
+an invocation after a [tool approval](/tutorials/tool-approval), and each [output guardrail](/tutorials/guardrails)
+retry or reprompt that requests tools, start counting again. A negative value removes the limit.
 
 
 ## RAG

@@ -38,6 +38,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -77,10 +78,12 @@ import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
+import dev.langchain4j.observability.api.event.AiServiceEvent;
 import dev.langchain4j.observability.api.event.AiServiceRequestIssuedEvent;
 import dev.langchain4j.observability.api.event.CompensationReason;
 import dev.langchain4j.observability.api.event.ToolCompensatedEvent;
 import dev.langchain4j.observability.api.event.ToolExecutedEvent;
+import dev.langchain4j.observability.api.listener.AiServiceListener;
 import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.AiServiceStreamingEvent;
 import dev.langchain4j.service.IllegalConfigurationException;
@@ -91,6 +94,7 @@ import dev.langchain4j.service.guardrail.ToolGuardrailStage;
 import dev.langchain4j.service.guardrail.GuardedToolInput;
 import dev.langchain4j.service.tool.loop.ChatRequestTransformer;
 import dev.langchain4j.service.tool.loop.ToolExecutionObserver;
+import dev.langchain4j.service.tool.loop.StaticToolResolver;
 import dev.langchain4j.service.tool.loop.ToolLoopConfig;
 import dev.langchain4j.service.tool.loop.ToolLoopContexts;
 import dev.langchain4j.service.tool.loop.ToolLoopExecutionProfile;
@@ -152,6 +156,18 @@ public class ToolService {
     private static final ToolArgumentsErrorHandler DEFAULT_ASYNC_TOOL_ARGUMENTS_ERROR_HANDLER = ARGUMENTS_ERROR_TO_LLM;
     private static final ToolExecutionErrorHandler DEFAULT_ASYNC_TOOL_EXECUTION_ERROR_HANDLER =
             ToolExecutionErrorHandler.failInvocationUnlessVisibleToLlm();
+
+    /**
+     * The {@link ToolExecutionErrorHandler} of the blocking and {@code TokenStream} AI Services when none was
+     * configured: it sends the error to the LLM and logs it at WARN, so that the developer sees which tool failed.
+     * The tool loop uses it as the default of its synchronous execution profiles.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public static ToolExecutionErrorHandler defaultSyncExecutionErrorHandler() {
+        return DEFAULT_TOOL_EXECUTION_ERROR_HANDLER;
+    }
 
     static String errorText(Throwable error) {
         return ToolErrors.errorText(error);
@@ -513,8 +529,8 @@ public class ToolService {
      * tool approval (no tool call policy, and none of its own tools requires approval): its methods were not checked
      * for returning a suspended invocation, so the invocation could not suspend.
      */
-    private void ensureToolApprovalIsPossible(ToolServiceContext toolServiceContext) {
-        if (isToolApprovalEnabled()) {
+    private void ensureToolApprovalIsPossible(ToolServiceContext toolServiceContext, boolean approvalEnabled) {
+        if (approvalEnabled) {
             return;
         }
         toolServiceContext.tools().values().stream()
@@ -1276,13 +1292,23 @@ public class ToolService {
             List<ToolProvider> dynamicProviders,
             List<ChatMessage> messages,
             InvocationContext invocationContext) {
+        return createContextForLoop(
+                resolvedTools, dynamicProviders, messages, invocationContext, isToolApprovalEnabled());
+    }
+
+    private ToolServiceContext createContextForLoop(
+            List<AiServiceTool> resolvedTools,
+            List<ToolProvider> dynamicProviders,
+            List<ChatMessage> messages,
+            InvocationContext invocationContext,
+            boolean approvalEnabled) {
         // Approval needs a per-invocation method key, review inputs and call history even for unknown tools.
         var hasNoTools = resolvedTools.isEmpty() && dynamicProviders.isEmpty() && (toolSearchService == null)
-                && !isToolApprovalEnabled();
+                && !approvalEnabled;
         var context = hasNoTools
                 ? ToolServiceContext.Empty.INSTANCE
                 : bindResolvedTools(resolvedTools, dynamicProviders);
-        return prepareInitialTools(context, messages, invocationContext);
+        return prepareInitialTools(context, messages, invocationContext, approvalEnabled);
     }
 
     private ToolServiceContext bindResolvedTools(
@@ -1317,12 +1343,15 @@ public class ToolService {
     }
 
     private ToolServiceContext prepareInitialTools(
-            ToolServiceContext context, List<ChatMessage> messages, InvocationContext invocationContext) {
+            ToolServiceContext context,
+            List<ChatMessage> messages,
+            InvocationContext invocationContext,
+            boolean approvalEnabled) {
         if (toolSearchService != null) {
             context = toolSearchService.adjust(context, messages, invocationContext);
         }
         context = refreshDynamicProviders(context, messages, invocationContext);
-        ensureToolApprovalIsPossible(context);
+        ensureToolApprovalIsPossible(context, approvalEnabled);
         return context;
     }
 
@@ -1338,12 +1367,52 @@ public class ToolService {
             UserMessage userMessage,
             List<ChatMessage> messages,
             GuardrailRequestParams guardrailRequestParams) {
-        var context = createContext(invocationContext, userMessage, messages);
+        return withGuardrailParams(createContext(invocationContext, userMessage, messages), guardrailRequestParams);
+    }
+
+    /**
+     * Prepares blocking and future calls with the service's captured approval setting.
+     * Search, tool bindings and guardrails still come from this service.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public ToolServiceContext createContext(
+            InvocationContext invocationContext,
+            UserMessage userMessage,
+            List<ChatMessage> messages,
+            GuardrailRequestParams guardrailRequestParams,
+            boolean approvalEnabled) {
+        if (approvalEnabled == isToolApprovalEnabled()) {
+            return createContext(invocationContext, userMessage, messages, guardrailRequestParams);
+        }
+        return CurrentInvocation.callWith(invocationContext, () -> {
+            var tools = resolveStaticTools(invocationContext, userMessage, messages);
+            var context = createContextForLoop(tools, dynamicProviders(), messages, invocationContext, approvalEnabled);
+            return withGuardrailParams(context, guardrailRequestParams);
+        });
+    }
+
+    private static ToolServiceContext withGuardrailParams(
+            ToolServiceContext context, GuardrailRequestParams guardrailRequestParams) {
         return (context instanceof ToolServiceContext.Empty)
                 ? context
                 : context.toBuilder()
                         .guardrailRequestParams(guardrailRequestParams)
                         .build();
+    }
+
+    /**
+     * Supplies registered tools and providers to a streaming invocation. The runner resolves the
+     * static tools on its calling thread, under the approval claim when resuming.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public ToolLoopRequest.Builder configureStreamingTools(
+            ToolLoopRequest.Builder builder, InvocationContext invocation, List<ChatMessage> messages) {
+        return builder.staticToolResolver(() -> resolveStaticTools(invocation, invocation.userMessage(), messages))
+                .dynamicToolProviders(dynamicProviders());
     }
 
     private List<AiServiceTool> resolveStaticTools(
@@ -1377,13 +1446,17 @@ public class ToolService {
     /**
      * Creates a configuration from the current settings. {@code build()} stores it in
      * {@link AiServiceContext#toolLoopConfig}, which describes the captured and live settings.
+     * <p>
+     * The configuration's {@linkplain ToolLoopConfig#eventListenerRegistrar() event listener registrar} follows
+     * {@link AiServiceContext#eventListenerRegistrar}, so a registrar that a framework installs after {@code build()}
+     * receives the events of the tool loop too.
      *
      * @since 1.26.0
      */
     @Internal
     public ToolLoopConfig createToolLoopConfig(AiServiceContext context) {
         return ToolLoopConfig.builder()
-                .maxToolCallingRoundTrips(maxToolCallingRoundTrips)
+                .maxToolCallingRoundTrips(effectiveMaxToolCallingRoundTrips())
                 .chatRequestTransformer(ChatRequestTransformer.from(context.chatRequestTransformer))
                 .toolSearchStrategy(Optional.ofNullable(toolSearchService)
                         .map(ToolSearchService::strategy)
@@ -1397,9 +1470,42 @@ public class ToolService {
                 .toolCallPolicy(toolCallPolicy)
                 .toolCallApprover(toolCallApprover)
                 .toolApprovalEnabled(isToolApprovalEnabled())
-                .eventListenerRegistrar(context.eventListenerRegistrar)
+                .eventListenerRegistrar(new LiveListenerRegistrar(context))
                 .toolGuardrailService(toolGuardrailService)
                 .build();
+    }
+
+    /**
+     * Forwards every call to the registrar that the context has at the time of the call. A framework can replace
+     * {@link AiServiceContext#eventListenerRegistrar} after the AI Service was built, for example to forward the
+     * events to its own listeners, and the configuration captured at {@code build()} must not bypass the replacement.
+     */
+    private record LiveListenerRegistrar(AiServiceContext context) implements AiServiceListenerRegistrar {
+
+        @Override
+        public <T extends AiServiceEvent> void register(AiServiceListener<T> listener) {
+            context.eventListenerRegistrar.register(listener);
+        }
+
+        @Override
+        public <T extends AiServiceEvent> void unregister(AiServiceListener<T> listener) {
+            context.eventListenerRegistrar.unregister(listener);
+        }
+
+        @Override
+        public <T extends AiServiceEvent> void fireEvent(T event) {
+            context.eventListenerRegistrar.fireEvent(event);
+        }
+
+        @Override
+        public void shouldThrowExceptionOnEventError(boolean shouldThrowExceptionOnEventError) {
+            context.eventListenerRegistrar.shouldThrowExceptionOnEventError(shouldThrowExceptionOnEventError);
+        }
+    }
+
+    private int effectiveMaxToolCallingRoundTrips() {
+        // A negative limit never counted down to zero in the loops that preceded the tool loop: it meant no limit.
+        return (maxToolCallingRoundTrips < 0) ? Integer.MAX_VALUE : maxToolCallingRoundTrips;
     }
 
     private ToolExecutionObserver serviceObserver() {
@@ -1673,6 +1779,7 @@ public class ToolService {
         });
     }
 
+    @SuppressWarnings("removal")
     private ToolLoopRequest.Builder requestForResume(
             AiServiceContext context,
             InvocationContext invocationContext,
@@ -1689,15 +1796,39 @@ public class ToolService {
 
     /**
      * Creates a request builder with the tools prepared for a first response or resume.
-     * Reprompts fall back to this builder for streaming adapters and for results from older overrides
+     * Framework streams can supply prepared tools. Reprompts fall back to this builder for older overrides
      * that lack runner state to reuse.
      *
+     * @deprecated Temporary bridge for legacy loop overrides. Use {@link ToolLoopRunner#run} with
+     * {@link ToolLoopRequest.Builder#staticToolResolver(StaticToolResolver) staticToolResolver}
+     * and {@link ToolLoopRequest.Builder#dynamicToolProviders(List) dynamicToolProviders}.
+     * For a reprompt, use {@link ToolLoopRequest.Builder#reusingToolsOf(ToolLoopResult) reusingToolsOf}
+     * with the original result.
+     * This overload will be removed when frameworks migrate to the runner.
      * @since 1.26.0
      */
     @Internal
+    @Deprecated(since = "1.26.0", forRemoval = true)
     public ToolLoopRequest.Builder requestWithPreparedTools(
             AiServiceContext context, InvocationContext invocationContext, ToolServiceContext toolServiceContext) {
         var config = (context.toolLoopConfig != null) ? context.toolLoopConfig : createToolLoopConfig(context);
+        return requestWithPreparedTools(config, invocationContext, toolServiceContext);
+    }
+
+    /**
+     * Adapts a framework's prepared tools using the configuration of this stream.
+     *
+     * @deprecated Temporary bridge for framework streams. Use {@link ToolLoopRunner#run} with
+     * {@link ToolLoopRequest.Builder#staticToolResolver(StaticToolResolver) staticToolResolver}
+     * and {@link ToolLoopRequest.Builder#dynamicToolProviders(List) dynamicToolProviders}.
+     * This overload will be removed when frameworks migrate to the runner.
+     * @since 1.26.0
+     */
+    @Internal
+    @Deprecated(since = "1.26.0", forRemoval = true)
+    @SuppressWarnings("removal")
+    public ToolLoopRequest.Builder requestWithPreparedTools(
+            ToolLoopConfig config, InvocationContext invocationContext, ToolServiceContext toolServiceContext) {
         return ToolLoopContexts.withPreparedTools(
                         ToolLoopRequest.builder(config), withOwnGuardrailService(toolServiceContext), toolSearchService)
                 .invocationContext(invocationContext)
@@ -1708,8 +1839,14 @@ public class ToolService {
                 .retrievedTextsForReview(toolServiceContext.retrievedTextsForReview());
     }
 
-    private static Optional<UserMessage> userMessageForModel(
-            AiServiceContext context, InvocationContext invocationContext, ChatMemory chatMemory) {
+    /**
+     * Returns the augmented user message to send on later rounds when memory keeps the original.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public static Optional<UserMessage> userMessageForModel(
+            AiServiceContext context, InvocationContext invocationContext, @Nullable ChatMemory chatMemory) {
         if ((chatMemory == null) || context.storeRetrievedContentInChatMemory) {
             return Optional.empty();
         } else {
@@ -1740,19 +1877,18 @@ public class ToolService {
      */
     @Internal
     public static ToolLoopResult runToolLoopSync(AiServiceContext context, ToolLoopRequest request) {
-        try {
-            return context.toolLoopRunner
-                    .run(request)
-                    .join();
-        } catch (CompletionException failure) {
-            var cause = unwrapCompletionException(failure);
-            if (cause instanceof Error error) {
-                throw error;
-            } else if (cause instanceof RuntimeException exception) {
-                throw exception;
-            } else {
-                throw failure;
-            }
+        var future = context.toolLoopRunner.run(request);
+        // handle() receives the failure as the runner completed the future with it, so that an explicit
+        // CompletionException of the model is not confused with the one that join() adds.
+        var failure = future.handle((result, error) -> error).join();
+        if (failure == null) {
+            return future.join();
+        } else if (failure instanceof Error error) {
+            throw error;
+        } else if (failure instanceof RuntimeException exception) {
+            throw exception;
+        } else {
+            throw new CompletionException(failure);
         }
     }
 
@@ -1778,6 +1914,7 @@ public class ToolService {
         }
     }
 
+    @SuppressWarnings("removal")
     private static ToolServiceResult toToolServiceResult(ToolLoopRequest request, ToolLoopResult result) {
         var builder = ToolServiceResult.builder()
                 .intermediateResponses(intermediateResponsesForInvocation(request, result))
@@ -1793,6 +1930,7 @@ public class ToolService {
                     .build();
         } else if (result instanceof ToolLoopResult.ReturnedImmediately immediate) {
             return builder.finalResponse(immediate.finalResponse())
+                    .immediateResult(immediate)
                     .lastRoundToolExecutions(immediate.lastRoundToolExecutions())
                     .immediateToolReturn(true)
                     .build();
@@ -1847,7 +1985,8 @@ public class ToolService {
                     .handle((ignored, ignoredError) -> ignored)
                     .thenCompose(ignored -> {
                         if (decided.isDone()) {
-                            return CompletableFuture.<List<ToolCallWithStatus>>failedFuture(new CancellationException());
+                            return CompletableFuture.<List<ToolCallWithStatus>>failedFuture(
+                                    new CancellationException());
                         }
                         for (CompletableFuture<GuardedToolInput> input : inputFutures) {
                             if (input.isCompletedExceptionally()) {
@@ -1859,7 +1998,9 @@ public class ToolService {
                         CompletableFuture<List<ToolCallWithStatus>> decidedCalls = decider(
                                         policy, toolServiceContext, invocationContext, listenerRegistrar)
                                 .decideAsync(aiMessage, messages, inputs, (position, call) -> round.decide(
-                                        position, calls.get(position), roundCall(call, inputs.get(position).failure())));
+                                        position,
+                                        calls.get(position),
+                                        roundCall(call, inputs.get(position).failure())));
                         propagateCancellation(decided, decidedCalls);
                         return decidedCalls;
                     })
@@ -2050,7 +2191,7 @@ public class ToolService {
     }
 
     /**
-     * Records eager calls after a model or gatekeeper failure. Each tool still reports its own outcome
+     * Records calls after cancellation or a model or gatekeeper failure. Each tool reports its own outcome
      * and successful calls still register their compensating actions. The failure that ended the run
      * does not signal a tool error to the workflow, even when a tool also failed.
      *
@@ -2060,11 +2201,23 @@ public class ToolService {
     public void recordEagerToolResultsWithoutErrorSignal(
             ToolExecutionRound.Outcome outcome,
             InvocationContext invocationContext,
-            AiServiceListenerRegistrar registrar) {
+            AiServiceListenerRegistrar registrar,
+            @Nullable Throwable primary) {
         for (var call : ToolExecutionRound.callsOf(outcome)) {
-            if (!call.notRun()) {
-                var execution = buildToolExecution(call, invocationContext);
-                reportExecutedCall(call, execution, invocationContext, registrar);
+            if (!call.notRun() && (call.result() != null)) {
+                try {
+                    var execution = buildToolExecution(call, invocationContext);
+                    fireToolExecutedEvent(invocationContext, call.request(), execution, registrar);
+                } catch (VirtualMachineError fatal) {
+                    throw fatal;
+                } catch (Throwable failure) {
+                    restoreInterruptIfInterrupted(failure);
+                    if (primary == null) {
+                        throw failure;
+                    }
+                    addSuppressedUnlessSame(primary, failure);
+                }
+                reportCompensableToolExecution(call, invocationContext);
             }
         }
     }
@@ -2680,7 +2833,7 @@ public class ToolService {
                 listenerRegistrar.fireEvent(ToolCompensatedEvent.builder()
                         .invocationContext(invocationContext)
                         .request(toolExecution.request())
-                        .resultContents(toolExecution.resultContents())
+                        .resultContents(convertibleResultContents(toolExecution))
                         .reason(reason)
                         .compensationError(tool.compensationError())
                         .build());
@@ -2696,6 +2849,19 @@ public class ToolService {
                 streamEventEmitter.accept(new AiServiceStreamingEvent.ToolCompensatedEvent(
                         toolExecution, reason, tool.compensationError(), invocationContext));
             }
+        }
+    }
+
+    /**
+     * The result contents of a tool execution for its {@link ToolCompensatedEvent}. A result that cannot be
+     * converted, for example when serializing the value its tool returned fails, is reported as a failure text, so
+     * that it cannot keep the event, or the events of the other rolled-back tools, from being delivered.
+     */
+    private static List<Content> convertibleResultContents(ToolExecution toolExecution) {
+        try {
+            return toolExecution.resultContents();
+        } catch (RuntimeException conversionError) {
+            return List.of(TextContent.from(failedToolResultText(toolExecution.request(), true)));
         }
     }
 
@@ -2962,6 +3128,20 @@ public class ToolService {
     }
 
     /**
+     * Builds answers for a tool-call reply whose memory write failed after committing.
+     * Keeps successful results without requesting rollback or reporting a tool failure.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public List<ChatMessage> buildResultsAfterFailedWrite(
+            ToolExecutionRound round, ToolExecutionRound.Outcome outcome, Throwable error) {
+        var executors = round.toolExecutors();
+        var results = resultMessagesOfFailedRound(endedCalls(outcome), executors, error);
+        return resultsOfFailedRound(ToolExecutionRound.callsOf(outcome), results, executors);
+    }
+
+    /**
      * The result message of each call of a failed round that ended, in the order of {@code calls}: a result that says
      * that the tool failed (or does not exist) for a call that failed with an exception, and the result of each other
      * call (see {@link #convertibleResultMessage}). The list can be changed, for the rollback of the round.
@@ -2988,6 +3168,23 @@ public class ToolService {
             return toResultMessage(call);
         } catch (RuntimeException conversionError) {
             addSuppressedUnlessSame(error, conversionError);
+            return failedToolResultMessage(call.request(), true);
+        }
+    }
+
+    /**
+     * The result message of a call that ran before the invocation was cancelled. A result that cannot be converted,
+     * for example when serializing the value its tool returned fails, becomes a result that says that the tool
+     * failed, so that it cannot keep the other calls from being answered or the round from being rolled back.
+     */
+    private ToolExecutionResultMessage convertibleResultMessageAfterCancellation(ToolExecutionRoundCall call) {
+        try {
+            return toResultMessage(call);
+        } catch (RuntimeException conversionError) {
+            log.warn(
+                    "The result of tool '{}' cannot be converted, it is replaced by a failure result",
+                    call.request().name(),
+                    conversionError);
             return failedToolResultMessage(call.request(), true);
         }
     }
@@ -3173,8 +3370,9 @@ public class ToolService {
     }
 
     private List<ToolExecutionResultMessage> resultMessages(List<ToolExecutionRoundCall> calls) {
+        // A result that cannot be converted must not keep the other tools of the round from being rolled back.
         return calls.stream()
-                .map(this::toResultMessage)
+                .map(this::resultMessageOrFailed)
                 .toList();
     }
 
@@ -3760,11 +3958,15 @@ public class ToolService {
             var dispatched = IntStream.range(0, calls.size())
                     .mapToObj(i -> round.executeToolAsync(i, calls.get(i), null, null, worker))
                     .toList();
-            // Joining each call keeps an earlier ordinary failure from hiding a later fatal error.
+            // Waiting for each call keeps an earlier ordinary failure from hiding a later fatal error.
             for (var execution : dispatched) {
                 try {
-                    execution.join();
-                } catch (CompletionException | CancellationException failure) {
+                    execution.get();
+                } catch (InterruptedException interrupted) {
+                    // A caller that is interrupted, for example by a timeout, stops waiting for tools that hang.
+                    Thread.currentThread().interrupt();
+                    throw new RuntimeException(interrupted);
+                } catch (ExecutionException | CancellationException failure) {
                     if (unwrapCompletionException(failure) instanceof VirtualMachineError fatal) {
                         throw fatal;
                     }
@@ -4001,9 +4203,8 @@ public class ToolService {
     }
 
     /**
-     * Non-blocking counterpart of {@link #internalExecuteTool(InvocationContext, Map, ToolExecutionRound, int,
-     * ToolExecutionRequest, Consumer, Consumer)}. The {@code afterToolExecution} callback gets the call as the input
-     * guardrails left it, and the guarded result.
+     * Non-blocking counterpart of {@link #internalExecuteTool}. The {@code afterToolExecution} callback gets
+     * the call as the input guardrails left it and the guarded result.
      * <p>
      * A call that has not started when the invocation is canceled (it may have waited in the queue of the executor)
      * does not start: it gets neither callback, and the round fails it with a {@link CancellationException}.
@@ -4160,11 +4361,21 @@ public class ToolService {
             InvocationContext invocationContext,
             ToolExecutionRound round,
             AiServiceListenerRegistrar listenerRegistrar) {
-        var calls = round.calls().stream()
-                // a denied or rejected call did not run: no event
-                .filter(call -> !ToolExecutionRound.isNotRun(call))
-                .map(call -> {
-                    ToolExecutionRequest request = round.reportedRequest(call);
+        fireEventsOfFailedRound(invocationContext, round, listenerRegistrar, round.buildSettledOutcome());
+    }
+
+    static void fireEventsOfFailedRound(
+            InvocationContext invocationContext,
+            ToolExecutionRound round,
+            AiServiceListenerRegistrar listenerRegistrar,
+            ToolExecutionRound.Outcome outcome) {
+        var ordered = round.calls();
+        var reported = ToolExecutionRound.callsOf(outcome);
+        var calls = IntStream.range(0, ordered.size())
+                .filter(i -> !ToolExecutionRound.isNotRun(ordered.get(i)))
+                .mapToObj(i -> {
+                    var call = ordered.get(i);
+                    var request = reported.get(i).request();
                     return new FailedRoundCall(
                             request,
                             ToolExecutionRound.result(call)
@@ -4433,7 +4644,7 @@ public class ToolService {
         return ToolExecutionRound.callsOf(outcome).stream()
                 .map(call -> {
                     if (call.result() != null) {
-                        return toResultMessage(call);
+                        return convertibleResultMessageAfterCancellation(call);
                     } else if (call.failed()) {
                         return failedToolResultMessage(call.request(), true);
                     } else {

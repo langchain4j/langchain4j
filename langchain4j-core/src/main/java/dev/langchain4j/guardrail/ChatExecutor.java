@@ -1,6 +1,7 @@
 package dev.langchain4j.guardrail;
 
 import dev.langchain4j.Experimental;
+import dev.langchain4j.Internal;
 import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.internal.AsyncNotSupported;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
@@ -21,6 +22,7 @@ import dev.langchain4j.observability.api.listener.AiServiceListener;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * Generic executor interface that defines a chat interaction
@@ -274,6 +276,20 @@ public interface ChatExecutor {
          */
         public ChatExecutor build() {
             return new StreamingToSynchronousChatExecutor(this);
+        }
+
+        /**
+         * Builds a chat executor whose asynchronous calls use the supplied invocation function.
+         * TokenStream can then use handler-based models without requiring a reactive publisher.
+         * The function owns asynchronous error delivery. Synchronous calls still use the streaming model.
+         *
+         * @param invoker submits the prepared request and returns its complete response
+         * @return the configured chat executor
+         * @since 1.26.0
+         */
+        @Internal
+        public ChatExecutor buildWithAsyncInvoker(Function<ChatRequest, CompletableFuture<ChatResponse>> invoker) {
+            return new StreamingToSynchronousChatExecutor(this, ensureNotNull(invoker, "invoker"));
         }
     }
 }

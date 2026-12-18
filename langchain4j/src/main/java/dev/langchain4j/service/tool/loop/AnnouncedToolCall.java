@@ -143,7 +143,7 @@ record DefaultAnnouncedToolCall(
 
     DefaultAnnouncedToolCall(AnnouncedToolCall.Builder builder) {
         this(
-                ensureNotNegative(builder.position, "position"),
+                ensureNotNegative(ensureNotNull(builder.position, "position"), "position"),
                 ensureNotNull(builder.request, "request"),
                 ensureGreaterThanZero(builder.round, "round"),
                 ensureNotNull(builder.invocationContext, "invocationContext"));

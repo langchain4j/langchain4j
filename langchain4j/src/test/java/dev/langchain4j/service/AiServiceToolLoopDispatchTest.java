@@ -2,6 +2,8 @@ package dev.langchain4j.service;
 
 import static dev.langchain4j.test.mock.MockChatModel.toolCall;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.InstanceOfAssertFactories.list;
 
 import dev.langchain4j.agent.tool.ReturnBehavior;
@@ -24,6 +26,7 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.rag.query.Query;
+import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolProvider;
@@ -42,6 +45,7 @@ import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.search.ToolSearchService;
 import dev.langchain4j.service.tool.search.simple.SimpleToolSearchStrategy;
 import dev.langchain4j.test.mock.MockChatModel;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -52,10 +56,12 @@ import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+@Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class AiServiceToolLoopDispatchTest {
 
     interface ChatAssistant {
@@ -249,6 +255,149 @@ class AiServiceToolLoopDispatchTest {
                 .containsExactly(List.of("search"), List.of("search", "lookup"));
     }
 
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void the_first_and_follow_up_requests_use_the_captured_transformer(boolean isAsync, boolean replaceConfig) {
+        var transformations = new CopyOnWriteArrayList<String>();
+        var assistant = builder.chatModel(MockChatModel.thatResponds(CALL, ANSWER))
+                .tools(new Lookup())
+                .toolCallPolicy(ToolCallPolicy.forEachToolCall((call, request) -> ToolCallPolicyDecision.allow()))
+                .chatRequestTransformer(request -> {
+                    transformations.add("built");
+                    return request;
+                })
+                .build();
+        context.chatRequestTransformer = (request, id) -> {
+            transformations.add("live");
+            return request;
+        };
+        if (replaceConfig) {
+            context.toolLoopConfig = context.toolLoopConfig.toBuilder()
+                    .chatRequestTransformer((request, id) -> {
+                        transformations.add("replacement");
+                        return request;
+                    })
+                    .build();
+        }
+        context.toolService.beforeToolExecution(execution -> context.chatRequestTransformer = (request, id) -> {
+            transformations.add("during execution");
+            return request;
+        });
+        assertThat(chat(assistant, isAsync)).returns("Found it", Result::content);
+        var expected = replaceConfig ? "replacement" : "built";
+        assertThat(transformations).containsExactly(expected, expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void approval_preparation_keeps_the_method_key_when_no_tools_are_available(boolean isAsync, boolean provider) {
+        if (provider) {
+            builder.toolProvider(request -> new ToolProviderResult(List.of()));
+        }
+        var assistant = builder.chatModel(MockChatModel.thatResponds(CALL))
+                .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
+                .build();
+        service.toolCallPolicy((ToolCallPolicy) null);
+        assertThat(chat(assistant, isAsync).toolApprovalRequest()).isNotNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void a_decorator_can_adjust_the_round_limit_without_losing_prepared_tools_or_the_resume(boolean isAsync) {
+        context.toolLoopRunner = request -> {
+            var config =
+                    request.config().toBuilder().maxToolCallingRoundTrips(2).build();
+            var incompatible = config.toBuilder()
+                    .toolGuardrailService(
+                            ToolGuardrailService.builder(Assistant.class).build())
+                    .build();
+            assertThatIllegalArgumentException()
+                    .isThrownBy(request.toBuilder(incompatible)::build)
+                    .withMessageContaining("guardrail service");
+            var copy = request.toBuilder(config).build();
+            assertThat(copy.cancellation()).isSameAs(request.cancellation());
+            assertThat(copy.config()).isNotSameAs(request.config());
+            return ToolLoopRunner.instance().run(copy);
+        };
+        var assistant = assistantRequiringApproval();
+        var approval = chat(assistant, isAsync).toolApprovalRequest().approveAll();
+        assertThat(resume(assistant, approval, isAsync)).returns("Found it", Result::content);
+        assertThat(context.toolLoopConfig.maxToolCallingRoundTrips()).isNotEqualTo(2);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void adding_a_live_approval_policy_does_not_enable_approval_on_an_existing_service(
+            boolean isAsync, boolean provider) {
+        var chatContext = AiServiceContext.create(ChatAssistant.class);
+        var serviceBuilder =
+                AiServices.<ChatAssistant>builder(chatContext).chatModel(MockChatModel.thatResponds(ANSWER));
+        if (provider) {
+            serviceBuilder.toolProvider(request -> new ToolProviderResult(List.of()));
+        }
+        var assistant = serviceBuilder.build();
+        chatContext.toolService.toolCallPolicy(ToolCallPolicy.requireApprovalForAll());
+        assertThat(chat(assistant, isAsync)).returns("Found it", Result::content);
+        assertThat(chatContext.toolLoopConfig.isToolApprovalEnabled()).isFalse();
+    }
+
+    @Test
+    void rebuilding_updates_the_transformer_on_services_sharing_the_context() {
+        var chatContext = AiServiceContext.create(ChatAssistant.class);
+        var transforms = new CopyOnWriteArrayList<String>();
+        var serviceBuilder = AiServices.<ChatAssistant>builder(chatContext)
+                .chatModel(MockChatModel.thatResponds(ANSWER, ANSWER))
+                .chatRequestTransformer(request -> {
+                    transforms.add("first");
+                    return request;
+                });
+        var original = serviceBuilder.build();
+        serviceBuilder.chatRequestTransformer(request -> {
+            transforms.add("second");
+            return request;
+        });
+        original.chat("before rebuild");
+        serviceBuilder.build();
+        original.chat("after rebuild");
+        assertThat(transforms).containsExactly("first", "second");
+    }
+
+    @Test
+    void concurrent_request_copies_keep_their_own_round_limits() {
+        var chatContext = AiServiceContext.create(ChatAssistant.class);
+        var limits = new CopyOnWriteArrayList<Integer>();
+        var release = new CompletableFuture<Void>();
+        var bothReady = new CompletableFuture<Void>();
+        var arrivals = new AtomicInteger();
+        chatContext.toolLoopRunner = request -> {
+            int limit = arrivals.incrementAndGet();
+            var replacement =
+                    request.config().toBuilder().maxToolCallingRoundTrips(limit).build();
+            var copy = request.toBuilder(replacement).build();
+            if (limit == 2) {
+                bothReady.complete(null);
+            }
+            return release.thenCompose(ignored -> {
+                limits.add(copy.config().maxToolCallingRoundTrips());
+                return ToolLoopRunner.instance().run(copy);
+            });
+        };
+        var assistant = AiServices.<ChatAssistant>builder(chatContext)
+                .chatModel(MockChatModel.thatResponds(ANSWER, ANSWER))
+                .maxToolCallingRoundTrips(5)
+                .build();
+        var first = assistant.chatAsync("first");
+        var second = assistant.chatAsync("second");
+        try {
+            assertThat(bothReady).succeedsWithin(Duration.ofSeconds(5));
+        } finally {
+            release.complete(null);
+        }
+        assertThat(CompletableFuture.allOf(first, second)).succeedsWithin(Duration.ofSeconds(5));
+        assertThat(limits).containsExactlyInAnyOrder(1, 2);
+        assertThat(chatContext.toolLoopConfig.maxToolCallingRoundTrips()).isEqualTo(5);
+    }
+
     private Assistant assistantRequiringApproval() {
         return builder.chatModel(MockChatModel.thatResponds(CALL, ANSWER))
                 .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
@@ -381,13 +530,25 @@ class AiServiceToolLoopDispatchTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void a_decorated_immediate_return_uses_the_tool_added_in_the_last_round(boolean isAsync) {
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void a_decorated_immediate_return_uses_the_tool_added_in_the_last_round(boolean isAsync, boolean rebuild) {
         var chatContext = AiServiceContext.create(ImmediateAssistant.class);
         chatContext.toolLoopRunner = request -> ToolLoopRunner.instance()
                 .run(request)
-                .thenApply(result -> ((ToolLoopResult.ReturnedImmediately) result)
-                        .toBuilder().build());
+                .thenApply(result -> {
+                    var immediate = (ToolLoopResult.ReturnedImmediately) result;
+                    if (!rebuild) {
+                        return immediate.toBuilder().build();
+                    }
+                    return ToolLoopResult.ReturnedImmediately.builder()
+                            .finalResponse(immediate.finalResponse())
+                            .intermediateResponses(immediate.intermediateResponses())
+                            .toolExecutions(immediate.toolExecutions())
+                            .lastRoundToolExecutions(immediate.lastRoundToolExecutions())
+                            .lastChatRequest(immediate.lastChatRequest().orElseThrow())
+                            .returnBehaviors(Map.of("book", ReturnBehavior.IMMEDIATE))
+                            .build();
+                });
         var assistant = new DefaultAiServices<ImmediateAssistant>(chatContext)
                 .chatModel(MockChatModel.thatResponds(CALL).thenCallsTool("book", Map.of()))
                 .tools(new Lookup())
@@ -409,6 +570,24 @@ class AiServiceToolLoopDispatchTest {
                 .build();
 
         assertThat(chat(assistant, isAsync)).isEqualTo("Booked");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void a_mixed_immediate_round_still_rejects_a_result_intended_for_the_model(boolean isAsync) {
+        var mixed = AiMessage.from(toolCall("lookup", Map.of()), toolCall("book", Map.of()));
+        var assistant = AiServices.builder(ImmediateAssistant.class)
+                .chatModel(MockChatModel.thatResponds(mixed))
+                .tools(new Lookup(), new LastBooking())
+                .build();
+        assertThatThrownBy(() -> chat(assistant, isAsync)).hasMessageContaining("also called 'lookup'");
+    }
+
+    private static class LastBooking {
+        @Tool(returnBehavior = ReturnBehavior.IMMEDIATE_IF_LAST)
+        String book() {
+            return "Booked";
+        }
     }
 
     private static class Booking {

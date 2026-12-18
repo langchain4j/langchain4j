@@ -152,7 +152,7 @@ public interface ToolLoopResult {
             private Builder(Completed source) {
                 this.intermediateResponses = source.intermediateResponses();
                 this.toolExecutions = source.toolExecutions();
-                this.aggregateTokenUsage = source.aggregateTokenUsage().orElse(null);
+                this.aggregateTokenUsage = ((RunnerResult) source).explicitAggregateTokenUsage().orElse(null);
                 this.lastChatRequest = source.lastChatRequest().orElse(null);
                 this.returnBehaviors = ((RunnerResult) source).returnBehaviors();
                 this.toolLoopContexts = ToolLoopContexts.of(source).orElse(null);
@@ -181,7 +181,9 @@ public interface ToolLoopResult {
             }
 
             /**
-             * Sets the total token usage. By default the builder sums the reported usage.
+             * Sets the total token usage. By default the builder sums the reported usage of the responses.
+             * A builder that copies a result sets it only if the result's value was set here. Otherwise it sums
+             * the usage of the responses it ends up with.
              *
              * @since 1.26.0
              */
@@ -242,8 +244,8 @@ public interface ToolLoopResult {
                 return new DefaultCompleted(this, Optional.ofNullable(toolLoopContexts));
             }
 
-            Completed build(InitialTools initialTools, ToolServiceContext finalContext) {
-                return new DefaultCompleted(this, Optional.of(new ToolLoopContexts(initialTools, finalContext)));
+            Completed build(ToolLoopContexts contexts) {
+                return new DefaultCompleted(this, Optional.of(contexts));
             }
         }
     }
@@ -322,7 +324,7 @@ public interface ToolLoopResult {
             private Builder(ReturnedImmediately source) {
                 this.intermediateResponses = source.intermediateResponses();
                 this.toolExecutions = source.toolExecutions();
-                this.aggregateTokenUsage = source.aggregateTokenUsage().orElse(null);
+                this.aggregateTokenUsage = ((RunnerResult) source).explicitAggregateTokenUsage().orElse(null);
                 this.lastChatRequest = source.lastChatRequest().orElse(null);
                 this.returnBehaviors = ((RunnerResult) source).returnBehaviors();
                 this.toolLoopContexts = ToolLoopContexts.of(source).orElse(null);
@@ -351,7 +353,9 @@ public interface ToolLoopResult {
             }
 
             /**
-             * Sets the total token usage. By default the builder sums the reported usage.
+             * Sets the total token usage. By default the builder sums the reported usage of the responses.
+             * A builder that copies a result sets it only if the result's value was set here. Otherwise it sums
+             * the usage of the responses it ends up with.
              *
              * @since 1.26.0
              */
@@ -412,9 +416,8 @@ public interface ToolLoopResult {
                 return new DefaultReturnedImmediately(this, Optional.ofNullable(toolLoopContexts));
             }
 
-            ReturnedImmediately build(InitialTools initialTools, ToolServiceContext finalContext) {
-                return new DefaultReturnedImmediately(
-                        this, Optional.of(new ToolLoopContexts(initialTools, finalContext)));
+            ReturnedImmediately build(ToolLoopContexts contexts) {
+                return new DefaultReturnedImmediately(this, Optional.of(contexts));
             }
         }
     }
@@ -492,7 +495,7 @@ public interface ToolLoopResult {
             private Builder(Suspended source) {
                 this.intermediateResponses = source.intermediateResponses();
                 this.toolExecutions = source.toolExecutions();
-                this.aggregateTokenUsage = source.aggregateTokenUsage().orElse(null);
+                this.aggregateTokenUsage = ((RunnerResult) source).explicitAggregateTokenUsage().orElse(null);
                 this.lastChatRequest = source.lastChatRequest().orElse(null);
                 this.returnBehaviors = ((RunnerResult) source).returnBehaviors();
                 this.toolLoopContexts = ToolLoopContexts.of(source).orElse(null);
@@ -522,7 +525,9 @@ public interface ToolLoopResult {
             }
 
             /**
-             * Sets the total token usage. By default the builder sums the reported usage.
+             * Sets the total token usage. By default the builder sums the reported usage of the responses.
+             * A builder that copies a result sets it only if the result's value was set here. Otherwise it sums
+             * the usage of the responses it ends up with.
              *
              * @since 1.26.0
              */
@@ -593,8 +598,8 @@ public interface ToolLoopResult {
                 return new DefaultSuspended(this, Optional.ofNullable(toolLoopContexts));
             }
 
-            Suspended build(InitialTools initialTools, ToolServiceContext finalContext) {
-                return new DefaultSuspended(this, Optional.of(new ToolLoopContexts(initialTools, finalContext)));
+            Suspended build(ToolLoopContexts contexts) {
+                return new DefaultSuspended(this, Optional.of(contexts));
             }
         }
     }
@@ -603,8 +608,10 @@ public interface ToolLoopResult {
 record InitialTools(ToolServiceContext context, Optional<ToolSearchService> search) {
 
     boolean acceptsGuardrailService(Optional<ToolGuardrailService> service) {
-        return (context instanceof ToolServiceContext.Empty)
-                || (context.toolGuardrailService().orElse(null) == service.orElse(null));
+        var hasBindings = !context.toolExecutors().isEmpty()
+                || !context.dynamicToolProviders().isEmpty()
+                || search.isPresent();
+        return !hasBindings || (context.toolGuardrailService().orElse(null) == service.orElse(null));
     }
 }
 
@@ -612,6 +619,12 @@ sealed interface RunnerResult extends ToolLoopResult
         permits DefaultCompleted, DefaultReturnedImmediately, DefaultSuspended {
 
     Optional<ToolLoopContexts> toolLoopContexts();
+
+    /**
+     * The total token usage that a builder set, as opposed to the sum that the result derives from its responses.
+     * A copy of the result keeps only this one.
+     */
+    Optional<TokenUsage> explicitAggregateTokenUsage();
 
     static Optional<InitialTools> initialToolsOf(ToolLoopResult result) {
         return ToolLoopContexts.of(result).map(ToolLoopContexts::initialTools);
@@ -646,6 +659,7 @@ record DefaultCompleted(
         List<ChatResponse> intermediateResponses,
         List<ToolExecution> toolExecutions,
         Optional<TokenUsage> aggregateTokenUsage,
+        Optional<TokenUsage> explicitAggregateTokenUsage,
         Optional<ChatRequest> lastChatRequest,
         Map<String, ReturnBehavior> returnBehaviors,
         ChatResponse finalResponse,
@@ -659,6 +673,7 @@ record DefaultCompleted(
                 List.copyOf(ensureNotNullAndNoNullElements(builder.toolExecutions, "toolExecutions")),
                 Optional.ofNullable(builder.aggregateTokenUsage)
                         .or(() -> RunnerResult.sumTokenUsage(builder.intermediateResponses, builder.finalResponse)),
+                Optional.ofNullable(builder.aggregateTokenUsage),
                 Optional.ofNullable(builder.lastChatRequest),
                 RunnerResult.copyReturnBehaviors(builder.returnBehaviors),
                 ensureNotNull(builder.finalResponse, "finalResponse"),
@@ -671,6 +686,7 @@ record DefaultReturnedImmediately(
         List<ChatResponse> intermediateResponses,
         List<ToolExecution> toolExecutions,
         Optional<TokenUsage> aggregateTokenUsage,
+        Optional<TokenUsage> explicitAggregateTokenUsage,
         Optional<ChatRequest> lastChatRequest,
         Map<String, ReturnBehavior> returnBehaviors,
         ChatResponse finalResponse,
@@ -685,6 +701,7 @@ record DefaultReturnedImmediately(
                 List.copyOf(ensureNotNullAndNoNullElements(builder.toolExecutions, "toolExecutions")),
                 Optional.ofNullable(builder.aggregateTokenUsage)
                         .or(() -> RunnerResult.sumTokenUsage(builder.intermediateResponses, builder.finalResponse)),
+                Optional.ofNullable(builder.aggregateTokenUsage),
                 Optional.ofNullable(builder.lastChatRequest),
                 RunnerResult.copyReturnBehaviors(builder.returnBehaviors),
                 ensureNotNull(builder.finalResponse, "finalResponse"),
@@ -699,6 +716,7 @@ record DefaultSuspended(
         List<ChatResponse> intermediateResponses,
         List<ToolExecution> toolExecutions,
         Optional<TokenUsage> aggregateTokenUsage,
+        Optional<TokenUsage> explicitAggregateTokenUsage,
         Optional<ChatRequest> lastChatRequest,
         Map<String, ReturnBehavior> returnBehaviors,
         ChatResponse suspendedResponse,
@@ -713,6 +731,7 @@ record DefaultSuspended(
                 List.copyOf(ensureNotNullAndNoNullElements(builder.toolExecutions, "toolExecutions")),
                 Optional.ofNullable(builder.aggregateTokenUsage)
                         .or(() -> RunnerResult.sumTokenUsage(builder.intermediateResponses, builder.suspendedResponse)),
+                Optional.ofNullable(builder.aggregateTokenUsage),
                 Optional.ofNullable(builder.lastChatRequest),
                 RunnerResult.copyReturnBehaviors(builder.returnBehaviors),
                 ensureNotNull(builder.suspendedResponse, "suspendedResponse"),

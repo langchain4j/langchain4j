@@ -1,6 +1,7 @@
 package dev.langchain4j.service;
 
 import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE;
+import static dev.langchain4j.service.ToolResultsInMemory.toolResultsIn;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -707,13 +708,6 @@ class AiServiceToolCallMemoryTest {
         assertThat(collector.terminated).failsWithin(10, SECONDS);
         assertThat(memory.messages()).hasSize(3);
         assertThat(memory.messages().get(2)).isInstanceOf(ToolExecutionResultMessage.class);
-    }
-
-    private static List<ToolExecutionResultMessage> toolResultsIn(ChatMemory memory) {
-        return memory.messages().stream()
-                .filter(ToolExecutionResultMessage.class::isInstance)
-                .map(ToolExecutionResultMessage.class::cast)
-                .toList();
     }
 
     @Test

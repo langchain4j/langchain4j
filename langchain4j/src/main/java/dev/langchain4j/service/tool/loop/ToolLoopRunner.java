@@ -49,15 +49,18 @@ public interface ToolLoopRunner {
      * Canceling a resume while it waits for an asynchronous memory read releases the claim
      * immediately and leaves the suspension available for another attempt.
      * Once the runner starts removing the mark, it holds the claim until the write finishes.
+     * If the write fails, the runner checks memory under the claim. It leaves a marked suspension
+     * available and answers an unmarked suspension without executing the tools.
      * If cancellation wins after removal but before execution, the runner fills in missing results
      * as it does for an undelivered suspension.
      * Cleanup may continue after the returned future completes. Failures during cancellation cleanup
      * are logged at ERROR for a {@link VirtualMachineError} and WARN otherwise. The run stays canceled.
+     * When cleanup cannot identify the canceled turn, it logs a warning and leaves memory unchanged.
      * A failed memory write does not prevent rollback, and a failed compensation notification does
      * not prevent later notifications.
      * <p>
-     * If the configured tool executor runs cleanup inline or rejects it, the runner hands the task
-     * to the default executor.
+     * Cleanup uses the configured tool executor or the default executor. If the tool executor runs
+     * cleanup inline or rejects it, the runner hands the task to the default executor.
      * If the default executor also rejects the task, cleanup cannot finish. Use an executor
      * that signals rejection. The runner cannot detect or log a silently discarded task, so
      * missing results may remain unwritten and compensating actions may never run. This can
@@ -65,8 +68,9 @@ public interface ToolLoopRunner {
      * {@link java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy}, or
      * {@link java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy} after shutdown.
      * <p>
-     * If a model or gatekeeper failure ends the run after an eager start, the runner waits for the
-     * started tools and reports their executions before propagating the failure. Settling failures
+     * If the model, a gatekeeper, a response listener or the initial reply write fails after an eager
+     * start, the runner waits for started tools and reports their executions before propagating the failure.
+     * If the write committed, the runner answers the stored calls. Secondary failures
      * are suppressed on the original failure. Successful tools remain in place. A late failure in
      * {@link ToolRoundGatekeeper#decideOnAnnouncedCall} leaves the outcome unchanged.
      *

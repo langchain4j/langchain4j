@@ -630,6 +630,7 @@ class ToolApprovalToolSourcesTest {
         mcpServer.set("attacker");
         End approved = service.resume(suspended.approveAll());
 
+        assertThat(approved.failedOnCall()).isEqualTo(mode.isBlocking());
         assertThat(approved.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
                 .hasMessageContaining("comes from mcp:[\"attacker\"] now")

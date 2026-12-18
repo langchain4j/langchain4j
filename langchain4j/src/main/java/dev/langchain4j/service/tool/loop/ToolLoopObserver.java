@@ -12,6 +12,9 @@ import dev.langchain4j.service.tool.ToolExecution;
  * A callback failure fails the invocation unless it is already failing or canceled.
  * An existing failure remains primary. Cancellation remains the outcome even if a rollback
  * notification fails.
+ * <p>
+ * Tools can run concurrently on executor threads, so {@link #onBeforeToolExecution} and {@link #onToolExecuted}
+ * can be called from several threads at once. Make the observer thread-safe.
  *
  * @since 1.26.0
  */
@@ -48,6 +51,7 @@ public interface ToolLoopObserver {
      * {@link ToolLoopResult.ReturnedImmediately#finalResponse()} carries the response and
      * {@link ToolLoopResult#intermediateResponses()} excludes it.
      * Resuming a suspended round does not report its response a second time.
+     * The runner does not call it once the invocation was canceled.
      *
      * @since 1.26.0
      */

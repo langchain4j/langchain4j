@@ -28,6 +28,7 @@ final class DeferredSubscription implements Flow.Subscription {
 
     private Flow.Subscription delegate;
     private Runnable cancelAction;
+    private Runnable cancellationListener;
     private long pendingDemand;
     private boolean cancelled;
 
@@ -74,6 +75,17 @@ final class DeferredSubscription implements Flow.Subscription {
         }
     }
 
+    // Unlike the prologue action, this listener remains installed after the handoff.
+    void onCancellation(Runnable listener) {
+        synchronized (this) {
+            if (!cancelled) {
+                cancellationListener = listener;
+                return;
+            }
+        }
+        listener.run();
+    }
+
     boolean isCancelled() {
         synchronized (this) {
             return cancelled;
@@ -103,11 +115,14 @@ final class DeferredSubscription implements Flow.Subscription {
     public void cancel() {
         Flow.Subscription d = null;
         Runnable action = null;
+        Runnable listener;
         synchronized (this) {
             if (cancelled) {
                 return;
             }
             cancelled = true;
+            listener = cancellationListener;
+            cancellationListener = null;
             if (delegate != null) {
                 d = delegate;
             } else if (cancelAction != null) {
@@ -115,11 +130,16 @@ final class DeferredSubscription implements Flow.Subscription {
                 cancelAction = null;
             }
         }
-        if (d != null) {
-            d.cancel();
-        }
-        if (action != null) {
-            action.run();
+        try {
+            if (d != null) {
+                d.cancel();
+            } else if (action != null) {
+                action.run();
+            }
+        } finally {
+            if (listener != null) {
+                listener.run();
+            }
         }
     }
 }

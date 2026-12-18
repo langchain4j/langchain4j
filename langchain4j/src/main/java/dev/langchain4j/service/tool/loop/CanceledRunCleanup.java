@@ -5,16 +5,19 @@ import static java.util.concurrent.CompletableFuture.completedFuture;
 import static java.util.concurrent.CompletableFuture.failedFuture;
 
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.internal.DefaultExecutorProvider;
 import dev.langchain4j.invocation.CapturedContextSupport;
-import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.service.tool.ToolExecutionRound;
 import dev.langchain4j.service.tool.loop.ToolLoopOperations.RoundContext;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
-import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
@@ -30,6 +33,7 @@ final class CanceledRunCleanup {
     private final @Nullable StoredToolCalls unanswered;
     private final ToolLoopRequest request;
     private final ToolLoopOperations operations;
+    private final Optional<ToolTurnMemory> turnMemory;
 
     enum MissingResults {
         NOT_COMPLETED_TEXT,
@@ -48,6 +52,11 @@ final class CanceledRunCleanup {
         this.unanswered = unanswered;
         this.request = round.context().request();
         this.operations = operations;
+        this.turnMemory = request.chatMemory()
+                .map(memory -> new ToolTurnMemory(
+                        memory,
+                        round.context().precedingMessages(),
+                        Optional.ofNullable(unanswered).map(StoredToolCalls::message)));
     }
 
     static void start(
@@ -73,7 +82,7 @@ final class CanceledRunCleanup {
                 && (!compensableExecutions.isEmpty() || round.hasStartedTools() || hasUnansweredCalls);
         if ((hasUnansweredCalls && request.chatMemory().isPresent()) || needsRollback) {
             var executor = createCancellationExecutor();
-            round.awaitStartedTools()
+            round.awaitSettlementForCancellation()
                     .thenComposeAsync(ignored -> storeResultsAndRollBackCanceledRound(executor), executor)
                     .whenComplete((ignored, failure) -> {
                         if (failure != null) {
@@ -88,31 +97,38 @@ final class CanceledRunCleanup {
     }
 
     private Executor createCancellationExecutor() {
-        return CapturedContextSupport.restoringIn(
-                handOffInlineExecution(round.context().service().effectiveToolExecutor()), request.invocationContext());
+        var executor = ((DefaultToolLoopRequest) request)
+                .streamingOptions()
+                .flatMap(StreamingOptions::cleanupExecutor)
+                .orElseGet(round.context().service()::effectiveToolExecutor);
+        return CapturedContextSupport.restoringIn(handOffInlineExecution(executor), request.invocationContext());
     }
 
     private static Executor handOffInlineExecution(Executor executor) {
         return task -> {
             var submittingThread = new AtomicReference<>(Thread.currentThread());
+            // An executor can accept the task and still throw. Only one submission may run cleanup.
+            var claimed = new AtomicBoolean();
             try {
                 executor.execute(() -> {
-                    // Only an inline submission needs a handoff. A queued task may reuse this
-                    // worker after execute returns and should stay on the configured executor.
-                    if (Thread.currentThread() == submittingThread.get()) {
-                        submittingThread.set(null);
-                        DefaultExecutorProvider.getDefaultExecutor().execute(task);
-                    } else {
-                        task.run();
+                    if (claimed.compareAndSet(false, true)) {
+                        if (Thread.currentThread() == submittingThread.get()) {
+                            DefaultExecutorProvider.getDefaultExecutor().execute(task);
+                        } else {
+                            task.run();
+                        }
                     }
                 });
-            } catch (RejectedExecutionException rejected) {
+            } catch (RuntimeException failure) {
                 var fallback = DefaultExecutorProvider.getDefaultExecutor();
-                // Do not retry a rejection from the default executor itself or an inline handoff.
-                if ((executor == fallback) || (submittingThread.get() == null)) {
-                    throw rejected;
+                if (executor == fallback) {
+                    throw failure;
                 }
-                fallback.execute(task);
+                if (claimed.compareAndSet(false, true)) {
+                    fallback.execute(task);
+                } else {
+                    log.warn("The executor threw after accepting cancellation cleanup", failure);
+                }
             } finally {
                 submittingThread.set(null);
             }
@@ -135,14 +151,42 @@ final class CanceledRunCleanup {
                 }
                 case RECORDED_OUTCOME -> {
                     var calls = unanswered.message().toolExecutionRequests();
-                    var positions = round.listPositionsInResponseOrder(calls.size());
-                    var outcome = context.round().buildStoredCallsOutcomeAfterCancellation(calls, positions);
-                    var store = writeToChatMemoryIfPresent(memory -> operations.addMessages(
-                            memory, List.copyOf(context.service().buildResultMessagesAfterCancellation(outcome))));
+                    var outcome = round.storedOutcomeAfterCancellation(calls);
+                    var results = context.service().buildResultMessagesAfterCancellation(outcome);
+                    var store = writeToChatMemoryIfPresent(memory -> storeMissingResults(memory, List.copyOf(results)));
                     yield compensateAfterResultStore(context, store, isRoundCollected ? null : outcome, executor);
                 }
             };
         }
+    }
+
+    private CompletableFuture<Void> storeMissingResults(ToolTurnMemory memory, List<ChatMessage> results) {
+        // A failed batch may have committed any prefix, including the write that threw.
+        // Match positions after this reply, even for repeated or missing IDs.
+        return operations.readMessages(memory).thenCompose(messages -> {
+            var position = memory.storedReplyPosition();
+            if (position.isEmpty()) {
+                log.warn("Cannot restore missing tool results because the canceled reply is no longer in chat memory");
+                return completedFuture(null);
+            }
+            int reply = position.orElseThrow();
+            int insertAt = reply + 1;
+            while ((insertAt < messages.size()) && (messages.get(insertAt) instanceof ToolExecutionResultMessage)) {
+                insertAt++;
+            }
+            int saved = insertAt - reply - 1;
+            if (saved >= results.size()) {
+                return completedFuture(null);
+            }
+            var missing = results.subList(saved, results.size());
+            if (insertAt == messages.size()) {
+                return operations.addMessages(memory, missing);
+            } else {
+                var repaired = new ArrayList<>(messages);
+                repaired.addAll(insertAt, missing);
+                return operations.replaceMessages(memory, repaired);
+            }
+        });
     }
 
     private CompletableFuture<Void> compensateAfterResultStore(
@@ -158,17 +202,19 @@ final class CanceledRunCleanup {
         if (!request.config().compensateOnToolErrors()) {
             return stored;
         } else if (stored.isDone()) {
-            return operations.compensateOnCancellation(context, uncollected);
+            return operations.compensateOnCancellation(context, uncollected, turnMemory.orElse(null));
         } else {
             // The write can finish on a storage thread. Restore the invocation for the rollback.
             return stored.thenComposeAsync(
-                    ignored -> operations.compensateOnCancellation(context, uncollected), executor);
+                    ignored -> operations.compensateOnCancellation(context, uncollected, turnMemory.orElse(null)),
+                    executor);
         }
     }
 
-    private CompletableFuture<Void> writeToChatMemoryIfPresent(Function<ChatMemory, CompletableFuture<Void>> store) {
+    private CompletableFuture<Void> writeToChatMemoryIfPresent(
+            Function<ToolTurnMemory, CompletableFuture<Void>> store) {
         try {
-            return request.chatMemory()
+            return turnMemory
                     .map(memory -> CurrentInvocation.callWith(request.invocationContext(), () -> store.apply(memory)))
                     .orElseGet(() -> completedFuture(null));
         } catch (RuntimeException | Error failure) {

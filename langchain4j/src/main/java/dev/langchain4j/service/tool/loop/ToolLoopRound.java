@@ -1,6 +1,7 @@
 package dev.langchain4j.service.tool.loop;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
+import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Exceptions.runtime;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static java.util.concurrent.CompletableFuture.allOf;
@@ -37,6 +38,7 @@ final class ToolLoopRound implements ToolCallAnnouncer {
     private final Map<Integer, CompletableFuture<?>> started = new TreeMap<>();
     private final CompletableFuture<ChatResponse> response = new CompletableFuture<>();
     private volatile @Nullable CompletableFuture<ChatResponse> modelFuture;
+    private @Nullable List<Integer> dispatchedPositions;
 
     ToolLoopRound(RoundContext context, int number, ToolLoopOperations operations) {
         this.context = context;
@@ -129,7 +131,8 @@ final class ToolLoopRound implements ToolCallAnnouncer {
             return verdict instanceof StartVerdict;
         } catch (VirtualMachineError fatal) {
             throw fatal;
-        } catch (RuntimeException | Error error) {
+        } catch (Throwable error) {
+            restoreInterruptIfInterrupted(error);
             if (!response.completeExceptionally(error) && !context.isCanceled()) {
                 log.warn("""
                         Gatekeeper {} failed in decideOnAnnouncedCall \
@@ -177,10 +180,15 @@ final class ToolLoopRound implements ToolCallAnnouncer {
     }
 
     CompletableFuture<ToolExecutionRound.Outcome> executeRemainingTools(List<ToolExecutionRequest> calls) {
-        if (!hasStartedTools()) {
+        var dispatchCalls = ((DefaultToolLoopRequest) context.request())
+                        .streamingOptions()
+                        .filter(StreamingOptions::dispatchWithoutJoining)
+                        .isPresent()
+                && operations.shouldDispatchAfterResponse(context, calls.size());
+        if (!hasStartedTools() && !dispatchCalls) {
             return operations.executeTools(context, calls);
         } else {
-            var positions = listPositionsInResponseOrder(calls.size());
+            var positions = dispatchPositions(calls.size());
             for (int i = 0; (i < calls.size()) && !context.isCanceled(); i++) {
                 startToolOnce(positions.get(i), calls.get(i), ToolStartTiming.AFTER_RESPONSE);
             }
@@ -191,12 +199,36 @@ final class ToolLoopRound implements ToolCallAnnouncer {
         }
     }
 
-    synchronized List<Integer> listPositionsInResponseOrder(int count) {
-        if (!started.isEmpty() && (announced.size() == count)) {
-            return List.copyOf(announced);
-        } else {
-            return IntStream.range(0, count).boxed().toList();
+    private synchronized List<Integer> dispatchPositions(int count) {
+        // Deferred decisions already belong to zero-based response positions. Only eager
+        // starts need to retain a provider's offset. Freeze this choice before dispatch.
+        if (dispatchedPositions == null) {
+            dispatchedPositions = !started.isEmpty() && (announced.size() == count)
+                    ? List.copyOf(announced)
+                    : responsePositions(count);
         }
+        return dispatchedPositions;
+    }
+
+    ToolExecutionRound.Outcome settleFailedCalls(
+            List<ToolExecutionRequest> stored, Optional<ToolExecutionRound.Outcome> executed) {
+        // Listeners and gatekeepers can fail after the final IDs arrive but before storage.
+        // An invalid announcement has no reliable mapping, so report the original eager calls.
+        if (stored.isEmpty() && hasStartedTools() && response.isDone() && !response.isCompletedExceptionally()) {
+            var calls = response.join().aiMessage().toolExecutionRequests();
+            if (findAnnouncementPositionError(calls.size()).isEmpty()) {
+                return context.round().settleFailedCalls(calls, dispatchPositions(calls.size()), null);
+            }
+        }
+        return context.round().settleFailedCalls(stored, dispatchPositions(stored.size()), executed.orElse(null));
+    }
+
+    ToolExecutionRound.Outcome storedOutcomeAfterCancellation(List<ToolExecutionRequest> calls) {
+        return context.round().buildStoredCallsOutcomeAfterCancellation(calls, dispatchPositions(calls.size()));
+    }
+
+    private static List<Integer> responsePositions(int count) {
+        return IntStream.range(0, count).boxed().toList();
     }
 
     synchronized boolean hasStartedTools() {
@@ -219,10 +251,29 @@ final class ToolLoopRound implements ToolCallAnnouncer {
         }
     }
 
+    CompletableFuture<Void> awaitSettlementForCancellation() {
+        return awaitStartedTools().exceptionally(failure -> {
+            CanceledRunCleanup.prepareCancellationFailureLog(failure)
+                    .log("A tool failed during cancellation. Rolling back successful calls");
+            return null;
+        });
+    }
+
     CompletableFuture<Void> awaitStartedTools() {
         // The round records each failure and reports the first one in call order.
-        return allOf(snapshotStartedTools().toArray(CompletableFuture<?>[]::new))
-                .handle((ignored, error) -> null);
+        var executions = snapshotStartedTools();
+        return allOf(executions.toArray(CompletableFuture<?>[]::new)).handle((ignored, error) -> {
+            // Fatal errors bypass the round's normal failure recording. Never collect a null tool result.
+            if (error != null) {
+                for (var execution : executions) {
+                    var failure = execution.handle((value, cause) -> cause).join();
+                    if (unwrapCompletionException(failure) instanceof VirtualMachineError fatal) {
+                        throw fatal;
+                    }
+                }
+            }
+            return null;
+        });
     }
 
     private enum ToolStartTiming {

@@ -5,8 +5,10 @@ import dev.langchain4j.Experimental;
 /**
  * A synchronous, non-blocking check before tool call policy decisions. The round limit and
  * the policy's eager-start restriction run first, then configured gatekeepers in order.
- * A single wait defers a call. Text answers and a previously checked round being resumed
- * skip these checks.
+ * A single wait defers a call, and the gatekeepers after it are not asked about that announcement.
+ * When a policy decides the round, every announcement waits for the response, so a configured
+ * gatekeeper is not asked about announcements at all, only about the complete response.
+ * Text answers and a previously checked round being resumed skip these checks.
  * <p>
  * Gatekeepers must be thread-safe. Concurrent runs sharing a {@link ToolLoopConfig} can call
  * the same gatekeeper. Even within a round, announcements can overlap each other and the
@@ -19,6 +21,9 @@ import dev.langchain4j.Experimental;
  * <p>
  * Returning {@code null} from either method counts as a failure with an {@link IllegalStateException}
  * that names the gatekeeper class and the decision point.
+ * <p>
+ * The exception of {@link ToolCallResponseVerdict#fail} is thrown as it is, and the runner can add suppressed
+ * exceptions to it. Create a new exception for each failure rather than reusing one.
  *
  * @since 1.26.0
  */

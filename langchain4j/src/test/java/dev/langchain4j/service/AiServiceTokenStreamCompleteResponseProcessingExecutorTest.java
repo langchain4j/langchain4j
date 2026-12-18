@@ -10,13 +10,14 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
-import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 import dev.langchain4j.store.memory.chat.InMemoryChatMemoryStore;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -25,11 +26,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 class AiServiceTokenStreamCompleteResponseProcessingExecutorTest {
 
+    private static final Duration TIMEOUT = Duration.ofSeconds(10);
     private static final String EXECUTOR_THREAD_NAME = "complete-response-processing-executor";
 
     private final ExecutorService executorService =
@@ -107,6 +110,36 @@ class AiServiceTokenStreamCompleteResponseProcessingExecutorTest {
         assertThat(completeResponseThreadName.get()).isEqualTo(EXECUTOR_THREAD_NAME);
         assertThat(executedTasks).hasValue(2); // one per model response
         assertThat(model.requests()).hasSize(2);
+    }
+
+    @Test
+    void a_response_processed_before_the_runner_returns_still_completes_on_the_executor() {
+        var context = AiServiceContext.create(Assistant.class);
+        context.streamingChatModel = StreamingTestModels.streamingOnCallingThread(
+                MockStreamingChatModel.thatResponds("Ready"));
+        var completionThread = new AtomicReference<Thread>();
+        var failure = new AtomicReference<Throwable>();
+        Executor synchronousHandoff = task -> CompletableFuture.runAsync(task, executorService)
+                .orTimeout(TIMEOUT.toSeconds(), SECONDS)
+                .join();
+        var parameters = AiServiceTokenStreamParameters.builder()
+                .context(context)
+                .invocationContext(InvocationContext.builder()
+                        .chatMemoryId("default")
+                        .build())
+                .messages(List.of(UserMessage.from("Hello")))
+                .completeResponseProcessingExecutor(synchronousHandoff)
+                .build();
+
+        new AiServiceTokenStream(parameters)
+                .onCompleteResponse(response -> completionThread.set(Thread.currentThread()))
+                .onError(failure::set)
+                .start();
+
+        assertThat(failure).hasNullValue();
+        assertThat(completionThread.get())
+                .isNotNull()
+                .returns(EXECUTOR_THREAD_NAME, Thread::getName);
     }
 
     @Test

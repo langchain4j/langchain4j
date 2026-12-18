@@ -6,6 +6,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import java.util.concurrent.Executor;
 
 /**
  * The prepared model request and the channel for announcing calls as they arrive.
@@ -28,8 +29,10 @@ public sealed interface ToolLoopModelRequest permits DefaultToolLoopModelRequest
      * delivers the announcement to its users regardless of that decision.
      * The execution profile must support eager starts and every gatekeeper must allow the call.
      * A policy decision defers all calls of the round. If an announced call is missing from the
-     * complete response, the run fails with an {@link IllegalStateException}.
+     * complete response, the run fails with an {@link IllegalStateException}. The response can
+     * include additional calls that the invoker did not announce.
      *
+     * @throws IllegalArgumentException if {@code position} is negative or {@code call} is {@code null}
      * @throws IllegalStateException if the invoker's response future has already completed
      *
      * @since 1.26.0
@@ -63,13 +66,16 @@ public sealed interface ToolLoopModelRequest permits DefaultToolLoopModelRequest
     final class Builder {
 
         ChatRequest chatRequest;
+        Executor afterRegistration = Runnable::run;
         ToolCallAnnouncer onAnnouncement = (position, call) -> {};
 
         private Builder() {}
 
         private Builder(ToolLoopModelRequest source) {
             this.chatRequest = source.chatRequest();
-            this.onAnnouncement = ((DefaultToolLoopModelRequest) source).onAnnouncement();
+            var request = (DefaultToolLoopModelRequest) source;
+            this.onAnnouncement = request.onAnnouncement();
+            this.afterRegistration = request.afterRegistration();
         }
 
         /**
@@ -106,13 +112,15 @@ public sealed interface ToolLoopModelRequest permits DefaultToolLoopModelRequest
     }
 }
 
-record DefaultToolLoopModelRequest(ChatRequest chatRequest, ToolCallAnnouncer onAnnouncement)
+record DefaultToolLoopModelRequest(
+        ChatRequest chatRequest, ToolCallAnnouncer onAnnouncement, Executor afterRegistration)
         implements ToolLoopModelRequest {
 
     DefaultToolLoopModelRequest(ToolLoopModelRequest.Builder builder) {
         this(
                 ensureNotNull(builder.chatRequest, "chatRequest"),
-                ensureNotNull(builder.onAnnouncement, "onAnnouncement"));
+                ensureNotNull(builder.onAnnouncement, "onAnnouncement"),
+                builder.afterRegistration);
     }
 
     @Override

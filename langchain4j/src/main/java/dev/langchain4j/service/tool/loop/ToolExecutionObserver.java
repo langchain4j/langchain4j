@@ -36,9 +36,11 @@ public interface ToolExecutionObserver {
      * an error or the round fails during a policy decision, approval, guardrail check,
      * {@link ToolLoopObserver#onIntermediateResponse} or tool execution.
      * A workflow can use this notification to roll back earlier executions.
-     * If a gatekeeper or model failure ends the run, the runner skips this callback and local
-     * compensation even if an eager tool also failed. Execution events still report each tool's
+     * If the model, gatekeeper, response listener or initial reply write fails, the runner skips this callback
+     * and local compensation even if an eager tool also failed. Execution events still report each tool's
      * outcome, and successful compensable tools still register their actions.
+     * A nonfatal exception from this callback does not interrupt rollback or result storage.
+     * The runner suppresses it on an existing failure or reports it after settlement.
      *
      * @since 1.26.0
      */
@@ -48,6 +50,8 @@ public interface ToolExecutionObserver {
      * Reports a successful execution with an action that a workflow can retain for a later rollback.
      * A tool that succeeded is reported even if an output guardrail rewrote or rejected its result.
      * The execution carries the result as the tool returned it, before output guardrails.
+     * If registration fails, the runner attempts the remaining registrations and stores the results.
+     * Registration failure alone ends the invocation without rollback or a tool error notification.
      * Pass that execution to {@link ToolCompensatingAction#compensate} when rolling back
      * and wait for the returned future to complete before undoing the next execution.
      * {@link ToolLoopObserver#onToolCompensated} reports the outcome of a rollback by the runner.

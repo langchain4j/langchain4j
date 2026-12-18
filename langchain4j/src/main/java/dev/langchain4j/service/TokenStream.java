@@ -154,8 +154,15 @@ public interface TokenStream {
     /**
      * The provided consumer will be invoked when a language model finishes streaming the <i>intermediate</i> chat response,
      * as opposed to the final response (see {@link #onCompleteResponse(Consumer)}).
-     * Intermediate chat responses contain {@link ToolExecutionRequest}s, AI service will execute them
-     * after returning from this consumer.
+     * Intermediate responses contain {@link ToolExecutionRequest}s. The AI Service runs pending calls
+     * after this consumer returns. With concurrent tool execution, eligible calls can start as soon
+     * as the model announces them, before this consumer runs. A tool call policy defers execution
+     * until the complete response arrives. A complete response can request tools without announcing
+     * them first. Every call announced through {@code onCompleteToolCall} must have a matching position
+     * in that response. Otherwise the invocation fails with an {@link IllegalStateException} identifying
+     * the position, even when execution was deferred or sequential.
+     * If this consumer throws, the invocation fails, outstanding calls receive results in chat memory,
+     * and successful compensable calls roll back when compensation is enabled.
      *
      * @param intermediateResponseHandler lambda that consumes intermediate chat responses
      * @return token stream instance used to configure or start stream processing
@@ -214,6 +221,11 @@ public interface TokenStream {
     /**
      * The provided consumer will be invoked when a language model finishes streaming the <i>final</i> chat response,
      * as opposed to the intermediate response (see {@link #onIntermediateResponse(Consumer)}).
+     * A {@link VirtualMachineError} thrown by this callback escapes on the delivering thread when possible.
+     * If a future would hide the error, it is logged once at ERROR. Neither path calls {@link #onError(Consumer)}.
+     * <p>
+     * When concurrent tools are enabled, validation after an output guardrail reprompt can resume
+     * on a different thread from the one that delivered the original draft.
      * <p>
      * Please note that {@link ChatResponse#tokenUsage()} contains aggregate token usage across all calls to the LLM.
      * It is a sum of {@link ChatResponse#tokenUsage()}s of all intermediate responses
@@ -272,7 +284,8 @@ public interface TokenStream {
      * <p>
      * If this consumer throws on the thread that calls {@link #start()}, before {@link #start()} returns, the exception
      * comes out of {@link #start()} (a checked exception wrapped in a {@link RuntimeException}). If it throws later, or
-     * on another thread, the exception is logged.
+     * on another thread, the exception is logged. A {@link VirtualMachineError} escapes the delivery
+     * thread when possible and is logged once at ERROR if a future would hide it.
      *
      * @param errorHandler lambda that will be invoked when an error occurs
      * @return token stream instance used to configure or start stream processing
@@ -312,13 +325,13 @@ public interface TokenStream {
 
     /**
      * Every failure that would be passed to {@link #onError(Consumer)} during streaming, including an invalid
-     * request, is ignored and logged with the WARN level. It is not thrown from {@link #start()}. A failure that
-     * happens before the model is called (see {@link #onError(Consumer)} and {@link #start()}) is not ignored:
-     * {@link #start()} throws it,
-     * for example an {@link InputGuardrailException} or a {@link ToolApprovalStateException}. After a
-     * failure of the model call, no other callback is called, so code that waits for
-     * {@link #onCompleteResponse(Consumer)} would wait forever: to also finish on a failure, use
-     * {@link #onError(Consumer)} instead.
+     * request, is logged at WARN. This includes a custom model throwing directly from {@code chat()}
+     * and a tool provider failing while the AI Service resumes an approved call, even before the next model call.
+     * {@link #start()} throws preparation failures, including an {@link InputGuardrailException}, a
+     * tool provider failure on an ordinary call, or a {@link ToolApprovalStateException} from the
+     * preliminary approval check. After a model failure, no other callback is called, so code waiting
+     * for {@link #onCompleteResponse(Consumer)} would wait forever. Use {@link #onError(Consumer)}
+     * to handle failures.
      *
      * @return token stream instance used to configure or start stream processing
      */
@@ -332,14 +345,16 @@ public interface TokenStream {
      * A failure of the model call, including an invalid request, is passed to {@link #onError(Consumer)} (possibly
      * before this method returns) and is not thrown from this method. This method throws an
      * {@link IllegalConfigurationException} if this token stream is not configured correctly, for example if neither
-     * or both of {@link #onError(Consumer)} and {@link #ignoreErrors()} were called. Any other failure before the
-     * model call, for example a failure of the AI Service method call (see {@link #onError(Consumer)}), of the
-     * {@link #onRetrieved(Consumer)} callback or of the chat request transformer of the AI Service, is passed to
-     * {@link #onError(Consumer)}. With {@link #ignoreErrors()}, this method throws it.
+     * or both of {@link #onError(Consumer)} and {@link #ignoreErrors()} were called. Preparation failures
+     * from the AI Service method, {@link #onRetrieved(Consumer)}, a tool provider on an ordinary call,
+     * the initial request transformer or the preliminary approval check go to {@link #onError(Consumer)}.
+     * With {@link #ignoreErrors()}, this method throws them. On a resume, {@link #ignoreErrors()} logs
+     * a tool provider failure at WARN and this method returns normally.
      * <p>
      * Each call is a separate AI Service invocation with its own invocation id. A second call reuses the retrieved
-     * contents, the result of the input guardrails and the messages prepared when the AI Service method was called:
-     * only the model call, the tools and the output guardrails run again. When the AI Service method call itself failed
+     * contents, the result of the input guardrails and the messages prepared when the AI Service method was called.
+     * Each call asks tool providers for tools again on the thread that calls {@code start()}.
+     * The model call, the tools and the output guardrails run again. When the AI Service method call itself failed
      * (see {@link #onError(Consumer)}), the invocation ended with that failure already: each call of this method passes
      * the same failure to {@link #onError(Consumer)}, and the model is not called.
      * <p>
@@ -366,10 +381,11 @@ public interface TokenStream {
      * {@code AiServiceCancelledEvent} is fired, and the tools that ran are rolled back when the AI Service compensates
      * on tool errors ({@link AiServices#compensateOnToolErrors(boolean)}).
      * <p>
-     * This method can run code on the calling thread before it returns: {@link #onCancelled(Runnable)}, the
-     * listeners of the {@code AiServiceCancelledEvent}, the cancellation of the model call, and the rollback of the
-     * tools when no tool is running. Keep that in mind when calling it from a thread that must not block, such as an
-     * event loop.
+     * The calling thread invokes {@link #onCancelled(Runnable)}, notifies cancellation listeners
+     * and cancels the model call. Memory cleanup and rollback can finish after this method returns.
+     * A stored call keeps its recorded result, including a denial or rejection.
+     * If cleanup cannot identify the canceled turn, it logs a warning and leaves memory unchanged.
+     * The tools that ran are still rolled back.
      * <p>
      * What it cannot stop:
      * <ul>
@@ -380,8 +396,9 @@ public interface TokenStream {
      *     response if it never does: what it streams is dropped;</li>
      *     <li>an LLM response with tool calls that had completely arrived and is being processed:
      *     {@link #onIntermediateResponse(Consumer)} can still be invoked for it;</li>
-     *     <li>the output guardrails of a final answer that is being processed: they run to their end, and the
-     *     requests they send to the LLM are not cancelled. The answer is then not delivered.</li>
+     *     <li>a synchronous output guardrail already running can finish. With concurrent tools and no
+     *     response processor, cancellation also stops waiting for an asynchronous reprompt. The model
+     *     may finish a request already in flight, but the stream drops its answer.</li>
      * </ul>
      * <p>
      * The processing ends once, either as completed or as cancelled: when {@link #onCompleteResponse(Consumer)} or

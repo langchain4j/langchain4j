@@ -27,10 +27,12 @@ import java.util.Map;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+@Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ToolLoopResultTest {
 
     private final InvocationContext context = InvocationContext.builder().build();
@@ -203,6 +205,55 @@ class ToolLoopResultTest {
                 .extracting(ChatResponse::aiMessage, ChatResponse::id, ChatResponse::tokenUsage)
                 .containsExactly(answer.aiMessage(), "answer", new TokenUsage(6, 8));
         assertThat(result.toBuilder().build()).isEqualTo(result);
+    }
+
+    @Test
+    void a_copy_sums_the_usage_of_its_own_responses_unless_the_usage_was_set() {
+        var original = ToolLoopResult.Completed.builder()
+                .intermediateResponses(List.of(tools))
+                .finalResponse(answer)
+                .build();
+
+        var copy = original.toBuilder().finalResponse(tools).build();
+
+        assertThat(original.aggregateTokenUsage()).contains(new TokenUsage(6, 8));
+        assertThat(copy.aggregateTokenUsage()).contains(new TokenUsage(4, 6));
+    }
+
+    @Test
+    void a_copy_keeps_a_usage_that_was_set_and_a_new_value_replaces_it() {
+        var set = new TokenUsage(100, 200);
+        var original = ToolLoopResult.Completed.builder()
+                .finalResponse(answer)
+                .aggregateTokenUsage(set)
+                .build();
+
+        var copy = original.toBuilder().finalResponse(tools).build();
+        var replaced = original.toBuilder().aggregateTokenUsage(new TokenUsage(1, 1)).build();
+
+        assertThat(copy.aggregateTokenUsage()).contains(set);
+        assertThat(replaced.aggregateTokenUsage()).contains(new TokenUsage(1, 1));
+        assertThat(copy.toBuilder().build().aggregateTokenUsage()).contains(set);
+    }
+
+    @Test
+    void a_copy_of_a_suspension_or_an_immediate_return_sums_its_own_responses() {
+        var suspended = ToolLoopResult.Suspended.builder()
+                .suspendedResponse(tools)
+                .toolApprovalRequest(createApprovalRequest(call))
+                .build();
+        var immediate = ToolLoopResult.ReturnedImmediately.builder()
+                .finalResponse(tools)
+                .toolExecutions(List.of(execution))
+                .lastRoundToolExecutions(List.of(execution))
+                .returnBehaviors(Map.of("weather", ReturnBehavior.IMMEDIATE))
+                .build();
+
+        var suspendedCopy = suspended.toBuilder().suspendedResponse(answer).build();
+        var immediateCopy = immediate.toBuilder().finalResponse(answer).build();
+
+        assertThat(suspendedCopy.aggregateTokenUsage()).contains(answer.tokenUsage());
+        assertThat(immediateCopy.aggregateTokenUsage()).contains(answer.tokenUsage());
     }
 
     @Test

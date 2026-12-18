@@ -51,14 +51,17 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 @ParameterizedClass
 @MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#executionProfiles")
+@Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ToolLoopCompensationTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
@@ -114,6 +117,63 @@ class ToolLoopCompensationTest {
                         compensated.add(result);
                     }
                 });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void a_failed_registration_still_reports_the_next_credit_and_saves_both_results(boolean compensate) {
+        var error = new IllegalArgumentException("registration failed");
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "credit"), toolCall("2", "credit")), ANSWER);
+        config.compensateOnToolErrors(compensate).toolExecutionObserver(new ToolExecutionObserver() {
+            @Override
+            public void onCompensableToolExecution(ToolExecution execution, ToolCompensatingAction action) {
+                events.add(execution.result());
+                if (events.size() == 1) {
+                    throw error;
+                }
+            }
+
+            @Override
+            public void onToolExecutionError(InvocationContext context) {
+                events.add("unexpected error");
+            }
+        });
+        var run = runner.run(model.requestBuilder(config.build(), profile)
+                .staticToolResolver(() -> List.of(compensableCreditTool()))
+                .chatMemory(memory)
+                .build());
+        assertThat(run).failsWithin(TIMEOUT).withThrowableThat().havingCause().isSameAs(error);
+        assertThat(events).containsExactly("raw 1", "raw 2");
+        assertThat(toolResultTexts(memory.messages())).containsExactly("redacted", "redacted");
+        assertThat(model.requests).hasSize(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void a_throwing_error_observer_cannot_prevent_rollback_or_result_storage(boolean rethrow, boolean compensate) {
+        var error = new IllegalArgumentException("reporting failed");
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "credit"), toolCall("2", "fail")), ANSWER);
+        if (rethrow) {
+            config.executionErrorHandler(ToolExecutionErrorHandler.failInvocation());
+        }
+        config.compensateOnToolErrors(compensate).toolExecutionObserver(new ToolExecutionObserver() {
+            @Override
+            public void onToolExecutionError(InvocationContext context) {
+                events.add("error");
+                throw error;
+            }
+        });
+        var run = runner.run(model.requestBuilder(config.build(), profile)
+                .staticToolResolver(() -> List.of(compensableCreditTool(), failing))
+                .chatMemory(memory)
+                .build());
+        assertThat(run).failsWithin(TIMEOUT).withThrowableThat().havingCause().isSameAs(rethrow ? failure : error);
+        if (rethrow) {
+            assertThat(failure.getSuppressed()).containsExactly(error);
+        }
+        assertThat(events).containsExactlyElementsOf(compensate ? List.of("error", "undo raw 1") : List.of("error"));
+        assertThat(toolResultTexts(memory.messages())).hasSize(2);
+        assertThat(model.requests).hasSize(1);
     }
 
     private AiServiceTool compensableCreditTool() {

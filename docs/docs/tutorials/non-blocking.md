@@ -71,6 +71,8 @@ Flow.Publisher<String> publisher = assistant.chatStreaming("Tell me a joke");
 ```
 
 The publisher is **cold**: nothing happens until you subscribe, and each subscription starts a new interaction.
+A publisher of an AI Service that has a chat memory accepts only one subscription, because a second one would run the
+interaction again and store its messages twice: it fails with an error instead.
 
 ## Streaming everything that happens
 
@@ -204,9 +206,13 @@ fails loudly with an `AsyncNotSupportedException` instead, like any other compon
 The built-in [tool search](/tutorials/tools#tool-search) executor implements `executeAsync`.
 It runs the strategy's synchronous `search` method on the tool executor, so a blocking search occupies a worker until it returns.
 
-Compensating actions (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)) are not offloaded:
-they run on the thread that starts the rollback, so a compensating action that blocks should do its work on its own
-executor and return a `CompletableFuture`.
+Compensating actions (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)) run on a thread
+that depends on what starts the rollback. After a tool error, the rollback runs on the thread that processes the round,
+and its context is not restored. When the invocation is canceled, the cleanup, including the rollback, runs on the tool
+executor with the captured context restored (see
+[Enabling Compensation](/tutorials/tools#enabling-compensation)). In neither case does LangChain4j move a blocking
+compensating action off that thread, so one that blocks should do its work on its own executor and return a
+`CompletableFuture`.
 
 Tools run **concurrently** by default in the asynchronous and reactive modes. To run them one at a time, pass a
 single-threaded executor:
@@ -267,20 +273,36 @@ time. If your tools are not safe to run concurrently, pass a single-threaded exe
 If the executor rejects a tool call, the other tool calls of the response still run, and the invocation fails once
 all of them have finished (see [Executing Tools Concurrently](/tutorials/tools#executing-tools-concurrently)).
 
-If a streaming model announces a tool call but returns a text-only final response, the reactive publisher and a
-`TokenStream` with concurrent tool execution wait for the started tools and then fail the invocation.
-The same applies when only some calls were announced and an announced position falls outside the final response.
+A model can request a tool in the complete response without announcing it first. The AI Service runs it once.
+Every call announced through `CompleteToolCallEvent` or `onCompleteToolCall` must have a matching position
+in that response, even with sequential `TokenStream` execution or a policy that defers all calls.
+For example, announcing a call and then returning only text fails
+both `TokenStream` and the publisher with an `IllegalStateException` identifying the unmatched position.
+The AI Service waits for tools that already started before reporting the failure.
 With [compensation](/tutorials/tools#compensating-tool-actions) enabled, successful compensable calls are rolled
 back before the caller receives the error.
 
+If the model call, a response listener, the round limit or saving the model's reply to chat memory fails
+after a tool starts early, the service waits for the started tools before reporting the failure. Successful calls
+still register their compensating actions with the agentic system, if one is in use. Such a failure does not roll the
+tools back by itself: only a tool error or a cancellation does. If a store saved the reply before reporting a write
+failure, the service also tries to save the missing tool results.
+
+### Canceling a buffered response or approval request
+
+A final response or approval request can wait in the publisher's buffer for demand. Canceling before
+delivery still triggers cancellation cleanup, including rollback when enabled. An undelivered approval
+request no longer waits for a reply. Once the terminal `onNext` callback begins, canceling from that
+callback leaves the delivered answer or pending approval intact.
+
 ### Event ordering
 
-On the reactive path a tool starts while the round is still streaming: once the `CompleteToolCallEvent` of the next
-tool call is emitted, or, for the last tool call, once the round's response is complete (the output token limit can
-still cut off the last call until then). So it overlaps the rest of the round. A round's `BeforeToolExecutionEvent` / `AfterToolExecutionEvent` may therefore arrive **before** that
-round's `IntermediateResponseEvent`. Treat `IntermediateResponseEvent` as a per-round marker, not as a barrier
-that all of the round's tool events precede. The callback-based `TokenStream` always reports the intermediate
-response first.
+The publisher emits `CompleteToolCallEvent` before requesting execution. An eligible tool can start when
+the model announces the next tool call. The last call waits for the full response because the output
+token limit can still cut it off. Their `BeforeToolExecutionEvent` and `AfterToolExecutionEvent` can arrive
+before the round's `IntermediateResponseEvent`. The same ordering is possible on `TokenStream` with
+`executeToolsConcurrently()`. A tool call policy makes both modes wait for the full response before
+executing any tools.
 
 A round that would exceed `maxToolCallingRoundTrips` starts no tool: its `CompleteToolCallEvent`s are still
 emitted, and the stream fails with the limit error once the round's response is complete.
@@ -315,8 +337,9 @@ A single invocation crosses several threads, so ambient `ThreadLocal` state — 
 security context — is **not** automatically propagated the way it is in the fully synchronous mode. To make it
 follow the work, implement `captureContext()`. LangChain4j calls it once per invocation, on the thread that calls
 the AI Service method, and runs every task that the invocation offloads to the executor (tools, blocking RAG stages,
-moderation) with the captured context. A lambda registered with `ExecutorProvider.set(() -> myExecutor)` cannot do
-this, so register a class instead, for example with Micrometer context propagation:
+moderation, and the cleanup after a cancellation) with the captured context. A lambda registered with
+`ExecutorProvider.set(() -> myExecutor)` cannot do this, so register a class instead, for example with Micrometer
+context propagation:
 
 ```java
 import dev.langchain4j.spi.CapturedContext;
