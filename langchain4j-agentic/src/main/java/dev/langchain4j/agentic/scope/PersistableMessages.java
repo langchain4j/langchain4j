@@ -56,10 +56,14 @@ final class PersistableMessages {
 
     /**
      * Takes the message with that attribute alone through the serializer, which is the only one to know the types
-     * that the application registered.
+     * that the application registered. A number is one of them unless it is of a type of the language, like an
+     * {@code Integer} or a {@code Double}: a provider can have its own, and the JDK has some that are not values.
      */
     private static boolean canBeReadBack(ChatMessage message, String name, Object value) {
-        if (value == null || value instanceof String || value instanceof Number || value instanceof Boolean) {
+        if (value == null
+                || value instanceof String
+                || value instanceof Boolean
+                || (value instanceof Number && value.getClass().getPackageName().equals("java.lang"))) {
             return true;
         }
         DefaultAgenticScope scratchScope = DefaultAgenticScope.ephemeralAgenticScope();

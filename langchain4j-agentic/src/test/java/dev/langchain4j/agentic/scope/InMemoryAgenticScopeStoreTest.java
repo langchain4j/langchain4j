@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 class InMemoryAgenticScopeStoreTest {
 
@@ -296,6 +297,27 @@ class InMemoryAgenticScopeStoreTest {
 
         assertThat(store.checkpoints(KEY)).hasSize(InMemoryAgenticScopeStore.DEFAULT_MAX_CHECKPOINTS_PER_SCOPE);
         assertThat(store.checkpoints(KEY).get(0).id()).isEqualTo(21);
+    }
+
+    /**
+     * Choosing the checkpoint to discard, and listing the ones to go back to, took a time growing with the square of
+     * the number of checkpoints: minutes for what takes less than a second.
+     */
+    @Test
+    @Timeout(20)
+    void store_keeping_thousands_of_checkpoints_saves_and_lists_them_in_a_time_that_grows_with_their_number() {
+        int kept = 3_000;
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore(kept);
+        AgenticScopeRegistry registry = new AgenticScopeRegistry("agent", store);
+        DefaultAgenticScope scope = registry.create("memory");
+
+        for (int i = 0; i < 2 * kept; i++) {
+            scope.checkpoint("step " + i);
+        }
+
+        for (int i = 0; i < 50; i++) {
+            assertThat(scope.checkpoints()).hasSize(kept);
+        }
     }
 
     @Test

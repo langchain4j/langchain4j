@@ -145,7 +145,7 @@ public class BlackboardPlanner implements Planner {
         if (lastExecutedAgent != null && !lastInvocation.skipped()) {
             agentActivators.values().forEach(a -> a.onStateChanged(lastExecutedAgent.agent.outputKey()));
             if (scope instanceof DefaultAgenticScope agenticScope) {
-                agenticScope.recordComputedKey(plannerAgent.agentId(), lastExecutedAgent.agent.outputKey());
+                agenticScope.recordComputedKeys(plannerAgent.agentId(), lastExecutedAgent.agent);
             }
         }
 

@@ -27,6 +27,7 @@ import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -166,6 +167,43 @@ class AgenticScopeRollbackTest {
             approval.complete("cleanup");
             caller.join(5_000);
         }
+    }
+
+    @Test
+    void rollback_is_refused_while_one_of_two_overlapping_calls_is_still_running() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                            if ("slow".equals(scope.readState("input"))) {
+                                started.countDown();
+                                try {
+                                    release.await();
+                                } catch (InterruptedException e) {
+                                    Thread.currentThread().interrupt();
+                                }
+                            }
+                            return "a";
+                        })
+                        .name("a")
+                        .outputKey("a")
+                        .build())
+                .outputKey("a")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        CompletableFuture<String> slowCall = CompletableFuture.supplyAsync(() -> workflow.run(MEMORY_ID, "slow"));
+        assertThat(started.await(5, SECONDS)).isTrue();
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        // a call made while another one is running ends first, and the scope is still not idle
+        workflow.run(MEMORY_ID, "fast");
+
+        assertThatThrownBy(() -> scope.rollback(1))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("while a call of the root agent is running on it");
+
+        release.countDown();
+        assertThat(slowCall.get(5, SECONDS)).isEqualTo("a");
+        scope.rollback(1);
     }
 
     @Test
@@ -842,6 +880,83 @@ class AgenticScopeRollbackTest {
 
         assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("deposit");
         assertThat(runs).containsExactly("check", "withdraw", "notify", "deposit");
+    }
+
+    /** A store that fails to save for as long as it is down. */
+    private static class StoreThatCanBeDown extends InMemoryAgenticScopeStore {
+
+        private final AtomicBoolean down = new AtomicBoolean();
+
+        @Override
+        public void saveCheckpoint(
+                AgenticScopeKey key, AgenticScopeCheckpoint checkpoint, DefaultAgenticScope agenticScope) {
+            if (down.get()) {
+                throw new IllegalStateException("the database is down");
+            }
+            super.saveCheckpoint(key, checkpoint, agenticScope);
+        }
+    }
+
+    /** The transfer of a bank whose database goes down when the deposit fails, so that the failure is not saved. */
+    private Workflow transferWhoseFailureIsNotSaved(StoreThatCanBeDown store) {
+        Object deposit = AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                    if (failing.get()) {
+                        store.down.set(true);
+                        throw new IllegalStateException("the bank is closed");
+                    }
+                    runs.add("deposit");
+                    return "deposit";
+                })
+                .name("deposit")
+                .outputKey("deposit")
+                .build();
+        Workflow workflow = compensating(
+                store, "deposit", step("check", "input"), stepWithTool("withdraw"), step("notify", "withdraw"), deposit);
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(IllegalStateException.class);
+        assertThat(effects).as("the withdrawal was compensated").isEmpty();
+        assertThat(store.checkpoints(new AgenticScopeKey(Workflow.class.getName(), MEMORY_ID)))
+                .extracting(AgenticScopeCheckpoint::event)
+                .doesNotContain(Event.CALL_FAILED);
+        store.down.set(false);
+        failing.set(false);
+        runs.clear();
+        return workflow;
+    }
+
+    /**
+     * Without the checkpoint of the failure nothing tells that the tools were compensated, so the scope saves it as
+     * soon as its store takes it, before its history is read.
+     */
+    @Test
+    void compensated_call_whose_failure_could_not_be_saved_is_refused_once_the_store_is_back() {
+        Workflow workflow = transferWhoseFailureIsNotSaved(new StoreThatCanBeDown());
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        // the id 5 went with the save that failed
+        assertThat(described(scope.checkpoints()))
+                .containsExactly("6 CALL_FAILED", "2 AGENT_COMPLETED check", "1 CREATED");
+        assertThat(scope.history()).extracting(AgenticScopeCheckpoint::compensatedSince).last().isEqualTo(2L);
+        assertRollbackRefused(scope, 3);
+        assertThat(described(scope.history())).as("saved once").filteredOn(c -> c.endsWith("CALL_FAILED")).hasSize(1);
+    }
+
+    @Test
+    void rollback_into_a_compensated_call_whose_failure_could_not_be_saved_is_refused() {
+        Workflow workflow = transferWhoseFailureIsNotSaved(new StoreThatCanBeDown());
+
+        assertRollbackRefused(workflow.getAgenticScope(MEMORY_ID), 3);
+    }
+
+    @Test
+    void next_call_saves_the_failure_of_a_compensated_call_that_could_not_be_saved() {
+        Workflow workflow = transferWhoseFailureIsNotSaved(new StoreThatCanBeDown());
+
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("deposit");
+
+        assertThat(runs).containsExactly("check", "withdraw", "notify", "deposit");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        assertThat(described(scope.history())).contains("6 CALL_FAILED", "7 AGENT_COMPLETED check");
+        assertRollbackRefused(scope, 3);
     }
 
     @Test

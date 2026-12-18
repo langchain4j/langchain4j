@@ -122,12 +122,16 @@ public class AgentMonitor implements AgentListener {
      * Notified by the agentic system when an asynchronous agent is submitted to its executor, on the submitting
      * thread, before the {@link #beforeAgentInvocation} of the agent is notified on the thread of the executor: the
      * invocation is nested under its parent, still ongoing at that point, also when the executor starts the agent
-     * after the parent completed.
+     * after the parent completed. An agent submitted while no execution is in progress is an execution of its own.
      */
     @Internal
     public void asyncAgentSubmitted(AgentRequest agentRequest) {
-        MonitoredExecution execution =
-                ongoingExecutions.get(agentRequest.agenticScope().memoryId());
+        Object memoryId = agentRequest.agenticScope().memoryId();
+        MonitoredExecution execution = ongoingExecutions.get(memoryId);
+        if (execution == null) {
+            // null unless another thread started one in the meantime
+            execution = ongoingExecutions.putIfAbsent(memoryId, MonitoredExecution.ofAsyncAgent(agentRequest));
+        }
         if (execution != null) {
             execution.asyncAgentSubmitted(agentRequest);
         }
@@ -166,6 +170,11 @@ public class AgentMonitor implements AgentListener {
         MonitoredExecution execution = ongoingExecutions.get(memoryId);
         if (execution != null) {
             execution.asyncAgentCompleted(agentId, failed);
+            if (execution.suspendedByItsAsyncAgent()) {
+                // nothing can resume it, so the next root call on that memory id is a new execution
+                ongoingExecutions.remove(memoryId, execution);
+                return;
+            }
             finalizeExecution(memoryId, execution);
         }
     }

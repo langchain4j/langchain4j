@@ -332,6 +332,50 @@ class AgenticScopeForkTest {
         assertThat(runs).containsExactlyInAnyOrder("late@" + MEMORY_ID, "b@" + MEMORY_ID, "late@fork");
     }
 
+    public interface Session extends AgenticScopeAccess {
+
+        @Agent
+        String run(@MemoryId @V("sessionId") String sessionId);
+    }
+
+    public static class Archiver {
+
+        private final List<String> runs;
+        private final CountDownLatch release;
+
+        Archiver(List<String> runs, CountDownLatch release) {
+            this.runs = runs;
+            this.release = release;
+        }
+
+        @Agent(name = "archiver", outputKey = "archived", async = true)
+        public String archive(@V("sessionId") String sessionId) throws InterruptedException {
+            runs.add("archive " + sessionId);
+            release.await();
+            return "archived " + sessionId;
+        }
+    }
+
+    /** The arguments of the invocation were recorded on the origin, where the memory id was the one of the origin. */
+    @Test
+    void asynchronous_agent_invoked_again_on_the_fork_is_given_the_memory_id_of_the_fork() {
+        Session workflow = AgenticServices.sequenceBuilder(Session.class)
+                .subAgents(new Archiver(runs, release), step("b", "sessionId"))
+                .outputKey("b")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        workflow.run(MEMORY_ID);
+        AgenticScope origin = workflow.getAgenticScope(MEMORY_ID);
+
+        AgenticScope fork = origin.fork(checkpointAfter(origin, "b"), "fork");
+        release.countDown();
+        workflow.run("fork");
+
+        await().atMost(10, SECONDS).until(() -> fork.readState("archived") instanceof String);
+        assertThat(fork.readState("archived")).isEqualTo("archived fork");
+        assertThat(runs).containsExactlyInAnyOrder("archive " + MEMORY_ID, "b@" + MEMORY_ID, "archive fork");
+    }
+
     // ---- chat memories
 
     public interface Assistant {

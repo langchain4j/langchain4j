@@ -44,6 +44,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -418,6 +419,9 @@ class AgenticScopeChatMemoryRecordTest {
                         .text("answer")
                         .attributes(Map.of(
                                 "signature", "abc",
+                                "tokens", 12,
+                                // a number, of a type that is not read back
+                                "counter", new LongAdder(),
                                 "server_tool_results", List.of(new ProviderResult("1"))))
                         .build())
                 .thenRepeats();
@@ -436,14 +440,15 @@ class AgenticScopeChatMemoryRecordTest {
         // the chat memory of the agent still has them, for the provider
         AiMessage answer = (AiMessage)
                 ((ChatMemoryAccess) assistant).getChatMemory(MEMORY_ID).messages().get(1);
-        assertThat(answer.attributes()).containsOnlyKeys("signature", "server_tool_results");
+        assertThat(answer.attributes()).containsOnlyKeys("signature", "tokens", "counter", "server_tool_results");
 
         // the scope can be loaded, with the attributes that can be read back
         DefaultAgenticScope loaded = store.load(key(MEMORY_ID)).orElseThrow();
         AiMessage recorded =
                 (AiMessage) loaded.recordedChatMemory("assistant$0").messages().get(1);
         assertThat(recorded.text()).isEqualTo("answer");
-        assertThat(recorded.attributes()).containsExactly(Map.entry("signature", "abc"));
+        assertThat(recorded.attributes())
+                .containsExactlyInAnyOrderEntriesOf(Map.of("signature", "abc", "tokens", 12));
         AgenticScope scope = conversation.getAgenticScope(MEMORY_ID);
         scope.rollback(endOfCall(1, scope));
         assertThat(scope.readState("answer")).isEqualTo("answer");

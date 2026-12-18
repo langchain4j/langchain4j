@@ -365,6 +365,32 @@ class PatternsNewCallTest {
         assertThat(invoked).containsExactly("a", "async", "c");
     }
 
+    /** A workflow that is one of the agents of a pattern, and writes its result through the agent it is made of. */
+    public interface NestedWorkflow {
+
+        @Agent(name = "nested")
+        Object run(@V("x") String x);
+    }
+
+    @Test
+    void blackboard_called_again_computes_again_what_an_agent_of_a_nested_workflow_computed() {
+        Workflow workflow = AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(
+                        agent("a", "input", "x"),
+                        AgenticServices.sequenceBuilder(NestedWorkflow.class)
+                                .subAgents(agent("b", "x", "goal"))
+                                .build())
+                .outputKey("goal")
+                .planner(BlackboardPlanner::new)
+                .build();
+
+        assertThat(workflow.run(MEMORY_ID, "first")).isEqualTo("goal(x(first))");
+        invoked.clear();
+
+        assertThat(workflow.run(MEMORY_ID, "second")).isEqualTo("goal(x(second))");
+        assertThat(invoked).containsExactly("a", "b");
+    }
+
     // ── BDI ──
 
     /** The agents of a BDI system are referenced by type, so each one has its own class. */
@@ -432,6 +458,34 @@ class PatternsNewCallTest {
 
         // the desires were satisfied by the first call: they are not satisfied for this one
         invoked.clear();
+        assertThat(workflow.run(MEMORY_ID, "second")).isEqualTo("report(analysis(collected(second)))");
+        assertThat(invoked).containsExactly("collector", "analyst", "reporter");
+    }
+
+    public interface Analysing {
+
+        @Agent(name = "analysing")
+        Object analyse(@V("collected") String collected);
+    }
+
+    @Test
+    void bdi_called_again_computes_again_what_an_agent_of_a_nested_workflow_computed() {
+        Workflow workflow = AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(
+                        new Collector(invoked),
+                        AgenticServices.sequenceBuilder(Analysing.class)
+                                .subAgents(new Analyst(invoked))
+                                .build(),
+                        new Reporter(invoked))
+                .outputKey("report")
+                .planner(() -> new BDIPlanner(List.of(
+                        Desire.of("understand", 1, "input", "analysis", Collector.class, Analysing.class),
+                        Desire.of("report", 1, "analysis", "report", Reporter.class))))
+                .build();
+
+        assertThat(workflow.run(MEMORY_ID, "first")).isEqualTo("report(analysis(collected(first)))");
+        invoked.clear();
+
         assertThat(workflow.run(MEMORY_ID, "second")).isEqualTo("report(analysis(collected(second)))");
         assertThat(invoked).containsExactly("collector", "analyst", "reporter");
     }

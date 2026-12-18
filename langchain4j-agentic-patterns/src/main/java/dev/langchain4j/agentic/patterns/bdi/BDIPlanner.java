@@ -113,7 +113,7 @@ public class BDIPlanner implements Planner {
         if (dispatchedAgent != null
                 && !planningContext.previousAgentInvocation().skipped()
                 && scope instanceof DefaultAgenticScope agenticScope) {
-            agenticScope.recordComputedKey(plannerAgent.agentId(), dispatchedAgent.outputKey());
+            agenticScope.recordComputedKeys(plannerAgent.agentId(), dispatchedAgent);
         }
 
         if (currentDesire != null && !currentDesire.satisfied().test(scope)) {

@@ -8,6 +8,8 @@ import static org.awaitility.Awaitility.await;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
+import dev.langchain4j.agentic.observability.AgentListener;
+import dev.langchain4j.agentic.observability.AgentResponse;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
@@ -39,6 +41,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -299,6 +302,69 @@ class AgenticScopeRollbackChatMemoryTest {
         }
     }
 
+    private static void awaitLatch(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(10, SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * The assistant answers while another agent of the parallel workflow runs, and the step of that agent is saved
+     * before the one of the assistant, which a slow listener delays. That checkpoint is from before the assistant
+     * completed, so the assistant runs again from there, and it must not find its discarded answer in its chat memory.
+     */
+    @Test
+    void agent_that_runs_again_after_a_rollback_does_not_remember_the_run_that_was_discarded() {
+        InMemoryChatMemoryStore chatMemoryStore = new InMemoryChatMemoryStore();
+        CountDownLatch answered = new CountDownLatch(1);
+        CountDownLatch stepOfTheOtherSaved = new CountDownLatch(1);
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore() {
+            @Override
+            public void saveCheckpoint(
+                    AgenticScopeKey key, AgenticScopeCheckpoint checkpoint, DefaultAgenticScope agenticScope) {
+                super.saveCheckpoint(key, checkpoint, agenticScope);
+                if ("other".equals(checkpoint.agentName())) {
+                    stepOfTheOtherSaved.countDown();
+                }
+            }
+        };
+        Assistant assistant = AgenticServices.agentBuilder(Assistant.class)
+                .chatModel(model())
+                .chatMemoryProvider(backedBy(chatMemoryStore))
+                .listener(new AgentListener() {
+                    @Override
+                    public void afterAgentInvocation(AgentResponse agentResponse) {
+                        answered.countDown();
+                        awaitLatch(stepOfTheOtherSaved);
+                    }
+                })
+                .build();
+        Conversation conversation = AgenticServices.parallelBuilder(Conversation.class)
+                .subAgents(
+                        assistant,
+                        AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                                    awaitLatch(answered);
+                                    return "other";
+                                })
+                                .name("other")
+                                .outputKey("other")
+                                .build())
+                .output(scope -> scope.readState("answer"))
+                .agenticScopeStore(store)
+                .build();
+        assertThat(conversation.ask(MEMORY_ID, "one")).isEqualTo("answer to one");
+        AgenticScope scope = conversation.getAgenticScope(MEMORY_ID);
+        assertThat(texts(chatMemoryStore.getMessages(MEMORY_ID))).containsExactly("one", "answer to one");
+
+        scope.rollback(checkpointAfter(scope, "other"));
+
+        assertThat(chatMemoryStore.getMessages(MEMORY_ID)).isEmpty();
+        assertThat(conversation.ask(MEMORY_ID, "one")).isEqualTo("answer to one");
+        assertThat(texts(chatMemoryStore.getMessages(MEMORY_ID))).containsExactly("one", "answer to one");
+    }
+
     /** A chat memory store that fails to write while it is told to, as when its database is not reachable. */
     private static class ChatMemoryStoreThatCanFail extends InMemoryChatMemoryStore {
 
@@ -467,6 +533,45 @@ class AgenticScopeRollbackChatMemoryTest {
         assertThat(fork.history()).extracting(AgenticScopeCheckpoint::event).containsExactly(Event.FORKED);
         assertThat(texts(chatMemoryStoreOfTheFirst.getMessages("fork"))).containsExactly("one", "answer to one");
         assertThat(texts(chatMemoryStoreOfTheSecond.getMessages("fork"))).containsExactly("one", "answer to one");
+    }
+
+    /**
+     * The chat memories of a fork are written in the order they were recorded and taken back in the order of the
+     * agents, so the one that cannot be cleared can come before one that was written.
+     */
+    @Test
+    void fork_that_failed_leaves_no_chat_memory_behind_also_when_one_of_them_cannot_be_cleared() {
+        MockChatModel model = model();
+        ChatMemoryStoreThatCanFail chatMemoryStoreOfTheMedical = new ChatMemoryStoreThatCanFail();
+        InMemoryChatMemoryStore chatMemoryStoreOfTheLegal = new InMemoryChatMemoryStore();
+        Assistant medical = AgenticServices.agentBuilder(Assistant.class)
+                .name("medical")
+                .chatModel(model)
+                .chatMemoryProvider(backedBy(chatMemoryStoreOfTheMedical))
+                .build();
+        Assistant legal = AgenticServices.agentBuilder(Assistant.class)
+                .name("legal")
+                .chatModel(model)
+                .chatMemoryProvider(backedBy(chatMemoryStoreOfTheLegal))
+                .build();
+        Object experts = AgenticServices.conditionalBuilder()
+                .subAgents(scope -> scope.readState("question", "").startsWith("medical"), medical)
+                .subAgents(scope -> scope.readState("question", "").startsWith("legal"), legal)
+                .build();
+        Conversation conversation = conversationWith(experts, new InMemoryAgenticScopeStore());
+        conversation.ask(MEMORY_ID, "legal question");
+        conversation.ask(MEMORY_ID, "medical question");
+        AgenticScope scope = conversation.getAgenticScope(MEMORY_ID);
+
+        // the chat memory of the legal expert is written for the fork, the one of the medical expert cannot be
+        chatMemoryStoreOfTheMedical.failing.set(true);
+        assertThatThrownBy(() -> scope.fork(scope.checkpoints().get(0).id(), "fork"))
+                .hasMessage("the chat memory store is down");
+
+        assertThat(conversation.getAgenticScope("fork")).isNull();
+        assertThat(chatMemoryStoreOfTheLegal.getMessages("fork")).isEmpty();
+        assertThat(texts(chatMemoryStoreOfTheLegal.getMessages(MEMORY_ID)))
+                .containsExactly("legal question", "answer to legal question");
     }
 
     @Test

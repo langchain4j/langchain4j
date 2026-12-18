@@ -184,10 +184,12 @@ public class InMemoryAgenticScopeStore implements AgenticScopeCheckpointStore {
         private static SavedCheckpoint firstToDiscard(List<SavedCheckpoint> checkpoints) {
             AgenticScopeCheckpoint saved = checkpoints.get(checkpoints.size() - 1).checkpoint();
             List<SavedCheckpoint> candidates = checkpoints.subList(0, checkpoints.size() - 1);
+            // the ones that can guard are few: the others are not compared with every checkpoint of the list
             return candidates.stream()
                     .filter(candidate -> !isSourceOf(saved, candidate.checkpoint())
-                            && candidates.stream()
-                                    .noneMatch(other -> guards(candidate.checkpoint(), other.checkpoint())))
+                            && (guardedSince(candidate.checkpoint()) == null
+                                    || candidates.stream()
+                                            .noneMatch(other -> guards(candidate.checkpoint(), other.checkpoint()))))
                     .min(Comparator.comparingInt(SavedScope::retention))
                     .orElseGet(() -> candidates.get(candidates.size() - 1));
         }
@@ -198,11 +200,18 @@ public class InMemoryAgenticScopeStore implements AgenticScopeCheckpointStore {
          * first one, the scope would list the second one again, and roll back to it.
          */
         private static boolean guards(AgenticScopeCheckpoint guard, AgenticScopeCheckpoint checkpoint) {
-            Long since = guard.compensatedSince();
-            if (guard.event() == Event.ROLLED_BACK && guard.source() != null) {
-                since = guard.source().checkpointId();
-            }
+            Long since = guardedSince(guard);
             return since != null && since < checkpoint.id() && checkpoint.id() < guard.id();
+        }
+
+        /**
+         * @return the id of the checkpoint after which the given one guards the others, up to itself, or {@code null}
+         *         when it guards nothing
+         */
+        private static Long guardedSince(AgenticScopeCheckpoint guard) {
+            return guard.event() == Event.ROLLED_BACK && guard.source() != null
+                    ? Long.valueOf(guard.source().checkpointId())
+                    : guard.compensatedSince();
         }
 
         private static boolean isSourceOf(AgenticScopeCheckpoint rollback, AgenticScopeCheckpoint checkpoint) {

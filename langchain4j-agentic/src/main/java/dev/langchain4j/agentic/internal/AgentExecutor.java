@@ -211,7 +211,8 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
                     name(),
                     outputKey,
                     recordedArguments(args),
-                    compensated);
+                    compensated,
+                    agenticScope.nextAsyncInvocationOrder());
             if (pending.hasOutputKey()) {
                 agenticScope.settleIfCompleted(outputKey, asyncResponse);
             }
@@ -274,6 +275,10 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             AgentMonitor monitor = listenerOfType(agentInvoker.listener(), AgentMonitor.class);
             if (monitor != null) {
                 monitor.asyncAgentSubmitted(new AgentRequest(agenticScope, agentInvoker, args.namedArgs()));
+            }
+            if (leaf()) {
+                // until the scope settles its result, which is when its completion is saved
+                agenticScope.stepStarted(agentId());
             }
             return new AsyncResponse<>(
                     () -> invokeAsync(agenticScope, invokedAgent, planner, args, monitor, compensated));

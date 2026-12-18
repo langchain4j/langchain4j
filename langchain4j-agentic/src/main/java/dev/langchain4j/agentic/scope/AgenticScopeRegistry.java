@@ -189,6 +189,10 @@ public class AgenticScopeRegistry {
      */
     List<AgenticScopeCheckpoint> checkpoints(DefaultAgenticScope agenticScope) {
         List<AgenticScopeCheckpoint> history = history(agenticScope);
+        // they are few, while the history is long: each checkpoint is compared with them only
+        List<AgenticScopeCheckpoint> compensations = history.stream()
+                .filter(checkpoint -> checkpoint.compensatedSince() != null)
+                .toList();
         List<AgenticScopeCheckpoint> checkpoints = new ArrayList<>();
         long lastNotDiscarded = Long.MAX_VALUE;
         for (int i = history.size() - 1; i >= 0; i--) {
@@ -196,7 +200,7 @@ public class AgenticScopeRegistry {
             if (checkpoint.id() > lastNotDiscarded) {
                 continue;
             }
-            if (compensatedBy(history, checkpoint.id()) == null) {
+            if (compensatedBy(compensations, checkpoint.id()) == null) {
                 checkpoints.add(checkpoint);
             }
             if (checkpoint.event() == Event.ROLLED_BACK && checkpoint.source() != null) {

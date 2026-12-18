@@ -8,6 +8,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import dev.langchain4j.Internal;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 
 /**
@@ -30,6 +31,9 @@ import java.util.function.UnaryOperator;
  *        invocation of the agentic system that submitted the agent decided: it is invoked again in the same way,
  *        by the root agent, which could not tell it for an agent of a system nested in it. Absent from the saved
  *        scope when false
+ * @param order the position of this invocation among the ones that were pending in its scope when it was submitted,
+ *        see {@link DefaultAgenticScope#nextAsyncInvocationOrder()}: the invocations that a scope lost are made again
+ *        in this order
  */
 @Internal
 @JsonInclude(NON_NULL)
@@ -40,7 +44,8 @@ public record PendingAsyncInvocation(
         @JsonProperty("agentName") String agentName,
         @JsonProperty("outputKey") String outputKey,
         @JsonProperty("arguments") Map<String, Object> arguments,
-        @JsonProperty("compensated") @JsonInclude(NON_DEFAULT) boolean compensated) {
+        @JsonProperty("compensated") @JsonInclude(NON_DEFAULT) boolean compensated,
+        @JsonProperty("order") long order) {
 
     /**
      * @return whether the agent writes its result to the scope
@@ -72,7 +77,7 @@ public record PendingAsyncInvocation(
                 persistable.put(name, value);
             }
         });
-        return new PendingAsyncInvocation(id, targetAgentId, agentId, agentName, outputKey, persistable, compensated);
+        return new PendingAsyncInvocation(id, targetAgentId, agentId, agentName, outputKey, persistable, compensated, order);
     }
 
     /**
@@ -84,6 +89,19 @@ public record PendingAsyncInvocation(
         }
         Map<String, Object> converted = new LinkedHashMap<>();
         arguments.forEach((name, value) -> converted.put(name, converter.apply(value)));
-        return new PendingAsyncInvocation(id, targetAgentId, agentId, agentName, outputKey, converted, compensated);
+        return new PendingAsyncInvocation(id, targetAgentId, agentId, agentName, outputKey, converted, compensated, order);
+    }
+
+    /**
+     * @return this invocation with the given memory id as each of its arguments read from the given keys, under which
+     *         a call of the root agent writes the memory id of its scope
+     */
+    PendingAsyncInvocation withMemoryId(Set<String> memoryIdKeys, Object memoryId) {
+        if (arguments == null || memoryIdKeys.stream().noneMatch(arguments::containsKey)) {
+            return this;
+        }
+        Map<String, Object> replaced = new LinkedHashMap<>(arguments);
+        memoryIdKeys.forEach(key -> replaced.computeIfPresent(key, (name, value) -> memoryId));
+        return new PendingAsyncInvocation(id, targetAgentId, agentId, agentName, outputKey, replaced, compensated, order);
     }
 }
