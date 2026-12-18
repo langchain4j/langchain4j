@@ -192,6 +192,18 @@ class ToolSpecificationsTest implements WithAssertions {
     }
 
     @Test
+    void should_reject_explicit_name_matching_an_unannotated_parameter() {
+        class Tools {
+            @Tool(name = "route")
+            public void plan(@P(name = "arg1") String from, String arg1) {}
+        }
+
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> ToolSpecifications.toolSpecificationsFrom(new Tools()))
+                .withMessage("Tool 'route' has multiple parameters named 'arg1'");
+    }
+
+    @Test
     void should_only_check_exposed_parameter_names_within_the_same_tool() {
         class Tools {
             @Tool
