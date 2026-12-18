@@ -195,6 +195,7 @@ The builder accepts the following options:
 | `port`               | `8080`      | The port to listen on; `0` picks a free port (read it back with `transport.port()`) |
 | `path`               | `/mcp`      | The path of the MCP endpoint                                                        |
 | `allowedOrigins`     | none        | Origins whose browser requests are accepted (see below)                             |
+| `authenticator`      | none        | Rejects unauthenticated requests with `401 Unauthorized` (see below)                |
 | `maxThreads`         | `64`        | The maximum number of requests handled concurrently                                 |
 | `maxRequestBodySize` | 4 MiB       | Larger requests are rejected with `413 Content Too Large`                           |
 
@@ -202,9 +203,37 @@ The builder accepts the following options:
 The server binds to `127.0.0.1` by default, as the MCP specification recommends for local servers.
 Requests carrying an `Origin` header (i.e. sent by a browser) are rejected with `403 Forbidden`
 unless the origin is listed in `allowedOrigins`, to prevent DNS rebinding attacks.
-The transport provides neither authentication nor TLS: before exposing it to a network,
-put it behind a reverse proxy or an API gateway that handles them.
+Every client that can reach the server can list and call its tools unless an `authenticator` is set.
+The transport provides no TLS: before exposing it to a network,
+put it behind a reverse proxy or an API gateway that terminates TLS, so that credentials are never sent in clear text.
 :::
+
+### Authentication
+
+Since version `1.25.0-beta35`, the transport can authenticate requests.
+`McpHttpAuthenticator.bearerToken(...)` accepts requests that carry `Authorization: Bearer <token>`
+and answers the others with `401 Unauthorized` and a `WWW-Authenticate: Bearer` challenge,
+before they reach the `McpServer`:
+
+```java
+import dev.langchain4j.community.mcp.server.transport.McpHttpAuthenticator;
+
+JdkHttpMcpServerTransport transport = JdkHttpMcpServerTransport.builder()
+        .server(server)
+        .authenticator(McpHttpAuthenticator.bearerToken(System.getenv("MCP_TOKEN")))
+        .build();
+```
+
+Load the token from the environment or a secret manager rather than hardcoding it; tokens are compared in constant time.
+To validate tokens yourself, for example to look them up in a store or to verify a JWT, pass a predicate instead:
+`McpHttpAuthenticator.bearerToken(token -> jwtVerifier.isValid(token))`.
+For other credentials, implement `McpHttpAuthenticator`, which receives a case-insensitive header lookup:
+`headers -> apiKeyStore.isValid(headers.apply("X-API-Key"))`.
+Authenticators may be called by several threads at the same time, so they must be thread-safe;
+return `false` to reject a request, as an exception is answered with `500 Internal Server Error`.
+
+Clients must be configured with the token (see [Connect MCP clients](#connect-mcp-clients)).
+This is not the OAuth flow of the MCP authorization specification: there is no discovery of an authorization server.
 
 ### Mount on an existing HTTP server
 
@@ -237,7 +266,8 @@ class McpController {
 }
 ```
 
-Use `new McpHttpHandler(server, allowedOrigins)` to accept browser requests from specific origins.
+Use `new McpHttpHandler(server, allowedOrigins)` to accept browser requests from specific origins,
+and `new McpHttpHandler(server, allowedOrigins, authenticator)` to [authenticate](#authentication) requests.
 
 ### Limitations
 
@@ -275,6 +305,32 @@ Once your server is running, point MCP clients to its endpoint URL, for example 
 }
 ```
 
+If the server has an [authenticator](#authentication), configure the client to send the token,
+for example in `.mcp.json` (the token is read from the `MCP_TOKEN` environment variable):
+
+```json
+{
+  "mcpServers": {
+    "my-java-tool": {
+      "type": "http",
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${MCP_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+or with the LangChain4j [MCP client](./mcp.md):
+
+```java
+McpTransport transport = StreamableHttpMcpTransport.builder()
+        .url("https://mcp.example.com/mcp")
+        .customHeaders(Map.of("Authorization", "Bearer " + System.getenv("MCP_TOKEN")))
+        .build();
+```
+
 Claude Desktop launches only local processes,
 so use [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) to connect it to a Streamable HTTP server:
 
@@ -284,6 +340,23 @@ so use [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) to connect it to
     "my-java-tool": {
       "command": "npx",
       "args": ["-y", "mcp-remote", "http://localhost:8080/mcp"]
+    }
+  }
+}
+```
+
+With an [authenticator](#authentication), pass the header with `--header`
+(the value comes from `env`, as `mcp-remote` recommends, to avoid spaces in arguments):
+
+```json
+{
+  "mcpServers": {
+    "my-java-tool": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://mcp.example.com/mcp", "--header", "Authorization:${AUTH_HEADER}"],
+      "env": {
+        "AUTH_HEADER": "Bearer <token>"
+      }
     }
   }
 }
