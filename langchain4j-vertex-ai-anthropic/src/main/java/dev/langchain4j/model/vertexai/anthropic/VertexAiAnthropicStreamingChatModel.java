@@ -19,8 +19,10 @@ import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.model.vertexai.anthropic.internal.Constants;
 import dev.langchain4j.model.vertexai.anthropic.internal.ValidationUtils;
+import dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicOutputConfig;
 import dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicRequest;
 import dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicResponse;
+import dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicThinking;
 import dev.langchain4j.model.vertexai.anthropic.internal.client.StreamingResponseHandler;
 import dev.langchain4j.model.vertexai.anthropic.internal.client.VertexAiAnthropicClient;
 import dev.langchain4j.model.vertexai.anthropic.internal.client.VertexAiAnthropicJsonUtils;
@@ -47,6 +49,10 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
     private final Boolean logRequests;
     private final Boolean logResponses;
     private final Boolean enablePromptCaching;
+    private final AnthropicThinking thinking;
+    private final AnthropicOutputConfig outputConfig;
+    private final boolean returnThinking;
+    private final boolean sendThinking;
     private final List<ChatModelListener> listeners;
 
     public VertexAiAnthropicStreamingChatModel(VertexAiAnthropicStreamingChatModelBuilder builder) {
@@ -63,10 +69,10 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
                 builder.credentials);
         this.defaultRequestParameters = DefaultChatRequestParameters.builder()
                 .modelName(modelName)
-                .maxOutputTokens(
-                        ValidationUtils.validateMaxTokens(getOrDefault(builder.maxTokens, commonParameters.maxOutputTokens())))
-                .temperature(
-                        ValidationUtils.validateTemperature(getOrDefault(builder.temperature, commonParameters.temperature())))
+                .maxOutputTokens(ValidationUtils.validateMaxTokens(
+                        getOrDefault(builder.maxTokens, commonParameters.maxOutputTokens())))
+                .temperature(ValidationUtils.validateTemperature(
+                        getOrDefault(builder.temperature, commonParameters.temperature())))
                 .topP(ValidationUtils.validateTopP(getOrDefault(builder.topP, commonParameters.topP())))
                 .topK(ValidationUtils.validateTopK(getOrDefault(builder.topK, commonParameters.topK())))
                 .stopSequences(getOrDefault(builder.stopSequences, commonParameters.stopSequences()))
@@ -77,6 +83,11 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
         this.logRequests = getOrDefault(builder.logRequests, false);
         this.logResponses = getOrDefault(builder.logResponses, false);
         this.enablePromptCaching = getOrDefault(builder.enablePromptCaching, false);
+        this.thinking = AnthropicRequestMapper.toThinking(
+                builder.thinkingType, builder.thinkingBudgetTokens, builder.thinkingDisplay);
+        this.outputConfig = AnthropicRequestMapper.toOutputConfig(builder.effort);
+        this.returnThinking = getOrDefault(builder.returnThinking, false);
+        this.sendThinking = getOrDefault(builder.sendThinking, true);
         this.listeners = builder.listeners != null ? List.copyOf(builder.listeners) : List.of();
     }
 
@@ -105,8 +116,8 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
 
             logRequestIfEnabled(requestModelName, chatRequest.parameters().modelName(), anthropicRequest);
 
-            client.generateContentStreaming(anthropicRequest, requestModelName,
-                    createStreamingResponseHandler(handler));
+            client.generateContentStreaming(
+                    anthropicRequest, requestModelName, createStreamingResponseHandler(handler));
 
         } catch (Exception e) {
             try {
@@ -136,10 +147,14 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
                 parameters.topP(),
                 parameters.topK(),
                 parameters.stopSequences(),
-                enablePromptCaching);
+                enablePromptCaching,
+                thinking,
+                outputConfig,
+                sendThinking);
     }
 
-    private void logRequestIfEnabled(String requestModelName, String parameterModelName, AnthropicRequest anthropicRequest) {
+    private void logRequestIfEnabled(
+            String requestModelName, String parameterModelName, AnthropicRequest anthropicRequest) {
         if (logRequests) {
             logger.debug("Using model name: {}", requestModelName);
             logger.debug("Anthropic streaming request: {}", anthropicRequest);
@@ -155,7 +170,34 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
             @Override
             public void onResponse(AnthropicResponse response) {
                 this.fullResponse = response;
+                streamThinkingIfEnabled(response);
                 extractToolCallsFromResponse(response);
+            }
+
+            private void streamThinkingIfEnabled(AnthropicResponse response) {
+                if (!returnThinking || response.content == null) {
+                    return;
+                }
+                // The client simulates streaming from a complete response, so the thinking text is
+                // passed on as one partial thinking per thinking block, before any text is streamed.
+                for (dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicContent content :
+                        response.content) {
+                    if (content != null
+                            && Constants.THINKING_CONTENT_TYPE.equals(content.type)
+                            && content.thinking != null
+                            && !content.thinking.isEmpty()) {
+                        try {
+                            handler.onPartialThinking(
+                                    new dev.langchain4j.model.chat.response.PartialThinking(content.thinking));
+                        } catch (Exception userException) {
+                            try {
+                                handler.onError(userException);
+                            } catch (Exception onErrorException) {
+                                logger.warn("User's onError handler threw an exception, ignoring", onErrorException);
+                            }
+                        }
+                    }
+                }
             }
 
             @Override
@@ -202,7 +244,8 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
             private void extractToolCallsFromResponse(AnthropicResponse response) {
                 if (response.content != null) {
                     logger.debug("Processing {} content blocks from response", response.content.size());
-                    for (dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicContent content : response.content) {
+                    for (dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicContent content :
+                            response.content) {
                         logger.debug("Content block: type={}, name={}, id={}", content.type, content.name, content.id);
                         if (isToolUseContent(content)) {
                             processToolContent(content);
@@ -212,11 +255,13 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
                 }
             }
 
-            private boolean isToolUseContent(dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicContent content) {
+            private boolean isToolUseContent(
+                    dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicContent content) {
                 return Constants.TOOL_USE_CONTENT_TYPE.equals(content.type) && content.name != null;
             }
 
-            private void processToolContent(dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicContent content) {
+            private void processToolContent(
+                    dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicContent content) {
                 try {
                     String arguments = serializeToolArguments(content.input);
                     dev.langchain4j.agent.tool.ToolExecutionRequest toolRequest =
@@ -308,7 +353,7 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
             }
 
             private void sendMappedResponse(StreamingChatResponseHandler handler) {
-                ChatResponse chatResponse = AnthropicResponseMapper.toChatResponse(fullResponse);
+                ChatResponse chatResponse = AnthropicResponseMapper.toChatResponse(fullResponse, returnThinking);
                 logger.debug(
                         "ChatResponse from mapper: toolExecutionRequests.size()={}",
                         chatResponse.aiMessage().toolExecutionRequests().size());
@@ -369,6 +414,12 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
         private Boolean logRequests;
         private Boolean logResponses;
         private Boolean enablePromptCaching;
+        private String thinkingType;
+        private Integer thinkingBudgetTokens;
+        private String thinkingDisplay;
+        private String effort;
+        private Boolean returnThinking;
+        private Boolean sendThinking;
         private List<ChatModelListener> listeners;
         private GoogleCredentials credentials;
 
@@ -451,6 +502,118 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
          */
         public VertexAiAnthropicStreamingChatModelBuilder enablePromptCaching(Boolean enablePromptCaching) {
             this.enablePromptCaching = enablePromptCaching;
+            return this;
+        }
+
+        /**
+         * Sets the {@code type} of the <a href="https://platform.claude.com/docs/en/build-with-claude/extended-thinking">thinking</a>
+         * request parameter, for example {@code "adaptive"}, {@code "disabled"} or {@code "enabled"}.
+         * <p>
+         * When neither this nor {@link #thinkingBudgetTokens(Integer)} is set, no {@code thinking} parameter is sent
+         * and the model uses its default. The value is sent as is; which types are accepted depends on the model.
+         *
+         * @see #thinkingBudgetTokens(Integer)
+         * @see #thinkingDisplay(String)
+         * @see #effort(String)
+         */
+        public VertexAiAnthropicStreamingChatModelBuilder thinkingType(String thinkingType) {
+            this.thinkingType = thinkingType;
+            return this;
+        }
+
+        /**
+         * Sets the {@code budget_tokens} of the thinking request parameter. Used with thinking type {@code "enabled"},
+         * which only older models accept; current models use {@code "adaptive"} thinking together with
+         * {@link #effort(String)} instead.
+         *
+         * @see #thinkingType(String)
+         */
+        public VertexAiAnthropicStreamingChatModelBuilder thinkingBudgetTokens(Integer thinkingBudgetTokens) {
+            this.thinkingBudgetTokens = thinkingBudgetTokens;
+            return this;
+        }
+
+        /**
+         * Controls whether the API returns readable thinking text next to the thinking signature.
+         * <p>
+         * Valid values:
+         * <ul>
+         *     <li>{@code "summarized"}: thinking blocks contain a readable summary of the reasoning.</li>
+         *     <li>{@code "omitted"}: thinking blocks contain an empty thinking text,
+         *     only the encrypted signature is returned.</li>
+         * </ul>
+         * When this is not set, the API picks a default that depends on the model:
+         * recent Claude models default to {@code "omitted"}, older ones to {@code "summarized"}.
+         * Set it to {@code "summarized"} whenever the thinking text itself is needed,
+         * for example in order to show it to the end user.
+         * Only sent together with {@link #thinkingType(String)} or {@link #thinkingBudgetTokens(Integer)}.
+         * <p>
+         * The model thinks and is billed the same way in both cases;
+         * only the visibility of the thinking text changes.
+         *
+         * @see #thinkingType(String)
+         * @see #returnThinking(Boolean)
+         */
+        public VertexAiAnthropicStreamingChatModelBuilder thinkingDisplay(String thinkingDisplay) {
+            this.thinkingDisplay = thinkingDisplay;
+            return this;
+        }
+
+        /**
+         * Sets the <a href="https://platform.claude.com/docs/en/build-with-claude/effort">effort</a>
+         * ({@code output_config.effort}), for example {@code "low"}, {@code "medium"}, {@code "high"},
+         * {@code "xhigh"} or {@code "max"}. When not set, the model uses its default.
+         * The value is sent as is; which levels are accepted depends on the model.
+         *
+         * @see #thinkingType(String)
+         */
+        public VertexAiAnthropicStreamingChatModelBuilder effort(String effort) {
+            this.effort = effort;
+            return this;
+        }
+
+        /**
+         * Controls whether to return thinking/reasoning text (if available) inside {@link dev.langchain4j.data.message.AiMessage#thinking()}.
+         * Please note that this does not enable thinking/reasoning for the LLM;
+         * it only controls whether to parse the {@code thinking} field from the API response
+         * and return it inside the {@link dev.langchain4j.data.message.AiMessage}.
+         * <p>
+         * Disabled by default.
+         * If enabled, the thinking text will be stored within the {@code AiMessage} and may be persisted.
+         * If enabled, thinking signatures will also be stored and returned inside the
+         * {@link dev.langchain4j.data.message.AiMessage#attributes()}.
+         * <p>
+         * For the streaming model, the thinking text is also passed to
+         * {@link dev.langchain4j.model.chat.response.StreamingChatResponseHandler#onPartialThinking}.
+         * <p>
+         * Please note that {@code AiMessage#thinking()} stays empty when the API returns no thinking text,
+         * which is the default for recent Claude models. See {@link #thinkingDisplay(String)}.
+         * <p>
+         * Enable this to retain thinking for replay when sending tool results (see {@link #sendThinking(Boolean)}).
+         *
+         * @see #thinkingType(String)
+         * @see #thinkingBudgetTokens(Integer)
+         * @see #thinkingDisplay(String)
+         * @see #sendThinking(Boolean)
+         */
+        public VertexAiAnthropicStreamingChatModelBuilder returnThinking(Boolean returnThinking) {
+            this.returnThinking = returnThinking;
+            return this;
+        }
+
+        /**
+         * Controls whether to send thinking/reasoning text to the LLM in follow-up requests.
+         * <p>
+         * Enabled by default.
+         * Thinking text is sent only when the message contains a thinking signature.
+         * Stored redacted thinking blocks are also sent.
+         *
+         * @see #thinkingType(String)
+         * @see #thinkingBudgetTokens(Integer)
+         * @see #returnThinking(Boolean)
+         */
+        public VertexAiAnthropicStreamingChatModelBuilder sendThinking(Boolean sendThinking) {
+            this.sendThinking = sendThinking;
             return this;
         }
 

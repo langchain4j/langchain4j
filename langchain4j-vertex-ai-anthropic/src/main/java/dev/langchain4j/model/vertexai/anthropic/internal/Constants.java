@@ -22,6 +22,8 @@ public final class Constants {
     public static final String IMAGE_CONTENT_TYPE = "image";
     public static final String TOOL_USE_CONTENT_TYPE = "tool_use";
     public static final String TOOL_RESULT_CONTENT_TYPE = "tool_result";
+    public static final String THINKING_CONTENT_TYPE = "thinking";
+    public static final String REDACTED_THINKING_CONTENT_TYPE = "redacted_thinking";
 
     private Constants() {
         // Utility class
