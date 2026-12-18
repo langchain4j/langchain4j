@@ -58,6 +58,7 @@ AnthropicChatModel model = AnthropicChatModel.builder()
     .thinkingType(...)
     .thinkingBudgetTokens(...)
     .thinkingDisplay(...)
+    .effort(...)
     .returnThinking(...)
     .sendThinking(...)
     .midConversationSystemMessages(...)
@@ -78,7 +79,7 @@ See the description of some of the parameters above [here](https://docs.anthropi
 
 The Anthropic-specific options shown above (`cacheSystemMessages`, `cacheTools`, `cacheAutomatically`,
 `cacheTtl`, `returnCacheDiagnostics`,
-`thinkingType`, `thinkingBudgetTokens`, `sendThinking`, `returnThinking`, `midConversationSystemMessages`,
+`thinkingType`, `thinkingBudgetTokens`, `effort`, `sendThinking`, `returnThinking`, `midConversationSystemMessages`,
 `toolChoiceName`, `disableParallelToolUse` and `userId`), as well as `previousMessageId` (request-only, see
 [Cache Diagnostics](#cache-diagnostics)),
 can also be set per request via `AnthropicChatRequestParameters`, overriding the values configured on the model
@@ -748,6 +749,10 @@ It is controlled by the following parameters:
   older ones to `"summarized"`, see [Anthropic documentation](https://platform.claude.com/docs/en/build-with-claude/thinking).
   Set it to `"summarized"` whenever the thinking text itself is needed, for example in order to show it to the end user.
   The model thinks and is billed the same way in both cases; only the visibility of the thinking text changes.
+- `effort`: how much effort the model puts into a response, for example `"low"`, `"medium"` or `"high"`.
+  It is sent as `output_config.effort`. The supported values and the default depend on the model,
+  see [Anthropic documentation](https://platform.claude.com/docs/en/build-with-claude/effort).
+  Not set by default: the parameter is not sent, and the model uses its own default.
 - `returnThinking`: controls whether to return thinking (if available) inside `AiMessage.thinking()`
   and whether to invoke `StreamingChatResponseHandler.onPartialThinking()` and `TokenStream.onPartialThinking()`
   callbacks when using `AnthropicStreamingChatModel`.
@@ -791,12 +796,12 @@ When a response contains several text blocks (for example, an answer split aroun
 `AiMessage.text()` joins text blocks that follow each other without a separator,
 and text blocks with another block between them (for example, thinking or a web search) with a line break.
 
-In order to configure `effort` parameter, set `customParameters` when building the model:
+Here is an example of how to configure the effort:
 ```java
 ChatModel model = AnthropicChatModel.builder()
         .apiKey(System.getenv("ANTHROPIC_API_KEY"))
         .modelName("claude-sonnet-5")
-        .customParameters(Map.of("output_config", Map.of("effort", "max")))
+        .effort("max")
         ...
         .build();
 ```

@@ -42,8 +42,7 @@ class AnthropicChatRequestParametersTest {
     void should_default_anthropic_specific_parameters_to_null() {
         assertThat(AnthropicChatRequestParameters.EMPTY.cacheSystemMessages()).isNull();
         assertThat(AnthropicChatRequestParameters.EMPTY.cacheTools()).isNull();
-        assertThat(AnthropicChatRequestParameters.EMPTY.cacheAutomatically())
-                .isNull();
+        assertThat(AnthropicChatRequestParameters.EMPTY.cacheAutomatically()).isNull();
         assertThat(AnthropicChatRequestParameters.EMPTY.cacheTtl()).isNull();
         assertThat(AnthropicChatRequestParameters.EMPTY.thinkingType()).isNull();
         assertThat(AnthropicChatRequestParameters.EMPTY.thinkingBudgetTokens()).isNull();
@@ -320,5 +319,49 @@ class AnthropicChatRequestParametersTest {
         // toBuilder round-trips the field
         assertThat(on.toBuilder().build()).isEqualTo(on);
         assertThat(on.toBuilder().build().midConversationSystemMessages()).isTrue();
+    }
+
+    @Test
+    void effort_is_plumbed_through_builder_override_defaultedBy_and_copy() {
+        assertThat(AnthropicChatRequestParameters.builder()
+                        .effort("low")
+                        .build()
+                        .effort())
+                .isEqualTo("low");
+
+        assertThat(AnthropicChatRequestParameters.EMPTY.effort()).isNull();
+
+        AnthropicChatRequestParameters overridden = AnthropicChatRequestParameters.builder()
+                .effort("low")
+                .build()
+                .overrideWith(
+                        AnthropicChatRequestParameters.builder().effort("high").build());
+        assertThat(overridden.effort()).isEqualTo("high");
+
+        AnthropicChatRequestParameters keptOnCommonOverride = AnthropicChatRequestParameters.builder()
+                .effort("low")
+                .build()
+                .overrideWith(
+                        DefaultChatRequestParameters.builder().temperature(0.5).build());
+        assertThat(keptOnCommonOverride.effort()).isEqualTo("low");
+
+        AnthropicChatRequestParameters defaulted = AnthropicChatRequestParameters.builder()
+                .effort("low")
+                .build()
+                .defaultedBy(
+                        AnthropicChatRequestParameters.builder().effort("high").build());
+        assertThat(defaulted.effort()).isEqualTo("low");
+
+        AnthropicChatRequestParameters low =
+                AnthropicChatRequestParameters.builder().effort("low").build();
+        AnthropicChatRequestParameters lowCopy =
+                AnthropicChatRequestParameters.builder().effort("low").build();
+        AnthropicChatRequestParameters high =
+                AnthropicChatRequestParameters.builder().effort("high").build();
+        assertThat(low).isEqualTo(lowCopy).hasSameHashCodeAs(lowCopy);
+        assertThat(low).isNotEqualTo(high);
+        assertThat(low.toString()).contains("effort=low");
+
+        assertThat(low.toBuilder().build()).isEqualTo(low);
     }
 }
