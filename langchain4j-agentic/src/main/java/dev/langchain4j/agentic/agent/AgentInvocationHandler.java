@@ -16,6 +16,7 @@ import dev.langchain4j.agentic.internal.AgenticScopeOwner;
 import dev.langchain4j.agentic.internal.CrossAgentCompensation;
 import dev.langchain4j.agentic.internal.CurrentAgentInvocation;
 import dev.langchain4j.agentic.internal.InternalAgent;
+import dev.langchain4j.agentic.observability.AgentInvocationContext;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
 import dev.langchain4j.agentic.observability.ComposedAgentListener;
@@ -198,12 +199,15 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
         AgenticScope standaloneAgenticScope = ephemeralAgenticScope();
         AgentModelResponse modelResponse = new AgentModelResponse();
         modelResponse.claim(this);
+        AgentInvocationContext invocationContext = AgentInvocationContext.childOfCurrent();
         Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> callerParameters = LangChain4jManaged.current();
-        LangChain4jManaged.setCurrent(
-                Map.of(AgenticScope.class, standaloneAgenticScope, AgentModelResponse.class, modelResponse));
+        LangChain4jManaged.setCurrent(Map.of(
+                AgenticScope.class, standaloneAgenticScope,
+                AgentModelResponse.class, modelResponse,
+                AgentInvocationContext.class, invocationContext));
 
         Map<String, Object> namedArgs = argToMap(method, args);
-        beforeAgentInvocation(agentListener, standaloneAgenticScope, this, namedArgs);
+        beforeAgentInvocation(invocationContext, agentListener, standaloneAgenticScope, this, namedArgs);
 
         Object result = null;
         try {
@@ -211,12 +215,13 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
         } catch (Exception e) {
             AgentInvocationException invocationException =
                     new AgentInvocationException("Failed to invoke agent method: " + method, e);
-            agentError(agentListener, standaloneAgenticScope, this, namedArgs, invocationException);
+            agentError(invocationContext, agentListener, standaloneAgenticScope, this, namedArgs, invocationException);
             throw invocationException;
         } finally {
             LangChain4jManaged.restore(callerParameters);
             if (result != null) {
                 afterAgentInvocation(
+                        invocationContext,
                         agentListener,
                         standaloneAgenticScope,
                         this,

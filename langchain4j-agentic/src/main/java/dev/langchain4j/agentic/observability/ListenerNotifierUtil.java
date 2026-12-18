@@ -18,15 +18,12 @@ public class ListenerNotifierUtil {
 
     private ListenerNotifierUtil() {}
 
+    // The overloads without an AgentInvocationContext are kept for backward compatibility: each of them reports a
+    // new root invocation, unrelated to any other. Prefer the ones taking the context of the invocation.
+
     public static void beforeAgentInvocation(
             AgentListener listener, AgenticScope agenticScope, AgentInstance agent, Map<String, Object> inputs) {
-        if (listener != null) {
-            try {
-                listener.beforeAgentInvocation(new AgentRequest(agenticScope, agent, inputs));
-            } catch (Exception e) {
-                LOG.error("beforeAgentInvocation listener for agent " + agent.name() + " failed: " + e.getMessage(), e);
-            }
-        }
+        beforeAgentInvocation(AgentInvocationContext.root(), listener, agenticScope, agent, inputs);
     }
 
     public static void afterAgentInvocation(
@@ -35,7 +32,7 @@ public class ListenerNotifierUtil {
             AgentInstance agent,
             Map<String, Object> inputs,
             Object output) {
-        afterAgentInvocation(listener, agenticScope, agent, inputs, output, null, null);
+        afterAgentInvocation(AgentInvocationContext.root(), listener, agenticScope, agent, inputs, output);
     }
 
     public static void afterAgentInvocation(
@@ -47,7 +44,14 @@ public class ListenerNotifierUtil {
             ChatRequest chatRequest,
             ChatResponse chatResponse) {
         afterAgentInvocation(
-                listener, new AgentResponse(agenticScope, agent, inputs, output, chatRequest, chatResponse));
+                AgentInvocationContext.root(),
+                listener,
+                agenticScope,
+                agent,
+                inputs,
+                output,
+                chatRequest,
+                chatResponse);
     }
 
     public static void afterAgentInvocation(
@@ -57,7 +61,60 @@ public class ListenerNotifierUtil {
             Map<String, Object> inputs,
             Object output,
             DecisionResponse decisionResponse) {
-        afterAgentInvocation(listener, new AgentResponse(agenticScope, agent, inputs, output, decisionResponse));
+        afterAgentInvocation(
+                AgentInvocationContext.root(), listener, agenticScope, agent, inputs, output, decisionResponse);
+    }
+
+    public static void beforeAgentInvocation(
+            AgentInvocationContext invocationContext,
+            AgentListener listener,
+            AgenticScope agenticScope,
+            AgentInstance agent,
+            Map<String, Object> inputs) {
+        if (listener != null) {
+            try {
+                listener.beforeAgentInvocation(new AgentRequest(invocationContext, agenticScope, agent, inputs));
+            } catch (Exception e) {
+                LOG.error("beforeAgentInvocation listener for agent " + agent.name() + " failed: " + e.getMessage(), e);
+            }
+        }
+    }
+
+    public static void afterAgentInvocation(
+            AgentInvocationContext invocationContext,
+            AgentListener listener,
+            AgenticScope agenticScope,
+            AgentInstance agent,
+            Map<String, Object> inputs,
+            Object output) {
+        afterAgentInvocation(invocationContext, listener, agenticScope, agent, inputs, output, null, null);
+    }
+
+    public static void afterAgentInvocation(
+            AgentInvocationContext invocationContext,
+            AgentListener listener,
+            AgenticScope agenticScope,
+            AgentInstance agent,
+            Map<String, Object> inputs,
+            Object output,
+            ChatRequest chatRequest,
+            ChatResponse chatResponse) {
+        afterAgentInvocation(
+                listener,
+                new AgentResponse(
+                        invocationContext, agenticScope, agent, inputs, output, chatRequest, chatResponse, null));
+    }
+
+    public static void afterAgentInvocation(
+            AgentInvocationContext invocationContext,
+            AgentListener listener,
+            AgenticScope agenticScope,
+            AgentInstance agent,
+            Map<String, Object> inputs,
+            Object output,
+            DecisionResponse decisionResponse) {
+        afterAgentInvocation(
+                listener, new AgentResponse(invocationContext, agenticScope, agent, inputs, output, decisionResponse));
     }
 
     public static void afterAgentInvocation(AgentListener listener, AgentResponse agentResponse) {
@@ -73,7 +130,22 @@ public class ListenerNotifierUtil {
         }
     }
 
+    /**
+     * Reports the failure as the one of a new root invocation, unrelated to any other. Kept for backward
+     * compatibility; prefer the overload taking the {@link AgentInvocationContext}
+     * of the failed invocation.
+     */
     public static void agentError(
+            AgentListener listener,
+            AgenticScope agenticScope,
+            AgentInstance agent,
+            Map<String, Object> inputs,
+            Throwable error) {
+        agentError(AgentInvocationContext.root(), listener, agenticScope, agent, inputs, error);
+    }
+
+    public static void agentError(
+            AgentInvocationContext invocationContext,
             AgentListener listener,
             AgenticScope agenticScope,
             AgentInstance agent,
@@ -81,9 +153,10 @@ public class ListenerNotifierUtil {
             Throwable error) {
         if (listener != null) {
             try {
-                listener.onAgentInvocationError(new AgentInvocationError(agenticScope, agent, inputs, error));
+                listener.onAgentInvocationError(
+                        new AgentInvocationError(invocationContext, agenticScope, agent, inputs, error));
             } catch (Exception e) {
-                LOG.error("agentError listener for agent " + agent.name() + " failed: " + e.getMessage(), e);
+                LOG.error("agentError listener for agent {} failed: {}", agent.name(), e.getMessage(), e);
             }
         }
     }

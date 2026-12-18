@@ -212,6 +212,7 @@ public class AgentMonitor implements AgentListener {
         if (!ongoingExecutions.remove(memoryId, execution)) {
             return;
         }
+        execution.finalized();
         // the root call does not wait for an asynchronous agent whose result nobody reads, so such an agent can fail
         // for good after the root call completed: the execution is then recorded as failed anyway
         if (execution.done() && !execution.hasUnrecoveredAsyncFailure()) {
