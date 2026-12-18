@@ -19,12 +19,16 @@ public class MistralAiUsage {
     private final Integer promptTokens;
     private final Integer totalTokens;
     private final Integer completionTokens;
+    private final MistralAiPromptTokensDetails promptTokensDetails;
+    private final Integer numCachedTokens;
 
     @JsonCreator
     private MistralAiUsage(MistralAiUsageBuilder builder) {
         this.completionTokens = builder.completionTokens;
         this.promptTokens = builder.promptTokens;
         this.totalTokens = builder.totalTokens;
+        this.promptTokensDetails = builder.promptTokensDetails;
+        this.numCachedTokens = builder.numCachedTokens;
     }
 
     public Integer getPromptTokens() {
@@ -39,12 +43,22 @@ public class MistralAiUsage {
         return this.completionTokens;
     }
 
+    public MistralAiPromptTokensDetails getPromptTokensDetails() {
+        return this.promptTokensDetails;
+    }
+
+    public Integer getNumCachedTokens() {
+        return this.numCachedTokens;
+    }
+
     @Override
     public int hashCode() {
         int hash = 3;
         hash = 89 * hash + Objects.hashCode(this.promptTokens);
         hash = 89 * hash + Objects.hashCode(this.totalTokens);
         hash = 89 * hash + Objects.hashCode(this.completionTokens);
+        hash = 89 * hash + Objects.hashCode(this.promptTokensDetails);
+        hash = 89 * hash + Objects.hashCode(this.numCachedTokens);
         return hash;
     }
 
@@ -55,7 +69,9 @@ public class MistralAiUsage {
         final MistralAiUsage other = (MistralAiUsage) obj;
         return Objects.equals(this.promptTokens, other.promptTokens)
                 && Objects.equals(this.totalTokens, other.totalTokens)
-                && Objects.equals(this.completionTokens, other.completionTokens);
+                && Objects.equals(this.completionTokens, other.completionTokens)
+                && Objects.equals(this.promptTokensDetails, other.promptTokensDetails)
+                && Objects.equals(this.numCachedTokens, other.numCachedTokens);
     }
 
     @Override
@@ -64,6 +80,8 @@ public class MistralAiUsage {
                 .add("promptTokens=" + this.getPromptTokens())
                 .add("totalTokens=" + this.getTotalTokens())
                 .add("completionTokens=" + this.getCompletionTokens())
+                .add("promptTokensDetails=" + this.getPromptTokensDetails())
+                .add("numCachedTokens=" + this.getNumCachedTokens())
                 .toString();
     }
 
@@ -79,6 +97,8 @@ public class MistralAiUsage {
         private Integer promptTokens;
         private Integer totalTokens;
         private Integer completionTokens;
+        private MistralAiPromptTokensDetails promptTokensDetails;
+        private Integer numCachedTokens;
 
         public MistralAiUsageBuilder promptTokens(Integer promptTokens) {
             this.promptTokens = promptTokens;
@@ -92,6 +112,16 @@ public class MistralAiUsage {
 
         public MistralAiUsageBuilder completionTokens(Integer completionTokens) {
             this.completionTokens = completionTokens;
+            return this;
+        }
+
+        public MistralAiUsageBuilder promptTokensDetails(MistralAiPromptTokensDetails promptTokensDetails) {
+            this.promptTokensDetails = promptTokensDetails;
+            return this;
+        }
+
+        public MistralAiUsageBuilder numCachedTokens(Integer numCachedTokens) {
+            this.numCachedTokens = numCachedTokens;
             return this;
         }
 
