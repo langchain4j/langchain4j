@@ -7,6 +7,7 @@ import dev.langchain4j.agentic.planner.InitPlanningContext;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,6 +24,12 @@ import static java.util.stream.Collectors.toMap;
  * checks whether a strictly higher-priority desire has become achievable and, if so, preempts the
  * current intention and re-deliberates. Among desires with equal priority, the one declared first
  * in the list is selected (stable ordering).
+ * <p>
+ * When the planner is invoked again on a scope it already ran on, for instance for the next request of a
+ * conversation, the values that its agents computed for the previous invocations are removed from the scope first,
+ * unless something else wrote them again since, like the input of the new invocation or an agent that ran before this
+ * planner: its desires would otherwise be satisfied before anything runs. An invocation resuming an interrupted one
+ * removes nothing.
  */
 public class BDIPlanner implements Planner {
 
@@ -43,6 +50,9 @@ public class BDIPlanner implements Planner {
     private int invocationCounter;
     // whether the agent dispatched for the current step did not complete yet
     private boolean agentDispatched;
+    // the agent dispatched for the current step
+    private AgentInstance dispatchedAgent;
+    private AgentInstance plannerAgent;
 
     public BDIPlanner(List<Desire> desires) {
         this(desires, DEFAULT_MAX_INVOCATIONS);
@@ -66,6 +76,7 @@ public class BDIPlanner implements Planner {
 
     @Override
     public void init(InitPlanningContext initPlanningContext) {
+        this.plannerAgent = initPlanningContext.plannerAgent();
         this.agentsByType = initPlanningContext.subagents().stream()
                 .collect(toMap(AgentInstance::type, a -> a, (a, b) -> {
                     throw new IllegalArgumentException(
@@ -91,6 +102,11 @@ public class BDIPlanner implements Planner {
     public Action nextAction(PlanningContext planningContext) {
         AgenticScope scope = planningContext.agenticScope();
         agentDispatched = false;
+        if (dispatchedAgent != null
+                && !planningContext.previousAgentInvocation().skipped()
+                && scope instanceof DefaultAgenticScope agenticScope) {
+            agenticScope.recordComputedKeys(plannerAgent.agentId(), dispatchedAgent);
+        }
 
         if (currentDesire != null && !currentDesire.satisfied().test(scope)) {
             boolean preempted = desires.stream()
@@ -127,6 +143,7 @@ public class BDIPlanner implements Planner {
         }
         invocationCounter++;
         agentDispatched = true;
+        dispatchedAgent = agent;
         return call(agent);
     }
 

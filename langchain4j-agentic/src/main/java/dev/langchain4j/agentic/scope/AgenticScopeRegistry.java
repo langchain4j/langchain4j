@@ -1,11 +1,19 @@
 package dev.langchain4j.agentic.scope;
 
+import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.afterAgenticScopeCreated;
+import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.afterAgenticScopeRolledBack;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.beforeAgenticScopeDestroyed;
 import static dev.langchain4j.agentic.scope.DefaultAgenticScope.ephemeralAgenticScope;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.agentic.observability.AgentListener;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.jspecify.annotations.Nullable;
@@ -18,8 +26,32 @@ import org.jspecify.annotations.Nullable;
 @Internal
 public class AgenticScopeRegistry {
 
+    /**
+     * What a registry needs from the agentic system it belongs to, in order to roll back and to fork its scopes: the
+     * listener to notify, and the chat memories of the agents.
+     */
+    public interface Owner {
+
+        /**
+         * @return the listener of the root agent, or {@code null} when it has none
+         */
+        AgentListener listener();
+
+        /**
+         * Makes the chat memories that the agents of the system keep for the given scope the ones recorded in it.
+         */
+        void restoreChatMemories(DefaultAgenticScope agenticScope);
+
+        /**
+         * @return the keys under which a call of the root agent writes the memory id it is given: a fork of a scope
+         *         has its own memory id there
+         */
+        Set<String> memoryIdKeys();
+    }
+
     private final String agentId;
     private final AgenticScopeStore store;
+    private final @Nullable Owner owner;
 
     private final Map<AgenticScopeKey, DefaultAgenticScope> inMemoryAgenticScope = new ConcurrentHashMap<>();
 
@@ -34,8 +66,21 @@ public class AgenticScopeRegistry {
      *        {@link AgenticScopePersister}, if there is one
      */
     public AgenticScopeRegistry(String agentId, @Nullable AgenticScopeStore store) {
+        this(agentId, store, null);
+    }
+
+    /**
+     * @param agentId the name of the type of the root agent, which identifies its scopes in the store together with
+     *        their memory ids
+     * @param store the store where the scopes are persisted, or {@code null} to use the global store of
+     *        {@link AgenticScopePersister}, if there is one
+     * @param owner the agentic system that this registry belongs to, or {@code null} for a registry without one,
+     *        whose scopes are rolled back and forked without notifying a listener and without their chat memories
+     */
+    public AgenticScopeRegistry(String agentId, @Nullable AgenticScopeStore store, @Nullable Owner owner) {
         this.agentId = agentId;
         this.store = store != null ? store : AgenticScopePersister.store;
+        this.owner = owner;
     }
 
     private boolean hasStore() {
@@ -43,27 +88,73 @@ public class AgenticScopeRegistry {
     }
 
     /**
-     * Saves the scope. When the store checks versions, see {@link AgenticScopeStore#checksVersion()}, the scope is
-     * saved with the next version, expecting the store to still hold the version this instance was loaded from or
-     * last saved as. When the store refuses the save, another instance saved this scope in the meantime, for example
-     * by resuming the same call: this instance stops using the scope, which is dropped from memory without being
-     * saved again, and the call fails with an {@link AgenticScopeConflictException}. When the save fails with an
-     * exception, the scope keeps its version, so that the next save expects the copy still in the store.
+     * @return whether the scopes of this registry have a history: their store keeps the copies it is given as
+     *         checkpoints
      */
-    public void update(DefaultAgenticScope agenticScope) {
+    public boolean keepsCheckpoints() {
+        return store instanceof AgenticScopeCheckpointStore;
+    }
+
+    /**
+     * @return whether the chat memories of the agents are recorded in the scopes of this registry that have a history
+     */
+    boolean recordsChatMemories() {
+        return store instanceof AgenticScopeCheckpointStore checkpointStore && checkpointStore.recordsChatMemories();
+    }
+
+    /**
+     * Saves the given scope in the store, if there is one. For a persistent scope in a store that keeps checkpoints,
+     * the saved copy is kept as a checkpoint describing what the scope was saved for.
+     * <p>
+     * When the store checks versions, see {@link AgenticScopeStore#checksVersion()}, the scope is saved with the next
+     * version, expecting the store to still hold the version this instance was loaded from or last saved as. When
+     * the store refuses the save, another instance saved this scope in the meantime, for example by resuming the
+     * same call: this instance stops using the scope, which is dropped from memory without being saved again, and
+     * the call fails with an {@link AgenticScopeConflictException}. When the save fails with an exception, the scope
+     * keeps its version, so that the next save expects the copy still in the store.
+     *
+     * @return the checkpoint that was saved, or {@code null} when the scope has no history
+     */
+    AgenticScopeCheckpoint save(
+            DefaultAgenticScope agenticScope,
+            Event event,
+            @Nullable String name,
+            @Nullable String agentName,
+            @Nullable String agentId,
+            AgenticScopeCheckpoint.@Nullable Source source) {
         if (!hasStore()) {
-            return;
+            return null;
         }
-        AgenticScopeKey key = new AgenticScopeKey(agentId, agenticScope.memoryId());
+        AgenticScopeKey key = new AgenticScopeKey(this.agentId, agenticScope.memoryId());
+        AgenticScopeCheckpointStore checkpointStore =
+                store instanceof AgenticScopeCheckpointStore keeping && agenticScope.isPersistent() ? keeping : null;
+        AgenticScopeCheckpoint checkpoint = checkpointStore == null
+                ? null
+                : AgenticScopeCheckpoint.builder()
+                        .id(agenticScope.nextCheckpointId())
+                        .event(event)
+                        .name(name)
+                        .agentName(agentName)
+                        .agentId(agentId)
+                        .source(source)
+                        .compensatedSince(event == Event.CALL_FAILED ? agenticScope.compensatedSince() : null)
+                        .createdAt(Instant.now())
+                        .build();
         if (!store.checksVersion()) {
-            store.save(key, agenticScope);
-            return;
+            if (checkpoint == null) {
+                store.save(key, agenticScope);
+            } else {
+                checkpointStore.saveCheckpoint(key, checkpoint, agenticScope);
+            }
+            return checkpoint;
         }
         long expectedVersion = agenticScope.version();
         agenticScope.version(expectedVersion + 1);
         boolean saved = false;
         try {
-            saved = store.save(key, agenticScope, expectedVersion);
+            saved = checkpoint == null
+                    ? store.save(key, agenticScope, expectedVersion)
+                    : checkpointStore.saveCheckpoint(key, checkpoint, agenticScope, expectedVersion);
         } finally {
             if (!saved) {
                 agenticScope.version(expectedVersion);
@@ -74,6 +165,196 @@ public class AgenticScopeRegistry {
             inMemoryAgenticScope.remove(key, agenticScope);
             throw new AgenticScopeConflictException(key, expectedVersion);
         }
+        return checkpoint;
+    }
+
+    /**
+     * @return all the checkpoints that the store holds for the given scope, oldest first, or an empty list when the
+     *         scope has no history
+     */
+    List<AgenticScopeCheckpoint> history(DefaultAgenticScope agenticScope) {
+        return store instanceof AgenticScopeCheckpointStore checkpointStore && agenticScope.isPersistent()
+                ? checkpointStore.checkpoints(new AgenticScopeKey(agentId, agenticScope.memoryId())).stream()
+                        .sorted(Comparator.comparingLong(AgenticScopeCheckpoint::id))
+                        .toList()
+                : List.of();
+    }
+
+    /**
+     * Walks the history of the given scope back from its last checkpoint. One recording a rollback holds the content of
+     * its source, so what led to it is what led to that source, and the checkpoints between the two were discarded.
+     *
+     * @return the checkpoints that led to what the given scope holds now and that it can be rolled back to, newest
+     *         first, or an empty list when the scope has no history
+     */
+    List<AgenticScopeCheckpoint> checkpoints(DefaultAgenticScope agenticScope) {
+        List<AgenticScopeCheckpoint> history = history(agenticScope);
+        // they are few, while the history is long: each checkpoint is compared with them only
+        List<AgenticScopeCheckpoint> compensations = history.stream()
+                .filter(checkpoint -> checkpoint.compensatedSince() != null)
+                .toList();
+        List<AgenticScopeCheckpoint> checkpoints = new ArrayList<>();
+        long lastNotDiscarded = Long.MAX_VALUE;
+        for (int i = history.size() - 1; i >= 0; i--) {
+            AgenticScopeCheckpoint checkpoint = history.get(i);
+            if (checkpoint.id() > lastNotDiscarded) {
+                continue;
+            }
+            if (compensatedBy(compensations, checkpoint.id()) == null) {
+                checkpoints.add(checkpoint);
+            }
+            if (checkpoint.event() == Event.ROLLED_BACK && checkpoint.source() != null) {
+                lastNotDiscarded = checkpoint.source().checkpointId();
+            }
+        }
+        return List.copyOf(checkpoints);
+    }
+
+    /**
+     * Rolls the given scope back to one of its checkpoints, see {@link AgenticScope#rollback(long)}. The caller
+     * checked that the scope has a history. The listener is told as soon as the rollback is saved, since a chat
+     * memory that cannot be written afterwards does not undo it.
+     */
+    void rollback(DefaultAgenticScope agenticScope, long checkpointId) {
+        DefaultAgenticScope content = loadCheckpoint(
+                agenticScope,
+                checkpointId,
+                "roll back the AgenticScope '" + agenticScope.memoryId() + "' to its checkpoint " + checkpointId);
+        AgenticScopeCheckpoint checkpoint = agenticScope.rolledBackTo(content, checkpointId);
+        afterAgenticScopeRolledBack(listener(), agenticScope, checkpoint);
+        restoreChatMemories(agenticScope);
+    }
+
+    /**
+     * Creates a scope from a checkpoint of the given one, under another memory id, see
+     * {@link AgenticScope#fork(long, Object)}. The caller checked that the scope has a history.
+     */
+    DefaultAgenticScope fork(DefaultAgenticScope origin, long checkpointId, Object newMemoryId) {
+        if (newMemoryId == null) {
+            throw new IllegalArgumentException("The memory id of a forked AgenticScope cannot be null");
+        }
+        DefaultAgenticScope content = loadCheckpoint(
+                origin,
+                checkpointId,
+                "fork the AgenticScope '" + origin.memoryId() + "' from its checkpoint " + checkpointId);
+        DefaultAgenticScope fork = DefaultAgenticScope.forkOf(
+                content, newMemoryId, owner == null ? Set.of() : owner.memoryIdKeys());
+        AgenticScopeKey forkKey = new AgenticScopeKey(agentId, newMemoryId);
+        if (store.load(forkKey).isPresent() || inMemoryAgenticScope.putIfAbsent(forkKey, fork) != null) {
+            throw new IllegalArgumentException("Cannot fork the AgenticScope '" + origin.memoryId() + "' as '"
+                    + newMemoryId + "': the agentic system already has a scope with that memory id");
+        }
+        fork.attach(this);
+        boolean saved = false;
+        try {
+            // saved before its chat memories are written: a fork that the store does not take, also because another
+            // instance just saved a scope with that memory id, does not exist and leaves no chat memory behind
+            fork.savedAsForkOf(AgenticScopeCheckpoint.Source.from(origin.memoryId(), checkpointId));
+            saved = true;
+        } finally {
+            if (!saved) {
+                inMemoryAgenticScope.remove(forkKey, fork);
+            }
+        }
+        try {
+            restoreChatMemories(fork);
+        } catch (RuntimeException e) {
+            takeBack(fork, forkKey, e);
+            throw e;
+        }
+        afterAgenticScopeCreated(listener(), fork);
+        return fork;
+    }
+
+    /**
+     * Takes back a fork whose chat memories could not all be written: a fork that failed does not exist, so it
+     * leaves the memory and the store, and the chat memories that were written for it are cleared. What fails while
+     * doing so is added to the failure that made the fork fail.
+     */
+    private void takeBack(DefaultAgenticScope fork, AgenticScopeKey forkKey, RuntimeException failure) {
+        fork.markEvicted();
+        inMemoryAgenticScope.remove(forkKey, fork);
+        try {
+            store.delete(forkKey);
+        } catch (RuntimeException e) {
+            failure.addSuppressed(e);
+        }
+        try {
+            fork.forgetRecordedChatMemories();
+            restoreChatMemories(fork);
+        } catch (RuntimeException e) {
+            failure.addSuppressed(e);
+        }
+    }
+
+    /**
+     * Loads the content of a checkpoint that a call will go on from.
+     *
+     * @param operation what the checkpoint is loaded for, to say what cannot be done when it is refused
+     */
+    private DefaultAgenticScope loadCheckpoint(DefaultAgenticScope agenticScope, long checkpointId, String operation) {
+        AgenticScopeCheckpointStore checkpointStore = (AgenticScopeCheckpointStore) store;
+        AgenticScopeKey key = new AgenticScopeKey(agentId, agenticScope.memoryId());
+        Optional<DefaultAgenticScope> loaded = checkpointStore.loadCheckpoint(key, checkpointId);
+        // read after the checkpoint, so that the failure guarding it cannot have been discarded after it was checked
+        List<AgenticScopeCheckpoint> history = history(agenticScope);
+        if (loaded.isEmpty() || history.stream().noneMatch(checkpoint -> checkpoint.id() == checkpointId)) {
+            throw new IllegalArgumentException("The AgenticScope '" + agenticScope.memoryId()
+                    + "' has no checkpoint with id " + checkpointId + ": its store holds the checkpoints "
+                    + history.stream().map(AgenticScopeCheckpoint::id).toList());
+        }
+        DefaultAgenticScope content = loaded.get();
+        checkNotCompensated(history, checkpointId, operation);
+        content.attach(this);
+        return content;
+    }
+
+    /**
+     * Refuses a checkpoint holding the result of an agent whose tools were compensated: the call that goes on from
+     * there would not invoke that agent again, while what its tools did was undone.
+     */
+    private static void checkNotCompensated(
+            List<AgenticScopeCheckpoint> history, long checkpointId, String operation) {
+        AgenticScopeCheckpoint failure = compensatedBy(history, checkpointId);
+        if (failure != null) {
+            long compensatedSince = failure.compensatedSince();
+            // the scope may have had none, and the store may have discarded it
+            boolean hasOneBeforeTheTools =
+                    history.stream().anyMatch(checkpoint -> checkpoint.id() == compensatedSince);
+            throw new IllegalArgumentException("Cannot " + operation + ": the call that it belongs to failed, at the"
+                    + " checkpoint " + failure.id() + ", and the tools that its agents had called"
+                    + (hasOneBeforeTheTools ? " after the checkpoint " + compensatedSince : "")
+                    + " were compensated. The agents that had completed would not be"
+                    + " invoked again, while what their tools did was undone. Use the checkpoint "
+                    + (hasOneBeforeTheTools
+                            ? compensatedSince + ", saved before those tools were called, or the checkpoint "
+                                    + failure.id() + ","
+                            : failure.id())
+                    + " to start a new call.");
+        }
+    }
+
+    /**
+     * @return the checkpoint of the failure that compensated the tools of an agent whose result the given checkpoint
+     *         can hold, or {@code null} when there is none
+     */
+    private static AgenticScopeCheckpoint compensatedBy(List<AgenticScopeCheckpoint> history, long checkpointId) {
+        return history.stream()
+                .filter(failure -> failure.compensatedSince() != null
+                        && failure.compensatedSince() < checkpointId
+                        && checkpointId < failure.id())
+                .findFirst()
+                .orElse(null);
+    }
+
+    private void restoreChatMemories(DefaultAgenticScope agenticScope) {
+        if (owner != null && recordsChatMemories()) {
+            owner.restoreChatMemories(agenticScope);
+        }
+    }
+
+    private AgentListener listener() {
+        return owner == null ? null : owner.listener();
     }
 
     public DefaultAgenticScope get(Object memoryId) {
@@ -82,8 +363,10 @@ public class AgenticScopeRegistry {
         if (agenticScope == null && hasStore()) {
             agenticScope = store.load(key)
                     .map(loaded -> {
-                        inMemoryAgenticScope.put(key, loaded);
-                        return loaded;
+                        loaded.attach(this);
+                        // another call can have loaded it in the meantime: they have to work on the same instance
+                        DefaultAgenticScope alreadyLoaded = inMemoryAgenticScope.putIfAbsent(key, loaded);
+                        return alreadyLoaded != null ? alreadyLoaded : loaded;
                     })
                     .orElse(null);
         }
@@ -111,8 +394,9 @@ public class AgenticScopeRegistry {
     }
 
     private void register(DefaultAgenticScope agenticScope) {
+        agenticScope.attachNew(this);
         inMemoryAgenticScope.put(new AgenticScopeKey(agentId, agenticScope.memoryId()), agenticScope);
-        update(agenticScope);
+        save(agenticScope, Event.CREATED, null, null, null, null);
     }
 
     public boolean evict(Object memoryId, AgentListener listener) {

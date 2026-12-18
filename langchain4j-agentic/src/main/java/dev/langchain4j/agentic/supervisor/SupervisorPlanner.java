@@ -3,6 +3,7 @@ package dev.langchain4j.agentic.supervisor;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static java.util.stream.Collectors.toMap;
 
+import dev.langchain4j.agentic.internal.ChatMemoryRestorer;
 import dev.langchain4j.agentic.internal.Context;
 import dev.langchain4j.agentic.internal.CurrentPlanningContext;
 import dev.langchain4j.agentic.internal.SuspendedResponse;
@@ -16,6 +17,7 @@ import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.agentic.scope.RecordedChatMemory;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ChatMessageDeserializer;
 import dev.langchain4j.data.message.ChatMessageSerializer;
@@ -418,6 +420,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
                 planningContext,
                 () -> planner(agenticScope)
                         .plan(agenticScope.memoryId(), agentsList, request, plannerResponse, supervisorContext));
+        recordChatMemory(agenticScope);
         LOG.info("Agent Invocation: {}", agentInvocation);
 
         if (agentInvocation.getAgentName() == null) {
@@ -497,7 +500,12 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         AgenticScope agenticScope = planningContext.agenticScope();
         Object result = result(planningContext, request, lastResponse, done);
         if (outputKey != null) {
-            agenticScope.writeState(outputKey, result);
+            if (agenticScope instanceof DefaultAgenticScope scope) {
+                // computed by the agents of this supervisor, and not a new value written by somebody else
+                scope.settleState(outputKey, result);
+            } else {
+                agenticScope.writeState(outputKey, result);
+            }
         }
         return done(output != null ? output.apply(agenticScope) : result);
     }
@@ -533,11 +541,15 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         var builder = AiServices.builder(PlannerAgent.class)
                 .chatModel(chatModel)
                 .registerListener(CurrentPlanningContext.modelResponseListener());
-        configureMemoryAndContext(agenticScope, builder, conversationToRestore);
-        return new ScopedPlannerAgent(builder.build(), conversationToRestore);
+        ChatMemoryProvider provider = configureMemoryAndContext(agenticScope, builder, conversationToRestore);
+        return new ScopedPlannerAgent(agentId(), builder.build(), conversationToRestore, provider);
     }
 
-    private void configureMemoryAndContext(
+    /**
+     * @return the provider of the chat memory of the planner agent, as configured or the default one of the context
+     *         strategy
+     */
+    private ChatMemoryProvider configureMemoryAndContext(
             AgenticScope agenticScope,
             AiServices<PlannerAgent> builder,
             AtomicReference<String> conversationToRestore) {
@@ -551,6 +563,22 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         builder.chatMemoryProvider(restoringConversation(provider, conversationToRestore));
         if (contextStrategy != SupervisorContextStrategy.CHAT_MEMORY) {
             builder.chatRequestTransformer(Context.Summarizer.withSummarizer(agenticScope, contextSummarizer));
+        }
+        return provider;
+    }
+
+    /**
+     * Records in the scope the chat memory of the planner agent after it was asked, if the scope has a history, so
+     * that a rollback or a fork of the scope gives the planner agent the conversation it had at that checkpoint,
+     * whatever its chat memory is: the conversation saved with the execution state is only the one of the default
+     * chat memory, and is read only by a supervisor that is resumed.
+     */
+    private void recordChatMemory(AgenticScope agenticScope) {
+        if (agenticScope instanceof DefaultAgenticScope scope && scope.recordsChatMemories()) {
+            ChatMemory chatMemory = scopedPlannerAgent(agenticScope).getChatMemory(agenticScope.memoryId());
+            if (chatMemory != null) {
+                scope.recordChatMemory(agentId(), supervisorName, agenticScope.memoryId(), chatMemory.messages());
+            }
         }
     }
 
@@ -622,7 +650,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         }
         // a chat memory provider set on the builder is what has to keep its messages: the conversation is saved, and
         // so copied into the scope at every step, only for the default chat memory, which is lost with the JVM
-        if (chatMemoryProvider == null) {
+        if (chatMemoryProvider == null && !chatMemoriesAreRefused()) {
             String conversation = conversation();
             if (conversation != null) {
                 state.put(CONVERSATION_KEY, conversation);
@@ -643,9 +671,17 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         if (state.get(LAST_RESPONSE_KEY) instanceof String savedLastResponse) {
             this.lastResponse = savedLastResponse;
         }
-        if (state.get(CONVERSATION_KEY) instanceof String conversation) {
+        if (state.get(CONVERSATION_KEY) instanceof String conversation && !chatMemoriesAreRefused()) {
             this.savedConversation = conversation;
         }
+    }
+
+    /**
+     * @return whether the store of the scope keeps checkpoints and does not want the chat memories in them: the
+     *         conversation of the planner agent, saved with its position, is one of them
+     */
+    private boolean chatMemoriesAreRefused() {
+        return agenticScope instanceof DefaultAgenticScope scope && scope.hasHistory() && !scope.recordsChatMemories();
     }
 
     @Override
@@ -655,10 +691,51 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
 
     /**
      * The planner agent created for a scope, with the conversation that its chat memory starts from when it is
-     * created, if the supervisor was resumed.
+     * created, if the supervisor was resumed, or if the scope was rolled back or forked before the planner agent was
+     * asked in this JVM.
+     *
+     * @param agentId what the chat memory of the planner agent is recorded under in the scope
+     * @param chatMemoryProvider the provider of the chat memory of the planner agent
      */
-    private record ScopedPlannerAgent(PlannerAgent agent, AtomicReference<String> conversationToRestore)
-            implements ChatMemoryAccess {
+    private record ScopedPlannerAgent(
+            String agentId,
+            PlannerAgent agent,
+            AtomicReference<String> conversationToRestore,
+            ChatMemoryProvider chatMemoryProvider)
+            implements ChatMemoryAccess, ChatMemoryRestorer {
+
+        /**
+         * A chat memory that the planner agent did not create yet is reached through its provider, so that what a
+         * store holds for it is replaced, and it also starts from the recorded messages when it is created, which is
+         * what gives them to a chat memory kept in the JVM only.
+         */
+        @Override
+        public void restoreChatMemory(DefaultAgenticScope agenticScope) {
+            RecordedChatMemory recorded = agenticScope.recordedChatMemory(agentId);
+            if (recorded == null && !agenticScope.hasAllItsChatMemories()) {
+                LOG.warn(
+                        "The chat memory of the planner agent '{}' for the AgenticScope '{}' is left as it is: the scope"
+                                + " was created when its store did not record the chat memories, so nothing tells"
+                                + " which messages it had at that checkpoint.",
+                        agentId,
+                        agenticScope.memoryId());
+                return;
+            }
+            List<ChatMessage> messages = recorded == null ? List.of() : recorded.messages();
+            Object chatMemoryId = agenticScope.memoryId();
+            ChatMemory created = agent.getChatMemory(chatMemoryId);
+            ChatMemory chatMemory = created != null ? created : chatMemoryProvider.get(chatMemoryId);
+            if (messages.isEmpty()) {
+                chatMemory.clear();
+            } else {
+                chatMemory.set(messages);
+            }
+            if (created != null && messages.isEmpty()) {
+                agent.evictChatMemory(chatMemoryId);
+            }
+            conversationToRestore.set(
+                    created == null && !messages.isEmpty() ? ChatMessageSerializer.messagesToJson(messages) : null);
+        }
 
         @Override
         public ChatMemory getChatMemory(Object memoryId) {

@@ -30,9 +30,21 @@ public final class CurrentAgentInvocation implements LangChain4jManaged {
     }
 
     /**
+     * @return the name of the argument that holds the item of a parallel mapper, when the invocation running on this
+     *         thread is the one of a copy of its subagent, {@code null} otherwise
+     */
+    static String mappedArgument() {
+        CurrentAgentInvocation current = LangChain4jManaged.current(CurrentAgentInvocation.class);
+        return current != null && current.agent instanceof MapperAgentInvoker mapper
+                ? MapperAgentInvoker.itemArgumentName(mapper)
+                : null;
+    }
+
+    /**
      * Returns the agent instance a tool execution of {@code agent} must be reported for: the running
-     * parallel mapper copy when it is a copy of {@code agent}, and {@code agent} itself otherwise, for
-     * instance when the agent was invoked directly, without an invoker, or from inside another agent.
+     * parallel mapper copy when it is a copy of {@code agent}, also when that copy is invoked again because its
+     * asynchronous invocation was lost, and {@code agent} itself otherwise, for instance when the agent was invoked
+     * directly, without an invoker, or from inside another agent.
      */
     public static AgentInstance resolve(AgentInstance agent, InvocationContext invocationContext) {
         if (invocationContext == null) {
@@ -43,6 +55,9 @@ public final class CurrentAgentInvocation implements LangChain4jManaged {
         if (managedParameters == null
                 || !(managedParameters.get(CurrentAgentInvocation.class) instanceof CurrentAgentInvocation current)) {
             return agent;
+        }
+        if (current.agent instanceof ReplayedAgentInvoker replayed) {
+            return replayed.isReplayOf(agent) ? replayed : agent;
         }
         return current.agent instanceof MapperAgentInvoker mapper && mapper.isCopyOf(agent) ? mapper : agent;
     }
