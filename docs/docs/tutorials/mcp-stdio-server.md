@@ -197,6 +197,7 @@ The builder accepts the following options:
 | `allowedOrigins`     | none        | Origins whose browser requests are accepted (see below)                             |
 | `authenticator`      | none        | Rejects unauthenticated requests with `401 Unauthorized` (see below)                |
 | `maxThreads`         | `64`        | The maximum number of requests handled concurrently                                 |
+| `virtualThreads`     | `false`     | Handle each request on its own virtual thread (Java 21+); `maxThreads` is ignored   |
 | `maxRequestBodySize` | 4 MiB       | Larger requests are rejected with `413 Content Too Large`                           |
 
 :::caution
@@ -230,7 +231,7 @@ To validate tokens yourself, for example to look them up in a store or to verify
 For other credentials, implement `McpHttpAuthenticator`, which receives a case-insensitive header lookup:
 `headers -> apiKeyStore.isValid(headers.apply("X-API-Key"))`.
 Authenticators may be called by several threads at the same time, so they must be thread-safe;
-return `false` to reject a request, as an exception is answered with `500 Internal Server Error`.
+return `false` to reject a request, as `JdkHttpMcpServerTransport` answers an exception with `500 Internal Server Error`.
 
 Clients must be configured with the token (see [Connect MCP clients](#connect-mcp-clients)).
 This is not the OAuth flow of the MCP authorization specification: there is no discovery of an authorization server.
