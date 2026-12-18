@@ -373,7 +373,62 @@ class ToolSpecificationHelperTest {
         assertThat(mode.anyOf())
                 .containsExactly(
                         JsonEnumSchema.builder().enumValues("auto").build(),
-                        JsonBooleanSchema.builder().build());
+                        JsonBooleanSchema.builder()
+                                .enumValues(List.of(true, false))
+                                .build());
+    }
+
+    @Test
+    void arrayTypeKeepsTheEnumValuesOfEachType() throws JsonProcessingException {
+        // With a type array, "enum" lists the allowed values of all the types: each type keeps its own values.
+        String text = """
+                [{
+                  "name": "schedule",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                      "priority": {
+                        "type": ["integer", "null"],
+                        "enum": [1, 2, 3, null]
+                      },
+                      "ratio": {
+                        "type": ["number", "string"],
+                        "enum": [0.25, 0.5, "auto"]
+                      },
+                      "limit": {
+                        "type": ["integer", "string"],
+                        "enum": ["all"]
+                      },
+                      "id": {
+                        "type": ["integer", "null"],
+                        "enum": [1, 9223372036854775808, null]
+                      }
+                    }
+                  }
+                }]
+                """;
+        List<Map<String, Object>> json = toolList(text);
+        List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(json);
+        Map<String, JsonSchemaElement> properties =
+                toolSpecifications.get(0).parameters().properties();
+
+        assertThat(((JsonAnyOfSchema) properties.get("priority")).anyOf())
+                .containsExactly(
+                        JsonIntegerSchema.builder().enumValues(List.of(1, 2, 3)).build(), new JsonNullSchema());
+        assertThat(((JsonAnyOfSchema) properties.get("ratio")).anyOf())
+                .containsExactly(
+                        JsonNumberSchema.builder()
+                                .enumValues(List.of(0.25, 0.5))
+                                .build(),
+                        JsonEnumSchema.builder().enumValues("auto").build());
+        // no integer value is listed: the integer stays unrestricted, as for an enum that does not match its type
+        assertThat(((JsonAnyOfSchema) properties.get("limit")).anyOf())
+                .containsExactly(
+                        JsonIntegerSchema.builder().build(),
+                        JsonEnumSchema.builder().enumValues("all").build());
+        // a value beyond the range of long: the enum is omitted, as for a single type, rather than narrowed to [1]
+        assertThat(((JsonAnyOfSchema) properties.get("id")).anyOf())
+                .containsExactly(JsonIntegerSchema.builder().build(), new JsonNullSchema());
     }
 
     @Test

@@ -16,6 +16,7 @@ import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -606,8 +607,9 @@ class ToolSpecificationHelper {
 
     /**
      * Narrows a node whose "type" lists several types to one of them. The description stays on the
-     * enclosing anyOf, and items that accept any value ({} or true, as generated for []any or
-     * Vec<serde_json::Value>) are left out, so that the array keeps accepting any item.
+     * enclosing anyOf, the enum keeps only the values of that type, and items that accept any value
+     * ({} or true, as generated for []any or Vec<serde_json::Value>) are left out, so that the array
+     * keeps accepting any item.
      */
     private static Map<String, Object> singleTypeNode(Map<String, Object> node, Object type) {
         if (!(type instanceof String)) {
@@ -619,7 +621,42 @@ class ToolSpecificationHelper {
         if ("array".equals(type) && object(node.get("items")).isEmpty()) {
             singleTypeNode.remove("items");
         }
+        if (node.get("enum") instanceof List<?> values) {
+            List<?> valuesOfType = values.stream()
+                    .filter(value -> hasType(value, (String) type))
+                    .toList();
+            if (valuesOfType.isEmpty()) {
+                singleTypeNode.remove("enum");
+            } else {
+                singleTypeNode.put("enum", valuesOfType);
+            }
+        }
         return singleTypeNode;
+    }
+
+    private static boolean hasType(Object value, String type) {
+        return switch (type) {
+            case "string" -> value instanceof String;
+            case "integer" -> value instanceof Number number && isWholeNumber(number);
+            case "number" -> value instanceof Number;
+            case "boolean" -> value instanceof Boolean;
+            case "array" -> value instanceof List;
+            case "object" -> value instanceof Map;
+            case "null" -> value == null;
+            default -> true;
+        };
+    }
+
+    /**
+     * Whole numbers beyond the range of {@code long} count as integers here, so that the integer branch
+     * omits the enum instead of quietly dropping those values.
+     */
+    private static boolean isWholeNumber(Number number) {
+        try {
+            return new BigDecimal(number.toString()).stripTrailingZeros().scale() <= 0;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     /**
