@@ -295,9 +295,12 @@ public final class ToolApprovalMarker {
 
     /**
      * The results to store for the calls of {@code resumedReply} that have none, when {@code messages} end with that
-     * LLM response and its results; empty otherwise.
+     * LLM response and its results. Returns an empty list otherwise.
+     *
+     * @since 1.26.0
      */
-    static List<ChatMessage> missingResults(List<ChatMessage> messages, AiMessage resumedReply) {
+    @Internal
+    public static List<ChatMessage> missingResults(List<ChatMessage> messages, AiMessage resumedReply) {
         List<ToolExecutionRequest> calls = resumedReply.toolExecutionRequests();
         int reply = messages.size() - 1;
         while (reply >= 0 && messages.get(reply) instanceof ToolExecutionResultMessage) {

@@ -109,8 +109,21 @@ sealed interface ToolLoopOperations extends ToolLoopExecutionProfile
         return context.request().config().toolExecutor().isPresent();
     }
 
+    default boolean shouldDispatchAfterResponse(RoundContext context, int callCount) {
+        return canProfileStartEagerly(context);
+    }
+
+    /**
+     * Whether a {@link java.util.concurrent.CompletionException} that the model throws or reports is delivered
+     * unchanged, as the same instance, instead of its cause. This concerns the failure of the model only: a failure of
+     * a tool or of a callback is always delivered as its cause. Streaming requests decide this themselves.
+     */
+    default boolean preservesModelExceptionIdentity() {
+        return false;
+    }
+
     default CompletableFuture<?> startTool(RoundContext context, int position, ToolExecutionRequest call) {
-        // Only rounds with an eager start reach this method, and eager starts require a configured executor here.
+        // Both announced and deferred calls use the captured context on the configured executor.
         var executor = CapturedContextSupport.restoringIn(
                 context.request().config().toolExecutor().orElseThrow(),
                 context.request().invocationContext());
@@ -122,13 +135,13 @@ sealed interface ToolLoopOperations extends ToolLoopExecutionProfile
     }
 
     default CompletableFuture<Void> compensateOnCancellation(
-            RoundContext context, ToolExecutionRound.@Nullable Outcome uncollected) {
+            RoundContext context, ToolExecutionRound.@Nullable Outcome uncollected, @Nullable ChatMemory memory) {
         context.service()
                 .compensateOnCancellation(
                         uncollected,
                         List.of(),
                         context.compensableExecutions(),
-                        context.request().chatMemory().orElse(null),
+                        memory,
                         context.request().invocationContext(),
                         context.request().config().eventListenerRegistrar());
         return completedFuture(null);
@@ -155,10 +168,11 @@ sealed interface ToolLoopOperations extends ToolLoopExecutionProfile
     }
 
     default CompletableFuture<Void> failRound(
-            RoundContext context, List<ToolExecutionRequest> stored, Throwable error) {
+            RoundContext context, ToolExecutionRound.Outcome outcome, boolean responseInHistory, Throwable error) {
         context.round()
-                .failBeforeRethrow(
-                        stored,
+                .failSettledRound(
+                        outcome,
+                        responseInHistory,
                         error,
                         context.compensableExecutions(),
                         context.request().chatMemory().orElse(null),
@@ -171,7 +185,8 @@ sealed interface ToolLoopOperations extends ToolLoopExecutionProfile
     }
 
     default ToolExecutionErrorHandler defaultExecutionErrorHandler() {
-        return ToolExecutionErrorHandler.sendExceptionMessageToLlm();
+        // Logs at WARN as well, as the blocking and TokenStream AI Services always did
+        return ToolService.defaultSyncExecutionErrorHandler();
     }
 
     record RoundContext(
@@ -180,7 +195,8 @@ sealed interface ToolLoopOperations extends ToolLoopExecutionProfile
             ToolServiceContext tools,
             ToolExecutionRound round,
             @Nullable List<ToolService.CompensableToolExecution> compensableExecutions,
-            List<ChatMessage> history) {
+            List<ChatMessage> history,
+            List<ChatMessage> precedingMessages) {
 
         boolean isCanceled() {
             return request.cancellation().isCancelled();
@@ -189,7 +205,19 @@ sealed interface ToolLoopOperations extends ToolLoopExecutionProfile
 }
 
 enum SyncProfile implements ToolLoopOperations {
-    INSTANCE
+    INSTANCE;
+
+    @Override
+    public boolean preservesModelExceptionIdentity() {
+        // A blocking caller has always seen the exception that its model threw.
+        return true;
+    }
+
+    @Override
+    public boolean shouldDispatchAfterResponse(RoundContext context, int callCount) {
+        // As in executeToolsAndCollectOutcome, a single synchronous call stays on the caller.
+        return (callCount > 1) && context.request().config().toolExecutor().isPresent();
+    }
 }
 
 enum AsyncDecisionsOnlyProfile implements ToolLoopOperations {
@@ -262,13 +290,13 @@ enum AsyncProfile implements ToolLoopOperations {
 
     @Override
     public CompletableFuture<Void> compensateOnCancellation(
-            RoundContext context, ToolExecutionRound.@Nullable Outcome uncollected) {
+            RoundContext context, ToolExecutionRound.@Nullable Outcome uncollected, @Nullable ChatMemory memory) {
         return context.service()
                 .compensateOnCancellationAsync(
                         uncollected,
                         List.of(),
                         context.compensableExecutions(),
-                        context.request().chatMemory().orElse(null),
+                        memory,
                         null,
                         context.request().invocationContext(),
                         context.request().config().eventListenerRegistrar());
@@ -289,10 +317,12 @@ enum AsyncProfile implements ToolLoopOperations {
     }
 
     @Override
-    public CompletableFuture<Void> failRound(RoundContext context, List<ToolExecutionRequest> stored, Throwable error) {
+    public CompletableFuture<Void> failRound(
+            RoundContext context, ToolExecutionRound.Outcome outcome, boolean responseInHistory, Throwable error) {
         return context.round()
-                .failBeforeRethrowAsync(
-                        stored,
+                .failSettledRoundAsync(
+                        outcome,
+                        responseInHistory,
                         error,
                         context.compensableExecutions(),
                         context.request().chatMemory().orElse(null),

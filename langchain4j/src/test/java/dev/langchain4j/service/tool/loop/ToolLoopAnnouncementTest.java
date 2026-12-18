@@ -7,10 +7,18 @@ import static dev.langchain4j.service.tool.loop.ScriptedModel.toolCall;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.guardrail.ToolInputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
+import dev.langchain4j.observability.api.listener.AiServiceResponseReceivedListener;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
+import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
@@ -18,24 +26,30 @@ import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedPolicy;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyDecision;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
+import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 @ParameterizedClass
 @MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#executionProfiles")
+@Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ToolLoopAnnouncementTest {
 
     @Parameter
@@ -257,13 +271,17 @@ class ToolLoopAnnouncementTest {
 
     private enum FailurePoint {
         MODEL,
+        LISTENER,
+        BEFORE_WRITE,
+        AFTER_WRITE,
         ANNOUNCEMENT,
         NULL_VERDICT,
         RESPONSE;
 
         private Consumer<Throwable> expectedCause(Throwable failure, ToolRoundGatekeeper gatekeeper) {
             return switch (this) {
-                case MODEL, ANNOUNCEMENT, RESPONSE -> cause -> assertThat(cause).isSameAs(failure);
+                case MODEL, ANNOUNCEMENT, RESPONSE, LISTENER, BEFORE_WRITE, AFTER_WRITE ->
+                    cause -> assertThat(cause).isSameAs(failure);
                 case NULL_VERDICT ->
                     cause -> assertThat(cause)
                             .isInstanceOf(IllegalStateException.class)
@@ -274,60 +292,139 @@ class ToolLoopAnnouncementTest {
         }
     }
 
+    /** A chat memory that fails to write the AI message, before or after storing it, depending on the point. */
+    private static final class FailingWriteMemory implements ChatMemory {
+        private final ChatMemory delegate;
+        private final FailurePoint point;
+        private final RuntimeException failure;
+
+        private FailingWriteMemory(ChatMemory delegate, FailurePoint point, RuntimeException failure) {
+            this.delegate = delegate;
+            this.point = point;
+            this.failure = failure;
+        }
+
+        @Override
+        public Object id() {
+            return delegate.id();
+        }
+
+        @Override
+        public List<ChatMessage> messages() {
+            return delegate.messages();
+        }
+
+        @Override
+        public void add(ChatMessage message) {
+            if ((message instanceof AiMessage) && (point == FailurePoint.BEFORE_WRITE)) {
+                throw failure;
+            }
+            delegate.add(message);
+            if ((message instanceof AiMessage) && (point == FailurePoint.AFTER_WRITE)) {
+                throw failure;
+            }
+        }
+
+        @Override
+        public CompletableFuture<List<ChatMessage>> messagesAsync() {
+            return CompletableFuture.completedFuture(messages());
+        }
+
+        @Override
+        public CompletableFuture<Void> addAsync(List<ChatMessage> messages) {
+            return CompletableFuture.completedFuture(messages).thenAccept(this::add);
+        }
+
+        @Override
+        public void clear() {
+            delegate.clear();
+        }
+    }
+
+    /** Lets the first announced call start and fails the second one, or the response, depending on the point. */
+    private static final class FailingGatekeeper implements ToolRoundGatekeeper {
+        private final FailurePoint point;
+        private final RuntimeException failure;
+
+        private FailingGatekeeper(FailurePoint point, RuntimeException failure) {
+            this.point = point;
+            this.failure = failure;
+        }
+
+        @Override
+        public AnnouncedToolCallVerdict decideOnAnnouncedCall(AnnouncedToolCall input) {
+            if (input.position() == 0) {
+                return AnnouncedToolCallVerdict.start();
+            } else {
+                return switch (point) {
+                    case ANNOUNCEMENT -> throw failure;
+                    case NULL_VERDICT -> null;
+                    default -> throw new AssertionError("Unexpected second announcement");
+                };
+            }
+        }
+
+        @Override
+        public ToolCallResponseVerdict decideOnResponse(ToolCallResponse input) {
+            return (point == FailurePoint.RESPONSE) ? ToolCallResponseVerdict.fail(failure) : ToolCallResponseVerdict.proceed();
+        }
+    }
+
+    private ToolExecutionObserver recordingExecutionObserver() {
+        return new ToolExecutionObserver() {
+            @Override
+            public void onCompensableToolExecution(ToolExecution execution, ToolCompensatingAction action) {
+                events.add("registered %s".formatted(execution.result()));
+            }
+
+            @Override
+            public void onToolExecutionError(InvocationContext context) {
+                events.add("error");
+            }
+        };
+    }
+
     @ParameterizedTest
     @EnumSource(FailurePoint.class)
     void a_failure_after_an_eager_start_waits_and_reports_the_tool_without_rolling_back(FailurePoint point) {
         var failure = new IllegalArgumentException("rejected");
         var tasks = new ArrayList<Runnable>();
         var registrar = AiServiceListenerRegistrar.newInstance();
-        registrar.register(
-                (ToolExecutedEventListener) event -> events.add("reported %s".formatted(event.resultText())));
-        var gatekeeper = new ToolRoundGatekeeper() {
-            @Override
-            public AnnouncedToolCallVerdict decideOnAnnouncedCall(AnnouncedToolCall input) {
-                if (input.position() == 0) {
-                    return AnnouncedToolCallVerdict.start();
-                } else {
-                    return switch (point) {
-                        case ANNOUNCEMENT -> throw failure;
-                        case NULL_VERDICT -> null;
-                        default -> throw new AssertionError("Unexpected second announcement");
-                    };
-                }
+        var listenerFailure = new IllegalArgumentException("reporting failed");
+        registrar.register((ToolExecutedEventListener) event -> {
+            events.add("reported %s".formatted(event.resultText()));
+            if (point == FailurePoint.LISTENER) {
+                events.add(event.request().id());
+                throw listenerFailure;
             }
-
-            @Override
-            public ToolCallResponseVerdict decideOnResponse(ToolCallResponse input) {
-                return ToolCallResponseVerdict.fail(failure);
-            }
-        };
+        });
+        if (point == FailurePoint.LISTENER) {
+            registrar.shouldThrowExceptionOnEventError(true);
+            registrar.register((AiServiceResponseReceivedListener) event -> {
+                throw failure;
+            });
+        }
+        var memory = ScriptedModel.createMemoryWithUserMessage();
+        var store = new FailingWriteMemory(memory, point, failure);
+        var gatekeeper = new FailingGatekeeper(point, failure);
         config.toolExecutor(tasks::add)
                 .eventListenerRegistrar(registrar)
                 .gatekeepers(List.of(gatekeeper))
                 .compensateOnToolErrors(true)
-                .toolExecutionObserver(new ToolExecutionObserver() {
-                    @Override
-                    public void onCompensableToolExecution(ToolExecution execution, ToolCompensatingAction action) {
-                        events.add("registered %s".formatted(execution.result()));
-                    }
-
-                    @Override
-                    public void onToolExecutionError(InvocationContext context) {
-                        events.add("error");
-                    }
-                });
+                .toolExecutionObserver(recordingExecutionObserver());
         var weather = ScriptedModel.WEATHER.toBuilder()
                 .compensatingAction(ToolCompensatingAction.from(execution -> events.add("undo")))
                 .build();
         var result = runner.run(streamingRequestBuilder()
                 .staticToolResolver(() -> List.of(weather))
+                .chatMemory(store)
                 .build());
         var first = toolCall("1", "weather");
-        streaming.announce(0, first);
+        streaming.announce(0, (point == FailurePoint.LISTENER) ? toolCall("early", "weather") : first);
         switch (point) {
             case MODEL -> response.completeExceptionally(failure);
             case ANNOUNCEMENT, NULL_VERDICT -> streaming.announce(1, toolCall("2", "weather"));
-            case RESPONSE -> response.complete(responseWithToolCalls(first));
+            case RESPONSE, LISTENER, BEFORE_WRITE, AFTER_WRITE -> response.complete(responseWithToolCalls(first));
         }
 
         assertThat(result).isNotDone();
@@ -335,9 +432,171 @@ class ToolLoopAnnouncementTest {
         assertThat(tasks).singleElement().satisfies(Runnable::run);
         assertThat(observed).isCompletedExceptionally();
         assertThatThrownBy(result::join).cause().satisfies(point.expectedCause(failure, gatekeeper));
-        assertThat(events).containsExactly("1", "reported rain", "registered rain", "failed");
+        if (point == FailurePoint.LISTENER) {
+            assertThat(events).containsExactly("early", "reported rain", "1", "registered rain", "failed");
+            assertThat(failure.getSuppressed()).containsExactly(listenerFailure);
+        } else {
+            assertThat(events).containsExactly("1", "reported rain", "registered rain", "failed");
+        }
         assertThat(tasks).hasSize(1);
         assertThat(model.requests).isEmpty();
+        if (point == FailurePoint.AFTER_WRITE) {
+            assertThat(memory.messages())
+                    .hasSize(3)
+                    .last()
+                    .isInstanceOfSatisfying(
+                            ToolExecutionResultMessage.class,
+                            resultMessage -> assertThat(resultMessage)
+                                    .returns("1", ToolExecutionResultMessage::id)
+                                    .returns("rain", ToolExecutionResultMessage::text));
+        } else {
+            assertThat(memory.messages()).containsExactly(ScriptedModel.USER);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void checked_gatekeeper_failures_settle_started_siblings_and_stop_later_calls(boolean duringAnnouncement) {
+        var failure = new IOException("gatekeeper failed");
+        var queue = new ArrayDeque<Runnable>();
+        var registrar = AiServiceListenerRegistrar.newInstance();
+        registrar.register((ToolExecutedEventListener) event -> events.add("reported"));
+        config.toolExecutor(queue::add)
+                .eventListenerRegistrar(registrar)
+                .gatekeepers(List.of(new ToolRoundGatekeeper() {
+                    @Override
+                    public AnnouncedToolCallVerdict decideOnAnnouncedCall(AnnouncedToolCall input) {
+                        if (input.position() == 1) {
+                            throw throwUnchecked(failure);
+                        }
+                        return AnnouncedToolCallVerdict.start();
+                    }
+
+                    @Override
+                    public ToolCallResponseVerdict decideOnResponse(ToolCallResponse input) {
+                        throw throwUnchecked(failure);
+                    }
+                }));
+        var result = runner.run(streamingRequestBuilder().build());
+        var first = toolCall("1", "weather");
+        var second = toolCall("2", "weather");
+        streaming.announce(0, first);
+        if (duringAnnouncement) {
+            streaming.announce(1, second);
+        } else {
+            response.complete(responseWithToolCalls(first, second));
+        }
+        assertThat(result).isNotDone();
+        queue.remove().run();
+        assertThat(result).isCompletedExceptionally();
+        assertThatThrownBy(result::join).cause().isSameAs(failure);
+        response.complete(responseWithToolCalls(first, second));
+        assertThat(queue).isEmpty();
+        assertThat(events).containsExactly("1", "reported");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> RuntimeException throwUnchecked(Throwable failure) throws E {
+        throw (E) failure;
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0,true", "1,true", "0,false", "1,false"})
+    void failed_rounds_use_final_ids_even_when_a_sibling_was_deferred(int offset, boolean observerFails) {
+        var memory = ScriptedModel.createMemoryWithUserMessage();
+        var reported = new ArrayList<ToolExecutionRequest>();
+        var undone = new ArrayList<ToolExecutionRequest>();
+        var registrar = AiServiceListenerRegistrar.newInstance();
+        registrar.register((ToolExecutedEventListener) event -> reported.add(event.request()));
+        var guarded = "{\"city\":\"Boston\"}";
+        var weather = ScriptedModel.WEATHER.toBuilder()
+                .toolInputGuardrails(
+                        (ScriptedModel.ScriptedInput) input -> ToolInputGuardrailResult.successWith(guarded))
+                .compensatingAction(ToolCompensatingAction.from(execution -> undone.add(execution.request())))
+                .build();
+        var failure = new IllegalArgumentException("stopped");
+        var failing = scriptedTool("fail", (call, id) -> {
+            throw failure;
+        });
+        config.eventListenerRegistrar(registrar)
+                .compensateOnToolErrors(true)
+                .toolGuardrailService(ToolGuardrailService.builder(ToolLoopAnnouncementTest.class)
+                        .build())
+                .executionErrorHandler(ToolExecutionErrorHandler.failInvocation())
+                .gatekeepers(List.of(new ToolRoundGatekeeper() {
+                    @Override
+                    public AnnouncedToolCallVerdict decideOnAnnouncedCall(AnnouncedToolCall input) {
+                        return (input.position() == offset)
+                                ? AnnouncedToolCallVerdict.start()
+                                : AnnouncedToolCallVerdict.waitForResponse();
+                    }
+                }));
+        var result = runner.run(streamingRequestBuilder()
+                .chatMemory(memory)
+                .staticToolResolver(() -> List.of(weather, failing))
+                .observer(new ToolLoopObserver() {
+                    @Override
+                    public void onIntermediateResponse(ChatResponse value) {
+                        if (observerFails) {
+                            throw failure;
+                        }
+                    }
+                })
+                .build());
+        streaming.announce(offset, toolCall("early-A", "weather"));
+        streaming.announce(offset + 1, toolCall("early-B", "fail"));
+        response.complete(responseWithToolCalls(toolCall("1", "forecast"), toolCall("2", "fail")));
+        assertThat(result).isCompletedExceptionally();
+        assertThatThrownBy(result::join).cause().isSameAs(failure);
+        assertThat(memory.messages())
+                .filteredOn(ToolExecutionResultMessage.class::isInstance)
+                .map(ToolExecutionResultMessage.class::cast)
+                .extracting(ToolExecutionResultMessage::id)
+                .containsExactly("1", "2");
+        assertThat(reported)
+                .extracting(ToolExecutionRequest::id)
+                .containsExactlyElementsOf(observerFails ? List.of("1") : List.of("1", "2"));
+        assertThat(reported)
+                .first()
+                .returns("forecast", ToolExecutionRequest::name)
+                .returns(guarded, ToolExecutionRequest::arguments);
+        assertThat(undone)
+                .singleElement()
+                .returns("early-A", ToolExecutionRequest::id)
+                .returns("weather", ToolExecutionRequest::name)
+                .returns(guarded, ToolExecutionRequest::arguments);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void executor_rejection_only_prevents_calls_that_have_not_started(boolean eager, boolean runFirst) {
+        var queue = new ArrayDeque<Runnable>();
+        var rejected = new RejectedExecutionException("after submission");
+        config.toolExecutor(task -> {
+            queue.add(task);
+            if (runFirst) {
+                task.run();
+            }
+            throw rejected;
+        });
+        var result = runner.run(streamingRequestBuilder().build());
+        var first = toolCall("1", "weather");
+        if (eager) {
+            streaming.announce(0, first);
+        }
+        response.complete(responseWithToolCalls(first, toolCall("2", "weather")));
+        assertThat(queue).isNotEmpty();
+        assertThat(result).isDone();
+        while (!queue.isEmpty()) {
+            queue.remove().run();
+        }
+        if (runFirst) {
+            assertThat(result).isCompleted();
+            assertThat(events).containsOnlyOnce("1", "2");
+        } else {
+            assertThatThrownBy(result::join).cause().isSameAs(rejected);
+            assertThat(events).containsExactly("response");
+        }
     }
 
     private enum EagerToolErrorHandling {

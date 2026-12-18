@@ -16,6 +16,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,9 +36,17 @@ import org.slf4j.LoggerFactory;
 final class StreamingToSynchronousChatExecutor extends AbstractChatExecutor {
     private final StreamingChatModel streamingChatModel;
     private final Consumer<Throwable> errorHandler;
+    private final Function<ChatRequest, CompletableFuture<ChatResponse>> asyncInvoker;
 
-    protected StreamingToSynchronousChatExecutor(StreamingToSynchronousBuilder builder) {
+    StreamingToSynchronousChatExecutor(StreamingToSynchronousBuilder builder) {
+        this(builder, null);
+    }
+
+    StreamingToSynchronousChatExecutor(
+            StreamingToSynchronousBuilder builder,
+            @Nullable Function<ChatRequest, CompletableFuture<ChatResponse>> asyncInvoker) {
         super(builder);
+        this.asyncInvoker = (asyncInvoker != null) ? asyncInvoker : this::invokePublisher;
 
         this.streamingChatModel = ensureNotNull(builder.streamingChatModel, "streamingChatModel");
         this.errorHandler = builder.errorHandler;
@@ -53,13 +62,14 @@ final class StreamingToSynchronousChatExecutor extends AbstractChatExecutor {
 
     @Override
     protected CompletableFuture<ChatResponse> executeAsync(ChatRequest chatRequest) {
+        return CurrentInvocation.callWith(invocationContext, () -> asyncInvoker.apply(chatRequest));
+    }
+
+    private CompletableFuture<ChatResponse> invokePublisher(ChatRequest chatRequest) {
         Consumer<Throwable> errorHandlerWithoutInvocation = errorHandler == null
                 ? null
                 : error -> CurrentInvocation.runWithout(() -> errorHandler.accept(error));
-        return CurrentInvocation.callWith(
-                invocationContext,
-                () -> StreamingChatModelHelper.chatAsync(
-                        this.streamingChatModel, chatRequest, errorHandlerWithoutInvocation));
+        return StreamingChatModelHelper.chatAsync(streamingChatModel, chatRequest, errorHandlerWithoutInvocation);
     }
 
     private static class StreamingToSyncResponseHandler implements StreamingChatResponseHandler {

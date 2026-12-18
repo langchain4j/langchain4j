@@ -1,5 +1,6 @@
 package dev.langchain4j.service;
 
+import static dev.langchain4j.service.ToolResultsInMemory.toolResultTexts;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -58,7 +59,6 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -1682,12 +1682,8 @@ class AiServiceToolCompensationTest {
             }
         });
         assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLBACK_FAILED_ON_CANCELLATION);
-        if (mode == Mode.COMPLETABLE_FUTURE) {
-            assertThat(toolResultTexts(memory, "reserve"))
-                    .containsExactly(RESERVE_ROLLED_BACK_ON_CANCELLATION);
-        } else {
-            assertThat(toolResultTexts(memory, "reserve")).isEmpty();
-        }
+        assertThat(toolResultTexts(memory, "reserve"))
+                .containsExactly(RESERVE_ROLLED_BACK_ON_CANCELLATION);
     }
 
     static Stream<Arguments> nonBlockingModesAndToolCallIds() {
@@ -1734,12 +1730,8 @@ class AiServiceToolCompensationTest {
         assertThat(compensatedEvents).singleElement().satisfies(event -> assertThat(event.reason())
                 .isEqualTo(CompensationReason.INVOCATION_CANCELLED));
         // The runner saves the canceled round before rollback. The earlier turn must stay untouched.
-        if (mode == Mode.COMPLETABLE_FUTURE) {
-            assertThat(toolResultTexts(memory, "credit"))
-                    .containsExactly("credited", CREDIT_ROLLED_BACK_ON_CANCELLATION);
-        } else {
-            assertThat(toolResultTexts(memory, "credit")).containsExactly("credited");
-        }
+        assertThat(toolResultTexts(memory, "credit"))
+                .containsExactly("credited", CREDIT_ROLLED_BACK_ON_CANCELLATION);
     }
 
     static Stream<String> toolCallIds() {
@@ -2310,6 +2302,7 @@ class AiServiceToolCompensationTest {
                 .start();
 
         assertThat(cancelled).succeedsWithin(10, SECONDS);
+        awaitSingleCompensation(compensatedEvents);
         assertThat(bank.calls).containsExactly("credit:Mario", "uncredit:Mario");
         assertThat(compensatedEvents).singleElement().satisfies(event -> {
             assertThat(event.reason()).isEqualTo(CompensationReason.INVOCATION_CANCELLED);
@@ -2398,10 +2391,17 @@ class AiServiceToolCompensationTest {
         MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
                 AiMessage.from(CREDIT), AiMessage.from("Withdrawing", List.of(WITHDRAW)), AiMessage.from("done"));
 
+        var cleanupThread = new AtomicReference<Thread>();
+        Executor toolExecutor = task -> {
+            var thread = new Thread(task, "tool-worker");
+            cleanupThread.set(thread);
+            thread.start();
+        };
         TokenStreamAssistant assistant = AiServices.builder(TokenStreamAssistant.class)
                 .streamingChatModel(model)
                 .chatMemory(memory)
                 .tools(bank)
+                .executeToolsConcurrently(toolExecutor)
                 .compensateOnToolErrors(true)
                 .registerListener((ToolCompensatedEventListener) compensatedEvents::add)
                 .build();
@@ -2421,9 +2421,11 @@ class AiServiceToolCompensationTest {
                 .start();
 
         assertThat(cancelled).succeedsWithin(10, SECONDS);
+        awaitSingleCompensation(compensatedEvents);
         assertThat(bank.calls).containsExactly("credit:Mario", "uncredit:Mario");
-        // no tool was running, so the rollback ran on the thread that cancelled
-        assertThat(bank.uncreditThread).isSameAs(cancellingThread.get());
+        assertThat(bank.uncreditThread)
+                .isSameAs(cleanupThread.get())
+                .isNotSameAs(cancellingThread.get());
         assertThat(compensatedEvents).singleElement().satisfies(event -> {
             assertThat(event.request().name()).isEqualTo("credit");
             assertThat(event.reason()).isEqualTo(CompensationReason.INVOCATION_CANCELLED);
@@ -2531,6 +2533,7 @@ class AiServiceToolCompensationTest {
                 .start();
 
         assertThat(cancelled).succeedsWithin(10, SECONDS);
+        awaitSingleCompensation(compensatedEvents);
         assertThat(compensatedEvents).hasSize(1);
         assertThat(toolResultTexts(memory, "credit")).containsExactly(CREDIT_ROLLED_BACK_ON_CANCELLATION);
     }
@@ -2569,6 +2572,7 @@ class AiServiceToolCompensationTest {
                 .satisfies(failure -> assertThat(failure)
                         .isInstanceOf(IllegalStateException.class)
                         .hasMessage("listener failed"));
+        awaitSingleCompensation(compensatedEvents);
         assertThat(bank.calls).containsExactly("credit:Mario", "uncredit:Mario");
         assertThat(compensatedEvents).hasSize(1);
     }
@@ -2607,8 +2611,11 @@ class AiServiceToolCompensationTest {
                 .succeedsWithin(10, SECONDS)
                 .satisfies(event -> assertThat(event.reason()).isEqualTo(CompensationReason.INVOCATION_CANCELLED));
         assertThat(bank.calls).containsExactly("credit:Mario", "uncredit:Mario");
-        assertThat(processingThreads).contains(bank.uncreditThread);
-        assertThat(bank.uncreditThread).isNotSameAs(cancellingThread.get());
+        assertThat(processingThreads)
+                .hasSize(2)
+                .last()
+                .isSameAs(bank.uncreditThread)
+                .isNotSameAs(cancellingThread.get());
     }
 
     @Test
@@ -2673,8 +2680,7 @@ class AiServiceToolCompensationTest {
         CancellingBank bank = new CancellingBank();
         ChatMemory memory = MessageWindowChatMemory.withMaxMessages(20);
         List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
-        // everything runs on the calling thread, so the invocation is over once start() returns; the rest of the
-        // response still arrives after the cancellation
+        // The model continues to deliver the response after cancellation.
         MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
                 AiMessage.from("Crediting", List.of(CREDIT, WITHDRAW)), AiMessage.from("done"));
 
@@ -2698,6 +2704,7 @@ class AiServiceToolCompensationTest {
                 .onError(completed::completeExceptionally)
                 .start();
 
+        awaitSingleCompensation(compensatedEvents);
         assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "uncredit:Mario");
         assertThat(compensatedEvents).singleElement().satisfies(event -> {
             assertThat(event.request().name()).isEqualTo("credit");
@@ -2733,6 +2740,7 @@ class AiServiceToolCompensationTest {
                 .onError(ignored -> {})
                 .start();
 
+        awaitSingleCompensation(compensatedEvents);
         assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "uncredit:Mario");
         assertThat(compensatedEvents).hasSize(1);
         assertThat(model.requests()).hasSize(1);
@@ -3058,6 +3066,7 @@ class AiServiceToolCompensationTest {
         bank.release.countDown();
         streamingThread.join(10_000);
 
+        awaitSingleCompensation(compensatedEvents);
         assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "uncredit:Mario");
         assertThat(compensatedEvents).singleElement().satisfies(event -> assertThat(event.reason())
                 .isEqualTo(CompensationReason.INVOCATION_CANCELLED));
@@ -3076,7 +3085,8 @@ class AiServiceToolCompensationTest {
         List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
         List<ToolExecutedEvent> executedEvents = new CopyOnWriteArrayList<>();
         List<String> callbacks = new CopyOnWriteArrayList<>();
-        CountDownLatch responseReceived = new CountDownLatch(1);
+        var responseReceived = new CountDownLatch(1);
+        var resumeProcessing = new CompletableFuture<Void>().orTimeout(10, SECONDS);
         ExecutorService toolExecutor = Executors.newSingleThreadExecutor();
         // withdraw waits for the only thread of the executor, which credit holds
         MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
@@ -3094,8 +3104,11 @@ class AiServiceToolCompensationTest {
                         after -> callbacks.add("after " + after.request().name()))
                 .registerListener((ToolExecutedEventListener) executedEvents::add)
                 .registerListener((ToolCompensatedEventListener) compensatedEvents::add)
-                // fired once the processing of the response has claimed it, before it waits for the running tool
-                .registerListener((AiServiceResponseReceivedListener) event -> responseReceived.countDown())
+                // Cancel after claiming the response but before the runner can store it.
+                .registerListener((AiServiceResponseReceivedListener) event -> {
+                    responseReceived.countDown();
+                    resumeProcessing.join();
+                })
                 .build();
 
         AtomicReference<StreamingHandle> streamingHandle = new AtomicReference<>();
@@ -3115,9 +3128,13 @@ class AiServiceToolCompensationTest {
             // and the only thread of the executor is inside credit, so withdraw is waiting in its queue
             assertThat(bank.started.await(10, SECONDS)).isTrue();
             streamingHandle.get().cancel();
+            resumeProcessing.complete(null);
             bank.release.countDown();
             streamingThread.join(10_000);
+            awaitSingleCompensation(compensatedEvents);
         } finally {
+            resumeProcessing.complete(null);
+            bank.release.countDown();
             toolExecutor.shutdownNow();
         }
 
@@ -3172,6 +3189,11 @@ class AiServiceToolCompensationTest {
                 .start();
 
         assertThat(bank.calls).containsExactly("credit:Mario", "credit finished");
+        // The same queue now holds the skipped dispatch and the cancellation cleanup.
+        while (!queuedTools.isEmpty()) {
+            queuedTools.removeFirst().run();
+        }
+        assertThat(bank.calls).containsExactly("credit:Mario", "credit finished");
         assertThat(memory.messages())
                 .filteredOn(ToolExecutionResultMessage.class::isInstance)
                 .map(ToolExecutionResultMessage.class::cast)
@@ -3208,6 +3230,7 @@ class AiServiceToolCompensationTest {
                 .start();
 
         // credit cancels the invocation while the tools of the round run one after the other: withdraw does not start
+        awaitSingleCompensation(compensatedEvents);
         assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "uncredit:Mario");
         assertThat(compensatedEvents).singleElement().satisfies(event -> {
             assertThat(event.request().name()).isEqualTo("credit");
@@ -3246,6 +3269,8 @@ class AiServiceToolCompensationTest {
         // credit cancels the invocation: withdraw does not start, the results of the round are saved, and nothing more
         // is sent
         assertThat(bank.calls).containsExactly("credit:Mario", "credit finished");
+        await().atMost(10, SECONDS)
+                .until(() -> !toolResultTexts(memory, "withdraw").isEmpty());
         assertThat(toolResultTexts(memory, "credit")).containsExactly("credited");
         assertThat(toolResultTexts(memory, "withdraw")).containsExactly(NOT_EXECUTED_BECAUSE_CANCELLED);
         assertThat(model.requests()).hasSize(1);
@@ -3261,7 +3286,6 @@ class AiServiceToolCompensationTest {
         MemoryCancellingWhileSaving memory = new MemoryCancellingWhileSaving(moment);
         List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
         AtomicInteger cancelledEvents = new AtomicInteger();
-        // everything runs on the calling thread, so the invocation is over once start() returns
         MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
                 AiMessage.from("Crediting", List.of(CREDIT)), AiMessage.from("done"));
 
@@ -3283,6 +3307,7 @@ class AiServiceToolCompensationTest {
                 .onError(completed::completeExceptionally)
                 .start();
 
+        awaitSingleCompensation(compensatedEvents);
         assertThat(bank.calls).containsExactly("credit:Mario", "uncredit:Mario");
         assertThat(compensatedEvents).singleElement().satisfies(event -> {
             assertThat(event.request().name()).isEqualTo("credit");
@@ -3360,6 +3385,7 @@ class AiServiceToolCompensationTest {
                 .start();
 
         // credit cancels the invocation while the round runs, and then its results cannot be saved
+        awaitSingleCompensation(compensatedEvents);
         assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "uncredit:Mario");
         assertThat(compensatedEvents).singleElement().satisfies(event -> assertThat(event.reason())
                 .isEqualTo(CompensationReason.INVOCATION_CANCELLED));
@@ -3397,6 +3423,7 @@ class AiServiceToolCompensationTest {
 
         // credit cancels the invocation while the round runs, so withdraw does not start; the result of credit is
         // saved, and then saving fails
+        awaitSingleCompensation(compensatedEvents);
         assertThat(bank.calls).containsExactly("credit:Mario", "credit finished", "uncredit:Mario");
         assertThat(compensatedEvents).singleElement().satisfies(event -> assertThat(event.reason())
                 .isEqualTo(CompensationReason.INVOCATION_CANCELLED));
@@ -3409,19 +3436,22 @@ class AiServiceToolCompensationTest {
         assertThat(model.requests()).hasSize(1);
     }
 
-    @Test
-    void token_stream_cancel_should_roll_back_on_the_calling_thread_when_the_complete_response_processing_executor_rejects_the_rollback() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void token_stream_rolls_back_off_the_canceling_thread_when_the_processor_runs_inline_or_rejects_cleanup(
+            boolean rejectsCleanup) {
 
         Bank bank = new Bank();
         List<ToolCompensatedEvent> compensatedEvents = new CopyOnWriteArrayList<>();
         MockStreamingChatModel model = MockStreamingChatModel.thatResponds(
                 AiMessage.from(CREDIT), AiMessage.from("Withdrawing", List.of(WITHDRAW)));
 
-        // the processing of the first response runs, the rollback is rejected
+        var cancelingThread = new AtomicReference<Thread>();
+        Executor processor = rejectsCleanup ? new ExecutorRejectingAfter(1) : Runnable::run;
         TokenStream tokenStream = tokenStream(
                 model,
                 bank,
-                new ExecutorRejectingAfter(1),
+                processor,
                 context -> context.eventListenerRegistrar.register(
                         (ToolCompensatedEventListener) compensatedEvents::add));
 
@@ -3429,6 +3459,7 @@ class AiServiceToolCompensationTest {
         tokenStream
                 .onPartialResponseWithContext((partialResponse, context) -> {
                     try {
+                        cancelingThread.set(Thread.currentThread());
                         context.streamingHandle().cancel();
                         cancelFailure.complete(null);
                     } catch (RuntimeException e) {
@@ -3439,7 +3470,8 @@ class AiServiceToolCompensationTest {
                 .start();
 
         assertThat(cancelFailure).succeedsWithin(10, SECONDS).isNull();
-        // the rejected rollback runs on the thread that cancels
+        awaitSingleCompensation(compensatedEvents);
+        assertThat(bank.uncreditThread).isNotSameAs(cancelingThread.get());
         assertThat(bank.calls).containsExactly("credit:Mario", "uncredit:Mario");
         assertThat(compensatedEvents).singleElement().satisfies(event -> assertThat(event.reason())
                 .isEqualTo(CompensationReason.INVOCATION_CANCELLED));
@@ -3476,8 +3508,8 @@ class AiServiceToolCompensationTest {
                 .onError(ignored -> {})
                 .start();
 
-        // no tool was running, so the rollback ran on the thread that cancelled, before cancel() returned
         assertThat(cancelFailure).succeedsWithin(10, SECONDS).isNull();
+        awaitSingleCompensation(compensatedEvents);
         assertThat(bank.calls).containsExactly("credit:Mario", "uncredit:Mario");
         // the failed rewrite is logged, and the event is fired anyway
         assertThat(toolResultTexts(memory, "credit")).containsExactly("credited");
@@ -3723,12 +3755,11 @@ class AiServiceToolCompensationTest {
                 .build());
     }
 
-    private static List<String> toolResultTexts(ChatMemory memory, String toolName) {
-        return memory.messages().stream()
-                .filter(message -> message instanceof ToolExecutionResultMessage result
-                        && Objects.equals(result.toolName(), toolName))
-                .map(message -> ((ToolExecutionResultMessage) message).text())
-                .toList();
+    private static void awaitSingleCompensation(List<ToolCompensatedEvent> events) {
+        await().pollInterval(Duration.ofMillis(20))
+                .during(Duration.ofMillis(200))
+                .atMost(10, SECONDS)
+                .untilAsserted(() -> assertThat(events).hasSize(1));
     }
 
     static class StringCollector implements Flow.Subscriber<String> {

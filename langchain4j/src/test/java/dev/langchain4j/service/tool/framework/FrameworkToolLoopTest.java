@@ -484,6 +484,8 @@ class FrameworkToolLoopTest {
     @Test
     void canceling_a_claimed_resume_during_the_approved_transfer_stores_each_result_once() {
         var serviceContext = createFrameworkServiceContext();
+        // Finish lookup before the transfer starts and cancels the invocation.
+        serviceContext.toolService.executeToolsConcurrently(Runnable::run);
         var request = suspend(serviceContext.toolService, context(false, true));
         var chatMemory = suspendedConversation(request);
         var response = request.approveAll();

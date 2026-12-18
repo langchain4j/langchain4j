@@ -115,7 +115,8 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
     Optional<ToolCallApprover> toolCallApprover();
 
     /**
-     * Returns whether the service explicitly enables tool approval.
+     * Returns whether the service explicitly enables tool approval. This is the flag as it was set, which does not
+     * count a policy or an approver. Use {@link #isToolApprovalEnabled()} to find out whether a run can suspend.
      *
      * @since 1.26.0
      */
@@ -123,6 +124,8 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
 
     /**
      * Returns whether this service can suspend, including through a policy or an approver.
+     * It does not count tools that require approval, which only the tool service knows: for a service that has
+     * such tools, enable approval explicitly.
      *
      * @since 1.26.0
      */
@@ -187,10 +190,14 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
         ToolCallPolicy toolCallPolicy;
         ToolCallApprover toolCallApprover;
         boolean toolApprovalEnabled;
-        AiServiceListenerRegistrar eventListenerRegistrar = AiServiceListenerRegistrar.newInstance();
+        AiServiceListenerRegistrar eventListenerRegistrar;
         ToolGuardrailService toolGuardrailService;
 
-        private Builder() {}
+        private Builder() {
+            // Only a new builder needs a registrar. A copy takes the one of its source, and creating another
+            // would load the registrar providers and register the observability listeners on it for nothing.
+            this.eventListenerRegistrar = AiServiceListenerRegistrar.newInstance();
+        }
 
         private Builder(ToolLoopConfig source) {
             this.maxToolCallingRoundTrips = source.maxToolCallingRoundTrips();

@@ -117,7 +117,12 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
 
     /**
      * Returns the user message to send in follow-up requests when it differs from the one in chat memory.
-     * If absent, the runner uses the messages from memory as they are.
+     * If absent, the runner uses the messages from memory as they are. It applies only with a chat memory.
+     * <p>
+     * The runner finds the stored turn again, for example to answer its tool calls when the invocation is canceled,
+     * through {@link InvocationContext#originalUserMessage()}. It must be the message that the chat memory holds.
+     * Without it, a cancellation still rolls the tools back, but the runner cannot identify the turn: it logs a
+     * warning and leaves the chat memory unchanged, so the stored tool calls stay without results.
      *
      * @since 1.26.0
      */
@@ -131,8 +136,8 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
     ChatRequestParameters parameters();
 
     /**
-     * Returns the resolver for this run. Empty when reusing tools or for a request from the deprecated
-     * {@code ToolService} bridge, which carries its own tools.
+     * Returns the resolver for this run. Empty when reusing tools or when the request carries its own tools,
+     * which only the internal and deprecated framework APIs set.
      *
      * @since 1.26.0
      */
@@ -146,9 +151,9 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
     Optional<ToolLoopResult> reusingToolsOf();
 
     /**
-     * Returns the dynamic providers supplied separately. Empty when reusing tools or for a request from the
-     * deprecated {@code ToolService} bridge. In those cases the runner refreshes the providers of the reused
-     * or bridge tools between rounds.
+     * Returns the dynamic providers supplied separately. Empty when reusing tools or when the request carries its
+     * own tools, which only the internal and deprecated framework APIs set. In those cases the runner refreshes
+     * the providers of the reused or carried tools between rounds.
      *
      * @since 1.26.0
      */
@@ -221,7 +226,21 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
      * @since 1.26.0
      */
     default Builder toBuilder() {
-        return new Builder(this);
+        return toBuilder(config());
+    }
+
+    /**
+     * Copies this request with different service settings for this run. All other inputs,
+     * including cancellation and any input that an internal or deprecated framework API set, are retained.
+     * The replacement must be compatible with the guardrails bound to prepared or reused tools.
+     * The builder validates these constraints when built.
+     *
+     * @param config the settings for the copy
+     * @return an independent builder
+     * @since 1.26.0
+     */
+    default Builder toBuilder(ToolLoopConfig config) {
+        return new Builder(this, config);
     }
 
     /**
@@ -248,6 +267,8 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         ChatRequestParameters parameters;
         StaticToolResolver staticToolResolver;
         InitialTools preparedTools;
+        private final boolean guardrailServiceChanged;
+        StreamingOptions streamingOptions;
         UnmarkedSuspension claimedSuspension;
         ToolLoopResult reusingToolsOf;
         List<ToolProvider> dynamicToolProviders = List.of();
@@ -261,10 +282,11 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
 
         private Builder(ToolLoopConfig config) {
             this.config = config;
+            this.guardrailServiceChanged = false;
         }
 
-        private Builder(ToolLoopRequest source) {
-            this.config = source.config();
+        private Builder(ToolLoopRequest source, ToolLoopConfig config) {
+            this.config = config;
             this.invocationContext = source.invocationContext();
             this.modelInvoker = source.modelInvoker();
             this.executionProfile = source.executionProfile();
@@ -279,7 +301,11 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
                     .filter(resolver -> resolver != NO_TOOLS)
                     .orElse(null);
             var request = (DefaultToolLoopRequest) source;
+            this.streamingOptions = request.streamingOptions().orElse(null);
             this.preparedTools = request.preparedTools().orElse(null);
+            this.guardrailServiceChanged = (config != null)
+                    && (source.config().toolGuardrailService().orElse(null)
+                            != config.toolGuardrailService().orElse(null));
             this.claimedSuspension = request.claimedSuspension().orElse(null);
             this.reusingToolsOf = source.reusingToolsOf().orElse(null);
             this.dynamicToolProviders = source.dynamicToolProviders();
@@ -392,7 +418,10 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         /**
          * Replaces the last user message in follow-up requests built from chat memory, leaving memory
          * unchanged. Use this to send retrieved content while storing only the original user message.
-         * Pass {@code null} to use the message in memory.
+         * Pass {@code null} to use the message in memory. It has no effect without a chat memory.
+         * <p>
+         * Set {@link InvocationContext#originalUserMessage()} to the message that the chat memory holds. The runner
+         * needs it to find the stored turn after a cancellation, see {@link ToolLoopRequest#userMessageForModel()}.
          *
          * @since 1.26.0
          */
@@ -424,7 +453,9 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         }
 
         /**
-         * Reuses the tools available at the start of a previous run, excluding tools later discovered by search.
+         * Reuses the initial tools of a run in the same invocation, excluding tools later discovered by search.
+         * The invocation ID must match. Without an ID, use the same invocation context instance.
+         * Reprompts share the turn's policy counts. A new invocation must resolve its own tools.
          * The run keeps refreshing the previous run's dynamic tool providers and uses its tool search.
          * The configuration's tool search strategy does not apply.
          * Requires the same tool guardrail service instance as the run that produced the result,
@@ -552,8 +583,13 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
             }
             if (preparedTools != null) {
                 ensureTrue(
-                        firstRequest == null,
-                        bridgeMessage.formatted("carries its tools and requires firstResponse or resume"));
+                        (firstRequest == null) || (streamingOptions != null),
+                        bridgeMessage.formatted(
+                                "with prepared tools requires firstResponse or resume unless streaming options allow firstRequest"));
+                ensureTrue(
+                        !guardrailServiceChanged
+                                || preparedTools.acceptsGuardrailService(config.toolGuardrailService()),
+                        "Prepared tools require the same tool guardrail service instance");
                 ensureTrue(
                         staticToolResolver == null,
                         bridgeMessage.formatted("carries its tools and cannot specify staticToolResolver"));
@@ -576,10 +612,13 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
                     "chatMemory and reusingToolsOf are mutually exclusive");
 
             if (reusingToolsOf != null) {
-                var initialTools = RunnerResult.initialToolsOf(reusingToolsOf)
+                var source = ToolLoopContexts.of(reusingToolsOf)
                         .orElseThrow(() -> illegalArgument("reusingToolsOf requires a result produced by the runner"));
                 ensureTrue(
-                        initialTools.acceptsGuardrailService(config.toolGuardrailService()),
+                        source.belongsTo(ensureNotNull(invocationContext, "invocationContext")),
+                        "reusingToolsOf requires a result from the same invocation");
+                ensureTrue(
+                        source.initialTools().acceptsGuardrailService(config.toolGuardrailService()),
                         "reusingToolsOf requires the same tool guardrail service instance as the run it reuses");
             }
 
@@ -637,6 +676,7 @@ record DefaultToolLoopRequest(
         ChatRequestParameters parameters,
         Optional<StaticToolResolver> staticToolResolver,
         Optional<InitialTools> preparedTools,
+        Optional<StreamingOptions> streamingOptions,
         Optional<UnmarkedSuspension> claimedSuspension,
         Optional<ToolLoopResult> reusingToolsOf,
         List<ToolProvider> dynamicToolProviders,
@@ -666,6 +706,7 @@ record DefaultToolLoopRequest(
                 builder.invocationParameters(),
                 builder.effectiveStaticToolResolver(),
                 Optional.ofNullable(builder.preparedTools),
+                Optional.ofNullable(builder.streamingOptions),
                 Optional.ofNullable(builder.claimedSuspension),
                 Optional.ofNullable(builder.reusingToolsOf),
                 List.copyOf(builder.dynamicToolProviders),

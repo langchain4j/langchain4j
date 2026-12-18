@@ -25,6 +25,7 @@ import dev.langchain4j.service.guardrail.GuardedToolExecution;
 import dev.langchain4j.service.guardrail.GuardedToolInput;
 import dev.langchain4j.service.guardrail.ToolGuardrailSteps;
 import dev.langchain4j.service.guardrail.ToolGuardrailStage;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -312,9 +313,12 @@ public final class ToolExecutionRound {
                 });
             } catch (VirtualMachineError e) {
                 throw e;
-            } catch (RuntimeException | Error rejected) {
-                claimed.error = rejected;
-                throw rejected;
+            } catch (Throwable rejected) {
+                restoreInterruptIfInterrupted(rejected);
+                if (taken.compareAndSet(false, true)) {
+                    claimed.error = rejected;
+                    execution.completeExceptionally(rejected);
+                }
             }
             if (cancellation != null) {
                 // an executor may never run a queued task (one that is shut down, for example), and what waits for
@@ -383,7 +387,14 @@ public final class ToolExecutionRound {
         var execution = ready.thenCompose(ignored -> action.get());
         propagateCancellation(cancellation, ready);
         if (!ready.isDone()) {
-            executor.execute(() -> ready.complete(null));
+            try {
+                executor.execute(() -> ready.complete(null));
+            } catch (VirtualMachineError fatal) {
+                throw fatal;
+            } catch (Throwable rejected) {
+                restoreInterruptIfInterrupted(rejected);
+                ready.completeExceptionally(rejected);
+            }
         }
         return execution;
     }
@@ -459,10 +470,9 @@ public final class ToolExecutionRound {
             List<ToolService.CompensableToolExecution> compensableExecutions,
             ChatMemory chatMemory,
             List<ChatMessage> messages) {
-        recordMissingCallsAndReportFailedRound(callsInHistory);
-        toolService.failRoundBeforeRethrow(
-                this,
-                settled(calls()),
+        var positions = IntStream.range(0, callsInHistory.size()).boxed().toList();
+        failSettledRound(
+                settleFailedCalls(callsInHistory, positions, null),
                 !callsInHistory.isEmpty(),
                 errorToRethrow,
                 compensableExecutions,
@@ -471,47 +481,80 @@ public final class ToolExecutionRound {
     }
 
     /**
-     * Asynchronous counterpart of {@link #failBeforeRethrow} for a round whose started calls have settled.
-     * Completes after rollback notifications and asynchronous memory writes. Cleanup failures are suppressed
-     * on the original error, which the caller propagates.
+     * Matches settled executions and unstarted calls to the final response in provider order.
+     * An empty request list keeps the original requests when the response is missing or invalid.
      *
      * @since 1.26.0
      */
     @Internal
-    public CompletableFuture<Void> failBeforeRethrowAsync(
-            List<ToolExecutionRequest> callsInHistory,
+    public Outcome settleFailedCalls(
+            List<ToolExecutionRequest> stored, List<Integer> positions, @Nullable Outcome executed) {
+        // A policy can reserve every position before execution. A sequential failure may still
+        // leave later decisions without their result, even when the call count matches.
+        if ((executed != null) && (callsOf(executed).size() == stored.size())
+                && callsOf(executed).stream().allMatch(call -> call.result() != null)) {
+            return executed;
+        }
+        if (stored.isEmpty()) {
+            return buildSettledOutcome();
+        }
+        for (int i = 0; i < stored.size(); i++) {
+            int position = positions.get(i);
+            callsByIndex.putIfAbsent(position, new Call(position, stored.get(i)));
+        }
+        var ordered = calls();
+        for (var call : ordered) {
+            if (isNotRun(call) && (call.execution == null)) {
+                recordNotRun(call);
+            }
+        }
+        // A call that was skipped on cancellation is not in the ordered calls, so match by position, not by index.
+        var storedByPosition = new HashMap<Integer, ToolExecutionRequest>();
+        for (int i = 0; i < stored.size(); i++) {
+            storedByPosition.put(positions.get(i), stored.get(i));
+        }
+        var storedInOrder = ordered.stream()
+                .map(call -> storedByPosition.getOrDefault(call.index(), call.request()))
+                .toList();
+        return reportedAs(settled(ordered), ordered.stream().map(Call::request).toList(), storedInOrder);
+    }
+
+    /**
+     * Reports the correlated calls, rolls back and answers stored requests before propagating the error.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public void failSettledRound(
+            Outcome outcome,
+            boolean responseInHistory,
+            Throwable error,
+            @Nullable List<ToolService.CompensableToolExecution> compensableExecutions,
+            @Nullable ChatMemory chatMemory,
+            List<ChatMessage> messages) {
+        ToolService.fireEventsOfFailedRound(invocationContext, this, listenerRegistrar, outcome);
+        toolService.failRoundBeforeRethrow(
+                this, outcome, responseInHistory, error, compensableExecutions, chatMemory, messages);
+    }
+
+    /**
+     * Asynchronous counterpart of {@link #failSettledRound}. Completes after rollback and memory writes.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public CompletableFuture<Void> failSettledRoundAsync(
+            Outcome outcome,
+            boolean responseInHistory,
             Throwable error,
             @Nullable List<ToolService.CompensableToolExecution> compensableExecutions,
             @Nullable ChatMemory chatMemory,
             List<ChatMessage> messages) {
         return failOnThrow(() -> {
-            recordMissingCallsAndReportFailedRound(callsInHistory);
+            ToolService.fireEventsOfFailedRound(invocationContext, this, listenerRegistrar, outcome);
             return toolService.failRoundBeforeRethrowAsync(
-                    this,
-                    settled(calls()),
-                    !callsInHistory.isEmpty(),
-                    error,
-                    compensableExecutions,
-                    chatMemory,
-                    messages);
+                    this, outcome, responseInHistory, error, compensableExecutions, chatMemory, messages);
         });
-    }
-
-    private void recordMissingCallsAndReportFailedRound(List<ToolExecutionRequest> callsInHistory) {
-        if (callsByIndex.size() < callsInHistory.size()) {
-            // An observer or a preceding sequential call may have stopped these calls before they started.
-            for (int i = 0; i < callsInHistory.size(); i++) {
-                callsByIndex.putIfAbsent(i, new Call(i, callsInHistory.get(i)));
-            }
-        }
-        if (!callsInHistory.isEmpty()) {
-            // a call denied or rejected before the round ran keeps the result it was decided with, also when the
-            // round failed before it reached the call
-            calls().stream()
-                    .filter(call -> isNotRun(call) && (call.execution == null))
-                    .forEach(this::recordNotRun);
-        }
-        ToolService.fireEventsOfFailedRound(invocationContext, this, listenerRegistrar);
     }
 
     AiServiceListenerRegistrar listenerRegistrar() {
@@ -806,10 +849,13 @@ public final class ToolExecutionRound {
                     });
                 });
             });
+        } catch (VirtualMachineError fatal) {
+            throw fatal;
         } catch (Throwable rejected) {
             restoreInterruptIfInterrupted(rejected);
-            result.completeExceptionally(rejected);
-            return result;
+            if (claimed.compareAndSet(false, true)) {
+                result.completeExceptionally(rejected);
+            }
         }
         if (cancellation != null) {
             cancellation.whenComplete((ignored, error) -> {

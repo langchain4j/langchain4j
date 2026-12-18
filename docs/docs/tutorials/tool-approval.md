@@ -326,12 +326,13 @@ fails or the application stops during it. Two resumes of the same suspension at 
 With several instances of your application sharing a chat memory store, make sure the resumes of one conversation go
 to one instance at a time, for example with sticky sessions or a lock in your application.
 
-If a resume fails or is cancelled before the results of the suspended calls are stored (for example because the client
-went away), each call without a result gets "The call was not completed: the invocation failed or was cancelled" as
-its result in the chat memory, so that the conversation can go on with a new message. A tool error that ends the
-resume is handled as in any other call: see
-[When a Tool Error Ends the Call](/tutorials/tools#when-a-tool-error-ends-the-call). If the application stops during the resume, the calls stay without results:
-remove the LLM response with the calls from the chat memory, as shown below.
+If a resume fails or you cancel it after the AI Service removes the suspension but before tool execution
+begins, the service stores "The call was not completed: the invocation failed or was cancelled" for each
+unanswered call in chat memory. Once execution begins, [cancellation cleanup](/tutorials/tools#enabling-compensation)
+stores the recorded outcomes even if compensation is disabled. A tool error that ends the resume follows
+the rules in [When a Tool Error Ends the Call](/tutorials/tools#when-a-tool-error-ends-the-call).
+If the application stops during the resume, the calls stay without results. Remove the LLM response
+with the calls from chat memory, as shown below.
 
 What was decided is what runs, also when your application changed in the meantime, for example after a deploy. A resume
 does not ask the tool call policy or the automatic tool call approver again about the calls of the suspended round: the
@@ -2107,6 +2108,11 @@ conflict for the other user (409), the answer (200), and a conflict for the seco
 
 ## Observability
 
+A future or publisher resume has its own listener lifecycle. Canceling it after
+`AiServiceStartedEvent` and before completion or failure produces one `AiServiceCancelledEvent`.
+Canceling during the preliminary suspension check produces neither event. A canceled subscriber
+receives no terminal signal.
+
 Two events report what happens to the tool calls, so that an audit log gets the whole route of each call. Each step that
 decides about a call (the policy, the automatic tool call approver, your application) fires one of them: a
 `ToolCallEscalatedEvent` when it passes the call on to the next, a `ToolCallDecidedEvent` when it settles the call.
@@ -2178,6 +2184,24 @@ All six methods use the tools in the supplied `ToolServiceContext`. For a blocki
 AI Services check for a stale response before preparing that context. A concurrent resume can still
 lose the claim after its providers have run.
 
+The helpers that pass prepared tools or an already claimed suspension to the runner are also deprecated
+for removal. New integrations should supply `staticToolResolver(...)` and `dynamicToolProviders(...)`
+on the request and let the runner claim the suspension. Use `ToolLoopResult.returnBehavior(...)` to
+check a tool's return behavior. For a guardrail reprompt, use `firstResponse(...)` and
+`reusingToolsOf(originalResult)` with the reprompt's messages and no chat memory. Reuse requires
+the same invocation ID, or the same invocation context instance if there is no ID. Reprompts share
+the turn's tool policy counts. Resolve tools again for a new invocation, even with the same memory ID.
+
+If removing the approval marker fails, the runner checks memory before releasing the claim.
+A still-marked suspension remains available for retry. If the store saved the unmarked reply and then
+reported failure, the runner records the calls as incomplete without executing them. The original
+write error still reaches the caller.
+
+For `TokenStream` and publisher resumes, the runner resolves tools under the claim. A stale approval
+fails the preliminary check before providers run. With `TokenStream`, a stale approval and a tool source that
+no longer offers an approved tool both reach `onError` when the stream starts. With `ignoreErrors()`,
+`start()` throws the stale approval error, while a tool-source failure after the claim is logged at WARN.
+
 If your framework already calls `startResume(...)` or `startResumeAsync(...)`, you can still pass the
 unmarked reply, messages and tool context from `ResumeStart` to the corresponding deprecated resume method.
 The runner skips the claim. Your framework stores missing results if the resume fails for a reason
@@ -2195,21 +2219,45 @@ Create the context with `AiServiceContext.create(YourService.class)` and pass it
 Set the decorator before the first invocation. The service reads the field on every call and requires
 a non-null runner.
 While the deprecated methods remain, blocking and future requests carry the tools the service prepared.
-Decorators can change the configuration, model invoker, parameters and messages, or post-process results.
+Use `request.toBuilder(config)` to change the configuration for one run while retaining the prepared
+tools, approval claim, cancellation and streaming options. The builder checks the replacement against
+the tool guardrail service bound to prepared or reused tools. For example, a decorator can change
+the round limit for one request with `request.toBuilder(request.config().toBuilder().maxToolCallingRoundTrips(3).build()).build()`.
+Decorators can also change the model invoker, parameters and messages, or post-process results.
 The service's model invoker follows the invocation's cancellation. A decorator that replaces the cancellation
 must also replace the model invoker. Use the result's `toBuilder()` to preserve the tools for reprompts
-and immediate returns.
+and immediate returns. If you build a new `ReturnedImmediately` result, supply the return behaviors
+for the final round, including tools added by dynamic providers. Unlisted tools default to `TO_LLM`.
 
-Blocking and future calls use the loop settings captured at `build()`. To change those settings,
+If a decorator builds a new completed result from scratch, `TokenStream` and publisher guardrails can
+still validate it, including on resume. Only a retry or reprompt needs the initial request and tools.
+The streaming adapter reuses them from the delegated run. If the decorator skipped the runner entirely
+(for example, on a cache hit), the adapter prepares them from the original invocation on the first retry
+or reprompt.
+
+Blocking, future, `TokenStream` and publisher calls and their output guardrail reprompts use the loop
+settings captured at `build()`. The captured transformer applies to the first request and every
+follow-up. Approval preparation uses the captured policy and approver even when providers return
+no tools. Replacing those settings on the builder or tool service alone has no effect on the built
+service. For both streaming modes, this includes the tool search strategy and
+the tool guardrail service. To change those settings,
 rebuild the service or replace `AiServiceContext.toolLoopConfig` after `build()`. Building again on the
 same context also replaces the configuration for services already built from it.
-Tools, providers and the four tool execution callbacks remain live.
+Tools, providers, the four callbacks of the tool service (before and after a tool execution, a compensable
+execution and a tool error) and the event listener registrar of the context remain live. A registrar that a
+framework installs after `build()` receives the events of the tool loop.
 While the deprecated loop methods remain, blocking and future calls also get tool search and the
 tool guardrail service from the tools `ToolService` prepares on each call. Change those settings
 on `ToolService`. A replacement `toolLoopConfig` must use the same tool guardrail service instance
 as `ToolService` so that guardrail reprompts can reuse the tools.
 
 Tool calls during output guardrail reprompts go directly to the runner and bypass `ToolService` overrides.
+
+The runner runs the tool guardrails only when `ToolLoopConfig.toolGuardrailService` is set, and core sets it for
+every AI Service, so a `ToolServiceContext` that a framework builds never skips the tool guardrails of the AI Service
+(see [Running the tool guardrails in your own tool loop](/tutorials/tool-guardrails#running-the-tool-guardrails-in-your-own-tool-loop)).
+A reprompt that reuses the tools of an earlier run must use the same guardrail service instance as that run (or none,
+if it had none), and it passes no dynamic providers and no chat memory of its own.
 
 A framework that manages individual rounds through `ToolService` still needs to perform the approval steps
 itself. This class is internal (`@Internal`) and can change in any release.

@@ -13,6 +13,7 @@ import static org.awaitility.Awaitility.await;
 
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
@@ -29,9 +30,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
+@Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ToolLoopResumeMemoryTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
     private final ToolLoopRunner runner = ToolLoopRunner.instance();
@@ -190,6 +193,74 @@ class ToolLoopResumeMemoryTest {
         assertThat(model.requests).isEmpty();
     }
 
+    @ParameterizedTest
+    @MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#executionProfiles")
+    void a_lost_replacement_acknowledgment_answers_the_committed_calls_without_executing_them(
+            ToolLoopExecutionProfile profile) {
+        var memory = new ResumeMemory(profile);
+        memory.allowRead.complete(null);
+        memory.allowReplacement.complete(null);
+        var failure = new IllegalArgumentException("acknowledgment lost");
+        memory.afterReplacement = () -> {
+            throw failure;
+        };
+        assertThat(runner.run(buildResumeRequest(memory)))
+                .failsWithin(TIMEOUT)
+                .withThrowableThat()
+                .havingCause()
+                .isSameAs(failure);
+        assertMissingResultStored();
+        assertThat(executions).hasValue(0);
+        assertThat(model.requests).isEmpty();
+    }
+
+    @Test
+    void cancellation_during_a_failed_replacement_repairs_a_consumed_approval() {
+        var memory = new ResumeMemory(ToolLoopExecutionProfile.async());
+        memory.allowRead.complete(null);
+        memory.afterReplacement = () -> {
+            throw new IllegalArgumentException("acknowledgment lost");
+        };
+        var result = runner.run(buildResumeRequest(memory));
+        assertThat(memory.replacing).succeedsWithin(TIMEOUT);
+        cancellation.cancel(false);
+        memory.allowReplacement.complete(null);
+        assertThat(result).isCancelled();
+        await().atMost(TIMEOUT).untilAsserted(this::assertMissingResultStored);
+        assertThat(executions).hasValue(0);
+    }
+
+    @Test
+    void a_failed_replacement_does_not_answer_a_different_turn() {
+        var memory = new ResumeMemory(ToolLoopExecutionProfile.sync());
+        var failure = new IllegalArgumentException("write failed");
+        var later = UserMessage.from("different prompt");
+        memory.afterReplacement = () -> {
+            stored.add(later);
+            throw failure;
+        };
+        assertThat(runner.run(buildResumeRequest(memory)))
+                .failsWithin(TIMEOUT)
+                .withThrowableThat()
+                .havingCause()
+                .isSameAs(failure);
+        assertThat(stored.messages()).hasSize(3).last().isSameAs(later);
+        assertThat(executions).hasValue(0);
+    }
+
+    @Test
+    void cancellation_during_a_rejected_replacement_preserves_the_suspension() {
+        var memory = new ResumeMemory(ToolLoopExecutionProfile.async());
+        memory.allowRead.complete(null);
+        var result = runner.run(buildResumeRequest(memory));
+        assertThat(memory.replacing).succeedsWithin(TIMEOUT);
+        cancellation.cancel(false);
+        memory.allowReplacement.completeExceptionally(new IllegalArgumentException("write failed"));
+        assertThat(result).isCancelled();
+        assertThat(ToolApprovalMarker.suspendedRound(stored.messages())).contains(approval.toolApprovalRequest());
+        assertThat(executions).hasValue(0);
+    }
+
     private void assertMissingResultStored() {
         assertThat(stored.messages())
                 .filteredOn(ToolExecutionResultMessage.class::isInstance)
@@ -226,6 +297,7 @@ class ToolLoopResumeMemoryTest {
 
     private final class ResumeMemory implements ChatMemory {
         private final ToolLoopExecutionProfile profile;
+        private Runnable afterReplacement = () -> {};
         private final AtomicReference<RuntimeException> nextAddFailure = new AtomicReference<>();
         private final CompletableFuture<Void> allowRead = new CompletableFuture<Void>().orTimeout(5, TimeUnit.SECONDS);
         private final CompletableFuture<Thread> replacing = new CompletableFuture<>();
@@ -266,13 +338,14 @@ class ToolLoopResumeMemoryTest {
             assertThat(isAsync()).as("Unexpected set").isFalse();
             replacing.complete(Thread.currentThread());
             stored.set(messages);
+            afterReplacement.run();
         }
 
         @Override
         public CompletableFuture<Void> setAsync(List<ChatMessage> messages) {
             assertThat(isAsync()).as("Unexpected setAsync").isTrue();
             replacing.complete(Thread.currentThread());
-            return allowReplacement.thenRun(() -> stored.set(messages));
+            return allowReplacement.thenRun(() -> stored.set(messages)).thenRun(afterReplacement);
         }
 
         @Override

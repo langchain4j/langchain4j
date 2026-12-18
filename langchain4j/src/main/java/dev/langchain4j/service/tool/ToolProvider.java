@@ -11,6 +11,11 @@ import dev.langchain4j.service.MemoryId;
  * Tools returned in {@link ToolProviderResult} will be included in the request to the LLM.
  * <p>
  * By default, a tool provider is called once at the beginning of an AI service invocation.
+ * For a {@link dev.langchain4j.service.TokenStream}, each start calls the provider on the starting thread.
+ * For a {@link java.util.concurrent.Flow.Publisher}, the initial lookup runs after subscription preparation.
+ * This can be the subscribing thread or the worker completing retrieval, validation or memory access.
+ * If a provider throws a {@link java.util.concurrent.CompletionException} with a cause,
+ * {@code TokenStream} reports the wrapper and the publisher reports the underlying cause.
  * Override {@link #isDynamic()} to return {@code true} if this provider should be re-evaluated
  * before each LLM call in the tool execution loop.
  * A dynamic provider can return different tools based on the current conversation state.

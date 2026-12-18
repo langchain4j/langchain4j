@@ -105,7 +105,7 @@ class FrameworkWholeLoopDelegationTest {
         AiServiceContext context = AiServiceContext.create(Assistant.class);
         ChatMemory memory = createMemoryWithUserMessage();
         MockChatModel frameworkModel = MockChatModel.thatResponds("It was found");
-        List<ChatRequest> frameworkRequests = new CopyOnWriteArrayList<>();
+        var frameworkRequests = new CopyOnWriteArrayList<ChatRequest>();
 
         ToolServiceResult result = context.toolService.executeInferenceAndToolsLoop(
                 context,
@@ -165,7 +165,7 @@ class FrameworkWholeLoopDelegationTest {
                 .toolExecutionErrorHandler(context.toolService.executionErrorHandler())
                 .build());
 
-        CompletableFuture<ChatResponse> answer = new CompletableFuture<>();
+        var answer = new CompletableFuture<ChatResponse>();
         tokenStream
                 .onCompleteResponse(answer::complete)
                 .onError(answer::completeExceptionally)

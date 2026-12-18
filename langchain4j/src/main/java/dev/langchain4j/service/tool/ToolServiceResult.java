@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import dev.langchain4j.Internal;
+import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -14,6 +15,7 @@ import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.service.tool.loop.ToolLoopContexts;
 import dev.langchain4j.service.tool.loop.ToolLoopRequest;
 import dev.langchain4j.service.tool.loop.ToolLoopResult;
+import dev.langchain4j.service.tool.loop.ToolLoopRunner;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import org.jspecify.annotations.Nullable;
 
@@ -30,6 +32,7 @@ public class ToolServiceResult {
     private final ToolApprovalRequest toolApprovalRequest;
     private final List<ToolExecution> lastRoundToolExecutions;
     private final ToolServiceContext toolServiceContext;
+    private final ToolLoopResult.@Nullable ReturnedImmediately immediateResult;
     private final @Nullable RepromptSource repromptSource;
 
     private record RepromptSource(ToolLoopRequest request, ToolLoopResult result) {}
@@ -52,6 +55,7 @@ public class ToolServiceResult {
                 ? copy(builder.lastRoundToolExecutions)
                 : (builder.immediateToolReturn ? copy(this.toolExecutions) : List.of());
         this.toolServiceContext = builder.toolServiceContext;
+        this.immediateResult = builder.immediateResult;
         this.repromptSource = builder.repromptSource;
     }
 
@@ -71,6 +75,7 @@ public class ToolServiceResult {
         this.toolApprovalRequest = null;
         this.lastRoundToolExecutions = List.of();
         this.toolServiceContext = null;
+        this.immediateResult = null;
         this.repromptSource = null;
     }
 
@@ -231,11 +236,29 @@ public class ToolServiceResult {
     }
 
     /**
-     * Builds the request for a guardrail reprompt that reuses the original invocation's tools.
-     * Results built by older integrations have no runner state to reuse.
+     * Uses the runner result's return behavior, falling back to the available tool context for legacy results.
      *
      * @since 1.26.0
      */
+    public ReturnBehavior returnBehavior(String toolName, ToolServiceContext initialTools) {
+        if (immediateResult != null) {
+            return immediateResult.returnBehavior(toolName);
+        }
+        var tools = (toolServiceContext != null) ? toolServiceContext : initialTools;
+        return tools.returnBehavior(toolName);
+    }
+
+    /**
+     * Builds the request for a guardrail reprompt that reuses the original invocation's tools.
+     * Results built by older integrations have no runner state to reuse.
+     *
+     * @deprecated Temporary bridge for legacy results. Use {@link ToolLoopRunner#run} with
+     * {@link ToolLoopRequest.Builder#firstResponse(ChatResponse) firstResponse}
+     * and {@link ToolLoopRequest.Builder#reusingToolsOf(ToolLoopResult) reusingToolsOf}
+     * to reuse the original runner result. This method will be removed when frameworks migrate to the runner.
+     * @since 1.26.0
+     */
+    @Deprecated(since = "1.26.0", forRemoval = true)
     public Optional<ToolLoopRequest> buildRepromptRequest(ChatResponse response, List<ChatMessage> messages) {
         return Optional.ofNullable(repromptSource)
                 .map(source -> ToolLoopContexts.withoutBridgeInputs(source.request())
@@ -266,7 +289,13 @@ public class ToolServiceResult {
         private ToolApprovalRequest toolApprovalRequest;
         private @Nullable List<ToolExecution> lastRoundToolExecutions;
         private ToolServiceContext toolServiceContext;
+        private ToolLoopResult.@Nullable ReturnedImmediately immediateResult;
         private @Nullable RepromptSource repromptSource;
+
+        Builder immediateResult(ToolLoopResult.ReturnedImmediately result) {
+            this.immediateResult = result;
+            return this;
+        }
 
         Builder repromptSource(ToolLoopRequest request, ToolLoopResult result) {
             this.repromptSource = new RepromptSource(request, result);

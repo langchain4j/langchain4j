@@ -14,17 +14,23 @@ import static org.awaitility.Awaitility.await;
 
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolInputGuardrailResult;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.event.CompensationReason;
 import dev.langchain4j.observability.api.listener.AiServiceRequestIssuedListener;
+import dev.langchain4j.observability.api.listener.AiServiceResponseReceivedListener;
 import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.CompensatedToolExecution;
 import dev.langchain4j.service.tool.ToolCompensatingAction;
@@ -45,6 +51,7 @@ import dev.langchain4j.service.tool.policy.ToolCallPolicyResult;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -52,6 +59,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -61,6 +69,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 @ParameterizedClass
 @MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#executionProfiles")
+@Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ToolLoopCancellationTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
@@ -206,6 +215,171 @@ class ToolLoopCancellationTest {
         assertThat(model.requests).isEmpty();
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void cancellation_repair_needs_the_original_user_message_when_the_model_gets_an_augmented_one(boolean hasOriginal) {
+        var previous = UserMessage.from("Earlier");
+        var augmented = UserMessage.from("Weather? [forecast]");
+        var history = MessageWindowChatMemory.withMaxMessages(10);
+        history.add(previous, ANSWER.aiMessage(), USER);
+        config.toolExecutor(Runnable::run);
+        var credit = scriptedTool("credit", (call, id) -> "credited").toBuilder()
+                .compensatingAction(ToolCompensatingAction.from(
+                        execution -> events.add("undo %s".formatted(execution.request().id()))))
+                .build();
+        var invocation = hasOriginal
+                ? model.invocation.toBuilder().originalUserMessage(USER).build()
+                : model.invocation;
+        var request = model.requestBuilder(config.build(), profile)
+                .invocationContext(invocation)
+                .cancellation(cancellation)
+                .chatMemory(history)
+                .userMessageForModel(augmented)
+                .firstRequest(ChatRequest.builder()
+                        .messages(previous, ANSWER.aiMessage(), augmented)
+                        .build())
+                .modelInvoker(input -> {
+                    streaming.complete(input);
+                    return response;
+                })
+                .staticToolResolver(() -> List.of(credit))
+                .observer(new ToolLoopObserver() {
+                    @Override
+                    public void onIntermediateResponse(ChatResponse value) {
+                        cancellation.cancel(false);
+                    }
+                })
+                .build();
+        var result = runner.run(request);
+        var call = toolCall("1", "credit");
+        streaming.join().announce(0, call);
+        response.complete(responseWithToolCalls(call));
+
+        assertRunCanceled(result);
+        // The tool is rolled back either way. Only the repair of the stored turn needs the original message.
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(events).containsExactly("undo 1"));
+        if (hasOriginal) {
+            await().atMost(TIMEOUT).untilAsserted(() -> assertThat(history.messages())
+                    .hasSize(5)
+                    .last()
+                    .isInstanceOfSatisfying(ToolExecutionResultMessage.class, message -> assertThat(message.id())
+                            .isEqualTo("1")));
+        } else {
+            await().during(Duration.ofMillis(300)).atMost(TIMEOUT).untilAsserted(() -> assertThat(history.messages())
+                    .hasSize(4)
+                    .doesNotHaveAnyElementsOfTypes(ToolExecutionResultMessage.class));
+        }
+    }
+
+    @Test
+    void cancellation_answers_a_call_whose_result_cannot_be_converted_and_still_rolls_back() {
+        config.toolExecutor(Runnable::run);
+        var unconvertible = new ScriptedModel.ScriptedTool() {
+            @Override
+            public String execute(ToolExecutionRequest request, Object memoryId) {
+                throw new AssertionError("executeWithContext is overridden");
+            }
+
+            @Override
+            public ToolExecutionResult executeWithContext(ToolExecutionRequest request, InvocationContext context) {
+                return ToolExecutionResult.builder()
+                        .resultTextSupplier(() -> {
+                            throw new IllegalStateException("The result cannot be serialized");
+                        })
+                        .build();
+            }
+        };
+        var credit = scriptedTool("credit", unconvertible).toBuilder()
+                .compensatingAction(ToolCompensatingAction.from(
+                        execution -> events.add("undo %s".formatted(execution.request().id()))))
+                .build();
+        var request = model.requestBuilder(config.build(), profile)
+                .cancellation(cancellation)
+                .chatMemory(memory)
+                .modelInvoker(input -> {
+                    streaming.complete(input);
+                    return response;
+                })
+                .staticToolResolver(() -> List.of(credit))
+                .observer(new ToolLoopObserver() {
+                    @Override
+                    public void onIntermediateResponse(ChatResponse value) {
+                        cancellation.cancel(false);
+                    }
+
+                    @Override
+                    public void onToolCompensated(CompensatedToolExecution execution) {
+                        reported.complete(execution);
+                    }
+                })
+                .build();
+        var result = runner.run(request);
+        var call = toolCall("1", "credit");
+        streaming.join().announce(0, call);
+        response.complete(responseWithToolCalls(call));
+
+        assertRunCanceled(result);
+        assertThat(reported).succeedsWithin(TIMEOUT);
+        assertThat(events).containsExactly("undo 1");
+        assertThat(memory.messages())
+                .last()
+                .isInstanceOfSatisfying(ToolExecutionResultMessage.class, message -> assertThat(message.id())
+                        .isEqualTo("1"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void cancellation_repairs_the_retained_turn_when_a_full_window_returns_copies(boolean eager) {
+        var history = List.<ChatMessage>of(UserMessage.from("earlier"), AiMessage.from("old answer"), USER);
+        var window = MessageWindowChatMemory.withMaxMessages(3);
+        window.add(history);
+        var copies = copyingMemory(window);
+        config.toolExecutor(Runnable::run);
+        var request = cancelableRequestBuilder((call, id) -> "credit")
+                .firstRequest(ChatRequest.builder().messages(history).build())
+                .chatMemory(copies)
+                .observer(new ToolLoopObserver() {
+                    @Override
+                    public void onIntermediateResponse(ChatResponse value) {
+                        cancellation.cancel(false);
+                    }
+                })
+                .build();
+        var result = runner.run(request);
+        var call = toolCall("1", "credit");
+        if (eager) {
+            streaming.orTimeout(5, TimeUnit.SECONDS).join().announce(0, call);
+        }
+        response.complete(responseWithToolCalls(call));
+        assertRunCanceled(result);
+        await().atMost(TIMEOUT).untilAsserted(() -> {
+            assertThat(copies.messages())
+                    .hasSize(3)
+                    .startsWith(USER)
+                    .last()
+                    .isInstanceOfSatisfying(ToolExecutionResultMessage.class, message -> {
+                        if (eager) {
+                            assertThat(message.text()).contains("rolled back");
+                        } else {
+                            assertThat(message).isEqualTo(ToolService.cancelledResultMessage(call));
+                        }
+                    });
+        });
+        assertThat(events).containsExactlyElementsOf(eager ? List.of("undo 1") : List.of());
+    }
+
+    @Test
+    void a_repeated_copied_turn_after_eviction_is_ambiguous() {
+        var earlier = List.<ChatMessage>of(UserMessage.from("older"), AiMessage.from("answer"), USER);
+        var reply = AiMessage.from(toolCall("1", "credit"));
+        var user = USER.toBuilder().build();
+        memory.set(List.of(user, reply, user, reply));
+        var view = new ToolTurnMemory(
+                memory, earlier, Optional.of(reply.toBuilder().build()));
+        assertThat(view.messages()).isEmpty();
+        assertThat(view.storedReplyPosition()).isEmpty();
+    }
+
     @Test
     void cancellation_before_the_run_skips_resolution_and_invocation() {
         cancellation.cancel(false);
@@ -281,6 +455,20 @@ class ToolLoopCancellationTest {
         cancelWithRunningAndQueuedCalls(() -> response.completeExceptionally(new IllegalStateException("model")));
 
         assertThat(response).isCompletedExceptionally();
+        assertThat(events).containsExactly("1", "undo 1");
+        assertThat(model.requests).isEmpty();
+    }
+
+    @Test
+    void cancellation_takes_over_while_a_response_listener_failure_waits_for_running_calls() {
+        var registrar = AiServiceListenerRegistrar.newInstance();
+        registrar.shouldThrowExceptionOnEventError(true);
+        registrar.register((AiServiceResponseReceivedListener) event -> {
+            throw new IllegalArgumentException("listener failed");
+        });
+        config.eventListenerRegistrar(registrar);
+        cancelWithRunningAndQueuedCalls(
+                () -> response.complete(responseWithToolCalls(toolCall("1", "credit"), toolCall("2", "credit"))));
         assertThat(events).containsExactly("1", "undo 1");
         assertThat(model.requests).isEmpty();
     }
@@ -579,6 +767,61 @@ class ToolLoopCancellationTest {
     private String expectedMemoryWriteMethod() {
         // Both failure scenarios have the same rollback contract. Only the profile's memory method differs.
         return (profile == ToolLoopExecutionProfile.async()) ? "addAsync" : "add";
+    }
+
+    /** A chat memory that returns fresh, equal copies of its messages, as a store that deserializes does. */
+    private static ChatMemory copyingMemory(ChatMemory window) {
+        return new ChatMemory() {
+            @Override
+            public Object id() {
+                return window.id();
+            }
+
+            @Override
+            public List<ChatMessage> messages() {
+                return window.messages().stream().map(this::copyMessage).toList();
+            }
+
+            private ChatMessage copyMessage(ChatMessage message) {
+                if (message instanceof AiMessage ai) {
+                    return ai.toBuilder().build();
+                } else if (message instanceof UserMessage user) {
+                    return user.toBuilder().build();
+                } else {
+                    return ((ToolExecutionResultMessage) message).toBuilder().build();
+                }
+            }
+
+            @Override
+            public CompletableFuture<List<ChatMessage>> messagesAsync() {
+                return CompletableFuture.completedFuture(messages());
+            }
+
+            @Override
+            public void add(ChatMessage message) {
+                window.add(message);
+            }
+
+            @Override
+            public CompletableFuture<Void> addAsync(List<ChatMessage> messages) {
+                return window.addAsync(messages);
+            }
+
+            @Override
+            public void set(Iterable<ChatMessage> messages) {
+                window.set(messages);
+            }
+
+            @Override
+            public CompletableFuture<Void> setAsync(List<ChatMessage> messages) {
+                return window.setAsync(messages);
+            }
+
+            @Override
+            public void clear() {
+                window.clear();
+            }
+        };
     }
 
     private ChatMemory failingCancellationMemory(Consumer<String> onCanceledWrite) {

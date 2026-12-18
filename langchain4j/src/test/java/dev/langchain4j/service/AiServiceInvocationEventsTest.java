@@ -820,8 +820,9 @@ class AiServiceInvocationEventsTest {
 
     @Test
     void should_fire_one_terminal_event_when_token_stream_is_cancelled_between_tool_rounds() throws Exception {
+        var tools = new Tools();
         StreamingAssistant assistant = AiServices.builder(StreamingAssistant.class)
-                .streamingChatModel(MockStreamingChatModel.thatResponds(
+                .streamingChatModel(streamingOnCallingThread(MockStreamingChatModel.thatResponds(
                         AiMessage.from(
                                 "Checking",
                                 List.of(ToolExecutionRequest.builder()
@@ -829,23 +830,27 @@ class AiServiceInvocationEventsTest {
                                         .name("succeed")
                                         .arguments("{}")
                                         .build())),
-                        AiMessage.from("Done")))
-                .tools(new Tools())
+                        AiMessage.from("Done"))))
+                .tools(tools)
                 .registerListeners(listeners())
                 .build();
         AtomicReference<StreamingHandle> firstRoundHandle = new AtomicReference<>();
-        CountDownLatch toolExecuted = new CountDownLatch(1);
+        var canceled = new CountDownLatch(1);
+        var afterCallbacks = new AtomicInteger();
 
         assistant
                 .chat("Hello")
                 .onPartialResponseWithContext(
                         (partialResponse, context) -> firstRoundHandle.compareAndSet(null, context.streamingHandle()))
                 .beforeToolExecution(beforeToolExecution -> firstRoundHandle.get().cancel())
-                .onToolExecuted(toolExecution -> toolExecuted.countDown())
+                .onToolExecuted(toolExecution -> afterCallbacks.incrementAndGet())
+                .onCancelled(canceled::countDown)
                 .onError(error -> {})
                 .start();
 
-        assertThat(toolExecuted.await(5, SECONDS)).isTrue();
+        assertThat(canceled.await(5, SECONDS)).isTrue();
+        assertThat(tools.successfulCalls).hasValue(0);
+        assertThat(afterCallbacks).hasValue(0);
         assertSingleTerminalEvent(AiServiceCancelledEvent.class);
     }
 
@@ -3469,8 +3474,11 @@ class AiServiceInvocationEventsTest {
 
     static class Tools {
 
+        private final AtomicInteger successfulCalls = new AtomicInteger();
+
         @Tool
         String succeed() {
+            successfulCalls.incrementAndGet();
             return "ok";
         }
 

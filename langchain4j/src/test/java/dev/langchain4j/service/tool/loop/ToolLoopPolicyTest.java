@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -46,6 +47,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 @ParameterizedClass
 @MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#executionProfiles")
+@Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ToolLoopPolicyTest {
 
     @Parameter
@@ -231,6 +233,38 @@ class ToolLoopPolicyTest {
         assertThat(result).isInstanceOf(ToolLoopResult.Suspended.class);
         assertThat(reviewed)
                 .containsExactly(ToolCallPolicyRequests.userMessageForReview(original, documents, template));
+    }
+
+    @Test
+    void reprompts_share_the_original_invocation_limit_but_a_new_invocation_starts_fresh() {
+        var settings = config.toolCallPolicy(ToolCallPolicy.limitCalls("weather", 1, "limit reached"))
+                .build();
+        var model = new ScriptedModel(first, ANSWER, ANSWER);
+        var request =
+                model.requestBuilder(settings, profile).methodKey("forecast").build();
+        var original = (ToolLoopResult.Completed) runner.run(request).join();
+        assertThat(original.toolExecutions()).hasSize(1);
+        var retry = request.toBuilder()
+                .firstRequest(null)
+                .firstResponse(responseWithToolCalls(toolCall("2", "weather")))
+                .messages(List.of(USER))
+                .staticToolResolver(null)
+                .reusingToolsOf(original.toBuilder().build())
+                .build();
+        assertThat(runner.run(retry).join().toolExecutions()).isEmpty();
+        assertThat(model.requests)
+                .hasSize(3)
+                .last()
+                .satisfies(input -> assertThat(input.messages())
+                        .last()
+                        .isInstanceOfSatisfying(
+                                ToolExecutionResultMessage.class,
+                                message -> assertThat(message.text()).isEqualTo("limit reached")));
+        var fresh = new ScriptedModel(first, ANSWER)
+                .requestBuilder(settings, profile)
+                .methodKey("forecast")
+                .build();
+        assertThat(runner.run(fresh).join().toolExecutions()).hasSize(1);
     }
 
     @Test

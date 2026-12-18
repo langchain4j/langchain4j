@@ -45,6 +45,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
@@ -55,6 +56,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 @Isolated
 @ParameterizedClass
 @MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#executionProfiles")
+@Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ToolLoopExecutionProfileTest {
 
     @Parameter
@@ -238,6 +240,74 @@ class ToolLoopExecutionProfileTest {
         assertThat(decisions).containsExactly("policy", "approver");
     }
 
+    /** Validates a tool input in the way that the profile is expected to ask for, and records that it did. */
+    private static final class RecordingInputGuardrail implements ToolInputGuardrail {
+        private final List<String> validations;
+        private final boolean expectsAsync;
+        private final CompletableFuture<Thread> started;
+        private final CompletableFuture<ToolInputGuardrailResult> result;
+
+        private RecordingInputGuardrail(
+                List<String> validations,
+                boolean expectsAsync,
+                CompletableFuture<Thread> started,
+                CompletableFuture<ToolInputGuardrailResult> result) {
+            this.validations = validations;
+            this.expectsAsync = expectsAsync;
+            this.started = started;
+            this.result = result;
+        }
+
+        @Override
+        public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
+            assertThat(expectsAsync).as("Unexpected input validate").isFalse();
+            validations.add("input");
+            return successWith("{\"city\":\"Boston\"}");
+        }
+
+        @Override
+        public CompletableFuture<ToolInputGuardrailResult> validateAsync(ToolInputGuardrailRequest request) {
+            assertThat(expectsAsync).as("Unexpected input validateAsync").isTrue();
+            validations.add("input");
+            started.complete(Thread.currentThread());
+            return result;
+        }
+    }
+
+    /** Validates a tool output in the way that the profile is expected to ask for, and records that it did. */
+    private static final class RecordingOutputGuardrail implements ToolOutputGuardrail {
+        private final List<String> validations;
+        private final boolean expectsAsync;
+        private final CompletableFuture<Thread> started;
+        private final CompletableFuture<ToolOutputGuardrailResult> result;
+
+        private RecordingOutputGuardrail(
+                List<String> validations,
+                boolean expectsAsync,
+                CompletableFuture<Thread> started,
+                CompletableFuture<ToolOutputGuardrailResult> result) {
+            this.validations = validations;
+            this.expectsAsync = expectsAsync;
+            this.started = started;
+            this.result = result;
+        }
+
+        @Override
+        public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+            assertThat(expectsAsync).as("Unexpected output validate").isFalse();
+            validations.add("output");
+            return successWith("sanitized");
+        }
+
+        @Override
+        public CompletableFuture<ToolOutputGuardrailResult> validateAsync(ToolOutputGuardrailRequest request) {
+            assertThat(expectsAsync).as("Unexpected output validateAsync").isTrue();
+            validations.add("output");
+            started.complete(Thread.currentThread());
+            return result;
+        }
+    }
+
     @ParameterizedTest
     @EnumSource
     void input_guardrails_follow_decisions_when_present_and_output_guardrails_follow_tools(Decision decision) {
@@ -249,40 +319,8 @@ class ToolLoopExecutionProfileTest {
         var inputStarted = new CompletableFuture<Thread>();
         var outputStarted = new CompletableFuture<Thread>();
         var validations = new ArrayList<String>();
-        var input = new ToolInputGuardrail() {
-            @Override
-            public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
-                assertThat(usesAsyncInput).as("Unexpected input validate").isFalse();
-                validations.add("input");
-                return successWith("{\"city\":\"Boston\"}");
-            }
-
-            @Override
-            public CompletableFuture<ToolInputGuardrailResult> validateAsync(ToolInputGuardrailRequest request) {
-                assertThat(usesAsyncInput).as("Unexpected input validateAsync").isTrue();
-                validations.add("input");
-                inputStarted.complete(Thread.currentThread());
-                return inputResult;
-            }
-        };
-        var output = new ToolOutputGuardrail() {
-            @Override
-            public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
-                assertThat(usesAsyncOutput).as("Unexpected output validate").isFalse();
-                validations.add("output");
-                return successWith("sanitized");
-            }
-
-            @Override
-            public CompletableFuture<ToolOutputGuardrailResult> validateAsync(ToolOutputGuardrailRequest request) {
-                assertThat(usesAsyncOutput)
-                        .as("Unexpected output validateAsync")
-                        .isTrue();
-                validations.add("output");
-                outputStarted.complete(Thread.currentThread());
-                return outputResult;
-            }
-        };
+        var input = new RecordingInputGuardrail(validations, usesAsyncInput, inputStarted, inputResult);
+        var output = new RecordingOutputGuardrail(validations, usesAsyncOutput, outputStarted, outputResult);
         var weather = scriptedTool("weather", (call, id) -> {
                     validations.add(call.arguments());
                     return "rain";

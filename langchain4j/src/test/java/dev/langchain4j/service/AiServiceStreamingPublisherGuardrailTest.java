@@ -11,11 +11,13 @@ import dev.langchain4j.guardrail.OutputGuardrailResult;
 import dev.langchain4j.service.AiServiceStreamingEvent.FinalResponseEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.IntermediateResponseEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.PartialResponseEvent;
+import dev.langchain4j.observability.api.listener.AiServiceErrorListener;
 import dev.langchain4j.service.guardrail.OutputGuardrails;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
@@ -45,6 +47,11 @@ class AiServiceStreamingPublisherGuardrailTest {
 
     interface FatalEventStreamer {
         @OutputGuardrails(FatalOutputGuardrail.class)
+        Flow.Publisher<AiServiceStreamingEvent> chat(String message);
+    }
+
+    interface IncompatibleResultEventStreamer {
+        @OutputGuardrails(IncompatibleResultOutputGuardrail.class)
         Flow.Publisher<AiServiceStreamingEvent> chat(String message);
     }
 
@@ -86,6 +93,19 @@ class AiServiceStreamingPublisherGuardrailTest {
         @Override
         public OutputGuardrailResult validate(AiMessage responseFromLLM) {
             return fatal("output rejected");
+        }
+
+        @Override
+        public CompletableFuture<OutputGuardrailResult> validateAsync(OutputGuardrailRequest request) {
+            return CompletableFuture.completedFuture(validate(request));
+        }
+    }
+
+    /** Returns a value that is not a {@code ChatResponse}, which a publisher cannot deliver as the answer. */
+    public static class IncompatibleResultOutputGuardrail implements OutputGuardrail {
+        @Override
+        public OutputGuardrailResult validate(AiMessage responseFromLLM) {
+            return successWithResult("Approved");
         }
 
         @Override
@@ -145,6 +165,24 @@ class AiServiceStreamingPublisherGuardrailTest {
         // are emitted.
         assertThat(collected.items).noneMatch(e -> e instanceof FinalResponseEvent);
         assertThat(collected.items).noneMatch(e -> e instanceof PartialResponseEvent);
+    }
+
+    @Test
+    void a_guardrail_result_that_is_not_a_chat_response_ends_the_stream_with_a_class_cast_exception()
+            throws Exception {
+        MockStreamingChatModel model = MockStreamingChatModel.thatResponds(AiMessage.from("Hello"));
+        var errors = new CopyOnWriteArrayList<Throwable>();
+
+        IncompatibleResultEventStreamer assistant = AiServices.builder(IncompatibleResultEventStreamer.class)
+                .streamingChatModel(model)
+                .registerListener((AiServiceErrorListener) event -> errors.add(event.error()))
+                .build();
+
+        Collected collected = collect(assistant.chat("Hi"));
+
+        assertThat(collected.error).isInstanceOf(ClassCastException.class);
+        assertThat(collected.items).noneMatch(e -> e instanceof FinalResponseEvent);
+        assertThat(errors).singleElement().isInstanceOf(ClassCastException.class);
     }
 
     @Test

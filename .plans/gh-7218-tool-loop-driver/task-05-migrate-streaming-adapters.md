@@ -22,23 +22,42 @@ Preserve each adapter’s event delivery while `ToolLoopRunner` (Task 03) owns e
 - Cancel the publisher after it stores the AI message and while output validation is pending. Legacy leaves the call unanswered and reports `java.util.concurrent.CancellationException` in the compensation event. Verify that memory and the event now explain that execution finished before validation was interrupted, without exposing the tool output. Only the undo action receives the raw result. Verify that synchronous `TokenStream` validation can finish and report its guarded result.
 - Resume a suspended tool call and assert one stored tool-call message and one input-guardrail execution. Exercise a streaming-only output-guardrail reprompt that requests another tool.
 - Run both adapters through `context.toolLoopRunner` with `context.toolLoopConfig`, the decoration point and `build()` snapshot that Task 04 documents for every AI Service loop ([Task 04 review, finding 22](task-04-review.md)). Add a decorator test for `TokenStream` and for the publisher, as in `AiServiceToolLoopDispatchTest.decorates_the_shared_runner_and_post_processes_its_answer`.
-- Pass the runner's result to both streaming reprompts (`ToolAwareRepromptExecutor.wrap` for `TokenStream`, `wrapAsync` for the publisher) so they reuse tools. Today both pass `null` and fall back to `ToolService.requestWithPreparedTools`. A result rebuilt by a decorator stays reusable (Task 04 review, finding 17). If the finding-61 comparison above decides otherwise, record that the fallback stays and why, and keep `requestWithPreparedTools` off the bridge removal list in Task 06 until streaming stops using it.
+- Pass the runner's result to both streaming reprompts so they reuse tools. Use `ToolAwareRepromptExecutor.wrap` for synchronous exchanges and `wrapAsync` for the publisher and the [concurrent TokenStream reprompt](task-05-review.md#finding-65--option-c). Today both pass `null` and fall back to `ToolService.requestWithPreparedTools`. A result rebuilt by a decorator stays reusable (Task 04 review, finding 17). If the finding-61 comparison above decides otherwise, record that the fallback stays and why, and keep `requestWithPreparedTools` off the bridge removal list in Task 06 until streaming stops using it.
 - Until this task lands, streaming reprompts read the `build()` snapshot through that fallback while the rest of the stream reads `ToolService` live.
 - Once the publisher runs through the runner, it stores the canceled round's results before rolling back, as the future path does since Task 04. Collapse the `COMPLETABLE_FUTURE`/`REACTIVE` branches that Task 04 added to the two cancellation tests in `AiServiceToolCompensationTest` (`should_say_in_the_chat_memory_that_rolling_back_a_tool_failed_after_a_cancellation` and `should_not_rewrite_the_result_of_an_earlier_turn_when_a_tool_is_rolled_back_after_a_cancellation`), and extend the "Memory after a canceled future" PR note to the publisher ([Task 04 third review](task-04-review.md#third-review-2026-12-16)).
 
+## Reprompt comparison
+
+2026-12-16, before migration, at `2c15b7bb6`. Ran `ToolApprovalOutputGuardrailsTest.a_reprompt_can_call_a_tool_added_after_the_first_round` across all four modes. All four offered only `account` initially and added `balance` after the first result. The guardrail rejected the draft, and the model called `balance` on the reprompt. Both streaming adapters sent its result (`100 EUR`) to the model. Both existing `reusingToolsOf` paths (blocking and future) failed with the unknown-tool error for `balance`. The user decided to standardize all four modes on the initial tools. The regression test now verifies the tools offered and the unknown-tool failure in all four modes.
+
+## Implementation history (2026-12-16)
+
+The first focused run had 10 failures in 1,841 cases. The four-mode reprompt comparison and both streaming resume reprompt cases passed. After the hybrid executor decision and corrections, 1,869 of 1,870 focused cases passed. The remaining case concerns stale TokenStream resume delivery. The user chose upstream #7611 delivery. See the [task-only review](task-05-review.md) for the corrections and remaining code smells.
+
 ## Affected areas
 
-`AiServiceTokenStream`, `AiServiceTokenStreamParameters`, `AiServiceStreamingResponseHandler`, `AiServiceStreamingEventPublisher`, `DefaultAiServices` (`resumeStreaming`), `StreamingAiServicesWithAsyncToolsTest`, `AiServiceTokenStreamTest`, `AiServiceStreamingPublisherTest`, and `FrameworkWholeLoopDelegationTest`.
+`AiServiceTokenStream`, `AiServiceTokenStreamParameters`, `AiServiceStreamingResponseHandler`, `AiServiceStreamingEventPublisher`, the new `StreamingToolLoopAdapter`, `TokenStreamDelivery` and `CanceledTurnMemory`, `OutputGuardrailExecutor`, `AbstractGuardrailService`, `ToolLoopContexts`, `ToolLoopRequest`, `DefaultToolLoopRunner`, `DefaultAiServices` (`resumeStreaming`), `StreamingAiServicesWithAsyncToolsTest`, `AiServiceTokenStreamTest`, `AiServiceStreamingPublisherTest`, `FrameworkWholeLoopDelegationTest`, and the new `StreamingToolLoopTest` and `TokenStreamDeliveryTest`.
 
 ## Done when
 
-- [ ] Both adapters pass the round-limit cases and retain event ordering, executor selection, and cancellation behavior.
-- [ ] Cancellation cleanup succeeds when the full response never arrives.
-- [ ] Both adapters delegate round progression to the runner, and the old streaming loops are gone.
-- [ ] `FrameworkWholeLoopDelegationTest` still passes through `AiServiceTokenStream`.
-- [ ] Streaming invocations and their reprompts use the same settings captured at `build()`.
-- [ ] Both adapters run through `context.toolLoopRunner` and `context.toolLoopConfig`, and a decorator test covers each.
-- [ ] Both streaming reprompts pass the runner's result and reuse tools, or the recorded finding-61 decision explains why the fallback stays.
+The [second review follow-up](task-05-review.md#second-review-follow-up-2026-12-17) addresses findings 12–29.
+
+- [x] Both adapters pass the round-limit cases and retain event ordering, executor selection, and cancellation behavior.
+- [x] Cancellation cleanup succeeds when the full response never arrives.
+- [x] Both adapters delegate round progression to the runner, and the old streaming loops are gone.
+- [x] `FrameworkWholeLoopDelegationTest` still passes through `AiServiceTokenStream`.
+- [x] Streaming invocations and their reprompts use the same settings captured at `build()`.
+- [x] Both adapters run through `context.toolLoopRunner` and `context.toolLoopConfig`, and a decorator test covers each.
+- [x] Both streaming reprompts pass the runner's result and reuse tools, or the recorded finding-61 decision explains why the fallback stays.
+- [x] Findings 30–38 from the [third review](task-05-review.md#third-review-2026-12-17) are addressed or decided.
+- [x] Findings 39–53 from the [fourth review](task-05-review.md#fourth-review-2026-12-17) are fixed as the [fourth review decisions](task-05-review.md#fourth-review-decisions-2026-12-17) record.
+- [x] Findings 54–59 from the [fifth review](task-05-review.md#fifth-review-2026-12-17) are addressed. The PR notes record both behavior changes.
+- [x] Findings 61–64 from the [sixth review](task-05-review.md#sixth-review-2026-12-17) are fixed or decided. Finding 60 is left alone by the [sixth review decisions](task-05-review.md#sixth-review-decisions-2026-12-17).
+- [x] Findings 65–74 from the [seventh review](task-05-review.md#seventh-review-2026-12-17) are addressed or decided.
+
+## Verification
+
+The [Option C design review](task-05-review.md#option-c-design-and-verification-2026-12-17) records the latest checks and the known Task 04 race. The earlier [seventh review follow-up](task-05-review.md#seventh-review-follow-up-2026-12-17) and [outcome](PLAN.md#task-05--tokenstream-and-publisher-adapters) cover the original fixes.
 
 ## Session rules
 

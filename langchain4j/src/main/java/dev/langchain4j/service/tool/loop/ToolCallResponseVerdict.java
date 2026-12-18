@@ -22,7 +22,9 @@ public sealed interface ToolCallResponseVerdict permits ProceedVerdict, FailVerd
     }
 
     /**
-     * Fails the run with the supplied exception as its original cause.
+     * Fails the run with the supplied exception. The runner throws this exact instance and can add suppressed
+     * exceptions to it, for example failures of tools that were already running. Create a new exception for each
+     * call instead of sharing one between runs.
      *
      * @since 1.26.0
      */

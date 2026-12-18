@@ -26,6 +26,7 @@ import dev.langchain4j.service.tool.search.simple.SimpleToolSearchStrategy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -33,11 +34,13 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+@Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ToolLoopRequestTest {
 
     private final ToolLoopConfig config = ToolLoopConfig.builder().build();
@@ -112,7 +115,9 @@ class ToolLoopRequestTest {
 
         var request = ToolLoopContexts.withPreparedTools(builder, ToolServiceContext.Empty.INSTANCE, null)
                 .build();
-        var copy = (DefaultToolLoopRequest) request.toBuilder().build();
+        var replacement = config.toBuilder().maxToolCallingRoundTrips(2).build();
+        var copy = (DefaultToolLoopRequest) request.toBuilder(replacement).build();
+        assertThat(copy.config()).isSameAs(replacement);
         assertThat(copy.claimedSuspension()).contains(new UnmarkedSuspension(reply, messages));
         assertThatIllegalArgumentException()
                 .isThrownBy(copy.toBuilder().resume(null).firstResponse(answer)::build)
@@ -319,9 +324,47 @@ class ToolLoopRequestTest {
         assertGuardrailServiceMismatch(previous, createConfigWithGuardrailService());
     }
 
-    @Test
-    void reusing_a_run_without_tools_allows_a_different_guardrail_service() {
-        var original = requestBuilder().firstResponse(answer).build();
+    @ParameterizedTest
+    @MethodSource("dev.langchain4j.service.tool.loop.ScriptedModel#executionProfiles")
+    void copied_results_allow_reprompts_only_within_the_same_invocation(ToolLoopExecutionProfile profile) {
+        var invocation = context.toBuilder()
+                .invocationId(UUID.randomUUID())
+                .chatMemoryId("shared")
+                .build();
+        var request = requestBuilder()
+                .executionProfile(profile)
+                .invocationContext(invocation)
+                .firstResponse(answer)
+                .staticToolResolver(() -> List.of(ScriptedModel.WEATHER))
+                .build();
+        var original = (ToolLoopResult.Completed)
+                ToolLoopRunner.instance().run(request).join();
+        var copy = original.toBuilder().build();
+        var retry =
+                requestBuilder().executionProfile(profile).firstResponse(answer).reusingToolsOf(copy);
+        assertThat(retry.invocationContext(invocation.toBuilder().build())
+                        .build()
+                        .reusingToolsOf())
+                .containsSame(copy);
+        var other = invocation.toBuilder().invocationId(UUID.randomUUID()).build();
+        assertThatIllegalArgumentException()
+                .isThrownBy(retry.invocationContext(other)::build)
+                .withMessageContaining("same invocation");
+        assertThatIllegalArgumentException()
+                .isThrownBy(
+                        retry.invocationContext(invocation).build().toBuilder(createConfigWithGuardrailService())
+                                ::build)
+                .withMessageContaining("tool guardrail service");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void reusing_a_run_without_tools_allows_a_different_guardrail_service(boolean approvalEnabled) {
+        var original = requestBuilder(
+                        config.toBuilder().toolApprovalEnabled(approvalEnabled).build())
+                .methodKey("weather")
+                .firstResponse(answer)
+                .build();
         var previous = ToolLoopRunner.instance().run(original).join();
 
         var reprompt = requestBuilder(createConfigWithGuardrailService())

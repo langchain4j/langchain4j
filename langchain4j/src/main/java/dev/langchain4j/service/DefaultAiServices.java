@@ -74,12 +74,10 @@ import dev.langchain4j.service.memory.ChatMemoryAccess;
 import dev.langchain4j.service.memory.ChatMemoryService;
 import dev.langchain4j.service.output.ServiceOutputParser;
 import dev.langchain4j.service.tool.ToolExecution;
-import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
-import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import dev.langchain4j.data.segment.TextSegment;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
@@ -111,6 +109,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -215,6 +214,7 @@ class DefaultAiServices<T> extends AiServices<T> {
 
     public T build() {
         validate();
+        ensureNotNull(context.toolLoopRunner, "toolLoopRunner");
         context.toolService.toolGuardrailService(context.toolGuardrailService());
         context.toolLoopConfig = context.toolService.createToolLoopConfig(context);
         ToolErrorHandlingNotice.logOnceIfNeeded(context, this::hasBlockingMethod);
@@ -456,7 +456,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                         if (!asyncReturnType
                                 && !reactiveStreaming
                                 && (chatMemory != null)
-                                && context.toolService.isToolApprovalEnabled()) {
+                                && context.isToolApprovalEnabled()) {
                             ToolApprovalMarker.ensureNoSuspendedRound(chatMemory.messages(), memoryId);
                         }
 
@@ -710,29 +710,17 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                             }
                                                             AiServiceStreamingEventPublisher publisher;
                                                             try {
-                                                                ToolServiceContext reactiveToolServiceContext =
-                                                                        withReviewInput(
-                                                                                withMethodKey(
-                                                                                        context.toolService.createContext(
-                                                                                                guardedInput
-                                                                                                        .invocationContext(),
-                                                                                                guardedInput.userMessage(),
-                                                                                                assembledMessages,
-                                                                                                commonGuardrailParam),
-                                                                                        method),
-                                                                                reviewInput(
-                                                                                        method,
-                                                                                        args,
-                                                                                        originalUserMessage,
-                                                                                        augmentationResult,
-                                                                                        reactiveInputUserMessage,
-                                                                                        guardedInput
-                                                                                                .guardedUserMessage()));
+                                                                var review = reviewInput(
+                                                                        method,
+                                                                        args,
+                                                                        originalUserMessage,
+                                                                        augmentationResult,
+                                                                        reactiveInputUserMessage,
+                                                                        guardedInput.guardedUserMessage());
                                                                 var streamingEventStreamParameters =
                                                                         AiServiceTokenStreamParameters.builder()
                                                                                 .messages(assembledMessages)
-                                                                                .toolServiceContext(reactiveToolServiceContext)
-                                                                                .toolExecutor(context.toolService.executor())
+                                                                                .reviewInput(review)
                                                                                 .retrievedContents(augmentationResult != null
                                                                                         ? augmentationResult.contents()
                                                                                         : null)
@@ -844,7 +832,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                         UserMessage beforeInputGuardrails = userMessage;
                         userMessage = invokeInputGuardrails(
                                 context.guardrailService(), method, userMessage, commonGuardrailParam);
-                        ReviewInput reviewInput = reviewInput(
+                        ToolApprovalReviewInput reviewInput = reviewInput(
                                 method,
                                 args,
                                 originalUserMessage,
@@ -864,18 +852,10 @@ class DefaultAiServices<T> extends AiServices<T> {
                         CompletableFuture<Moderation> moderationFuture =
                                 triggerModerationIfNeeded(method, messages, invocationContext);
 
-                        ToolServiceContext toolServiceContext = withReviewInput(
-                                withMethodKey(
-                                        context.toolService.createContext(
-                                                invocationContext, userMessage, messages, commonGuardrailParam),
-                                        method),
-                                reviewInput);
-
                         if (streaming) {
                             var tokenStreamParameters = AiServiceTokenStreamParameters.builder()
                                     .messages(messages)
-                                    .toolServiceContext(toolServiceContext)
-                                    .toolExecutor(context.toolService.executor())
+                                    .reviewInput(reviewInput)
                                     .retrievedContents(
                                             augmentationResult != null ? augmentationResult.contents() : null)
                                     .context(context)
@@ -891,6 +871,14 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 return adapt(tokenStream, returnType);
                             }
                         }
+
+                        ToolServiceContext toolServiceContext = withReviewInput(
+                                withMethodKey(
+                                        context.toolService.createContext(
+                                                invocationContext, userMessage, messages, commonGuardrailParam,
+                                                context.isToolApprovalEnabled()),
+                                        method),
+                                reviewInput);
 
                         ChatRequestParameters parameters =
                                 chatRequestParameters(method, args, toolServiceContext, responseFormat);
@@ -1079,7 +1067,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                             ChatMemory chatMemory,
                             List<ChatMessage> messages,
                             UserMessage userMessage,
-                            @Nullable ReviewInput reviewInput,
+                            @Nullable ToolApprovalReviewInput reviewInput,
                             ResponseFormat responseFormat,
                             GuardrailRequestParams commonGuardrailParam,
                             AugmentationResult augmentationResult,
@@ -1094,7 +1082,8 @@ class DefaultAiServices<T> extends AiServices<T> {
                         ToolServiceContext toolServiceContext = withReviewInput(
                                 withMethodKey(
                                         context.toolService.createContext(
-                                                invocationContext, userMessage, messages, commonGuardrailParam),
+                                                invocationContext, userMessage, messages, commonGuardrailParam,
+                                                context.isToolApprovalEnabled()),
                                         method),
                                 reviewInput);
                         ChatRequestParameters parameters =
@@ -1218,8 +1207,10 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                     private ChatRequest transformChatRequest(
                             InvocationContext invocationContext, ChatRequest chatRequest, Object memoryId) {
+                        var config = context.effectiveToolLoopConfig();
                         return CurrentInvocation.callWith(
-                                invocationContext, () -> context.chatRequestTransformer.apply(chatRequest, memoryId));
+                                invocationContext,
+                                () -> config.chatRequestTransformer().transform(chatRequest, memoryId));
                     }
 
                     /**
@@ -1232,7 +1223,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                             Optional<SystemMessage> systemMessage,
                             UserMessage originalUserMessage,
                             InvocationContext invocationContext) {
-                        if (chatMemory == null || !context.toolService.isToolApprovalEnabled()) {
+                        if ((chatMemory == null) || !context.isToolApprovalEnabled()) {
                             return augmentAsyncIfNeeded(chatMemory, systemMessage, originalUserMessage, invocationContext);
                         }
                         CompletableFuture<AugmentationResult> result = new CompletableFuture<>();
@@ -1553,7 +1544,8 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 suspendedMethod,
                                 invocationContext,
                                 chatMemory,
-                                chatMemory.messages());
+                                chatMemory.messages(),
+                                ignored -> {});
                         var chatRequest = setup.buildChatRequest();
                         var toolServiceResult = dispatchResumeToolLoop(setup, chatMemory);
                         return processToolServiceResult(
@@ -1568,7 +1560,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 resumeRepromptExecutor(setup.invocationContext(), chatRequest),
                                 chatRequest,
                                 setup.parameters(),
-                                setup.commonGuardrailParam());
+                                setup.guardrailParams());
                     }
 
                     /**
@@ -1595,7 +1587,12 @@ class DefaultAiServices<T> extends AiServices<T> {
                                                             suspendedMethod,
                                                             invocationContext,
                                                             chatMemory,
-                                                            messages);
+                                                            messages,
+                                                            started -> result.whenComplete((value, error) -> {
+                                                                if (result.isCancelled()) {
+                                                                    fireCancelledEvent(started);
+                                                                }
+                                                            }));
                                                     return resumeAndProcessResultAsync(
                                                             setup, chatMemory, suspendedMethod, result);
                                                 }
@@ -1670,7 +1667,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                         resumeRepromptExecutor(setup.invocationContext(), chatRequest),
                                         chatRequest,
                                         setup.parameters(),
-                                        setup.commonGuardrailParam()));
+                                        setup.guardrailParams()));
                     }
 
                     /**
@@ -1693,29 +1690,13 @@ class DefaultAiServices<T> extends AiServices<T> {
                         return suspendedMethod;
                     }
 
-                    private ResumeSetup checkedStreamingResumeSetup(
+                    private ResumeInvocation prepareResumeInvocation(
                             Method resumeMethod,
                             Object[] args,
-                            Method suspendedMethod,
                             InvocationContext invocationContext,
                             ChatMemory chatMemory,
-                            List<ChatMessage> messages) {
-                        var setup = resumeSetup(
-                                resumeMethod, args, suspendedMethod, invocationContext, chatMemory, messages);
-                        var toolServiceContext = setup.toolServiceContext();
-                        ToolService.recordCallsOfTheTurn(
-                                toolServiceContext, ToolCallPolicyUtils.callsSinceTheUserMessage(messages));
-                        context.toolService.ensureResumable(setup.response(), toolServiceContext);
-                        return setup;
-                    }
-
-                    private ResumeSetup resumeSetup(
-                            Method resumeMethod,
-                            Object[] args,
-                            Method suspendedMethod,
-                            InvocationContext invocationContext,
-                            ChatMemory chatMemory,
-                            List<ChatMessage> messages) {
+                            List<ChatMessage> messages,
+                            Consumer<InvocationContext> onStarted) {
                         // Reject stale approvals before firing the started event or resolving providers.
                         var response = resumeArgument(resumeMethod, args);
                         var suspendedAiMessage = ToolApprovalMarker.suspendedReplyAnsweredBy(
@@ -1726,19 +1707,6 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 .originalUserMessage(userMessage)
                                 .build();
 
-                        Type returnType = suspensionContentType(suspendedMethod.getGenericReturnType());
-                        boolean returnsImage = isImage(returnType);
-                        ResponseFormat responseFormat = null;
-                        if (supportsJsonSchema() && !returnsImage) {
-                            Optional<JsonSchema> jsonSchema = serviceOutputParser.jsonSchema(returnType);
-                            if (jsonSchema.isPresent()) {
-                                responseFormat = ResponseFormat.builder()
-                                        .type(JSON)
-                                        .jsonSchema(jsonSchema.get())
-                                        .build();
-                            }
-                        }
-
                         if (userMessage != null) {
                             // a small memory window can have dropped the user message: the resume goes on without
                             // the event, as a TokenStream started again does
@@ -1747,6 +1715,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     .systemMessage(Optional.empty())
                                     .userMessage(userMessage)
                                     .build());
+                            onStarted.accept(resumeContext);
                         }
 
                         var commonGuardrailParam = GuardrailRequestParams.builder()
@@ -1756,20 +1725,64 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 .aiServiceListenerRegistrar(context.eventListenerRegistrar)
                                 .variables(Map.of())
                                 .build();
+                        return new ResumeInvocation(response, resumeContext, suspendedAiMessage, commonGuardrailParam);
+                    }
+
+                    private ResumeSetup resumeSetup(
+                            Method resumeMethod,
+                            Object[] args,
+                            Method suspendedMethod,
+                            InvocationContext invocationContext,
+                            ChatMemory chatMemory,
+                            List<ChatMessage> messages,
+                            Consumer<InvocationContext> onStarted) {
+                        var resume = prepareResumeInvocation(
+                                resumeMethod, args, invocationContext, chatMemory, messages, onStarted);
+                        Type returnType = suspensionContentType(suspendedMethod.getGenericReturnType());
+                        boolean returnsImage = isImage(returnType);
+                        var responseFormat = (supportsJsonSchema() && !returnsImage)
+                                ? serviceOutputParser.jsonSchema(returnType)
+                                        .map(schema -> ResponseFormat.builder()
+                                                .type(JSON)
+                                                .jsonSchema(schema)
+                                                .build())
+                                        .orElse(null)
+                                : null;
+
+                        var resumeContext = resume.invocationContext();
                         var toolServiceContext = withMethodKey(
                                 context.toolService.createContext(
-                                        resumeContext, userMessage, messages, commonGuardrailParam),
+                                        resumeContext, resumeContext.userMessage(), messages, resume.guardrailParams(),
+                                        context.isToolApprovalEnabled()),
                                 suspendedMethod);
                         return new ResumeSetup(
-                                response,
-                                resumeContext,
-                                suspendedAiMessage,
+                                resume,
                                 messages,
                                 returnType,
                                 returnsImage,
-                                commonGuardrailParam,
                                 toolServiceContext,
                                 chatRequestParameters(resumeMethod, args, toolServiceContext, responseFormat));
+                    }
+
+                    private AiServiceTokenStreamParameters streamingResumeParameters(
+                            Method resumeMethod,
+                            Object[] args,
+                            Method suspendedMethod,
+                            InvocationContext invocationContext,
+                            ChatMemory chatMemory,
+                            List<ChatMessage> messages,
+                            Consumer<InvocationContext> onStarted) {
+                        var resume = prepareResumeInvocation(
+                                resumeMethod, args, invocationContext, chatMemory, messages, onStarted);
+                        // The runner resolves streaming providers only after claiming the suspension.
+                        return AiServiceTokenStreamParameters.builder()
+                                .messages(messages)
+                                .context(context)
+                                .invocationContext(resume.invocationContext())
+                                .commonGuardrailParams(resume.guardrailParams())
+                                .methodKey(suspendedMethod)
+                                .toolApprovalResponse(resume.response())
+                                .build();
                     }
 
                     /**
@@ -1826,26 +1839,21 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     if (readError != null) {
                                         throw unwrapCompletionException(readError);
                                     }
-                                    ResumeSetup setup = checkedStreamingResumeSetup(
-                                            resumeMethod,
-                                            args,
-                                            suspendedMethod,
-                                            invocationContext,
-                                            chatMemory,
-                                            history);
                                     publisher = new AiServiceStreamingEventPublisher(
-                                            AiServiceTokenStreamParameters.builder()
-                                                    .messages(setup.messages())
-                                                    .toolServiceContext(setup.toolServiceContext())
-                                                    .context(context)
-                                                    .invocationContext(setup.invocationContext())
-                                                    .commonGuardrailParams(setup.commonGuardrailParam())
-                                                    .methodKey(suspendedMethod)
-                                                    .toolApprovalResponse(setup.response())
-                                                    .build(),
+                                            streamingResumeParameters(
+                                                    resumeMethod,
+                                                    args,
+                                                    suspendedMethod,
+                                                    invocationContext,
+                                                    chatMemory,
+                                                    history,
+                                                    started -> subscription.onCancellation(
+                                                            () -> fireCancelledEvent(started))),
                                             context.streamingBufferSize);
                                 } catch (Throwable t) {
-                                    failResumeBeforeStart(subscriber, invocationContext, t);
+                                    if (!subscription.isCancelled()) {
+                                        failResumeBeforeStart(subscriber, invocationContext, t);
+                                    }
                                     return;
                                 }
                                 if (subscription.isCancelled()) {
@@ -1903,23 +1911,9 @@ class DefaultAiServices<T> extends AiServices<T> {
                             Method resumeMethod, Object[] args, Method suspendedMethod, InvocationContext invocationContext) {
                         ChatMemory chatMemory =
                                 context.chatMemoryService.getOrCreateInvocationChatMemory(invocationContext);
-                        ResumeSetup setup = checkedStreamingResumeSetup(
-                                resumeMethod,
-                                args,
-                                suspendedMethod,
-                                invocationContext,
-                                chatMemory,
-                                chatMemory.messages());
-                        return new AiServiceTokenStream(AiServiceTokenStreamParameters.builder()
-                                .messages(setup.messages())
-                                .toolServiceContext(setup.toolServiceContext())
-                                .toolExecutor(context.toolService.executor())
-                                .context(context)
-                                .invocationContext(setup.invocationContext())
-                                .commonGuardrailParams(setup.commonGuardrailParam())
-                                .methodKey(suspendedMethod)
-                                .toolApprovalResponse(setup.response())
-                                .build());
+                        return new AiServiceTokenStream(streamingResumeParameters(
+                                resumeMethod, args, suspendedMethod, invocationContext, chatMemory,
+                                chatMemory.messages(), ignored -> {}));
                     }
 
                     /**
@@ -1991,15 +1985,12 @@ class DefaultAiServices<T> extends AiServices<T> {
                             return fireEventAndReturn(invocationContext, null);
                         }
                         List<ToolExecution> toolExecutions = toolServiceResult.lastRoundToolExecutions();
-                        // the context of the result also has the tools that a dynamic provider added during the loop;
-                        // the result of the tool loop of an integration may not tell it
-                        ToolServiceContext toolServiceContext = toolServiceResult.toolServiceContext() != null
-                                ? toolServiceResult.toolServiceContext()
-                                : toolServiceContextBeforeLoop;
                         String toolsNotImmediate = toolExecutions.stream()
                                 .map(execution -> execution.request().name())
                                 .distinct()
-                                .filter(toolName -> toolServiceContext.returnBehavior(toolName) == ReturnBehavior.TO_LLM)
+                                .filter(toolName -> toolServiceResult.returnBehavior(
+                                                toolName, toolServiceContextBeforeLoop)
+                                        == ReturnBehavior.TO_LLM)
                                 .map(toolName -> "'" + toolName + "'")
                                 .collect(Collectors.joining(", "));
                         if (!toolsNotImmediate.isEmpty()) {
@@ -2219,19 +2210,36 @@ class DefaultAiServices<T> extends AiServices<T> {
         result.completeExceptionally(cause instanceof CancellationException ? new CompletionException(cause) : cause);
     }
 
-    /**
-     * What a resume prepared before it continues the conversation.
-     */
-    private record ResumeSetup(
+    private record ResumeInvocation(
             ToolApprovalResponse response,
             InvocationContext invocationContext,
             AiMessage suspendedAiMessage,
+            GuardrailRequestParams guardrailParams) {}
+
+    // The deprecated blocking and future delegates also need the tools and response format.
+    private record ResumeSetup(
+            ResumeInvocation resume,
             List<ChatMessage> messages,
             Type returnType,
             boolean returnsImage,
-            GuardrailRequestParams commonGuardrailParam,
             ToolServiceContext toolServiceContext,
             ChatRequestParameters parameters) {
+
+        ToolApprovalResponse response() {
+            return resume.response();
+        }
+
+        InvocationContext invocationContext() {
+            return resume.invocationContext();
+        }
+
+        AiMessage suspendedAiMessage() {
+            return resume.suspendedAiMessage();
+        }
+
+        GuardrailRequestParams guardrailParams() {
+            return resume.guardrailParams();
+        }
 
         ChatRequest buildChatRequest() {
             return ChatRequest.builder()
@@ -2335,14 +2343,14 @@ class DefaultAiServices<T> extends AiServices<T> {
      * the message: the policies then review the stored message, so that what a guardrail removed, such as personal
      * data, never reaches them.
      */
-    private @Nullable ReviewInput reviewInput(
+    private @Nullable ToolApprovalReviewInput reviewInput(
             Method method,
             Object[] args,
             UserMessage originalUserMessage,
             @Nullable AugmentationResult augmentationResult,
             UserMessage beforeInputGuardrails,
             UserMessage afterInputGuardrails) {
-        if (!context.toolService.isToolApprovalEnabled()
+        if (!context.isToolApprovalEnabled()
                 || augmentationResult == null
                 || isNullOrEmpty(augmentationResult.contents())
                 || !afterInputGuardrails.equals(beforeInputGuardrails)) {
@@ -2353,13 +2361,11 @@ class DefaultAiServices<T> extends AiServices<T> {
                 .filter(Objects::nonNull)
                 .map(TextSegment::text)
                 .toList();
-        return new ReviewInput(addContentsToUserMessage(method, args, originalUserMessage), retrievedTexts);
+        return new ToolApprovalReviewInput(addContentsToUserMessage(method, args, originalUserMessage), retrievedTexts);
     }
 
-    private record ReviewInput(UserMessage userMessage, List<String> retrievedTexts) {}
-
     private static ToolServiceContext withReviewInput(
-            ToolServiceContext toolServiceContext, @Nullable ReviewInput reviewInput) {
+            ToolServiceContext toolServiceContext, @Nullable ToolApprovalReviewInput reviewInput) {
         return (toolServiceContext instanceof ToolServiceContext.Empty || reviewInput == null)
                 ? toolServiceContext
                 : toolServiceContext.toBuilder()

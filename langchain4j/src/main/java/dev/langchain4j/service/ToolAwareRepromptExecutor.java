@@ -2,11 +2,6 @@ package dev.langchain4j.service;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 
-import java.util.List;
-import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
-import java.util.function.Function;
-import java.util.function.Supplier;
 import dev.langchain4j.Internal;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.exception.UnsupportedFeatureException;
@@ -23,6 +18,12 @@ import dev.langchain4j.service.tool.loop.ToolLoopExecutionProfile;
 import dev.langchain4j.service.tool.loop.ToolLoopModelInvoker;
 import dev.langchain4j.service.tool.loop.ToolLoopRequest;
 import dev.langchain4j.service.tool.loop.ToolLoopResult;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -33,11 +34,9 @@ import org.jspecify.annotations.Nullable;
  * fully resolves them through the shared tool loop before returning, instead of handing
  * the raw response straight to the next guardrail.
  * <p>
- * The same logic is used by every AI Service mode; they differ only in the model invoker used to perform each
- * model call: {@link #wrap} drives the synchronous tool loop (a {@code ChatModel} for the synchronous path, a
- * blocking {@code StreamingChatModel} call for the {@code TokenStream} path), while {@link #wrapAsync} drives the
- * asynchronous tool loop (a {@code ChatModel.chatAsync} for the {@code CompletableFuture} path, a non-blocking
- * {@code StreamingChatModel} call for the reactive {@code Flow.Publisher} path).
+ * {@link #wrap} waits for the tool loop to finish. {@link #wrapAsync} composes its future with the
+ * initial exchange. A TokenStream with concurrent tools can use the latter while still invoking
+ * synchronous tool implementations and the handler-based streaming model.
  */
 @Internal
 final class ToolAwareRepromptExecutor {
@@ -63,6 +62,7 @@ final class ToolAwareRepromptExecutor {
         }
     }
 
+    @SuppressWarnings("removal")
     private static ToolLoopRequest reusingOrFallbackRepromptRequest(
             @Nullable ToolServiceResult previousResult,
             ChatResponse response,
@@ -74,7 +74,8 @@ final class ToolAwareRepromptExecutor {
                 .orElseGet(fallback);
     }
 
-    // Streaming adapters and older overrides have no runner result to reuse.
+    // Older overrides have no runner result to reuse.
+    @SuppressWarnings("removal")
     private static ToolLoopRequest firstResponseRepromptRequest(
             AiServiceContext context,
             ChatRequestParameters parameters,
@@ -107,6 +108,33 @@ final class ToolAwareRepromptExecutor {
             InvocationContext invocationContext,
             ToolServiceContext toolServiceContext,
             Function<ChatRequest, ChatResponse> chatModelInvoker) {
+        return wrap(rawChatExecutor, context, (response, chatMessages) -> reusingOrFallbackRepromptRequest(
+                previousResult,
+                response,
+                chatMessages,
+                () -> firstResponseRepromptRequest(
+                        context,
+                        parameters,
+                        invocationContext,
+                        toolServiceContext,
+                        ToolLoopExecutionProfile.sync(),
+                        model -> CompletableFuture.completedFuture(
+                                chatModelInvoker.apply(model.chatRequest())),
+                        response,
+                        chatMessages)));
+    }
+
+    /**
+     * Wraps a chat executor whose reprompt runs a tool loop synchronously.
+     *
+     * @param repromptRequest builds the request of the tool loop for one reprompt, from the response being reprompted
+     *                        and the messages sent for it. The request must carry the tools that the reprompt can use
+     *                        and no chat memory of its own. It is built for each reprompt, never shared.
+     */
+    static ChatExecutor wrap(
+            ChatExecutor rawChatExecutor,
+            AiServiceContext context,
+            BiFunction<ChatResponse, List<ChatMessage>, ToolLoopRequest> repromptRequest) {
         return new ChatExecutor() {
             @Override
             public ChatResponse execute() {
@@ -126,20 +154,7 @@ final class ToolAwareRepromptExecutor {
                     return initial;
                 }
 
-                var request = reusingOrFallbackRepromptRequest(
-                        previousResult,
-                        initial.response(),
-                        chatMessages,
-                        () -> firstResponseRepromptRequest(
-                                context,
-                                parameters,
-                                invocationContext,
-                                toolServiceContext,
-                                ToolLoopExecutionProfile.sync(),
-                                model -> CompletableFuture.completedFuture(
-                                        chatModelInvoker.apply(model.chatRequest())),
-                                initial.response(),
-                                chatMessages));
+                var request = repromptRequest.apply(initial.response(), chatMessages);
                 return toolLoopExchange(initial, ToolService.runToolLoopSync(context, request));
             }
         };
@@ -162,6 +177,30 @@ final class ToolAwareRepromptExecutor {
             InvocationContext invocationContext,
             ToolServiceContext toolServiceContext,
             Function<ChatRequest, CompletableFuture<ChatResponse>> asyncChatModelInvoker) {
+        return wrapAsync(rawChatExecutor, context, (response, chatMessages) -> reusingOrFallbackRepromptRequest(
+                previousResult,
+                response,
+                chatMessages,
+                () -> firstResponseRepromptRequest(
+                        context,
+                        parameters,
+                        invocationContext,
+                        toolServiceContext,
+                        ToolLoopExecutionProfile.async(),
+                        model -> asyncChatModelInvoker.apply(model.chatRequest()),
+                        response,
+                        chatMessages)));
+    }
+
+    /**
+     * Wraps a chat executor whose reprompt runs a tool loop asynchronously.
+     *
+     * @param repromptRequest see {@link #wrap(ChatExecutor, AiServiceContext, BiFunction)}
+     */
+    static ChatExecutor wrapAsync(
+            ChatExecutor rawChatExecutor,
+            AiServiceContext context,
+            BiFunction<ChatResponse, List<ChatMessage>, ToolLoopRequest> repromptRequest) {
         return new ChatExecutor() {
             @Override
             public ChatResponse execute() {
@@ -188,19 +227,7 @@ final class ToolAwareRepromptExecutor {
                     if (!initial.response().aiMessage().hasToolExecutionRequests()) {
                         return CompletableFuture.completedFuture(initial);
                     }
-                    var request = reusingOrFallbackRepromptRequest(
-                            previousResult,
-                            initial.response(),
-                            chatMessages,
-                            () -> firstResponseRepromptRequest(
-                                    context,
-                                    parameters,
-                                    invocationContext,
-                                    toolServiceContext,
-                                    ToolLoopExecutionProfile.async(),
-                                    model -> asyncChatModelInvoker.apply(model.chatRequest()),
-                                    initial.response(),
-                                    chatMessages));
+                    var request = repromptRequest.apply(initial.response(), chatMessages);
                     return context.toolLoopRunner
                             .run(request)
                             .thenApply(result -> toolLoopExchange(initial, result));

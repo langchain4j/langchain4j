@@ -66,6 +66,7 @@ import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.loop.ToolRoundGatekeeper;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import dev.langchain4j.spi.services.AiServicesFactory;
 import java.util.Collection;
@@ -540,7 +541,7 @@ public abstract class AiServices<T> {
      * Configures a tool provider that dynamically supplies tools for each LLM request.
      * <p>
      * Unlike {@link #tools(Object...)}, which registers a fixed set of tools upfront,
-     * a {@link ToolProvider} is invoked on every AI service call and can return a
+     * a {@link ToolProvider} runs for each invocation (each stream start or subscription) and can return a
      * different set of tools based on the current request context (e.g. the user message,
      * memory ID, or invocation parameters).
      *
@@ -558,7 +559,7 @@ public abstract class AiServices<T> {
     /**
      * Configures multiple tool providers that dynamically supply tools for each LLM request.
      * <p>
-     * All registered providers are invoked on every AI service call. Tools returned by each
+     * All registered providers run for each invocation (each stream start or subscription). Tools returned by each
      * provider are merged and included in the request to the LLM. In case of a conflict
      * (e.g. duplicate tool names), an exception will be thrown and AI Service invocation will fail.
      *
@@ -576,7 +577,7 @@ public abstract class AiServices<T> {
     /**
      * Configures multiple tool providers that dynamically supply tools for each LLM request.
      * <p>
-     * All registered providers are invoked on every AI service call. Tools returned by each
+     * All registered providers run for each invocation (each stream start or subscription). Tools returned by each
      * provider are merged and included in the request to the LLM. In case of a conflict
      * (e.g. duplicate tool names), an exception will be thrown and AI Service invocation will fail.
      *
@@ -663,14 +664,22 @@ public abstract class AiServices<T> {
      *         <ul>
      *             <li>When the LLM calls multiple tools, they are executed concurrently in separate threads
      *                 using the {@link Executor}.
-     *                 Each tool is executed without waiting for other tools or for the response streaming to complete:
+     *                 An eligible tool starts
      *                 once {@link StreamingChatResponseHandler#onCompleteToolCall(CompleteToolCall)} is called
      *                 for the next tool call, or, for the last tool call, once the response is complete.
      *                 The last tool call waits for the complete response because the output token limit
-     *                 can still cut it off.</li>
+     *                 can still cut it off.
+     *                 A tool call policy defers all calls until the full response arrives.
+     *                 A call that would exceed {@code maxToolCallingRoundTrips} never starts.
+     *                 A custom {@link ToolRoundGatekeeper} can defer calls until the full response arrives.
+     *                 Unannounced calls run after the full response arrives.</li>
      *             <li>When the LLM calls a single tool, it is executed in a separate thread using the {@link Executor}.
      *                 We cannot execute it in the same thread because, at that point,
      *                 we do not yet know how many tools the LLM will call.</li>
+     *             <li>During a default {@link TokenStream} output guardrail reprompt, the whole response
+     *                 is available before dispatch. A single tool runs inline. Multiple tools use the
+     *                 executor without holding the worker that delivered the draft. A framework-supplied
+     *                 response processor runs reprompt tools sequentially on that processor.</li>
      *         </ul>
      *     </li>
      * </ul>
@@ -731,7 +740,12 @@ public abstract class AiServices<T> {
      * allowed response can start.
      *
      * <p>
-     * The default value is 100.
+     * The limit applies to each tool loop, not to the whole call of the AI Service method: the loop that resumes
+     * a suspended invocation after an approval, and each output guardrail retry or reprompt that requests tools,
+     * start counting again.
+     *
+     * <p>
+     * The default value is 100. A negative value means that the number of responses is not limited.
      *
      * @param maxToolCallingRoundTrips the maximum number of LLM responses containing tool calls
      * @return the builder instance
