@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic.patterns.blackboard;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static java.util.stream.Collectors.toMap;
 
@@ -129,20 +130,26 @@ public class BlackboardPlanner implements Planner {
             agentActivators.values().forEach(a -> a.onStateChanged(lastExecutedAgent.agent.outputKey()));
         }
 
+        if (hasSuspendedResponses(scope)) {
+            // the goal can depend on the answer, so it is tested when the system is resumed
+            return suspend();
+        }
+
         if (goalPredicate.test(scope)) {
             LOG.info("Goal predicate satisfied after {} invocations", invocationCounter);
             return done();
-        }
-
-        if (invocationCounter >= maxInvocations) {
-            throw new IllegalStateException("Maximum invocations (" + maxInvocations
-                    + ") reached without satisfying goal. " + "Increase maxInvocations or check goal predicate.");
         }
 
         return selectAndCall(planningContext);
     }
 
     private Action selectAndCall(PlanningContext planningContext) {
+        // also when the planner is resumed, for instance after a human answered
+        if (invocationCounter >= maxInvocations) {
+            throw new IllegalStateException("Maximum invocations (" + maxInvocations
+                    + ") reached without satisfying goal. " + "Increase maxInvocations or check goal predicate.");
+        }
+
         AgenticScope scope = planningContext.agenticScope();
         List<AgentActivator> ready = agentActivators.values().stream()
                 .filter(a -> a.canActivate(planningContext))
