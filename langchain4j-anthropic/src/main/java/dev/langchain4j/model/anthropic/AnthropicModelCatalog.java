@@ -2,8 +2,10 @@ package dev.langchain4j.model.anthropic;
 
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.ModelProvider.ANTHROPIC;
 
+import dev.langchain4j.Experimental;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicModelInfo;
@@ -31,6 +33,9 @@ import org.slf4j.Logger;
  *
  * List<ModelDescription> models = catalog.listModels();
  * }</pre>
+ *
+ * <p>{@link #describeModel(String)} describes a single model, including the capabilities
+ * Anthropic reports for it, such as the supported thinking types and effort levels.
  */
 public class AnthropicModelCatalog implements ModelCatalog {
 
@@ -59,6 +64,22 @@ public class AnthropicModelCatalog implements ModelCatalog {
         List<ModelDescription> models =
                 response.data.stream().map(this::mapToModelDescription).toList();
         return models;
+    }
+
+    /**
+     * Describes a single model, including the capabilities Anthropic reports for it.
+     *
+     * @param modelId the model id or alias, for example {@code "claude-sonnet-4-6"}
+     * @return the description of the model
+     * @throws RuntimeException if the model is unknown or the request fails
+     */
+    @Experimental
+    public AnthropicModelDescription describeModel(String modelId) {
+        ensureNotBlank(modelId, "modelId");
+        AnthropicModelInfo modelInfo = client.getModel(modelId);
+        AnthropicModelCapabilities capabilities =
+                modelInfo.capabilities == null ? null : new AnthropicModelCapabilities(modelInfo.capabilities);
+        return new AnthropicModelDescription(mapToModelDescription(modelInfo), capabilities);
     }
 
     private ModelDescription mapToModelDescription(AnthropicModelInfo modelInfo) {

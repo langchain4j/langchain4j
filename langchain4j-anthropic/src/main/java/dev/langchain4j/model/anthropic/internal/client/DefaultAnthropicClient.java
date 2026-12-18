@@ -18,11 +18,11 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.anthropic.internal.client.Json.fromJson;
 import static dev.langchain4j.model.anthropic.internal.client.Json.toJson;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.SERVER_TOOL_RESULTS_KEY;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toCacheDiagnostics;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toFinishReason;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toText;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toThinking;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toThinkingAttributes;
-import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toCacheDiagnostics;
-import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toFinishReason;
 import static java.util.Collections.synchronizedList;
 
 import dev.langchain4j.Internal;
@@ -58,22 +58,23 @@ import dev.langchain4j.model.anthropic.internal.api.AnthropicCreateMessageRespon
 import dev.langchain4j.model.anthropic.internal.api.AnthropicDelta;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicDiagnostics;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicListBatchesResponse;
+import dev.langchain4j.model.anthropic.internal.api.AnthropicModelInfo;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicModelsListResponse;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicResponseMessage;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicStreamingData;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicStreamingException;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicUsage;
 import dev.langchain4j.model.anthropic.internal.api.MessageTokenCountResponse;
+import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.model.chat.response.CompleteToolCall;
 import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
-import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.StreamingHandle;
-import dev.langchain4j.reactive.streaming.TubeBackedStreamingChatResponseHandler;
-import dev.langchain4j.reactive.streaming.HttpStreamingChatPublisher;
 import dev.langchain4j.model.output.FinishReason;
+import dev.langchain4j.reactive.streaming.HttpStreamingChatPublisher;
+import dev.langchain4j.reactive.streaming.TubeBackedStreamingChatResponseHandler;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -268,7 +269,8 @@ public class DefaultAnthropicClient extends AnthropicClient {
      * without ever parking a thread.
      */
     @Override
-    public CompletableFuture<ParsedAndRawResponse> createMessageWithRawResponseAsync(AnthropicCreateMessageRequest request) {
+    public CompletableFuture<ParsedAndRawResponse> createMessageWithRawResponseAsync(
+            AnthropicCreateMessageRequest request) {
         HttpRequest httpRequest = toHttpRequest(toJson(request), "messages");
         return httpClient.executeAsync(httpRequest).thenApply(rawResponse -> {
             AnthropicCreateMessageResponse parsedResponse =
@@ -653,7 +655,10 @@ public class DefaultAnthropicClient extends AnthropicClient {
                     contentBlock.id = completeToolCall.toolExecutionRequest().id();
 
                     if (argumentsFromStart
-                            || completeToolCall.toolExecutionRequest().arguments().equals("{}")) {
+                            || completeToolCall
+                                    .toolExecutionRequest()
+                                    .arguments()
+                                    .equals("{}")) {
                         PartialToolCall partialToolRequest = PartialToolCall.builder()
                                 .index(completeToolCall.index())
                                 .id(completeToolCall.toolExecutionRequest().id())
@@ -782,9 +787,7 @@ public class DefaultAnthropicClient extends AnthropicClient {
 
         HttpRequest httpRequest = toHttpRequest(toJson(request), "messages");
         return HttpStreamingChatPublisher.create(
-                bufferSize,
-                () -> httpClient.stream(httpRequest, new DefaultServerSentEventParser()),
-                tube -> {
+                bufferSize, () -> httpClient.stream(httpRequest, new DefaultServerSentEventParser()), tube -> {
                     ServerSentEventListener eventListener =
                             buildStreamingEventListener(new TubeBackedStreamingChatResponseHandler(tube), options);
                     return new HttpStreamingChatPublisher.Sink() {
@@ -848,6 +851,29 @@ public class DefaultAnthropicClient extends AnthropicClient {
                 .build();
         SuccessfulHttpResponse successfulHttpResponse = httpClient.execute(httpRequest);
         return fromJson(successfulHttpResponse.body(), AnthropicModelsListResponse.class);
+    }
+
+    /**
+     * Retrieves a single model from the Anthropic API.
+     *
+     * <p>Sends a GET request to the {@code /models/{model_id}} endpoint to retrieve
+     * information about the given Claude model, including its capabilities.</p>
+     *
+     * @param modelId the model id or alias
+     * @return the model information
+     * @throws RuntimeException if the HTTP request fails or the response cannot be parsed
+     */
+    @Override
+    public AnthropicModelInfo getModel(String modelId) {
+        HttpRequest httpRequest = HttpRequest.builder()
+                .method(GET)
+                .url(baseUrl, "models/" + modelId)
+                .addHeader("x-api-key", apiKey)
+                .addHeader("anthropic-version", version)
+                .addHeaders(customHeadersSupplier.get())
+                .build();
+        SuccessfulHttpResponse successfulHttpResponse = httpClient.execute(httpRequest);
+        return fromJson(successfulHttpResponse.body(), AnthropicModelInfo.class);
     }
 
     @Override
