@@ -1,6 +1,7 @@
 package dev.langchain4j.model.google.genai;
 
 import static dev.langchain4j.internal.CustomHeadersUtils.mergeCustomHeaders;
+import static dev.langchain4j.internal.CustomHeadersUtils.perRequestHeaders;
 
 import com.google.genai.types.GenerateContentConfig;
 import com.google.genai.types.HttpOptions;
@@ -9,6 +10,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -24,7 +26,10 @@ final class GoogleGenAiHttpHeaders {
 
     static final String USER_AGENT = "user-agent";
 
-    private static final List<String> SDK_HEADER_NAMES = List.of("Content-Type", USER_AGENT, "x-goog-api-client");
+    static final String X_GOOG_API_CLIENT = "x-goog-api-client";
+
+    private static final List<String> SDK_HEADER_NAMES =
+            List.of("Content-Type", USER_AGENT, X_GOOG_API_CLIENT, "X-Server-Timeout");
 
     private GoogleGenAiHttpHeaders() {}
 
@@ -40,7 +45,8 @@ final class GoogleGenAiHttpHeaders {
 
     /**
      * Returns the config with the per-request headers added to its {@link HttpOptions},
-     * where they win over the headers that the config already has.
+     * where they win over the headers that the config already has, except {@code user-agent} and
+     * {@code x-goog-api-client}: the per-request value is appended to the value that the config already has.
      */
     static GenerateContentConfig withPerRequestHeaders(
             GenerateContentConfig config, Map<String, String> requestHeaders, Map<String, String> clientHeaders) {
@@ -56,7 +62,9 @@ final class GoogleGenAiHttpHeaders {
         knownNames.addAll(clientHeaders.keySet());
         knownNames.addAll(configHeaders.keySet());
 
-        Map<String, String> headers = mergeCustomHeaders(configHeaders, withKnownNames(requestHeaders, knownNames));
+        Map<String, String> headersToAdd = perRequestHeaders(
+                configHeaders, withKnownNames(requestHeaders, knownNames), Set.of(X_GOOG_API_CLIENT));
+        Map<String, String> headers = mergeCustomHeaders(configHeaders, headersToAdd);
 
         return config.toBuilder()
                 .httpOptions(httpOptions.toBuilder().headers(headers).build())

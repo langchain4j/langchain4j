@@ -5,16 +5,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.entry;
 
 import dev.langchain4j.agent.tool.Tool;
-import dev.langchain4j.agent.tool.ToolExecutionRequest;
-import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.model.chat.mock.ChatModelMock;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
-import dev.langchain4j.model.chat.mock.StreamingChatModelMock;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.http.HttpParameters;
+import dev.langchain4j.test.mock.MockChatModel;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import java.util.concurrent.CompletableFuture;
 
@@ -37,13 +35,8 @@ class AiServicesPerRequestCustomHeadersTest {
     void chat_request_transformer_should_add_custom_headers_to_every_request_including_after_tool_calls() {
 
         // given
-        ChatModelMock chatModel = ChatModelMock.thatAlwaysResponds(
-                AiMessage.from(ToolExecutionRequest.builder()
-                        .id("1")
-                        .name("currentTime")
-                        .arguments("{}")
-                        .build()),
-                AiMessage.from("It is 12:00"));
+        MockChatModel chatModel =
+                MockChatModel.thatCallsTool("currentTime", "{}").thenResponds("It is 12:00");
 
         AtomicInteger callCounter = new AtomicInteger();
 
@@ -86,17 +79,12 @@ class AiServicesPerRequestCustomHeadersTest {
                     .build())
             .build();
 
-    private static final AiMessage TOOL_CALL = AiMessage.from(ToolExecutionRequest.builder()
-            .id("1")
-            .name("currentTime")
-            .arguments("{}")
-            .build());
-
     @Test
     void custom_headers_from_method_argument_should_reach_every_request_including_after_tool_calls() {
 
         // given
-        ChatModelMock chatModel = ChatModelMock.thatAlwaysResponds(TOOL_CALL, AiMessage.from("It is 12:00"));
+        MockChatModel chatModel =
+                MockChatModel.thatCallsTool("currentTime", "{}").thenResponds("It is 12:00");
 
         AssistantWithParameters assistant = AiServices.builder(AssistantWithParameters.class)
                 .chatModel(chatModel)
@@ -118,8 +106,8 @@ class AiServicesPerRequestCustomHeadersTest {
             throws Exception {
 
         // given
-        StreamingChatModelMock streamingChatModel =
-                StreamingChatModelMock.thatAlwaysStreams(TOOL_CALL, AiMessage.from("It is 12:00"));
+        MockStreamingChatModel streamingChatModel =
+                MockStreamingChatModel.thatCallsTool("currentTime", "{}").thenResponds("It is 12:00");
 
         StreamingAssistantWithParameters assistant = AiServices.builder(StreamingAssistantWithParameters.class)
                 .streamingChatModel(streamingChatModel)

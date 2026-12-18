@@ -627,8 +627,8 @@ ChatModel model = OpenAiResponsesChatModel.builder()
         .build();
 ```
 
-Custom headers are applied last, so they can also be used to override the headers
-LangChain4j sets by default (for example, `Authorization`).
+Custom headers are applied after the headers LangChain4j sets by default, so they can also be used to override them
+(for example, `Authorization`). Only per-request headers are applied after them.
 
 The same applies to `OpenAiResponsesStreamingChatModel`.
 

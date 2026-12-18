@@ -108,10 +108,6 @@ class OllamaClient {
         return fromJson(successfulHttpResponse.body(), CompletionResponse.class);
     }
 
-    OllamaChatResponse chat(OllamaChatRequest request) {
-        return chat(request, Map.of());
-    }
-
     OllamaChatResponse chat(OllamaChatRequest request, Map<String, String> customHeaders) {
 
         Map<String, String> builderHeaders = buildRequestHeaders();

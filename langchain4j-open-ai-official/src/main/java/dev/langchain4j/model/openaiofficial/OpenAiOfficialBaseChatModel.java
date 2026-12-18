@@ -1,6 +1,5 @@
 package dev.langchain4j.model.openaiofficial;
 
-import static dev.langchain4j.model.openaiofficial.InternalOpenAiOfficialHelper.userAgentHeaderOf;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.model.openaiofficial.InternalOpenAiOfficialHelper.fromOpenAiResponseFormat;
@@ -30,7 +29,6 @@ abstract class OpenAiOfficialBaseChatModel {
 
     protected OpenAIClient client;
     protected OpenAIClientAsync asyncClient;
-    protected Map<String, String> clientUserAgentHeader = Map.of();
     protected String modelName;
     protected OpenAiOfficialChatRequestParameters defaultRequestParameters;
     protected String responseFormat;
@@ -112,8 +110,6 @@ abstract class OpenAiOfficialBaseChatModel {
                         customHeaders);
             }
         }
-
-        this.clientUserAgentHeader = isAsync ? userAgentHeaderOf(asyncClient) : userAgentHeaderOf(client);
 
         ChatRequestParameters commonParameters;
         if (defaultRequestParameters != null) {

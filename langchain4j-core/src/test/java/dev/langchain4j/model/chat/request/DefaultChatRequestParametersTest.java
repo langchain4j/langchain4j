@@ -242,6 +242,49 @@ class DefaultChatRequestParametersTest {
     }
 
     @Test
+    void equals_and_hash_code_should_take_http_parameters_into_account() {
+
+        ChatRequestParameters withHeaders = DefaultChatRequestParameters.builder()
+                .temperature(0.5)
+                .httpParameters(HttpParameters.builder()
+                        .customHeaders(Map.of("X-A", "1"))
+                        .build())
+                .build();
+        ChatRequestParameters withSameHeaders = DefaultChatRequestParameters.builder()
+                .temperature(0.5)
+                .httpParameters(HttpParameters.builder()
+                        .customHeaders(Map.of("X-A", "1"))
+                        .build())
+                .build();
+        ChatRequestParameters withOtherHeaderValue = DefaultChatRequestParameters.builder()
+                .temperature(0.5)
+                .httpParameters(HttpParameters.builder()
+                        .customHeaders(Map.of("X-A", "2"))
+                        .build())
+                .build();
+        ChatRequestParameters withoutHeaders =
+                DefaultChatRequestParameters.builder().temperature(0.5).build();
+
+        assertThat(withHeaders).isEqualTo(withSameHeaders).hasSameHashCodeAs(withSameHeaders);
+        assertThat(withHeaders).isNotEqualTo(withOtherHeaderValue);
+        assertThat(withHeaders.hashCode()).isNotEqualTo(withOtherHeaderValue.hashCode());
+        assertThat(withHeaders).isNotEqualTo(withoutHeaders);
+        assertThat(withHeaders.hashCode()).isNotEqualTo(withoutHeaders.hashCode());
+    }
+
+    @Test
+    void to_string_should_show_header_names_but_not_values() {
+
+        ChatRequestParameters parameters = DefaultChatRequestParameters.builder()
+                .httpParameters(HttpParameters.builder()
+                        .customHeaders(Map.of("Authorization", "Bearer secret-token"))
+                        .build())
+                .build();
+
+        assertThat(parameters.toString()).contains("Authorization").doesNotContain("secret-token");
+    }
+
+    @Test
     void http_parameters_should_be_empty_by_default() {
         assertThat(DefaultChatRequestParameters.builder().build().httpParameters())
                 .isSameAs(HttpParameters.EMPTY);

@@ -106,6 +106,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -129,7 +130,6 @@ public class OpenAiOfficialResponsesStreamingChatModel implements StreamingChatM
     static final String ENCRYPTED_REASONING_KEY = "encrypted_reasoning";
 
     private final OpenAIClient client;
-    private final Map<String, String> clientUserAgentHeader;
     private final Executor executor;
     private final OpenAiOfficialResponsesChatRequestParameters defaultRequestParameters;
     private final List<ChatModelListener> listeners;
@@ -152,7 +152,6 @@ public class OpenAiOfficialResponsesStreamingChatModel implements StreamingChatM
                         builder.maxRetries,
                         builder.proxy,
                         builder.customHeaders);
-        this.clientUserAgentHeader = userAgentHeaderOf(this.client);
         this.executor = getOrDefault(builder.executorService, DefaultExecutorProvider::getDefaultExecutor);
 
         ChatRequestParameters commonParameters;
@@ -223,7 +222,7 @@ public class OpenAiOfficialResponsesStreamingChatModel implements StreamingChatM
         Future<?> streamingFuture = null;
 
         try {
-            var params = buildRequestParams(chatRequest, parameters, clientUserAgentHeader);
+            var params = buildRequestParams(chatRequest, parameters, () -> userAgentHeaderOf(client::withOptions));
             var streamResponse = client.responses().createStreaming(params);
 
             ResponsesStreamingHandle streamingHandle = new ResponsesStreamingHandle(() -> {
@@ -427,14 +426,9 @@ public class OpenAiOfficialResponsesStreamingChatModel implements StreamingChatM
     }
 
     static ResponseCreateParams buildRequestParams(
-            ChatRequest chatRequest, OpenAiOfficialResponsesChatRequestParameters parameters) {
-        return buildRequestParams(chatRequest, parameters, Map.of());
-    }
-
-    static ResponseCreateParams buildRequestParams(
             ChatRequest chatRequest,
             OpenAiOfficialResponsesChatRequestParameters parameters,
-            Map<String, String> clientUserAgentHeader) {
+            Supplier<Map<String, String>> clientUserAgentHeader) {
         var paramsBuilder = ResponseCreateParams.builder()
                 .model(ResponsesModel.ofChat(ChatModel.of(parameters.modelName())))
                 .store(parameters.store());

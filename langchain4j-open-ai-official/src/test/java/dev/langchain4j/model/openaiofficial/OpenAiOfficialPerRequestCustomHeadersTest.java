@@ -3,12 +3,17 @@ package dev.langchain4j.model.openaiofficial;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.spy;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.github.tomakehurst.wiremock.http.HttpHeaders;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import com.openai.client.OpenAIClient;
+import com.openai.client.okhttp.OpenAIOkHttpClient;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.batch.BatchRequest;
@@ -402,6 +407,42 @@ class OpenAiOfficialPerRequestCustomHeadersTest {
                 futureResponse.completeExceptionally(error);
             }
         };
+    }
+
+    @Test
+    void should_work_with_own_client_whose_options_cannot_be_read() {
+
+        // given
+        wireMockServer.stubFor(WireMock.post(WireMock.urlPathMatching(".*/chat/completions"))
+                .willReturn(WireMock.okJson(CHAT_COMPLETION_JSON)));
+
+        OpenAIClient client = spy(OpenAIOkHttpClient.builder()
+                .baseUrl(wireMockServer.baseUrl())
+                .apiKey("test-key")
+                .maxRetries(0)
+                .build());
+        doThrow(new UnsupportedOperationException()).when(client).withOptions(any());
+
+        OpenAiOfficialChatModel model = OpenAiOfficialChatModel.builder()
+                .openAIClient(client)
+                .modelName("gpt-4o-mini")
+                .build();
+
+        ChatRequest chatRequest = ChatRequest.builder()
+                .messages(UserMessage.from("Hello"))
+                .customHeaders(Map.of("User-Agent", "my-app/1.0"))
+                .build();
+
+        // when
+        model.chat("Hello");
+        model.chat(chatRequest);
+
+        // then
+        List<LoggedRequest> requests = wireMockServer.findAll(
+                WireMock.postRequestedFor(WireMock.urlPathMatching(".*/chat/completions")));
+        assertThat(requests).hasSize(2);
+        assertThat(requests.get(1).getHeaders().getHeader("User-Agent").values())
+                .containsExactly("my-app/1.0");
     }
 
     @Test

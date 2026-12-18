@@ -80,6 +80,7 @@ import java.util.Set;
 public class AzureOpenAiChatModel implements ChatModel {
 
     private final OpenAIClient client;
+    private final boolean clientBuiltByLangChain4j;
 
     private final ChatRequestParameters defaultRequestParameters;
 
@@ -141,6 +142,7 @@ public class AzureOpenAiChatModel implements ChatModel {
         } else {
             this.client = ensureNotNull(builder.openAIClient, "openAIClient");
         }
+        this.clientBuiltByLangChain4j = builder.openAIClient == null;
 
         ChatRequestParameters parameters;
         if (builder.defaultRequestParameters != null) {
@@ -221,7 +223,7 @@ public class AzureOpenAiChatModel implements ChatModel {
                 () -> customHeaders.isEmpty()
                         ? client.getChatCompletions(parameters.modelName(), options)
                         : client.getChatCompletionsWithResponse(
-                                        parameters.modelName(), options, toRequestOptions(customHeaders))
+                                        parameters.modelName(), options, toRequestOptions(customHeaders, clientBuiltByLangChain4j))
                                 .getValue());
 
         if (isNullOrEmpty(chatCompletions.getChoices())) {

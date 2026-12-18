@@ -7,10 +7,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.azure.ai.openai.OpenAIAsyncClient;
+import com.azure.ai.openai.OpenAIClient;
+import com.azure.ai.openai.OpenAIClientBuilder;
 import com.azure.core.http.HttpClient;
 import com.azure.core.http.HttpClientProvider;
 import com.azure.core.http.HttpHeaderName;
 import com.azure.core.http.HttpHeaders;
+import com.azure.core.http.HttpPipelineBuilder;
 import com.azure.core.http.HttpRequest;
 import com.azure.core.http.HttpResponse;
 import dev.langchain4j.data.message.UserMessage;
@@ -250,6 +254,70 @@ class AzureOpenAiPerRequestCustomHeadersTest {
         assertThat(values(headers, "X-Shared")).containsExactly("request");
         assertThat(values(headers, "X-Correlation-Id")).containsExactly("123");
         assertThat(values(headers, "api-key")).containsExactly("test-key");
+    }
+
+    @Test
+    void own_client_with_custom_pipeline_should_send_per_request_headers() {
+
+        // given
+        CapturingHttpClient httpClient = new CapturingHttpClient("application/json", CHAT_COMPLETIONS_JSON);
+
+        OpenAIClient client = new OpenAIClientBuilder()
+                .endpoint("https://test.openai.azure.com")
+                .pipeline(new HttpPipelineBuilder().httpClient(httpClient).build())
+                .buildClient();
+
+        AzureOpenAiChatModel model = AzureOpenAiChatModel.builder()
+                .openAIClient(client)
+                .deploymentName("gpt-4o-mini")
+                .build();
+
+        // when
+        model.chat(CHAT_REQUEST);
+
+        // then
+        HttpHeaders headers = httpClient.singleRequest().getHeaders();
+        assertThat(values(headers, "X-Shared")).containsExactly("request");
+        assertThat(values(headers, "X-Correlation-Id")).containsExactly("123");
+    }
+
+    @Test
+    void own_async_client_with_custom_pipeline_should_send_per_request_headers() throws Exception {
+
+        // given
+        CapturingHttpClient httpClient = new CapturingHttpClient("text/event-stream", CHAT_COMPLETIONS_STREAM);
+
+        OpenAIAsyncClient client = new OpenAIClientBuilder()
+                .endpoint("https://test.openai.azure.com")
+                .pipeline(new HttpPipelineBuilder().httpClient(httpClient).build())
+                .buildAsyncClient();
+
+        AzureOpenAiStreamingChatModel model = AzureOpenAiStreamingChatModel.builder()
+                .openAIAsyncClient(client)
+                .deploymentName("gpt-4o-mini")
+                .build();
+
+        CompletableFuture<ChatResponse> futureResponse = new CompletableFuture<>();
+
+        // when
+        model.chat(CHAT_REQUEST, new StreamingChatResponseHandler() {
+
+            @Override
+            public void onCompleteResponse(ChatResponse completeResponse) {
+                futureResponse.complete(completeResponse);
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                futureResponse.completeExceptionally(error);
+            }
+        });
+
+        // then
+        assertThat(futureResponse.get(10, SECONDS).aiMessage().text()).isEqualTo("Hello!");
+        HttpHeaders headers = httpClient.singleRequest().getHeaders();
+        assertThat(values(headers, "X-Shared")).containsExactly("request");
+        assertThat(values(headers, "X-Correlation-Id")).containsExactly("123");
     }
 
     private static List<String> values(HttpHeaders headers, String name) {

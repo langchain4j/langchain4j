@@ -169,13 +169,13 @@ public class HttpRequest {
             if (this.headers == null) {
                 this.headers = new HashMap<>();
             } else {
-                this.headers.keySet().removeIf(existingName -> existingName.equalsIgnoreCase(name));
+                this.headers.keySet().removeIf(name::equalsIgnoreCase);
             }
             this.headers.put(name, values);
         }
 
         public Builder headers(Map<String, List<String>> headers) {
-            this.headers = headers;
+            this.headers = headers == null ? null : new HashMap<>(headers);
             return this;
         }
 

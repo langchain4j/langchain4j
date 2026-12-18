@@ -757,6 +757,10 @@ public class GoogleGenAiChatModel implements ChatModel {
 
         /**
          * Sets extra HTTP headers to include in every request to the Google GenAI API.
+         * <p>
+         * A header whose name differs only in letter case from a header that the Google GenAI SDK sends itself
+         * (for example {@code User-Agent}) is sent with the spelling of the SDK. A {@code User-Agent} set here
+         * replaces the default {@code LangChain4j} one, and the SDK adds it after its own.
          *
          * @param customHeaders a map of header names to values
          * @return {@code this}

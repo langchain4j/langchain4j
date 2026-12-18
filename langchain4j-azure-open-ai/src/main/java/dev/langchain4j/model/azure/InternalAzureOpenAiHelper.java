@@ -48,6 +48,7 @@ import com.azure.core.credential.KeyCredential;
 import com.azure.core.credential.TokenCredential;
 import com.azure.core.http.HttpClient;
 import com.azure.core.http.HttpClientProvider;
+import com.azure.core.http.HttpHeaderName;
 import com.azure.core.http.HttpHeaders;
 import com.azure.core.http.ProxyOptions;
 import com.azure.core.http.policy.ExponentialBackoffOptions;
@@ -233,10 +234,15 @@ class InternalAzureOpenAiHelper {
      * The {@link PerRequestHeadersPolicy} added to the clients built by LangChain4j applies them after
      * all other headers, so that they win over headers with the same name (a {@code User-Agent} is appended).
      * Clients that are not built by LangChain4j apply them with the Azure SDK's own context header policy.
+     * A client built with a custom pipeline may not have that policy, so for such clients the headers are also set
+     * directly on the request.
      */
-    static RequestOptions toRequestOptions(Map<String, String> customHeaders) {
+    static RequestOptions toRequestOptions(Map<String, String> customHeaders, boolean clientBuiltByLangChain4j) {
         RequestOptions requestOptions = new RequestOptions();
         requestOptions.setContext(new Context(AZURE_REQUEST_HTTP_HEADERS_KEY, new HttpHeaders(customHeaders)));
+        if (!clientBuiltByLangChain4j) {
+            customHeaders.forEach((name, value) -> requestOptions.setHeader(HttpHeaderName.fromString(name), value));
+        }
         return requestOptions;
     }
 

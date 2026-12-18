@@ -58,7 +58,6 @@ import java.util.Set;
 public class OpenAiOfficialResponsesChatModel implements ChatModel {
 
     private final OpenAIClient client;
-    private final Map<String, String> clientUserAgentHeader;
     private final OpenAiOfficialResponsesChatRequestParameters defaultRequestParameters;
     private final List<ChatModelListener> listeners;
     private final ModelProvider modelProvider;
@@ -80,7 +79,6 @@ public class OpenAiOfficialResponsesChatModel implements ChatModel {
                         builder.maxRetries,
                         builder.proxy,
                         builder.customHeaders);
-        this.clientUserAgentHeader = userAgentHeaderOf(this.client);
 
         ChatRequestParameters commonParameters;
         if (builder.defaultRequestParameters != null) {
@@ -145,7 +143,7 @@ public class OpenAiOfficialResponsesChatModel implements ChatModel {
                 (OpenAiOfficialResponsesChatRequestParameters) chatRequest.parameters();
 
         try {
-            ResponseCreateParams params = buildRequestParams(chatRequest, parameters, clientUserAgentHeader);
+            ResponseCreateParams params = buildRequestParams(chatRequest, parameters, () -> userAgentHeaderOf(client::withOptions));
             Response response = client.responses().create(params);
 
             String refusal = extractRefusal(response);

@@ -117,15 +117,23 @@ import software.amazon.awssdk.core.ApiName;
 abstract class AbstractBedrockChatModel {
 
     private static final String USER_AGENT = "User-Agent";
+    private static final String AUTHORIZATION = "Authorization";
 
     /**
      * Adds per-request custom HTTP headers to the request's override configuration.
      * A per-request {@code User-Agent} is not sent as a header, as the AWS SDK would then drop its own
      * {@code User-Agent}: each of its {@code name/version} tokens is added as an API name instead,
      * which the AWS SDK appends to its own {@code User-Agent}.
+     *
+     * @throws UnsupportedFeatureException if there is a per-request {@code Authorization} header
+     * @throws IllegalArgumentException    if a token of a per-request {@code User-Agent} is not {@code name/version}
      */
     static void addPerRequestHeaders(AwsRequestOverrideConfiguration.Builder config, Map<String, String> headers) {
         headers.forEach((name, value) -> {
+            if (AUTHORIZATION.equalsIgnoreCase(name)) {
+                throw new UnsupportedFeatureException("Amazon Bedrock signs every request itself with AWS SigV4,"
+                        + " so a per-request Authorization header cannot be sent");
+            }
             if (USER_AGENT.equalsIgnoreCase(name)) {
                 for (String token : value.trim().split("\\s+")) {
                     if (!token.isEmpty()) {
@@ -140,12 +148,14 @@ abstract class AbstractBedrockChatModel {
 
     private static ApiName toApiName(String token) {
         int slash = token.indexOf('/');
-        return slash < 0
-                ? ApiName.builder().name(token).version("").build()
-                : ApiName.builder()
-                        .name(token.substring(0, slash))
-                        .version(token.substring(slash + 1))
-                        .build();
+        if (slash <= 0 || slash == token.length() - 1) {
+            throw new IllegalArgumentException("Each token of a per-request User-Agent header must have the form"
+                    + " name/version (for example my-app/1.0), but one does not: '" + token + "'");
+        }
+        return ApiName.builder()
+                .name(token.substring(0, slash))
+                .version(token.substring(slash + 1))
+                .build();
     }
 
     private static final Logger log = LoggerFactory.getLogger(AbstractBedrockChatModel.class);

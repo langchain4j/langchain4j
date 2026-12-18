@@ -54,6 +54,7 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
         ChatRequestParameters commonParameters = builder.defaultRequestParameters != null
                 ? builder.defaultRequestParameters
                 : DefaultChatRequestParameters.EMPTY;
+        validateNoHttpParameters(commonParameters);
 
         String modelName = ensureNotBlank(getOrDefault(builder.modelName, commonParameters.modelName()), "modelName");
 

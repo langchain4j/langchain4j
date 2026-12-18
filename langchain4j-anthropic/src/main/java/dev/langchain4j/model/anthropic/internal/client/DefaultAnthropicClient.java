@@ -1,5 +1,7 @@
 package dev.langchain4j.model.anthropic.internal.client;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.InternalFlowUtils.failPublisherOnThrow;
 import static dev.langchain4j.internal.CustomHeadersUtils.perRequestHeaders;
 import static dev.langchain4j.internal.CustomHeadersUtils.customHeadersOf;
 import static dev.langchain4j.http.client.HttpMethod.GET;
@@ -285,17 +287,15 @@ public class DefaultAnthropicClient extends AnthropicClient {
     @Override
     public CompletableFuture<ParsedAndRawResponse> createMessageWithRawResponseAsync(
             AnthropicCreateMessageRequest request, @Nullable HttpParameters httpParameters) {
-        HttpRequest httpRequest;
-        try {
-            httpRequest = toHttpRequest(toJson(request), "messages", customHeadersOf(httpParameters));
-        } catch (RuntimeException e) {
-            return CompletableFuture.failedFuture(e);
-        }
-        return httpClient.executeAsync(httpRequest).thenApply(rawResponse -> {
-            AnthropicCreateMessageResponse parsedResponse =
-                    fromJson(rawResponse.body(), AnthropicCreateMessageResponse.class);
-            return new ParsedAndRawResponse(parsedResponse, rawResponse);
-        });
+        return failOnThrow(httpClient, "executeAsync(HttpRequest)", () -> {
+            HttpRequest httpRequest = toHttpRequest(toJson(request), "messages", customHeadersOf(httpParameters));
+            return httpClient.executeAsync(httpRequest);
+        })
+                .thenApply(rawResponse -> {
+                    AnthropicCreateMessageResponse parsedResponse =
+                            fromJson(rawResponse.body(), AnthropicCreateMessageResponse.class);
+                    return new ParsedAndRawResponse(parsedResponse, rawResponse);
+                });
     }
 
     /**
@@ -818,7 +818,14 @@ public class DefaultAnthropicClient extends AnthropicClient {
             AnthropicCreateMessageOptions options,
             int bufferSize,
             @Nullable HttpParameters httpParameters) {
+        return failPublisherOnThrow(() -> createMessagePublisherOrThrow(request, options, bufferSize, httpParameters));
+    }
 
+    private Publisher<ChatModelStreamingEvent> createMessagePublisherOrThrow(
+            AnthropicCreateMessageRequest request,
+            AnthropicCreateMessageOptions options,
+            int bufferSize,
+            @Nullable HttpParameters httpParameters) {
         HttpRequest httpRequest = toHttpRequest(toJson(request), "messages", customHeadersOf(httpParameters));
         return HttpStreamingChatPublisher.create(
                 bufferSize,

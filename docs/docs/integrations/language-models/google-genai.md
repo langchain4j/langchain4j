@@ -202,7 +202,11 @@ To send HTTP headers with a single request (for example a correlation ID), see
 [Per-request HTTP headers](/tutorials/chat-and-language-models#per-request-http-headers).
 The Google GenAI SDK handles a few headers its own way:
 - a per-request `user-agent` or `x-goog-api-client` value is added after the value already sent instead of replacing it;
-- the authentication header (`x-goog-api-key` or `Authorization`) is always set by the SDK, so a per-request one has no effect.
+- the SDK always sets the header of the authentication it uses: `x-goog-api-key` with an API key,
+  `Authorization` with Google Cloud credentials. A per-request header with that name has no effect.
+  A per-request header of the other kind is still sent, so do not add one that you do not want Google to receive;
+- when the Google Cloud credentials have a quota project, the SDK sets `x-goog-user-project` to it,
+  so a per-request `x-goog-user-project` has no effect.
 
 If you pass your own SDK client with `client(...)`, use the same spelling for header names as that client does:
 when a per-request header and a client header differ only in letter case, which value is sent is not defined.

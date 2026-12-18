@@ -8,7 +8,9 @@ import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.GoogleCredentials;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.http.HttpParameters;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import java.util.Map;
@@ -65,6 +67,40 @@ class VertexAiAnthropicPerRequestCustomHeadersTest {
         });
 
         assertThat(error.get(5, SECONDS))
+                .isExactlyInstanceOf(UnsupportedFeatureException.class)
+                .hasMessageContaining("httpParameters");
+    }
+
+    private static final ChatRequestParameters DEFAULT_PARAMETERS_WITH_HEADERS = ChatRequestParameters.builder()
+            .httpParameters(HttpParameters.builder()
+                    .customHeaders(Map.of("X-Correlation-Id", "123"))
+                    .build())
+            .build();
+
+    @Test
+    void chat_model_should_reject_custom_headers_in_default_request_parameters() {
+
+        assertThatThrownBy(() -> VertexAiAnthropicChatModel.builder()
+                        .project("test-project")
+                        .location("us-east5")
+                        .modelName("claude-test")
+                        .credentials(CREDENTIALS)
+                        .defaultRequestParameters(DEFAULT_PARAMETERS_WITH_HEADERS)
+                        .build())
+                .isExactlyInstanceOf(UnsupportedFeatureException.class)
+                .hasMessageContaining("httpParameters");
+    }
+
+    @Test
+    void streaming_chat_model_should_reject_custom_headers_in_default_request_parameters() {
+
+        assertThatThrownBy(() -> VertexAiAnthropicStreamingChatModel.builder()
+                        .project("test-project")
+                        .location("us-east5")
+                        .modelName("claude-test")
+                        .credentials(CREDENTIALS)
+                        .defaultRequestParameters(DEFAULT_PARAMETERS_WITH_HEADERS)
+                        .build())
                 .isExactlyInstanceOf(UnsupportedFeatureException.class)
                 .hasMessageContaining("httpParameters");
     }

@@ -7,6 +7,7 @@ import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -339,6 +340,96 @@ class AnthropicPerRequestCustomHeadersTest {
 
         // then
         assertThat(future).failsWithin(5, SECONDS);
+    }
+
+    @Test
+    void default_client_async_should_return_failed_future_when_http_client_throws() {
+
+        // given
+        DefaultAnthropicClient client = DefaultAnthropicClient.builder()
+                .httpClientBuilder(new MockHttpClientBuilder(
+                        MockHttpClient.thatThrows(new IllegalStateException("connection pool closed"))))
+                .baseUrl("https://api.anthropic.com/v1/")
+                .apiKey("test-key")
+                .version("2023-06-01")
+                .build();
+
+        // when
+        CompletableFuture<ParsedAndRawResponse> future = client.createMessageWithRawResponseAsync(
+                AnthropicCreateMessageRequest.builder().build(),
+                HttpParameters.builder()
+                        .customHeaders(Map.of("X-Correlation-Id", "123"))
+                        .build());
+
+        // then
+        assertThat(future)
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingRootCause()
+                .withMessage("connection pool closed");
+    }
+
+    @Test
+    void default_client_publisher_should_fail_instead_of_throwing() {
+
+        // given
+        DefaultAnthropicClient client = DefaultAnthropicClient.builder()
+                .httpClientBuilder(new MockHttpClientBuilder(MockHttpClient.thatAlwaysResponds(messageResponse())))
+                .baseUrl("https://api.anthropic.com/v1/")
+                .apiKey("test-key")
+                .version("2023-06-01")
+                .customHeaders(() -> {
+                    throw new IllegalStateException("token refresh failed");
+                })
+                .build();
+
+        // when
+        Flow.Publisher<ChatModelStreamingEvent> publisher = client.createMessagePublisher(
+                AnthropicCreateMessageRequest.builder().build(),
+                new AnthropicCreateMessageOptions(false),
+                16,
+                HttpParameters.builder()
+                        .customHeaders(Map.of("X-Correlation-Id", "123"))
+                        .build());
+
+        // then
+        assertThat(firstError(publisher))
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingRootCause()
+                .withMessage("token refresh failed");
+    }
+
+    @Test
+    void client_spi_defaults_should_fail_instead_of_throwing_when_old_methods_throw() {
+
+        // given
+        AnthropicClient client = mock(AnthropicClient.class, CALLS_REAL_METHODS);
+        AnthropicCreateMessageRequest request =
+                AnthropicCreateMessageRequest.builder().build();
+        AnthropicCreateMessageOptions options = new AnthropicCreateMessageOptions(false);
+        doThrow(new IllegalStateException("async failed"))
+                .when(client)
+                .createMessageWithRawResponseAsync(request);
+        doThrow(new IllegalStateException("publisher failed"))
+                .when(client)
+                .createMessagePublisher(request, options, 16);
+
+        // when
+        CompletableFuture<ParsedAndRawResponse> future = client.createMessageWithRawResponseAsync(request, null);
+        Flow.Publisher<ChatModelStreamingEvent> publisher = client.createMessagePublisher(request, options, 16, null);
+
+        // then
+        assertThat(future)
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingRootCause()
+                .withMessage("async failed");
+        assertThat(firstError(publisher))
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingRootCause()
+                .withMessage("publisher failed");
     }
 
     @Test

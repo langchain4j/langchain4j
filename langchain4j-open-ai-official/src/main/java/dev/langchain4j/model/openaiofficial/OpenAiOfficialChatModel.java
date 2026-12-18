@@ -1,6 +1,7 @@
 package dev.langchain4j.model.openaiofficial;
 
 import static dev.langchain4j.model.openaiofficial.InternalOpenAiOfficialHelper.addPerRequestHeaders;
+import static dev.langchain4j.model.openaiofficial.InternalOpenAiOfficialHelper.userAgentHeaderOf;
 import static dev.langchain4j.model.openaiofficial.InternalOpenAiOfficialHelper.aiMessageFrom;
 import static dev.langchain4j.model.openaiofficial.InternalOpenAiOfficialHelper.finishReasonFrom;
 import static dev.langchain4j.model.openaiofficial.InternalOpenAiOfficialHelper.toOpenAiChatCompletionCreateParams;
@@ -79,7 +80,9 @@ public class OpenAiOfficialChatModel extends OpenAiOfficialBaseChatModel impleme
         ChatCompletionCreateParams.Builder chatCompletionCreateParamsBuilder =
                 toOpenAiChatCompletionCreateParams(chatRequest, parameters, strictTools, strictJsonSchema);
         addPerRequestHeaders(
-                clientUserAgentHeader, parameters, chatCompletionCreateParamsBuilder::replaceAdditionalHeaders);
+                () -> userAgentHeaderOf(client::withOptions),
+                parameters,
+                chatCompletionCreateParamsBuilder::replaceAdditionalHeaders);
         ChatCompletionCreateParams chatCompletionCreateParams = chatCompletionCreateParamsBuilder.build();
 
         if (modelProvider.equals(ModelProvider.MICROSOFT_FOUNDRY)

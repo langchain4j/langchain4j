@@ -65,11 +65,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
-import com.openai.client.OpenAIClient;
-import com.openai.client.OpenAIClientAsync;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
-import org.jspecify.annotations.Nullable;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import com.openai.core.ClientOptions;
 
 class InternalOpenAiOfficialHelper {
 
@@ -642,43 +643,39 @@ class InternalOpenAiOfficialHelper {
     }
 
     /**
-     * Returns the {@code User-Agent} that the client sends with every request, so that a per-request
-     * {@code User-Agent} can be appended to it. Empty if the client sends none or its options cannot be read.
+     * Returns the {@code User-Agent} that a client sends with every request, read with its {@code withOptions(...)}
+     * method (pass {@code client::withOptions}), so that a per-request {@code User-Agent} can be appended to it.
+     * Empty if the client's options set no {@code User-Agent} or cannot be read.
+     * A client built without a {@code User-Agent} of its own sends a default one of the OpenAI SDK,
+     * which is not part of its options: for such a client, the per-request {@code User-Agent} replaces that default.
      */
-    static Map<String, String> userAgentHeaderOf(@Nullable OpenAIClient client) {
-        if (client == null) {
+    static Map<String, String> userAgentHeaderOf(Function<Consumer<ClientOptions.Builder>, ?> withOptions) {
+        AtomicReference<List<String>> userAgent = new AtomicReference<>(List.of());
+        try {
+            withOptions.apply(options -> userAgent.set(options.build().headers().values(USER_AGENT)));
+        } catch (RuntimeException e) {
             return Map.of();
         }
-        AtomicReference<List<String>> userAgent = new AtomicReference<>(List.of());
-        client.withOptions(options -> userAgent.set(options.build().headers().values(USER_AGENT)));
-        return userAgentHeader(userAgent.get());
-    }
-
-    static Map<String, String> userAgentHeaderOf(@Nullable OpenAIClientAsync client) {
-        if (client == null) {
-            return Map.of();
-        }
-        AtomicReference<List<String>> userAgent = new AtomicReference<>(List.of());
-        client.withOptions(options -> userAgent.set(options.build().headers().values(USER_AGENT)));
-        return userAgentHeader(userAgent.get());
-    }
-
-    private static Map<String, String> userAgentHeader(List<String> userAgentValues) {
+        List<String> userAgentValues = userAgent.get();
         return userAgentValues.isEmpty() ? Map.of() : Map.of(USER_AGENT, String.join(" ", userAgentValues));
     }
 
     /**
      * Adds the per-request custom headers of {@code parameters} to a request: they replace the client's headers
      * with the same name, except {@code User-Agent}, which is appended to the client's one.
+     * {@code clientUserAgentHeader} is called only when the request has a {@code User-Agent}.
      */
     static void addPerRequestHeaders(
-            Map<String, String> clientUserAgentHeader,
+            Supplier<Map<String, String>> clientUserAgentHeader,
             ChatRequestParameters parameters,
             BiConsumer<String, String> replaceAdditionalHeader) {
         Map<String, String> requestHeaders = customHeadersOf(parameters);
-        if (!requestHeaders.isEmpty()) {
-            perRequestHeaders(clientUserAgentHeader, requestHeaders).forEach(replaceAdditionalHeader);
+        if (requestHeaders.isEmpty()) {
+            return;
         }
+        boolean hasUserAgent = requestHeaders.keySet().stream().anyMatch(USER_AGENT::equalsIgnoreCase);
+        Map<String, String> modelHeaders = hasUserAgent ? clientUserAgentHeader.get() : Map.of();
+        perRequestHeaders(modelHeaders, requestHeaders).forEach(replaceAdditionalHeader);
     }
 }
 

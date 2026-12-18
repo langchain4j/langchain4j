@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -17,6 +18,7 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.http.HttpParameters;
 import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
+import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import java.io.ByteArrayInputStream;
 import java.util.List;
@@ -254,7 +256,7 @@ class BedrockPerRequestCustomHeadersTest {
     }
 
     @Test
-    void per_request_authorization_header_should_not_replace_sigv4_signature() {
+    void chat_model_should_reject_per_request_authorization_header_before_sending() {
 
         // given
         CapturingSdkHttpClient httpClient = new CapturingSdkHttpClient(CONVERSE_RESPONSE_JSON);
@@ -267,17 +269,107 @@ class BedrockPerRequestCustomHeadersTest {
 
         ChatRequest chatRequest = ChatRequest.builder()
                 .messages(UserMessage.from("Hello"))
+                .customHeaders(Map.of("authorization", "Bearer request-token"))
+                .build();
+
+        // when-then
+        assertThatThrownBy(() -> model.chat(chatRequest))
+                .isExactlyInstanceOf(UnsupportedFeatureException.class)
+                .hasMessageContaining("Authorization")
+                .hasMessageNotContaining("request-token");
+        assertThat(httpClient.requests).isEmpty();
+    }
+
+    @Test
+    void chat_model_async_should_report_rejected_per_request_authorization_header_through_the_future() {
+
+        // given
+        BedrockRuntimeAsyncClient asyncClient = mock(BedrockRuntimeAsyncClient.class);
+
+        BedrockChatModel model = BedrockChatModel.builder()
+                .client(mock(BedrockRuntimeClient.class))
+                .asyncClient(asyncClient)
+                .modelId("test-model")
+                .build();
+
+        ChatRequest chatRequest = ChatRequest.builder()
+                .messages(UserMessage.from("Hello"))
                 .customHeaders(Map.of("Authorization", "Bearer request-token"))
                 .build();
 
         // when
-        model.chat(chatRequest);
+        CompletableFuture<?> future = model.chatAsync(chatRequest);
 
         // then
-        assertThat(httpClient.requests).hasSize(1);
-        List<String> authorization = httpClient.requests.get(0).headers().get("Authorization");
-        assertThat(authorization).hasSize(1);
-        assertThat(authorization.get(0)).startsWith("AWS4-HMAC-SHA256");
+        assertThat(future)
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingCause()
+                .isExactlyInstanceOf(UnsupportedFeatureException.class);
+        verify(asyncClient, never()).converse(any(ConverseRequest.class));
+    }
+
+    @Test
+    void streaming_chat_model_should_report_rejected_per_request_authorization_header_through_on_error() {
+
+        // given
+        BedrockRuntimeAsyncClient client = mock(BedrockRuntimeAsyncClient.class);
+
+        BedrockStreamingChatModel model = BedrockStreamingChatModel.builder()
+                .client(client)
+                .modelId("test-model")
+                .build();
+
+        ChatRequest chatRequest = ChatRequest.builder()
+                .messages(UserMessage.from("Hello"))
+                .customHeaders(Map.of("Authorization", "Bearer request-token"))
+                .build();
+
+        CompletableFuture<Throwable> error = new CompletableFuture<>();
+
+        // when
+        model.chat(chatRequest, new StreamingChatResponseHandler() {
+
+            @Override
+            public void onCompleteResponse(ChatResponse completeResponse) {
+                error.complete(null);
+            }
+
+            @Override
+            public void onError(Throwable throwable) {
+                error.complete(throwable);
+            }
+        });
+
+        // then
+        assertThat(error)
+                .succeedsWithin(5, SECONDS)
+                .isInstanceOf(UnsupportedFeatureException.class);
+        verify(client, never()).converseStream(any(ConverseStreamRequest.class), any(ConverseStreamResponseHandler.class));
+    }
+
+    @Test
+    void chat_model_should_reject_per_request_user_agent_token_that_is_not_name_and_version() {
+
+        // given
+        BedrockRuntimeClient client = mock(BedrockRuntimeClient.class);
+
+        BedrockChatModel model =
+                BedrockChatModel.builder().client(client).modelId("test-model").build();
+
+        for (String userAgent : List.of("my-app", "my-app/", "/1.0", "my-app/1.0 (Linux)")) {
+
+            ChatRequest chatRequest = ChatRequest.builder()
+                    .messages(UserMessage.from("Hello"))
+                    .customHeaders(Map.of("User-Agent", userAgent))
+                    .build();
+
+            // when-then
+            assertThatThrownBy(() -> model.chat(chatRequest))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("name/version");
+        }
+        verify(client, never()).converse(any(ConverseRequest.class));
     }
 
     @Test

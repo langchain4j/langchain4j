@@ -73,6 +73,9 @@ public class VertexAiAnthropicChatModel implements ChatModel, Closeable {
     private final String location;
 
     public VertexAiAnthropicChatModel(VertexAiAnthropicChatModelBuilder builder) {
+        if (builder.defaultRequestParameters != null) {
+            validateNoHttpParameters(builder.defaultRequestParameters);
+        }
         this.client = new VertexAiAnthropicClient(
                 ensureNotBlank(builder.project, "project"),
                 ensureNotBlank(builder.location, "location"),

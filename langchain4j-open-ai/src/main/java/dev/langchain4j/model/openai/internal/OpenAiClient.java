@@ -3,6 +3,7 @@ package dev.langchain4j.model.openai.internal;
 
 import static dev.langchain4j.internal.CustomHeadersUtils.customHeadersOf;
 import static dev.langchain4j.internal.CustomHeadersUtils.perRequestCustomHeadersNotSupported;
+import static dev.langchain4j.internal.InternalFlowUtils.failPublisherOnThrow;
 import static dev.langchain4j.internal.InternalFlowUtils.failedPublisher;
 
 import dev.langchain4j.Experimental;
@@ -101,7 +102,10 @@ public abstract class OpenAiClient {
     public Publisher<ChatModelStreamingEvent> chatCompletionPublisher(
             ChatCompletionRequest request, ChatCompletionOptions options, @Nullable HttpParameters httpParameters) {
         if (customHeadersOf(httpParameters).isEmpty()) {
-            return chatCompletionPublisher(request, options);
+            return failPublisherOnThrow(
+                    this,
+                    "chatCompletionPublisher(ChatCompletionRequest, ChatCompletionOptions)",
+                    () -> chatCompletionPublisher(request, options));
         }
         return failedPublisher(perRequestCustomHeadersNotSupported(getClass()));
     }

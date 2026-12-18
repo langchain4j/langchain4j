@@ -202,6 +202,9 @@ class ChatModelController {
 
 To send HTTP headers with a single request (for example a correlation ID), see
 [Per-request HTTP headers](/tutorials/chat-and-language-models#per-request-http-headers).
+A per-request `User-Agent` is added after the `User-Agent` of the client.
+If you pass your own client with `openAIClient(...)` and it has no `User-Agent` header of its own,
+the per-request `User-Agent` replaces the default `User-Agent` of the OpenAI SDK instead.
 
 ## Structured Outputs
 The [Structured Outputs](https://openai.com/index/introducing-structured-outputs-in-the-api/) feature is supported

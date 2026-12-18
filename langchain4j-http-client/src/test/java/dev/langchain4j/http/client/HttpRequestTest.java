@@ -587,5 +587,49 @@ class HttpRequestTest {
                 .containsOnlyKeys("AUTHORIZATION", "X-Correlation-Id")
                 .containsEntry("AUTHORIZATION", List.of("Bearer request-key"));
     }
-}
 
+    @Test
+    void add_header_should_not_fail_after_headers_with_null_name() {
+        Map<String, List<String>> headers = new HashMap<>();
+        headers.put(null, List.of("value"));
+
+        HttpRequest.Builder builder = HttpRequest.builder()
+                .method(GET)
+                .url("http://example.com/api")
+                .headers(headers)
+                .addHeader("X-Correlation-Id", "123");
+
+        assertThatThrownBy(builder::build)
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Header name cannot be null");
+    }
+
+    @Test
+    void add_header_should_not_change_the_map_given_to_headers() {
+        Map<String, List<String>> headers = new HashMap<>();
+        headers.put("User-Agent", List.of("LangChain4j"));
+
+        HttpRequest request = HttpRequest.builder()
+                .method(GET)
+                .url("http://example.com/api")
+                .headers(headers)
+                .addHeader("user-agent", "my-app")
+                .build();
+
+        assertThat(request.headers()).containsOnlyKeys("user-agent");
+        assertThat(headers).containsOnly(Map.entry("User-Agent", List.of("LangChain4j")));
+    }
+
+    @Test
+    void add_header_should_work_after_immutable_headers() {
+
+        HttpRequest request = HttpRequest.builder()
+                .method(GET)
+                .url("http://example.com/api")
+                .headers(Map.of("User-Agent", List.of("LangChain4j")))
+                .addHeader("X-Correlation-Id", "123")
+                .build();
+
+        assertThat(request.headers()).containsOnlyKeys("User-Agent", "X-Correlation-Id");
+    }
+}

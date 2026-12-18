@@ -7,6 +7,7 @@ import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -24,6 +25,7 @@ import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.openai.internal.ChatCompletionOptions;
+import dev.langchain4j.model.openai.internal.DefaultOpenAiClient;
 import dev.langchain4j.model.openai.internal.OpenAiClient;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import java.util.List;
@@ -303,6 +305,57 @@ class OpenAiPerRequestCustomHeadersTest {
                 .havingCause()
                 .isExactlyInstanceOf(UnsupportedFeatureException.class)
                 .withMessageContaining("per-request custom HTTP headers");
+    }
+
+    @Test
+    void default_client_publisher_should_fail_instead_of_throwing() {
+
+        // given
+        DefaultOpenAiClient client = DefaultOpenAiClient.builder()
+                .httpClientBuilder(new MockHttpClientBuilder(MockHttpClient.thatAlwaysResponds(chatCompletionResponse())))
+                .baseUrl("https://api.openai.com/v1")
+                .apiKey("test-key")
+                .customHeaders(() -> {
+                    throw new IllegalStateException("token refresh failed");
+                })
+                .build();
+
+        // when
+        Flow.Publisher<ChatModelStreamingEvent> publisher = client.chatCompletionPublisher(
+                ChatCompletionRequest.builder().build(),
+                new ChatCompletionOptions(false, false),
+                HttpParameters.builder()
+                        .customHeaders(Map.of("X-Correlation-Id", "123"))
+                        .build());
+
+        // then
+        assertThat(firstError(publisher))
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingRootCause()
+                .withMessage("token refresh failed");
+    }
+
+    @Test
+    void client_spi_default_publisher_should_fail_instead_of_throwing_when_old_method_throws() {
+
+        // given
+        OpenAiClient client = mock(OpenAiClient.class, CALLS_REAL_METHODS);
+        ChatCompletionRequest request = ChatCompletionRequest.builder().build();
+        ChatCompletionOptions options = new ChatCompletionOptions(false, false);
+        doThrow(new IllegalStateException("publisher failed"))
+                .when(client)
+                .chatCompletionPublisher(request, options);
+
+        // when
+        Flow.Publisher<ChatModelStreamingEvent> publisher = client.chatCompletionPublisher(request, options, null);
+
+        // then
+        assertThat(firstError(publisher))
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingRootCause()
+                .withMessage("publisher failed");
     }
 
     @Test
@@ -627,6 +680,59 @@ class OpenAiPerRequestCustomHeadersTest {
 
         // then
         assertThat(mockHttpClient.request().headers()).containsEntry("User-Agent", List.of("gateway-client/2.0 my-app/1.0"));
+    }
+
+    @Test
+    void chat_model_should_append_per_request_user_agent_to_a_lowercase_one_set_on_the_builder() {
+
+        // given
+        MockHttpClient mockHttpClient = MockHttpClient.thatAlwaysResponds(chatCompletionResponse());
+
+        OpenAiChatModel model = OpenAiChatModel.builder()
+                .httpClientBuilder(new MockHttpClientBuilder(mockHttpClient))
+                .apiKey("test-key")
+                .modelName("gpt-4o-mini")
+                .customHeaders(Map.of("user-agent", "gateway-client/2.0"))
+                .build();
+
+        // when
+        model.chat(USER_AGENT_REQUEST);
+
+        // then
+        assertThat(userAgentValues(mockHttpClient.request())).containsExactly(List.of("gateway-client/2.0 my-app/1.0"));
+    }
+
+    @Test
+    void streaming_chat_model_should_append_per_request_user_agent_to_a_lowercase_one_set_on_the_builder()
+            throws Exception {
+
+        // given
+        MockHttpClient mockHttpClient = MockHttpClient.thatAlwaysResponds(List.of(
+                new ServerSentEvent(null, "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"}}]}"),
+                new ServerSentEvent(null, "[DONE]")));
+
+        OpenAiStreamingChatModel model = OpenAiStreamingChatModel.builder()
+                .httpClientBuilder(new MockHttpClientBuilder(mockHttpClient))
+                .apiKey("test-key")
+                .modelName("gpt-4o-mini")
+                .customHeaders(Map.of("user-agent", "gateway-client/2.0"))
+                .build();
+
+        CompletableFuture<ChatResponse> futureResponse = new CompletableFuture<>();
+
+        // when
+        model.chat(USER_AGENT_REQUEST, handler(futureResponse));
+        futureResponse.get(5, SECONDS);
+
+        // then
+        assertThat(userAgentValues(mockHttpClient.request())).containsExactly(List.of("gateway-client/2.0 my-app/1.0"));
+    }
+
+    private static List<List<String>> userAgentValues(HttpRequest request) {
+        return request.headers().entrySet().stream()
+                .filter(header -> header.getKey().equalsIgnoreCase("User-Agent"))
+                .map(Map.Entry::getValue)
+                .toList();
     }
 
     @Test

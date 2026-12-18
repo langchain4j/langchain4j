@@ -80,12 +80,12 @@ public class ChatRequestValidationUtils {
 
     /**
      * Fails if {@link ChatRequestParameters#httpParameters()} contain something to send.
-     * For batch chat models, which send many requests in one HTTP call.
+     * For batch chat models, which send many requests as one batch job instead of one HTTP call per request.
      */
     public static void validateNoHttpParametersInBatch(ChatRequestParameters parameters) {
         if (!customHeadersOf(parameters).isEmpty()) {
             throw new UnsupportedFeatureException("'httpParameters' (per-request custom HTTP headers) are not supported"
-                    + " by batch chat models, as a batch is sent in one HTTP call. Headers can be set with"
+                    + " by batch chat models, as the requests of a batch are not sent as separate HTTP calls. Headers can be set with"
                     + " customHeaders(...) on the batch model builder, if it has that option.");
         }
     }

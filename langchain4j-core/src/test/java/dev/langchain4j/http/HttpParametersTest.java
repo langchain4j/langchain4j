@@ -7,6 +7,8 @@ import static org.assertj.core.api.Assertions.entry;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class HttpParametersTest {
 
@@ -96,5 +98,49 @@ class HttpParametersTest {
         assertThat(HttpParameters.builder().customHeaders(null).build().customHeaders())
                 .isEmpty();
     }
-}
 
+    @ParameterizedTest
+    @ValueSource(strings = {"Bearer sk-secret\r\nX-Injected: 1", "Bearer sk-secret\n", "Bearer sk-secret\r", "Bearer sk-\u0000secret", "Bearer sk-secret\u007F"})
+    void should_reject_control_characters_in_header_value_without_showing_the_value(String value) {
+
+        assertThatThrownBy(() -> HttpParameters.builder()
+                        .customHeaders(Map.of("Authorization", value))
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Authorization")
+                .hasMessageNotContaining("sk-")
+                .hasMessageNotContaining("secret\n");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"X Tenant", "X-Tenant:", "X-Tenant\u2003", "X-Tenant\r\nX-Injected", "(X-Tenant)", "X-Ténant"})
+    void should_reject_header_name_that_is_not_an_http_token(String name) {
+
+        assertThatThrownBy(() -> HttpParameters.builder()
+                        .customHeaders(Map.of(name, "value"))
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("is not valid");
+    }
+
+    @Test
+    void should_accept_all_http_token_characters_in_header_name() {
+
+        String name = "Az09!#$%&'*+-.^_`|~";
+
+        assertThat(HttpParameters.builder()
+                        .customHeaders(Map.of(name, "value"))
+                        .build()
+                        .customHeaders())
+                .containsOnly(entry(name, "value"));
+    }
+
+    @Test
+    void should_accept_tab_and_non_ascii_characters_in_header_value() {
+
+        Map<String, String> headers = Map.of("X-Tab", "a\tb", "X-Name", "José", "X-Empty", "");
+
+        assertThat(HttpParameters.builder().customHeaders(headers).build().customHeaders())
+                .containsOnly(entry("X-Tab", "a\tb"), entry("X-Name", "José"), entry("X-Empty", ""));
+    }
+}

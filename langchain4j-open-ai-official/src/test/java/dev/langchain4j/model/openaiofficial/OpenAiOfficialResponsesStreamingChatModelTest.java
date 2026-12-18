@@ -133,7 +133,7 @@ class OpenAiOfficialResponsesStreamingChatModelTest {
                 .parameters(parameters)
                 .build();
 
-        var requestParams = OpenAiOfficialResponsesStreamingChatModel.buildRequestParams(chatRequest, parameters);
+        var requestParams = OpenAiOfficialResponsesStreamingChatModel.buildRequestParams(chatRequest, parameters, Map::of);
 
         assertThat(requestParams.tools()).hasValueSatisfying(tools -> {
             assertThat(tools).hasSize(2);
@@ -385,7 +385,7 @@ class OpenAiOfficialResponsesStreamingChatModelTest {
                 .parameters(PARAMETERS)
                 .build();
 
-        var requestParams = OpenAiOfficialResponsesStreamingChatModel.buildRequestParams(chatRequest, PARAMETERS);
+        var requestParams = OpenAiOfficialResponsesStreamingChatModel.buildRequestParams(chatRequest, PARAMETERS, Map::of);
 
         assertThat(requestParams.input().map(Input::asResponse)).hasValueSatisfying(items -> {
             assertThat(items).hasSize(1);
@@ -405,7 +405,7 @@ class OpenAiOfficialResponsesStreamingChatModelTest {
                 .parameters(PARAMETERS)
                 .build();
 
-        assertThatThrownBy(() -> OpenAiOfficialResponsesStreamingChatModel.buildRequestParams(chatRequest, PARAMETERS))
+        assertThatThrownBy(() -> OpenAiOfficialResponsesStreamingChatModel.buildRequestParams(chatRequest, PARAMETERS, Map::of))
                 .isInstanceOf(UnsupportedFeatureException.class)
                 .hasMessage(
                         "Unsupported message type: dev.langchain4j.data.message.CustomMessage"
@@ -420,7 +420,7 @@ class OpenAiOfficialResponsesStreamingChatModelTest {
                 .parameters(PARAMETERS)
                 .build();
 
-        assertThatThrownBy(() -> OpenAiOfficialResponsesStreamingChatModel.buildRequestParams(chatRequest, PARAMETERS))
+        assertThatThrownBy(() -> OpenAiOfficialResponsesStreamingChatModel.buildRequestParams(chatRequest, PARAMETERS, Map::of))
                 .isInstanceOf(UnsupportedFeatureException.class)
                 .hasMessage("Unsupported content type: dev.langchain4j.data.message.AudioContent"
                         + ". Only TextContent, ImageContent, and PdfFileContent are supported.");
@@ -433,7 +433,7 @@ class OpenAiOfficialResponsesStreamingChatModelTest {
                 .parameters(PARAMETERS)
                 .build();
 
-        assertThatThrownBy(() -> OpenAiOfficialResponsesStreamingChatModel.buildRequestParams(chatRequest, PARAMETERS))
+        assertThatThrownBy(() -> OpenAiOfficialResponsesStreamingChatModel.buildRequestParams(chatRequest, PARAMETERS, Map::of))
                 .isInstanceOf(UnsupportedFeatureException.class)
                 .hasMessage("Unsupported content type: dev.langchain4j.data.message.VideoContent"
                         + ". Only TextContent, ImageContent, and PdfFileContent are supported.");
@@ -451,7 +451,7 @@ class OpenAiOfficialResponsesStreamingChatModelTest {
                 .parameters(PARAMETERS)
                 .build();
 
-        assertThatThrownBy(() -> OpenAiOfficialResponsesStreamingChatModel.buildRequestParams(chatRequest, PARAMETERS))
+        assertThatThrownBy(() -> OpenAiOfficialResponsesStreamingChatModel.buildRequestParams(chatRequest, PARAMETERS, Map::of))
                 .isInstanceOf(UnsupportedFeatureException.class)
                 .hasMessage("Unsupported content type: dev.langchain4j.data.message.AudioContent"
                         + ". Only TextContent, ImageContent, and PdfFileContent are supported.");

@@ -115,6 +115,18 @@ class CustomHeadersUtilsTest {
     }
 
     @Test
+    void merge_http_parameters_should_return_the_other_when_one_has_no_headers() {
+
+        HttpParameters httpParameters =
+                HttpParameters.builder().customHeaders(Map.of("X-A", "1")).build();
+
+        assertThat(mergeHttpParameters(httpParameters, HttpParameters.EMPTY)).isSameAs(httpParameters);
+        assertThat(mergeHttpParameters(HttpParameters.EMPTY, httpParameters)).isSameAs(httpParameters);
+        assertThat(mergeHttpParameters(HttpParameters.EMPTY, HttpParameters.EMPTY))
+                .isSameAs(HttpParameters.EMPTY);
+    }
+
+    @Test
     void per_request_headers_should_replace_model_headers_but_append_to_user_agent() {
 
         Map<String, String> modelHeaders = Map.of(

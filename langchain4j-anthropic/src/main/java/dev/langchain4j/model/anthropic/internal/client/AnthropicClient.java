@@ -2,6 +2,8 @@ package dev.langchain4j.model.anthropic.internal.client;
 
 import static dev.langchain4j.internal.CustomHeadersUtils.customHeadersOf;
 import static dev.langchain4j.internal.CustomHeadersUtils.perRequestCustomHeadersNotSupported;
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.InternalFlowUtils.failPublisherOnThrow;
 import static dev.langchain4j.internal.InternalFlowUtils.failedPublisher;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.withLoggingExceptions;
 
@@ -93,7 +95,10 @@ public abstract class AnthropicClient {
     public CompletableFuture<ParsedAndRawResponse> createMessageWithRawResponseAsync(
             AnthropicCreateMessageRequest request, @Nullable HttpParameters httpParameters) {
         if (customHeadersOf(httpParameters).isEmpty()) {
-            return createMessageWithRawResponseAsync(request);
+            return failOnThrow(
+                    this,
+                    "createMessageWithRawResponseAsync(AnthropicCreateMessageRequest)",
+                    () -> createMessageWithRawResponseAsync(request));
         }
         return CompletableFuture.failedFuture(perRequestCustomHeadersNotSupported(getClass()));
     }
@@ -168,7 +173,10 @@ public abstract class AnthropicClient {
             int bufferSize,
             @Nullable HttpParameters httpParameters) {
         if (customHeadersOf(httpParameters).isEmpty()) {
-            return createMessagePublisher(request, options, bufferSize);
+            return failPublisherOnThrow(
+                    this,
+                    "createMessagePublisher(AnthropicCreateMessageRequest, AnthropicCreateMessageOptions, int)",
+                    () -> createMessagePublisher(request, options, bufferSize));
         }
         return failedPublisher(perRequestCustomHeadersNotSupported(getClass()));
     }

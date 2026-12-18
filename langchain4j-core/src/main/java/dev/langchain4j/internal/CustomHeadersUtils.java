@@ -54,8 +54,11 @@ public class CustomHeadersUtils {
         if (httpParameters == null) {
             return overrides;
         }
-        if (overrides == null) {
+        if (overrides == null || overrides.customHeaders().isEmpty()) {
             return httpParameters;
+        }
+        if (httpParameters.customHeaders().isEmpty()) {
+            return overrides;
         }
         return HttpParameters.builder()
                 .customHeaders(mergeCustomHeaders(httpParameters.customHeaders(), overrides.customHeaders()))

@@ -1,6 +1,7 @@
 package dev.langchain4j.model.openaiofficial;
 
 import static dev.langchain4j.model.openaiofficial.InternalOpenAiOfficialHelper.addPerRequestHeaders;
+import static dev.langchain4j.model.openaiofficial.InternalOpenAiOfficialHelper.userAgentHeaderOf;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onCompleteResponse;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onCompleteToolCall;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onPartialResponse;
@@ -98,7 +99,9 @@ public class OpenAiOfficialStreamingChatModel extends OpenAiOfficialBaseChatMode
                 .streamOptions(
                         ChatCompletionStreamOptions.builder().includeUsage(true).build());
         addPerRequestHeaders(
-                clientUserAgentHeader, parameters, chatCompletionCreateParamsBuilder::replaceAdditionalHeaders);
+                () -> userAgentHeaderOf(asyncClient::withOptions),
+                parameters,
+                chatCompletionCreateParamsBuilder::replaceAdditionalHeaders);
         ChatCompletionCreateParams chatCompletionCreateParams = chatCompletionCreateParamsBuilder.build();
 
         if (this.modelProvider.equals(ModelProvider.MICROSOFT_FOUNDRY)

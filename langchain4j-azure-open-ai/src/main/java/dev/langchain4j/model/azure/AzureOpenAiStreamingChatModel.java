@@ -97,6 +97,7 @@ import reactor.core.publisher.Flux;
 public class AzureOpenAiStreamingChatModel implements StreamingChatModel {
 
     private final OpenAIAsyncClient client;
+    private final boolean clientBuiltByLangChain4j;
     private final ChatRequestParameters defaultRequestParameters;
 
     private final Map<String, Integer> logitBias;
@@ -156,6 +157,7 @@ public class AzureOpenAiStreamingChatModel implements StreamingChatModel {
         } else {
             this.client = ensureNotNull(builder.openAIAsyncClient, "openAIAsyncClient");
         }
+        this.clientBuiltByLangChain4j = builder.openAIAsyncClient == null;
 
         ChatRequestParameters parameters;
         if (builder.defaultRequestParameters != null) {
@@ -241,7 +243,7 @@ public class AzureOpenAiStreamingChatModel implements StreamingChatModel {
         Flux<ChatCompletions> chatCompletionsStream = customHeaders.isEmpty()
                 ? client.getChatCompletionsStream(parameters.modelName(), options)
                 : client.getChatCompletionsStreamWithResponse(
-                                parameters.modelName(), options, toRequestOptions(customHeaders))
+                                parameters.modelName(), options, toRequestOptions(customHeaders, clientBuiltByLangChain4j))
                         .map(response -> response.getValue());
 
         AtomicReference<String> responseId = new AtomicReference<>();

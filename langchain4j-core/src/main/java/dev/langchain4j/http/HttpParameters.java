@@ -53,6 +53,8 @@ public final class HttpParameters {
      */
     public static final HttpParameters EMPTY = builder().build();
 
+    private static final String TOKEN_SPECIAL_CHARACTERS = "!#$%&'*+-.^_`|~";
+
     private final Map<String, String> customHeaders;
 
     private HttpParameters(Builder builder) {
@@ -66,7 +68,16 @@ public final class HttpParameters {
         Set<String> lowerCaseNames = new HashSet<>();
         customHeaders.forEach((name, value) -> {
             ensureNotBlank(name, "custom header name");
+            if (!isToken(name)) {
+                throw new IllegalArgumentException("Custom header name '" + name + "' is not valid: an HTTP header name"
+                        + " can contain only letters, digits and the characters !#$%&'*+-.^_`|~");
+            }
             ensureNotNull(value, "value of custom header '" + name + "'");
+            if (containsControlCharacter(value)) {
+                throw new IllegalArgumentException("The value of custom header '" + name + "' is not valid:"
+                        + " an HTTP header value cannot contain control characters such as line breaks"
+                        + " (the value is not shown, as it may contain a secret)");
+            }
             if (!lowerCaseNames.add(name.toLowerCase(Locale.ROOT))) {
                 throw new IllegalArgumentException("Custom header '" + name
                         + "' is set more than once with different letter case; HTTP header names ignore case,"
@@ -74,6 +85,27 @@ public final class HttpParameters {
             }
         });
         return customHeaders;
+    }
+
+    private static boolean isToken(String name) {
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            boolean letterOrDigit = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+            if (!letterOrDigit && TOKEN_SPECIAL_CHARACTERS.indexOf(c) < 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean containsControlCharacter(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if ((c < 0x20 && c != '\t') || c == 0x7F) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -113,6 +145,11 @@ public final class HttpParameters {
         return "HttpParameters{customHeaders=" + customHeaders.keySet() + "}";
     }
 
+    /**
+     * Returns a new builder of {@link HttpParameters}.
+     *
+     * @return a new builder
+     */
     public static Builder builder() {
         return new Builder();
     }
@@ -126,8 +163,14 @@ public final class HttpParameters {
 
         /**
          * Sets the custom HTTP headers to send with the request. See {@link HttpParameters#customHeaders()}.
-         * The map is copied when {@link #build()} is called. Header names must not be blank, values must not be
-         * {@code null}, and a name must not appear twice with different letter case.
+         * The map is copied when {@link #build()} is called, which also checks the headers:
+         * <ul>
+         *     <li>a name must not be blank, and can contain only letters, digits and the characters
+         *     {@code !#$%&'*+-.^_`|~}, as HTTP requires;</li>
+         *     <li>a value must not be {@code null}, and must not contain control characters such as line breaks
+         *     (a tab is allowed);</li>
+         *     <li>a name must not appear twice with different letter case.</li>
+         * </ul>
          *
          * @param customHeaders the headers; {@code null} means none
          */
@@ -136,6 +179,14 @@ public final class HttpParameters {
             return this;
         }
 
+        /**
+         * Builds the {@link HttpParameters}.
+         *
+         * @return the new {@link HttpParameters}
+         * @throws IllegalArgumentException if a custom header does not pass the checks described in
+         *                                  {@link #customHeaders(Map)}. The message names the header,
+         *                                  but never contains its value.
+         */
         public HttpParameters build() {
             return new HttpParameters(this);
         }
