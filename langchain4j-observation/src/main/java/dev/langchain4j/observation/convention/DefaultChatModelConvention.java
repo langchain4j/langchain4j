@@ -105,7 +105,7 @@ public class DefaultChatModelConvention implements ChatModelConvention {
         result = ofNullable(responseContext)
                 .map(ChatModelResponseContext::chatResponse)
                 .map(ChatResponse::tokenUsage)
-                .map(TokenUsage::outputTokenCount)
+                .map(TokenUsage::outputTokenCountIncludingThinking)
                 .map(tokens -> KeyValue.of(OUTPUT_TOKENS.asString(), "" + tokens))
                 .map(result::and)
                 .orElse(result);

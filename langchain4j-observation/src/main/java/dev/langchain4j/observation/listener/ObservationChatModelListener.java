@@ -104,7 +104,7 @@ public class ObservationChatModelListener implements ChatModelListener {
             final Optional<Integer> outputTokens = ofNullable(responseContext)
                     .map(ChatModelResponseContext::chatResponse)
                     .map(ChatResponse::tokenUsage)
-                    .map(TokenUsage::outputTokenCount);
+                    .map(TokenUsage::outputTokenCountIncludingThinking);
 
             final Optional<Integer> inputTokens = ofNullable(responseContext)
                     .map(ChatModelResponseContext::chatResponse)
