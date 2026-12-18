@@ -153,15 +153,16 @@ public class BlackboardPlanner implements Planner {
             return done();
         }
 
+        return selectAndCall(planningContext);
+    }
+
+    private Action selectAndCall(PlanningContext planningContext) {
+        // also when the planner is resumed, for instance after a human answered
         if (invocationCounter >= maxInvocations) {
             throw new IllegalStateException("Maximum invocations (" + maxInvocations
                     + ") reached without satisfying goal. " + "Increase maxInvocations or check goal predicate.");
         }
 
-        return selectAndCall(planningContext);
-    }
-
-    private Action selectAndCall(PlanningContext planningContext) {
         AgenticScope scope = planningContext.agenticScope();
         List<AgentActivator> ready = agentActivators.values().stream()
                 .filter(a -> a.canActivate(planningContext))

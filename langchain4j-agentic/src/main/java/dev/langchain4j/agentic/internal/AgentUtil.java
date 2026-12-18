@@ -420,9 +420,10 @@ public class AgentUtil {
     }
 
     /**
-     * Whether the scope holds a response that suspends the agentic system until somebody, like a human, completes it.
-     * A planner must not test a condition of its user then, which could read that response: it would block the calling
-     * thread instead of suspending the system.
+     * Whether the scope holds a response that is not completed yet and suspends the agentic system, for example an
+     * answer that a human has still to give. While this is true, a planner must not test a condition given by its
+     * user, since the condition could read that response and block the calling thread: the planner returns
+     * {@code suspend()} instead, and tests the condition when the system is resumed.
      */
     public static boolean hasSuspendedResponses(AgenticScope agenticScope) {
         return agenticScope.state().values().stream()
