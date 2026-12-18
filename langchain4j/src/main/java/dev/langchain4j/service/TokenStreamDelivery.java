@@ -5,13 +5,18 @@ import dev.langchain4j.invocation.InvocationContext;
 import java.util.ArrayDeque;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 // Model errors and unbuffered partial callbacks stay on the provider thread. Intermediate
 // and final responses, buffered text and approval requests use the configured processor
 // or the thread delivering the response. Tool callbacks run with the tool. A fatal handler
 // error escapes the delivery scope. Outside a scope a future can capture it, so log it there.
 final class TokenStreamDelivery {
+    private static final Logger log = LoggerFactory.getLogger(TokenStreamDelivery.class);
+
     private final ThreadLocal<Scope> active = new ThreadLocal<>();
     private final @Nullable Executor processor;
     private final @Nullable Executor cleanupExecutor;
@@ -132,9 +137,26 @@ final class TokenStreamDelivery {
         } else if ((failure != null) && !(modelCall instanceof Answered)) {
             afterRegistration(action);
         } else if ((processor != null) && !isProcessingResponse()) {
-            processor.execute(action);
+            submitFinalOutcome(processor, action);
         } else {
             afterRegistration(action);
+        }
+    }
+
+    private static void submitFinalOutcome(Executor processor, Runnable action) {
+        // A processor can start or queue the task and still throw. Claim delivery before any callbacks run.
+        var claimed = new AtomicBoolean();
+        try {
+            processor.execute(() -> {
+                if (claimed.compareAndSet(false, true)) {
+                    action.run();
+                }
+            });
+        } catch (Throwable failure) {
+            if (claimed.compareAndSet(false, true) || (failure instanceof VirtualMachineError)) {
+                throw failure;
+            }
+            log.warn("The response processor threw after starting final delivery", failure);
         }
     }
 

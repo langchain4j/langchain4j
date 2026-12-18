@@ -84,20 +84,6 @@ record ToolExecutionRoundCall(
                 executedRequest);
     }
 
-    /** Returns the call with {@code result} as the result the LLM sees. */
-    ToolExecutionRoundCall withResult(ToolExecutionResult result) {
-        return new ToolExecutionRoundCall(
-                request,
-                result,
-                toolResult,
-                guardrailFailure,
-                execution,
-                notRun,
-                failed,
-                compensatingAction,
-                executedRequest);
-    }
-
     /** Returns a call with the resolved action, or no action when {@code null}. */
     ToolExecutionRoundCall withCompensatingAction(
             @Nullable BiFunction<ToolExecution, InvocationContext, CompletableFuture<Void>> compensatingAction) {

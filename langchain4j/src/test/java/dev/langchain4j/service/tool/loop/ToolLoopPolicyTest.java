@@ -22,6 +22,7 @@ import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
 import dev.langchain4j.observability.api.listener.ToolCallEscalatedListener;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedApprover;
 import dev.langchain4j.service.tool.loop.ScriptedModel.ScriptedPolicy;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
@@ -236,7 +237,68 @@ class ToolLoopPolicyTest {
     }
 
     @Test
-    void reprompts_share_the_original_invocation_limit_but_a_new_invocation_starts_fresh() {
+    @SuppressWarnings("removal")
+    void a_reprompt_shares_the_call_limit_when_a_framework_supplies_the_empty_context() {
+        var settings = config.toolCallPolicy(ToolCallPolicy.limitCalls("weather", 1, "limit reached"))
+                .unknownToolHandler(call -> ToolExecutionResultMessage.from(call, "unknown"))
+                .build();
+        var model = new ScriptedModel(ANSWER, ANSWER);
+        var builder = model.requestBuilder(settings, profile)
+                .firstRequest(null)
+                .firstResponse(first)
+                .messages(List.of(USER))
+                .staticToolResolver(null);
+        var request = ToolLoopContexts.withPreparedTools(builder, ToolServiceContext.Empty.INSTANCE, null)
+                .build();
+
+        var original = runner.run(request).join();
+        var retry = ToolLoopContexts.withoutBridgeInputs(request)
+                .firstResponse(responseWithToolCalls(toolCall("2", "weather")))
+                .reusingToolsOf(original)
+                .build();
+        var result = runner.run(retry).join();
+
+        assertThat(original.toolExecutions()).extracting(ToolExecution::result).containsExactly("unknown");
+        assertThat(result.toolExecutions()).isEmpty();
+        assertThat(model.requests)
+                .last()
+                .satisfies(input -> assertThat(input.messages())
+                        .last()
+                        .isInstanceOfSatisfying(
+                                ToolExecutionResultMessage.class,
+                                message -> assertThat(message.text()).isEqualTo("limit reached")));
+    }
+
+    @Test
+    @SuppressWarnings("removal")
+    void reprompts_of_a_cached_answer_share_the_call_limit_with_an_empty_prepared_context() {
+        var settings = config.toolCallPolicy(ToolCallPolicy.limitCalls("weather", 1, "limit reached"))
+                .unknownToolHandler(call -> ToolExecutionResultMessage.from(call, "unknown"))
+                .build();
+        var model = new ScriptedModel(ANSWER, ANSWER);
+        var builder = model.requestBuilder(settings, profile).staticToolResolver(null);
+        var prepared = ToolLoopContexts.withPreparedTools(builder, ToolServiceContext.Empty.INSTANCE, null);
+        var request = ToolLoopContexts.withStreamingOptions(prepared).build();
+        var cached = ToolLoopResult.Completed.builder().finalResponse(ANSWER).build();
+        var source = ToolLoopContexts.streamingRepromptSource(request, cached, List.of(USER));
+        var retry = ToolLoopContexts.withoutBridgeInputs(request)
+                .firstRequest(null)
+                .firstResponse(first)
+                .messages(List.of(USER))
+                .reusingToolsOf(source)
+                .build();
+        var secondRetry = retry.toBuilder()
+                .firstResponse(responseWithToolCalls(toolCall("2", "weather")))
+                .build();
+
+        assertThat(runner.run(retry).join().toolExecutions())
+                .extracting(ToolExecution::result)
+                .containsExactly("unknown");
+        assertThat(runner.run(secondRetry).join().toolExecutions()).isEmpty();
+    }
+
+    @Test
+    void reprompts_share_the_tool_call_policy_count_but_a_new_invocation_starts_fresh() {
         var settings = config.toolCallPolicy(ToolCallPolicy.limitCalls("weather", 1, "limit reached"))
                 .build();
         var model = new ScriptedModel(first, ANSWER, ANSWER);
@@ -267,8 +329,9 @@ class ToolLoopPolicyTest {
         assertThat(runner.run(fresh).join().toolExecutions()).hasSize(1);
     }
 
-    @Test
-    void approval_without_tools_keeps_counting_unknown_calls_after_memory_evicts_them() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void approval_without_tools_keeps_counting_unknown_calls_after_memory_evicts_them(boolean hasEmptyProvider) {
         var second = responseWithToolCalls(toolCall("2", "weather"));
         var model = new ScriptedModel(first, second, responseWithToolCalls(toolCall("3", "weather")), ANSWER);
         var window = MessageWindowChatMemory.withMaxMessages(2);
@@ -276,13 +339,15 @@ class ToolLoopPolicyTest {
         config.toolApprovalEnabled(true)
                 .toolCallPolicy(ToolCallPolicy.limitCalls("weather", 2, "limit reached"))
                 .unknownToolHandler(call -> ToolExecutionResultMessage.from(call, "unknown"));
-        var request = model.requestBuilder(config.build(), profile)
+        var builder = model.requestBuilder(config.build(), profile)
                 .staticToolResolver(List::of)
                 .methodKey("forecast")
-                .chatMemory(window)
-                .build();
+                .chatMemory(window);
+        if (hasEmptyProvider) {
+            builder.dynamicToolProviders(List.of(input -> new ToolProviderResult(List.of())));
+        }
 
-        var result = runner.run(request).join();
+        var result = runner.run(builder.build()).join();
 
         assertThat(result.toolExecutions()).extracting(ToolExecution::result).containsExactly("unknown", "unknown");
         assertThat(model.requests.get(2).messages())

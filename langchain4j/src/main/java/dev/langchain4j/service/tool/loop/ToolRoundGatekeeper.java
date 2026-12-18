@@ -22,8 +22,9 @@ import dev.langchain4j.Experimental;
  * Returning {@code null} from either method counts as a failure with an {@link IllegalStateException}
  * that names the gatekeeper class and the decision point.
  * <p>
- * The exception of {@link ToolCallResponseVerdict#fail} is thrown as it is, and the runner can add suppressed
- * exceptions to it. Create a new exception for each failure rather than reusing one.
+ * The runner completes its future exceptionally with the exact exception supplied to
+ * {@link ToolCallResponseVerdict#fail} and can add suppressed exceptions to it. Create a new
+ * exception for each failure.
  *
  * @since 1.26.0
  */

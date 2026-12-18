@@ -21,7 +21,11 @@
  * suspension, supply the approval response, chat memory and invocation parameters.
  * <p>
  * Streaming adapters deliver model events themselves and announce complete calls to the runner.
- * The runner owns eager starts, cancellation and compensation. Register a
+ * The runner holds the latest announced call until the next distinct announcement or the full response.
+ * A response with tool calls cut off by the output token limit fails with
+ * {@link dev.langchain4j.exception.ResponseTruncatedException} before the reply enters chat memory.
+ * The runner waits for earlier calls that already started and handles cancellation and compensation.
+ * Register a
  * {@link dev.langchain4j.service.tool.loop.ToolExecutionObserver} for the whole service and a
  * {@link dev.langchain4j.service.tool.loop.ToolLoopObserver} for an individual invocation.
  * The service observer runs first for events that both receive. Handle each

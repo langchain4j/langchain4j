@@ -23,11 +23,7 @@ class ToolExecutionRoundSettleAfterCancellationTest {
     interface Assistant {}
 
     private static ToolExecutionRequest call(String id, String name) {
-        return ToolExecutionRequest.builder()
-                .id(id)
-                .name(name)
-                .arguments("{}")
-                .build();
+        return ToolExecutionRequest.builder().id(id).name(name).arguments("{}").build();
     }
 
     private static AiServiceTool tool(String name) {
@@ -51,7 +47,8 @@ class ToolExecutionRoundSettleAfterCancellationTest {
                 .toolGuardrailKeys(Map.of("first", guardrails.bind(first), "second", guardrails.bind(second)))
                 .build();
         var cancellation = new CompletableFuture<Void>();
-        var round = new ToolService().startRound(context, InvocationContext.builder().build(), null, cancellation);
+        var round = new ToolService()
+                .startRound(context, InvocationContext.builder().build(), null, cancellation);
         var stored = List.of(call("1", "first"), call("2", "second"));
         var queued = new ArrayList<Runnable>();
 
@@ -63,12 +60,10 @@ class ToolExecutionRoundSettleAfterCancellationTest {
         var outcome = round.settleFailedCalls(stored, List.of(0, 1), null);
 
         assertThat(round.skippedOnCancellation()).containsExactly(0);
-        assertThat(ToolExecutionRound.callsOf(outcome))
-                .singleElement()
-                .satisfies(reported -> {
-                    assertThat(reported.request().id()).isEqualTo("2");
-                    assertThat(reported.request().name()).isEqualTo("second");
-                    assertThat(reported.result().resultText()).isEqualTo("result-second");
-                });
+        assertThat(ToolExecutionRound.callsOf(outcome)).singleElement().satisfies(reported -> {
+            assertThat(reported.request().id()).isEqualTo("2");
+            assertThat(reported.request().name()).isEqualTo("second");
+            assertThat(reported.result().resultText()).isEqualTo("result-second");
+        });
     }
 }

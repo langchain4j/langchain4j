@@ -129,6 +129,53 @@ class FrameworkToolLoopRunnerTest {
     }
 
     @Test
+    void a_framework_reprompt_reuses_the_guarded_tool_with_a_fresh_round_limit() {
+        var guardrail =
+                ToolGuardrailService.builder(FrameworkToolLoopRunnerTest.class).build();
+        var config = ToolLoopConfig.builder()
+                .toolGuardrailService(guardrail)
+                .maxToolCallingRoundTrips(1)
+                .build();
+        var guardedResults = new CopyOnWriteArrayList<String>();
+        var tool = AiServiceTool.builder()
+                .toolSpecification(RESERVE)
+                .toolExecutor((call, memoryId) -> "internal reservation")
+                .toolOutputGuardrails(output -> {
+                    guardedResults.add(output.text());
+                    return ToolOutputGuardrailResult.successWith("reserved");
+                })
+                .build();
+        var response = ChatResponse.builder().aiMessage(AiMessage.from(CALL)).build();
+        firstResponse.complete(response);
+        var request = buildFrameworkRequest(config, tool);
+        var original = runner.run(request);
+        assertThat(original).succeedsWithin(TIMEOUT);
+        var retry = request.toBuilder()
+                .firstRequest(null)
+                .firstResponse(response)
+                .messages(List.of(USER))
+                .staticToolResolver(null)
+                .reusingToolsOf(original.join())
+                .build();
+
+        assertThat(runner.run(retry))
+                .succeedsWithin(TIMEOUT)
+                .isInstanceOfSatisfying(
+                        ToolLoopResult.Completed.class,
+                        result -> assertThat(result.finalResponse()).isSameAs(ANSWER));
+        assertThat(resolverThreads).containsExactly(Thread.currentThread());
+        assertThat(guardedResults).containsExactly("internal reservation", "internal reservation");
+        assertThat(modelCalls)
+                .hasSize(3)
+                .last()
+                .satisfies(call -> assertThat(call.request().chatRequest().messages())
+                        .last()
+                        .isInstanceOfSatisfying(
+                                ToolExecutionResultMessage.class,
+                                message -> assertThat(message.text()).isEqualTo("reserved")));
+    }
+
+    @Test
     void the_runner_rolls_back_an_announced_tool_when_the_framework_cancels_without_a_complete_response() {
         var config = ToolLoopConfig.builder()
                 .toolExecutor(toolExecutor)
@@ -152,6 +199,7 @@ class FrameworkToolLoopRunnerTest {
         var announcingThread = CompletableFuture.supplyAsync(
                 () -> {
                     firstCall.request().announce(0, CALL);
+                    firstCall.request().announce(1, CALL.toBuilder().id("held").build());
                     return Thread.currentThread();
                 },
                 frameworkExecutor);

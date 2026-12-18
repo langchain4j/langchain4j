@@ -13,6 +13,7 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletionException;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -157,6 +158,37 @@ class ToolRoundGatekeeperTest {
         assertThatThrownBy(() -> runner.run(request).join()).cause().isSameAs(failure);
         assertThat(order).containsExactly("first", "second");
         assertThat(memory.messages()).isEmpty();
+    }
+
+    @Test
+    void a_failure_verdict_preserves_the_supplied_completion_exception() {
+        var failure = new CompletionException("denied", new IllegalArgumentException("too many calls"));
+        var config = ToolLoopConfig.builder()
+                .gatekeepers(List.of(responseGatekeeper(input -> ToolCallResponseVerdict.fail(failure))))
+                .build();
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "weather")));
+        var request = model.requestBuilder(config, profile).build();
+
+        var result = runner.run(request);
+
+        assertThat(result.handle((value, error) -> error).join()).isSameAs(failure);
+        assertThatThrownBy(result::join).isSameAs(failure);
+    }
+
+    @Test
+    void a_completion_exception_thrown_by_a_response_gatekeeper_is_unwrapped() {
+        var cause = new IllegalArgumentException("too many calls");
+        var config = ToolLoopConfig.builder()
+                .gatekeepers(List.of(responseGatekeeper(input -> {
+                    throw new CompletionException(cause);
+                })))
+                .build();
+        var model = new ScriptedModel(responseWithToolCalls(toolCall("1", "weather")));
+        var request = model.requestBuilder(config, profile).build();
+
+        var result = runner.run(request);
+
+        assertThat(result.handle((value, error) -> error).join()).isSameAs(cause);
     }
 
     @Test

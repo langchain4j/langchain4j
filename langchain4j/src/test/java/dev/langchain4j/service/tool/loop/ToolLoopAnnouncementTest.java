@@ -11,10 +11,12 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.exception.ResponseTruncatedException;
 import dev.langchain4j.guardrail.ToolInputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.listener.AiServiceResponseReceivedListener;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
@@ -31,6 +33,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
@@ -186,7 +189,7 @@ class ToolLoopAnnouncementTest {
         var result = runner.run(streamingRequestBuilder().build());
         streaming.announce(1, toolCall("early", "weather"));
         streaming.announce(1, toolCall("duplicate", "weather"));
-        assertThat(events).containsExactly("early");
+        assertThat(events).isEmpty();
 
         response.complete(responseWithToolCalls(toolCall("a", "weather"), toolCall("b", "weather")));
 
@@ -195,6 +198,43 @@ class ToolLoopAnnouncementTest {
                 .containsExactly("a", "b");
         assertThat(events).containsExactly("early", "response", "a");
         assertThat(model.requests).hasSize(1);
+    }
+
+    @Test
+    void truncation_rolls_back_only_the_released_call_and_never_executes_the_duplicate_or_last_call() {
+        var memory = ScriptedModel.createMemoryWithUserMessage();
+        var weather = ScriptedModel.WEATHER.toBuilder()
+                .compensatingAction(ToolCompensatingAction.from(execution ->
+                        events.add("undo %s".formatted(execution.request().id()))))
+                .build();
+        config.compensateOnToolErrors(true);
+        var result = runner.run(streamingRequestBuilder()
+                .staticToolResolver(() -> List.of(weather))
+                .chatMemory(memory)
+                .build());
+        var first = toolCall("first", "weather");
+        var last = toolCall("last", "weather");
+        streaming.announce(0, first);
+        streaming.announce(0, first);
+        assertThat(events).isEmpty();
+        streaming.announce(1, last);
+        streaming.announce(1, last);
+        assertThat(events).containsExactly("first");
+        var truncated = ChatResponse.builder()
+                .aiMessage(AiMessage.from(first, last))
+                .finishReason(FinishReason.LENGTH)
+                .build();
+
+        response.complete(truncated);
+
+        assertThatThrownBy(result::join)
+                .cause()
+                .isInstanceOfSatisfying(
+                        ResponseTruncatedException.class,
+                        error -> assertThat(error.chatResponse()).isSameAs(truncated));
+        assertThat(events).containsExactly("first", "undo first");
+        assertThat(memory.messages()).hasSize(1);
+        assertThat(model.requests).isEmpty();
     }
 
     @Test
@@ -261,12 +301,14 @@ class ToolLoopAnnouncementTest {
         var second = toolCall("2", "weather");
         streaming.announce(0, first);
         streaming.announce(1, second);
+        var third = toolCall("3", "weather");
+        streaming.announce(2, third);
         assertThat(events).containsExactly("2");
-        response.complete(responseWithToolCalls(first, second));
+        response.complete(responseWithToolCalls(first, second, third));
         assertThat(result.join().toolExecutions())
                 .extracting(execution -> execution.request().id())
-                .containsExactly("1", "2");
-        assertThat(events).containsExactly("2", "response", "1");
+                .containsExactly("1", "2", "3");
+        assertThat(events).containsExactly("2", "3", "response", "1");
     }
 
     private enum FailurePoint {
@@ -359,14 +401,16 @@ class ToolLoopAnnouncementTest {
                 return switch (point) {
                     case ANNOUNCEMENT -> throw failure;
                     case NULL_VERDICT -> null;
-                    default -> throw new AssertionError("Unexpected second announcement");
+                    default -> AnnouncedToolCallVerdict.waitForResponse();
                 };
             }
         }
 
         @Override
         public ToolCallResponseVerdict decideOnResponse(ToolCallResponse input) {
-            return (point == FailurePoint.RESPONSE) ? ToolCallResponseVerdict.fail(failure) : ToolCallResponseVerdict.proceed();
+            return (point == FailurePoint.RESPONSE)
+                    ? ToolCallResponseVerdict.fail(failure)
+                    : ToolCallResponseVerdict.proceed();
         }
     }
 
@@ -421,10 +465,13 @@ class ToolLoopAnnouncementTest {
                 .build());
         var first = toolCall("1", "weather");
         streaming.announce(0, (point == FailurePoint.LISTENER) ? toolCall("early", "weather") : first);
+        var second = toolCall("2", "weather");
+        streaming.announce(1, second);
         switch (point) {
             case MODEL -> response.completeExceptionally(failure);
-            case ANNOUNCEMENT, NULL_VERDICT -> streaming.announce(1, toolCall("2", "weather"));
-            case RESPONSE, LISTENER, BEFORE_WRITE, AFTER_WRITE -> response.complete(responseWithToolCalls(first));
+            case ANNOUNCEMENT, NULL_VERDICT -> assertThat(response).isNotDone();
+            case RESPONSE, LISTENER, BEFORE_WRITE, AFTER_WRITE ->
+                response.complete(responseWithToolCalls(first, second));
         }
 
         assertThat(result).isNotDone();
@@ -442,8 +489,8 @@ class ToolLoopAnnouncementTest {
         assertThat(model.requests).isEmpty();
         if (point == FailurePoint.AFTER_WRITE) {
             assertThat(memory.messages())
-                    .hasSize(3)
-                    .last()
+                    .hasSize(4)
+                    .element(2)
                     .isInstanceOfSatisfying(
                             ToolExecutionResultMessage.class,
                             resultMessage -> assertThat(resultMessage)
@@ -452,6 +499,39 @@ class ToolLoopAnnouncementTest {
         } else {
             assertThat(memory.messages()).containsExactly(ScriptedModel.USER);
         }
+    }
+
+    @Test
+    void a_failure_verdict_suppresses_an_eager_tool_failure_on_the_supplied_completion_exception() {
+        var cause = new IllegalArgumentException("too many calls");
+        var failure = new CompletionException("denied", cause);
+        var earlierFailure = new IllegalStateException("earlier failure");
+        failure.addSuppressed(earlierFailure);
+        var toolFailure = new IllegalArgumentException("weather unavailable");
+        var weather = scriptedTool("weather", (call, id) -> {
+            throw toolFailure;
+        });
+        var tasks = new ArrayList<Runnable>();
+        config.toolExecutor(tasks::add)
+                .executionErrorHandler(ToolExecutionErrorHandler.failInvocation())
+                .gatekeepers(List.of(new FailingGatekeeper(FailurePoint.RESPONSE, failure)));
+        var request = streamingRequestBuilder()
+                .staticToolResolver(() -> List.of(weather))
+                .build();
+        var result = runner.run(request);
+        var observed = result.handle((value, error) -> error);
+        var first = toolCall("1", "weather");
+        var second = toolCall("2", "weather");
+        streaming.announce(0, first);
+        streaming.announce(1, second);
+
+        response.complete(responseWithToolCalls(first, second));
+
+        assertThat(result).isNotDone();
+        assertThat(tasks).singleElement().satisfies(Runnable::run);
+        assertThat(observed.join()).isSameAs(failure);
+        assertThat(failure.getSuppressed()).containsExactly(earlierFailure, toolFailure);
+        assertThat(cause.getSuppressed()).isEmpty();
     }
 
     @ParameterizedTest
@@ -466,7 +546,7 @@ class ToolLoopAnnouncementTest {
                 .gatekeepers(List.of(new ToolRoundGatekeeper() {
                     @Override
                     public AnnouncedToolCallVerdict decideOnAnnouncedCall(AnnouncedToolCall input) {
-                        if (input.position() == 1) {
+                        if (duringAnnouncement && (input.position() == 1)) {
                             throw throwUnchecked(failure);
                         }
                         return AnnouncedToolCallVerdict.start();
@@ -481,9 +561,8 @@ class ToolLoopAnnouncementTest {
         var first = toolCall("1", "weather");
         var second = toolCall("2", "weather");
         streaming.announce(0, first);
-        if (duringAnnouncement) {
-            streaming.announce(1, second);
-        } else {
+        streaming.announce(1, second);
+        if (!duringAnnouncement) {
             response.complete(responseWithToolCalls(first, second));
         }
         assertThat(result).isNotDone();
@@ -661,6 +740,7 @@ class ToolLoopAnnouncementTest {
                 .build());
         streaming.announce(0, toolCall("1", "weather"));
         streaming.announce(1, toolCall("2", "weather"));
+        streaming.announce(2, toolCall("held", "weather"));
         assertThat(tasks).hasSize(2);
         tasks.get(0).run();
         tasks.get(1).run();
@@ -689,6 +769,7 @@ class ToolLoopAnnouncementTest {
                 })
                 .build());
         streaming.announce(0, toolCall("1", "weather"));
+        streaming.announce(1, toolCall("held", "weather"));
         response.completeExceptionally(modelFailure);
         assertThat(result).isNotDone();
         assertThat(tasks).singleElement().satisfies(Runnable::run);
@@ -712,6 +793,7 @@ class ToolLoopAnnouncementTest {
                 .build());
         streaming.announce(0, toolCall("1", "weather"));
         streaming.announce(1, toolCall("2", "weather"));
+        streaming.announce(2, toolCall("held", "weather"));
         response.completeExceptionally(modelFailure);
 
         tasks.get(1).run();
@@ -751,12 +833,14 @@ class ToolLoopAnnouncementTest {
         var second = toolCall("2", "weather");
         streaming.announce(0, first);
         streaming.announce(1, second);
-        assertThat(events).containsExactly("1", "2");
+        assertThat(events).containsExactly("1");
         response.complete(responseWithToolCalls(first, second));
         var rejected = toolCall("3", "weather");
         streaming.announce(0, rejected);
+        var alsoRejected = toolCall("4", "weather");
+        streaming.announce(1, alsoRejected);
         assertThat(result).isNotDone();
-        next.complete(responseWithToolCalls(rejected));
+        next.complete(responseWithToolCalls(rejected, alsoRejected));
         assertThatThrownBy(result::join).cause().hasMessageContaining("exceeded 1 tool calling round trips");
         assertThat(events).containsExactly("1", "2", "response");
     }
@@ -794,7 +878,7 @@ class ToolLoopAnnouncementTest {
                 .build());
         var first = toolCall("1", "weather");
         streaming.announce(0, first);
-        assertThat(events).containsExactly("1");
+        assertThat(events).isEmpty();
         response.complete(responseWithToolCalls(first));
 
         var second = toolCall("2", "weather");

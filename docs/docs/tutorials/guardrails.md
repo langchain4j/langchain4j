@@ -308,7 +308,9 @@ A retry or reprompt resends the conversation of the original call (the system me
 In [all four AI Service modes](/tutorials/non-blocking#the-four-modes), a retry or reprompt starts with
 the tools available at the beginning of the invocation.
 A tool that a dynamic provider or tool search added in a later round is not offered in the retry or reprompt
-unless the provider or tool search offers it again there. The reprompt has its own tool round limit. Its tool calls and results stay out of chat memory.
+unless the provider or tool search offers it again there. Each retry or reprompt that requests tools gets a fresh
+`maxToolCallingRoundTrips` budget, just as an approval resume does. The retry or reprompt keeps its tool calls
+and results out of chat memory, but they still count toward the [per-turn call limit](/tutorials/tool-approval#built-in-policies).
 
 ### Declaring Output Guardrails
 
@@ -477,7 +479,9 @@ executor. A single call runs inline. Validation resumes when the reprompt return
 so the final callback can run on a different thread from the draft. Synchronous guardrails, chat
 memory and handler-based streaming models still work without implementing their asynchronous APIs.
 A framework that supplies its own response executor keeps synchronous validation and sequential
-reprompt tools on that executor.
+reprompt tools on that executor. It can also replay buffered partial responses after validation.
+If you cancel during validation of a completed reprompt's answer, that reprompt's tool effects can
+remain in place even with [compensation](/tutorials/tools#enabling-compensation) enabled.
 
 Custom `GuardrailService` implementations keep their existing `executeGuardrails` behavior. They can
 override `executeGuardrailsWithAsyncReprompts` to release the calling thread during a retry.

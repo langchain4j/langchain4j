@@ -61,10 +61,10 @@ import org.jspecify.annotations.Nullable;
  * publisher round by round, mapping each low-level {@link ChatModelStreamingEvent} to the corresponding high-level
  * {@link AiServiceStreamingEvent} as it arrives ({@link PartialThinkingEvent}, {@link PartialResponseEvent},
  * {@link PartialToolCallEvent}, {@link CompleteToolCallEvent}). After the publisher emits a
- * {@link CompleteToolCallEvent}, the tool loop runner can start an eligible call eagerly.
- * A tool call policy defers all calls until the full response arrives.
- * A call that would exceed {@code maxToolCallingRoundTrips} also waits for the full response,
- * as does one deferred by a custom {@link ToolRoundGatekeeper}.
+ * {@link CompleteToolCallEvent} for a new position, the runner can start the previous eligible call.
+ * It holds the last call until the full response arrives because the output token limit can still cut it off.
+ * A tool call policy defers all calls until the full response. A custom {@link ToolRoundGatekeeper}
+ * can defer individual calls. An over-budget response fails at completion without starting any tools.
  * Unannounced calls run after the full response arrives. The round's
  * {@link ChatResponse} is emitted as an {@link IntermediateResponseEvent} once the round's stream completes, after
  * which the next round's publisher is subscribed to. Exactly one {@link FinalResponseEvent} carrying the final
@@ -94,7 +94,8 @@ import org.jspecify.annotations.Nullable;
  * protect is heap — which the bounded buffer already guards. Consequently a subscriber that consumes slower than
  * the model produces and overflows the buffer terminates with an {@link IllegalStateException} rather than
  * dropping events (which would corrupt the assembled response) or buffering unbounded (which risks
- * {@link OutOfMemoryError}).
+ * {@link OutOfMemoryError}). Overflow cancels the active tool loop, including any pending model call.
+ * Already started tools finish and are eligible for cancellation rollback.
  * Consumers must therefore not block in {@code onNext}; offload heavy per-event work. If a slow-but-correct
  * consumer trips the buffer on a long response, raise it via {@code AiServices.streamingBufferSize(int)}
  * (or set it to {@link Integer#MAX_VALUE} for an effectively unbounded buffer, accepting the OOM risk).
@@ -103,8 +104,9 @@ import org.jspecify.annotations.Nullable;
  * call is canceled (for providers whose reactive stream supports it, this aborts the underlying HTTP
  * request), no further round is started, and no more events — including the terminal
  * {@link AiServiceStreamingEvent.FinalResponseEvent} and {@code onComplete}/{@code onError} — are emitted. A
- * tool execution that has <b>already started</b> is <b>not</b> interrupted: it runs to completion and its
- * validated result is stored for a recorded call before any cancellation rollback.
+ * tool that has already started runs to completion. Cleanup tries to store results for recorded calls
+ * before rollback. If cancellation interrupts output validation, it stores an explanation in place of
+ * the unvalidated result. If cleanup cannot identify the canceled turn, it skips the memory update.
  *
  * @since 1.20.0
  */
@@ -235,7 +237,11 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
 
     private final class DeliverySubscriber implements Flow.Subscriber<AiServiceStreamingEvent> {
         private final Flow.Subscriber<? super AiServiceStreamingEvent> subscriber;
-        private final CompletableFuture<Void> cancellation = new CompletableFuture<>();
+        // Cancellation stops the run. Normal completion reserves terminal delivery for the
+        // runner's failure or, with null, for the answer or approval reaching the subscriber.
+        private final CompletableFuture<Throwable> cancellation = new CompletableFuture<>();
+        private final AtomicReference<Flow.Subscription> modelSubscription = new AtomicReference<>();
+        private final AtomicReference<CompletableFuture<?>> guardrailsFuture = new AtomicReference<>();
         private volatile AiServiceListenerRegistrar registrar;
         private volatile Flow.Subscription subscription;
 
@@ -245,6 +251,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
 
         private void startSubscription(Tube<AiServiceStreamingEvent> tube) {
             tube.whenCancelled(() -> cancellation.cancel(true));
+            tube.whenTerminates(this::stopActiveWork);
             try {
                 var config = StreamingToolLoopAdapter.configuration(parameters);
                 registrar = config.eventListenerRegistrar();
@@ -254,18 +261,32 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
             }
         }
 
+        private void stopActiveWork() {
+            var model = modelSubscription.getAndSet(null);
+            if (model != null) {
+                model.cancel();
+            }
+            var guardrails = guardrailsFuture.getAndSet(null);
+            if (guardrails != null) {
+                guardrails.cancel(true);
+            }
+        }
+
         private void fail(Tube<AiServiceStreamingEvent> tube, Throwable error) {
-            if (tube.cancelled() || !cancellation.complete(null)) {
-                return;
-            }
             var cause = unwrapCompletionException(error);
-            try {
-                // Only a configuration failure leaves registrar unset. onNext runs after configuration succeeds.
-                TerminalEvents.fireError(
-                        (registrar != null) ? registrar : context.eventListenerRegistrar, invocationContext, cause);
-            } finally {
-                tube.fail(cause);
+            if (!tube.cancelled() && cancellation.complete(cause)) {
+                try {
+                    fireError(cause);
+                } finally {
+                    tube.fail(cause);
+                }
             }
+        }
+
+        private void fireError(Throwable cause) {
+            // Configuration or invalid demand can fail before the subscription captures its registrar.
+            TerminalEvents.fireError(
+                    (registrar != null) ? registrar : context.eventListenerRegistrar, invocationContext, cause);
         }
 
         @Override
@@ -301,7 +322,21 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
 
         @Override
         public void onError(Throwable failure) {
-            subscriber.onError(failure);
+            // Buffer overflow terminates the tube without invoking whenCancelled. Stop dispatch
+            // before returning to the observer that sent the event.
+            if (cancellation.cancel(true)) {
+                try {
+                    // The tube only runs its termination hook if onError returns normally.
+                    stopActiveWork();
+                    fireError(failure);
+                } finally {
+                    subscriber.onError(failure);
+                }
+            } else {
+                // The tube can fail independently while a listener is receiving the runner error.
+                var primary = cancellation.getNow(null);
+                subscriber.onError((primary != null) ? primary : failure);
+            }
         }
 
         @Override
@@ -313,8 +348,6 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
     private final class PublisherRun implements ToolLoopObserver {
         private final Tube<AiServiceStreamingEvent> tube;
         private final DeliverySubscriber deliverySubscriber;
-        private final AtomicReference<Flow.Subscription> modelSubscription = new AtomicReference<>();
-        private final AtomicReference<CompletableFuture<?>> guardrailsFuture = new AtomicReference<>();
         private final StreamingToolLoopAdapter adapter;
 
         private PublisherRun(
@@ -330,17 +363,6 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         }
 
         private void start() {
-            tube.whenTerminates(() -> {
-                Flow.Subscription subscription = modelSubscription.get();
-                if (subscription != null) {
-                    subscription.cancel();
-                }
-                CompletableFuture<?> guardrails = guardrailsFuture.get();
-                if (guardrails != null) {
-                    guardrails.cancel(true);
-                }
-            });
-
             if ((retrievedContents != null) && !retrievedContents.isEmpty()) {
                 tube.send(new RetrievedContentsEvent(retrievedContents, invocationContext));
             }
@@ -366,9 +388,9 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
 
                 @Override
                 public void onSubscribe(Flow.Subscription subscription) {
-                    modelSubscription.set(subscription);
+                    deliverySubscriber.modelSubscription.set(subscription);
                     if (tube.cancelled()) {
-                        subscription.cancel();
+                        deliverySubscriber.stopActiveWork();
                         return;
                     }
                     subscription.request(Long.MAX_VALUE);
@@ -481,9 +503,9 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                     completed, streamingChatModel(), this::startRepromptModel);
             CompletableFuture<?> guarded =
                     context.guardrailService().executeGuardrailsAsync(methodKey, request);
-            guardrailsFuture.set(guarded);
+            deliverySubscriber.guardrailsFuture.set(guarded);
             if (tube.cancelled()) {
-                guarded.cancel(true);
+                deliverySubscriber.stopActiveWork();
             }
             guarded.whenComplete((guardedResponse, error) -> {
                 if (error != null) {

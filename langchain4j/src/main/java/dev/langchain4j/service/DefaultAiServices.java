@@ -1734,8 +1734,10 @@ class DefaultAiServices<T> extends AiServices<T> {
                             Method suspendedMethod,
                             InvocationContext invocationContext,
                             ChatMemory chatMemory,
-                            List<ChatMessage> messages,
+                            List<ChatMessage> history,
                             Consumer<InvocationContext> onStarted) {
+                        // Memory can expose a live view. A listener or provider can resume the same turn.
+                        var messages = List.copyOf(history);
                         var resume = prepareResumeInvocation(
                                 resumeMethod, args, invocationContext, chatMemory, messages, onStarted);
                         Type returnType = suspensionContentType(suspendedMethod.getGenericReturnType());

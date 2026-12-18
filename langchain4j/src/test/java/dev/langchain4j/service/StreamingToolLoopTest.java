@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
@@ -193,6 +194,110 @@ class StreamingToolLoopTest {
     }
 
     @Test
+    void publisher_overflow_stops_tool_dispatch() {
+        var listenerErrors = new CopyOnWriteArrayList<Throwable>();
+        var assistant = assistantBuilder(model)
+                .tools(new Account())
+                .executeToolsConcurrently(Runnable::run)
+                .streamingBufferSize(1)
+                .registerListener((AiServiceErrorListener) event -> listenerErrors.add(event.error()))
+                .build();
+        releaseTool.complete(null);
+        demand = 1;
+        startInvocation(assistant, Mode.PUBLISHER);
+
+        model.currentRound().onPartialResponse("a");
+        model.currentRound().onPartialResponse("b");
+        // The intermediate response overflows the buffer before the unannounced credit can run.
+        model.respond(CALL);
+
+        assertThat(events).singleElement().isInstanceOf(AiServiceStreamingEvent.PartialResponseEvent.class);
+        assertThat(failures)
+                .singleElement()
+                .isInstanceOfSatisfying(
+                        IllegalStateException.class,
+                        error -> assertThat(error).hasMessageContaining("overflow buffer is full"));
+        assertThat(listenerErrors).containsExactlyElementsOf(failures);
+        assertThat(completions).hasValue(0);
+        assertThat(executions).hasValue(0);
+        assertThat(model.calls).hasValue(1);
+        await().atMost(TIMEOUT)
+                .untilAsserted(() -> assertThat(toolResultsIn(memory))
+                        .containsExactly(ToolService.cancelledResultMessage(CREDIT.toolExecutionRequest())));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void publisher_overflow_stops_the_model_and_rolls_back_an_earlier_eager_call(boolean listenerThrows) {
+        var terminal = new CopyOnWriteArrayList<String>();
+        var listenerFailure = new IllegalStateException("error listener failed");
+        var assistant = assistantBuilder(model)
+                .tools(List.<AiServiceTool>of(creditTool().build()))
+                .executeToolsConcurrently(Runnable::run)
+                .streamingBufferSize(1)
+                .registerListener((AiServiceErrorListener) event -> {
+                    terminal.add("error");
+                    if (listenerThrows) {
+                        throw listenerFailure;
+                    }
+                })
+                .registerListener((AiServiceCancelledListener) event -> terminal.add("canceled"))
+                .registerListener((AiServiceCompletedListener) event -> terminal.add("completed"))
+                .build();
+        releaseTool.complete(null);
+        context.eventListenerRegistrar.shouldThrowExceptionOnEventError(true);
+        demand = 4; // Two announcements and the before and after events of the first credit.
+        startInvocation(assistant, Mode.PUBLISHER);
+        model.announceCredit();
+        model.announceAnotherCredit(1);
+        assertThat(executions).hasValue(1);
+
+        model.currentRound().onPartialResponse("a");
+        if (listenerThrows) {
+            assertThatThrownBy(() -> model.currentRound().onPartialResponse("b"))
+                    .isSameAs(listenerFailure);
+        } else {
+            model.currentRound().onPartialResponse("b");
+        }
+
+        assertThat(failures)
+                .singleElement()
+                .isInstanceOfSatisfying(
+                        IllegalStateException.class,
+                        error -> assertThat(error).hasMessageContaining("overflow buffer is full"));
+        assertThat(terminal).containsExactly("error");
+        assertThat(model.publisherCanceled).isCompleted();
+        assertThat(compensated)
+                .succeedsWithin(TIMEOUT)
+                .returns(CompensationReason.INVOCATION_CANCELLED, ToolCompensatedEvent::reason);
+        assertThat(undoInputs).containsExactly(RAW);
+        assertThat(executions).hasValue(1);
+        assertThat(model.calls).hasValue(1);
+        assertThat(memory.messages()).hasSize(1);
+        assertThat(completions).hasValue(0);
+    }
+
+    @Test
+    void a_publisher_delivery_failure_cannot_replace_an_already_reported_runner_error() {
+        var cause = new IllegalStateException("model failed");
+        var listenerErrors = new CopyOnWriteArrayList<Throwable>();
+        var assistant = assistantBuilder(model)
+                .registerListener((AiServiceErrorListener) event -> {
+                    listenerErrors.add(event.error());
+                    // Fail the tube while the original error is being reported to listeners.
+                    subscription.join().request(0);
+                })
+                .build();
+        startInvocation(assistant, Mode.PUBLISHER);
+
+        model.currentRound().onError(cause);
+
+        assertThat(listenerErrors).containsExactly(cause);
+        assertThat(failures).containsExactly(cause);
+        assertThat(completions).hasValue(0);
+    }
+
+    @Test
     void the_publisher_unwraps_model_failures_for_runner_decorators_listeners_and_subscribers() {
         var cause = new IllegalStateException("model failed");
         var runnerErrors = new CopyOnWriteArrayList<Throwable>();
@@ -286,6 +391,29 @@ class StreamingToolLoopTest {
         assertThat(failures).isEmpty();
     }
 
+    @Test
+    void starting_the_same_token_stream_twice_gives_each_run_its_own_policy_counts() {
+        var assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(model)
+                .tools(new Account())
+                .toolCallPolicy(ToolCallPolicy.limitCalls("credit", 1))
+                .build();
+        releaseTool.complete(null);
+        var start = prepareStreamingInvocation(assistant, Mode.TOKEN_STREAM);
+
+        start.run();
+        model.respond(CALL);
+        model.respond(ANSWER);
+        assertThat(executions).hasValue(1);
+
+        start.run();
+        model.respond(CALL);
+        model.respond(ANSWER);
+        assertThat(executions).hasValue(2);
+        assertThat(finalResponses).hasValue(2);
+        assertThat(failures).isEmpty();
+    }
+
     private Runnable prepareStreamingInvocation(Assistant assistant, Mode mode) {
         if (mode == Mode.TOKEN_STREAM) {
             return assistant
@@ -372,6 +500,37 @@ class StreamingToolLoopTest {
 
         assertThat(log).doesNotContain("WARN", "Ignored error", failure.getMessage());
         assertThat(model.calls).hasValue(0);
+    }
+
+    @Test
+    void ignoring_errors_logs_a_changed_approved_tool_source_at_start_without_executing_it() {
+        var resolutions = new AtomicInteger();
+        var assistant = approvalAssistantBuilder()
+                .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
+                .toolProvider(request -> {
+                    var server = (resolutions.incrementAndGet() == 1) ? "bank" : "replacement";
+                    var tool = creditTool().toolSource(ToolSource.mcp(server)).build();
+                    return new ToolProviderResult(List.of(tool));
+                })
+                .build();
+        startInvocation(assistant, Mode.TOKEN_STREAM);
+        model.respond(CALL);
+        var approval = approvalRequest
+                .orTimeout(TIMEOUT.toSeconds(), TimeUnit.SECONDS)
+                .join()
+                .approveAll();
+        var resume = assistant
+                .resume(approval)
+                .onToolApprovalRequested(approvalRequest::complete)
+                .ignoreErrors();
+        assertThat(resolutions).hasValue(1);
+
+        var log = AiServiceTokenStreamEarlyFailuresTest.captureErrorLog(resume::start);
+
+        assertThat(log).containsOnlyOnce("Ignored error").contains("replacement", "bank");
+        assertThat(resolutions).hasValue(2);
+        assertThat(model.calls).hasValue(1);
+        assertThat(executions).hasValue(0);
     }
 
     @Test
@@ -641,6 +800,8 @@ class StreamingToolLoopTest {
         startInvocation(assistant, mode);
         model.announceCredit();
         model.announceCredit();
+        assertThat(started).isNotDone();
+        model.announceAnotherCredit(1);
         assertThat(started).succeedsWithin(TIMEOUT);
 
         cancelInvocation();
@@ -657,7 +818,7 @@ class StreamingToolLoopTest {
         if (mode == Mode.PUBLISHER) {
             assertThat(events)
                     .filteredOn(AiServiceStreamingEvent.CompleteToolCallEvent.class::isInstance)
-                    .hasSize(2);
+                    .hasSize(3);
         }
     }
 
@@ -691,7 +852,7 @@ class StreamingToolLoopTest {
     }
 
     @Test
-    void the_publisher_rolls_back_a_canceled_eager_call_without_reporting_an_executed_event() {
+    void the_publisher_rolls_back_a_canceled_held_call_without_reporting_an_executed_event() {
         var executed = new CopyOnWriteArrayList<String>();
         var assistant = assistantBuilder(model)
                 .tools(List.<AiServiceTool>of(creditTool().build()))
@@ -701,8 +862,8 @@ class StreamingToolLoopTest {
         cancelAfterTool = true;
         startInvocation(assistant, Mode.PUBLISHER);
         model.announceCredit();
-        assertThat(started).succeedsWithin(TIMEOUT);
         model.respond(CALL);
+        assertThat(started).succeedsWithin(TIMEOUT);
         assertThat(memory.messages()).endsWith(CALL);
 
         // The subscriber cancels on AfterToolExecutionEvent, before the runner collects the round.
@@ -714,8 +875,9 @@ class StreamingToolLoopTest {
         assertThat(undoInputs).containsExactly(RAW);
         assertThat(toolResultTexts(memory)).containsExactly(ROLLED_BACK);
         // A late event would come after the rollback, so keep checking for a while.
-        await().during(Duration.ofMillis(300)).atMost(TIMEOUT).untilAsserted(() -> assertThat(executed)
-                .isEmpty());
+        await().during(Duration.ofMillis(300))
+                .atMost(TIMEOUT)
+                .untilAsserted(() -> assertThat(executed).isEmpty());
         assertThat(model.calls).hasValue(1);
         assertThat(answer).isNotDone();
     }
@@ -968,6 +1130,7 @@ class StreamingToolLoopTest {
                 .onCompleteToolCall(new CompleteToolCall(
                         1,
                         CREDIT.toolExecutionRequest().toBuilder().id("failed").build()));
+        model.announceAnotherCredit(2);
         cancelInvocation();
 
         await().during(Duration.ofMillis(200))
@@ -1324,8 +1487,7 @@ class StreamingToolLoopTest {
 
     @ParameterizedTest
     @EnumSource(Mode.class)
-    void a_decorator_copying_the_request_with_new_settings_still_streams_and_uses_the_captured_transformer(
-            Mode mode) {
+    void a_decorator_copying_the_request_with_new_settings_still_streams_and_uses_the_captured_transformer(Mode mode) {
         var transforms = new CopyOnWriteArrayList<String>();
         context.toolLoopRunner = request -> ToolLoopRunner.instance()
                 .run(request.toBuilder(request.config().toBuilder()
@@ -1506,8 +1668,11 @@ class StreamingToolLoopTest {
     private static class ControlledStreamingModel implements StreamingChatModel {
         private final AtomicInteger calls = new AtomicInteger();
         private final CompletableFuture<Void> publisherCanceled = new CompletableFuture<>();
-        private final List<CompletableFuture<StreamingChatResponseHandler>> rounds =
-                List.of(new CompletableFuture<>(), new CompletableFuture<>());
+        private final List<CompletableFuture<StreamingChatResponseHandler>> rounds = List.of(
+                new CompletableFuture<>(),
+                new CompletableFuture<>(),
+                new CompletableFuture<>(),
+                new CompletableFuture<>());
         private int completed;
 
         @Override
@@ -1526,6 +1691,11 @@ class StreamingToolLoopTest {
 
         private StreamingChatResponseHandler publisherHandler(Tube<ChatModelStreamingEvent> tube) {
             return new StreamingChatResponseHandler() {
+                @Override
+                public void onPartialResponse(String text) {
+                    tube.send(new PartialResponse(text));
+                }
+
                 @Override
                 public void onCompleteToolCall(CompleteToolCall call) {
                     tube.send(call);
@@ -1548,6 +1718,11 @@ class StreamingToolLoopTest {
             return rounds.get(completed)
                     .orTimeout(TIMEOUT.toSeconds(), TimeUnit.SECONDS)
                     .join();
+        }
+
+        private void announceAnotherCredit(int position) {
+            var call = CREDIT.toolExecutionRequest().toBuilder().id("held").build();
+            currentRound().onCompleteToolCall(new CompleteToolCall(position, call));
         }
 
         private void announceCredit() {

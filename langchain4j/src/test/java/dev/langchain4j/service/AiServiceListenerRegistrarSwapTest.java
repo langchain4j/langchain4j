@@ -110,8 +110,7 @@ class AiServiceListenerRegistrarSwapTest {
         var assistant = build(builder().streamingChatModel(MockStreamingChatModel.thatResponds(CALL, ANSWER)));
         var completed = new CompletableFuture<Void>();
 
-        assistant
-                .stream("hi")
+        assistant.stream("hi")
                 .onPartialResponse(ignored -> {})
                 .onCompleteResponse(ignored -> completed.complete(null))
                 .onError(completed::completeExceptionally)

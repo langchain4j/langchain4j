@@ -28,9 +28,13 @@ public sealed interface ToolLoopModelRequest permits DefaultToolLoopModelRequest
      * whether to start it eagerly and starts each position at most once. The adapter still
      * delivers the announcement to its users regardless of that decision.
      * The execution profile must support eager starts and every gatekeeper must allow the call.
-     * A policy decision defers all calls of the round. If an announced call is missing from the
-     * complete response, the run fails with an {@link IllegalStateException}. The response can
-     * include additional calls that the invoker did not announce.
+     * The latest eligible call waits for the next distinct position or the complete response.
+     * A duplicate announcement does not release it. This prevents execution of a call cut off by
+     * the output token limit.
+     * A policy decision defers all calls of the round. An unmatched position fails the run
+     * with an {@link IllegalStateException}. If the response includes unannounced calls, each
+     * announced position must be the call's index in the final list. An offset can cause a
+     * duplicate execution and assign the first result to the wrong call.
      *
      * @throws IllegalArgumentException if {@code position} is negative or {@code call} is {@code null}
      * @throws IllegalStateException if the invoker's response future has already completed

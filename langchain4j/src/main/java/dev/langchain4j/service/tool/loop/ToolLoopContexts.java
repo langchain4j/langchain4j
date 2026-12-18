@@ -229,7 +229,8 @@ public final class ToolLoopContexts {
                 .map(options -> options.repromptContexts().get())
                 .orElseGet(() -> {
                     var tools = original.preparedTools()
-                            .orElseGet(() -> DefaultToolLoopRunner.resolveInitialTools(original, messages));
+                            .orElseGet(() -> DefaultToolLoopRunner.resolveInitialTools(original, messages))
+                            .withPolicyHistory(original.config());
                     return new ToolLoopContexts(original.invocationContext(), tools, tools.context(), Optional.empty());
                 });
         return result.toBuilder().build(source);

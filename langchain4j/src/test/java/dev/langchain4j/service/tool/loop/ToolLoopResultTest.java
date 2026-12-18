@@ -229,7 +229,8 @@ class ToolLoopResultTest {
                 .build();
 
         var copy = original.toBuilder().finalResponse(tools).build();
-        var replaced = original.toBuilder().aggregateTokenUsage(new TokenUsage(1, 1)).build();
+        var replaced =
+                original.toBuilder().aggregateTokenUsage(new TokenUsage(1, 1)).build();
 
         assertThat(copy.aggregateTokenUsage()).contains(set);
         assertThat(replaced.aggregateTokenUsage()).contains(new TokenUsage(1, 1));

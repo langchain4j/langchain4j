@@ -83,6 +83,7 @@ class ToolLoopOutputValidationCancellationTest {
     void interrupting_async_validation_before_the_response_leaves_memory_untouched() {
         var result = startValidationRun(ToolLoopExecutionProfile.async());
         streaming.announce(0, call);
+        streaming.announce(1, toolCall("held", "credit"));
         interruptAsyncValidation(result);
 
         assertThat(memory.messages()).containsExactly(USER);
@@ -94,6 +95,7 @@ class ToolLoopOutputValidationCancellationTest {
         config.compensateOnToolErrors(true);
         var result = startValidationRun(ToolLoopExecutionProfile.async());
         streaming.announce(0, call);
+        streaming.announce(1, toolCall("held", "credit"));
         interruptAsyncValidation(result);
 
         assertCompensationReports(INTERRUPTED);
@@ -134,6 +136,7 @@ class ToolLoopOutputValidationCancellationTest {
     void canceling_eager_synchronous_validation_leaves_memory_untouched(ToolLoopExecutionProfile profile) {
         var result = startValidationRun(profile);
         streaming.announce(0, call);
+        streaming.announce(1, toolCall("held", "credit"));
 
         assertCanceled(result);
         assertThat(memory.messages()).containsExactly(USER);
@@ -147,6 +150,7 @@ class ToolLoopOutputValidationCancellationTest {
         config.compensateOnToolErrors(true);
         var result = startValidationRun(profile);
         streaming.announce(0, call);
+        streaming.announce(1, toolCall("held", "credit"));
 
         assertCanceled(result);
         assertCompensationReports("redacted");

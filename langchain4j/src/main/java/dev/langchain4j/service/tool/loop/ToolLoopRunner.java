@@ -38,8 +38,8 @@ public interface ToolLoopRunner {
      * {@link ToolLoopRequest#cancellation()}. The returned future is then canceled
      * and {@link CompletableFuture#join()} throws {@link java.util.concurrent.CancellationException}.
      * The runner cancels pending asynchronous decisions, including a pending approver future.
-     * It stops starting calls and lets running tools finish. It fills in missing results
-     * for stored tool calls before rolling back successful compensable tools when enabled.
+     * It stops starting calls and lets running tools finish. Cleanup tries to fill in missing results
+     * for stored calls before rolling back successful compensable tools when enabled.
      * Recorded results, including denials and rejections, are preserved. A call stopped before
      * execution without a result receives a cancellation message. If output validation is interrupted,
      * memory and compensation notifications report that the tool ran but its result was not validated.
@@ -70,9 +70,10 @@ public interface ToolLoopRunner {
      * <p>
      * If the model, a gatekeeper, a response listener or the initial reply write fails after an eager
      * start, the runner waits for started tools and reports their executions before propagating the failure.
-     * If the write committed, the runner answers the stored calls. Secondary failures
-     * are suppressed on the original failure. Successful tools remain in place. A late failure in
-     * {@link ToolRoundGatekeeper#decideOnAnnouncedCall} leaves the outcome unchanged.
+     * If the write committed, the runner tries to answer the stored calls. A store that saves
+     * a new approval marker and then throws can leave a pending approval that the caller never
+     * received. Secondary failures are suppressed on the original failure. Successful tools remain in place.
+     * A late failure in {@link ToolRoundGatekeeper#decideOnAnnouncedCall} leaves the outcome unchanged.
      *
      * @return the ending, or a future failed with the original cause
      *

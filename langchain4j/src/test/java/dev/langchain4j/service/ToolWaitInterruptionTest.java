@@ -46,8 +46,16 @@ class ToolWaitInterruptionTest {
     @Test
     void interrupting_the_caller_ends_the_wait_for_concurrent_tools() throws Exception {
         var calls = AiMessage.from(
-                ToolExecutionRequest.builder().id("1").name("hung").arguments("{}").build(),
-                ToolExecutionRequest.builder().id("2").name("quick").arguments("{}").build());
+                ToolExecutionRequest.builder()
+                        .id("1")
+                        .name("hung")
+                        .arguments("{}")
+                        .build(),
+                ToolExecutionRequest.builder()
+                        .id("2")
+                        .name("quick")
+                        .arguments("{}")
+                        .build());
         var assistant = AiServices.builder(Assistant.class)
                 .chatModel(MockChatModel.thatResponds(calls, AiMessage.from("done")))
                 .executeToolsConcurrently()
@@ -65,8 +73,7 @@ class ToolWaitInterruptionTest {
         });
         try {
             caller.start();
-            assertThat(toolStarted.await(TIMEOUT.toSeconds(), SECONDS))
-                    .isTrue();
+            assertThat(toolStarted.await(TIMEOUT.toSeconds(), SECONDS)).isTrue();
 
             caller.interrupt();
 

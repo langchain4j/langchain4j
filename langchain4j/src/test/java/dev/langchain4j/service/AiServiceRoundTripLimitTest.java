@@ -160,22 +160,18 @@ class AiServiceRoundTripLimitTest {
                         result -> assertThat(result.id()).isEqualTo("call-1"));
     }
 
-    /**
-     * A call that the model announces while it streams the response of a round over the limit is not started, even
-     * when tools start as soon as they are announced. The limit error is reported once the complete response arrives.
-     */
     @ParameterizedTest
     @EnumSource(
             value = Mode.class,
             names = {"TOKEN_STREAM", "PUBLISHER"})
-    void a_tool_announced_in_a_round_over_the_limit_never_starts(Mode mode) {
-        ManualExecutor toolExecutor = new ManualExecutor();
-        GatedStreamingChatModel model = new GatedStreamingChatModel(
-                List.of(AiMessage.from(pingCall("call-1")), AiMessage.from(pingCall("call-2"))), 1);
-        Object assistant = buildStreamingAssistant(mode, model, toolExecutor);
+    void an_over_budget_round_delivers_both_announcements_without_starting_either_call(Mode mode) {
+        var toolExecutor = new ManualExecutor();
+        var model = new GatedStreamingChatModel(
+                List.of(AiMessage.from(pingCall("call-1")), AiMessage.from(pingCall("call-2"), pingCall("call-3"))), 1);
+        var assistant = buildStreamingAssistant(mode, model, toolExecutor);
 
-        CompletableFuture<String> answer = startAssistantInvocation(mode, assistant);
-        // runs call-1, after which the second request is sent and the model announces call-2
+        var answer = startAssistantInvocation(mode, assistant);
+        // runs call-1, after which the second request is sent and the model announces both over-budget calls
         toolExecutor.runTasksUntil(model.toolCallsAnnounced());
         toolExecutor.runPendingTasks();
 
@@ -188,30 +184,26 @@ class AiServiceRoundTripLimitTest {
         assertThat(failure).isExactlyInstanceOf(RuntimeException.class).hasMessage(LIMIT_EXCEEDED);
         assertThat(executedCalls).containsExactly("call-1");
         if (mode == Mode.PUBLISHER) {
-            assertThat(announcedCalls).containsExactly("call-1", "call-2");
+            assertThat(announcedCalls).containsExactly("call-1", "call-2", "call-3");
         }
     }
 
-    /**
-     * The calls that the model announces in the last round within the limit can all start before the complete response
-     * arrives: the round, not each call, consumes the budget.
-     */
     @ParameterizedTest
     @EnumSource(
             value = Mode.class,
             names = {"TOKEN_STREAM", "PUBLISHER"})
-    void every_tool_announced_in_the_last_allowed_round_starts_before_the_response_completes(Mode mode) {
-        ManualExecutor toolExecutor = new ManualExecutor();
-        GatedStreamingChatModel model = new GatedStreamingChatModel(
+    void only_the_last_call_of_the_last_allowed_round_waits_for_the_complete_response(Mode mode) {
+        var toolExecutor = new ManualExecutor();
+        var model = new GatedStreamingChatModel(
                 List.of(AiMessage.from(pingCall("call-1"), pingCall("call-2")), AiMessage.from("Done.")), 0);
-        Object assistant = buildStreamingAssistant(mode, model, toolExecutor);
+        var assistant = buildStreamingAssistant(mode, model, toolExecutor);
 
-        CompletableFuture<String> answer = startAssistantInvocation(mode, assistant);
+        var answer = startAssistantInvocation(mode, assistant);
         toolExecutor.runTasksUntil(model.toolCallsAnnounced());
         toolExecutor.runPendingTasks();
 
         assertThat(answer).isNotDone();
-        assertThat(executedCalls).containsExactlyInAnyOrder("call-1", "call-2");
+        assertThat(executedCalls).containsExactly("call-1");
 
         model.releaseResponse();
         toolExecutor.runTasksUntil(answer);
@@ -255,7 +247,6 @@ class AiServiceRoundTripLimitTest {
         return new Run((failure == null) ? answer.join() : null, unwrapCompletionException(failure), requests.get());
     }
 
-    /** Starts the announced tool calls on {@code toolExecutor} as soon as the model announces them. */
     private Object buildStreamingAssistant(Mode mode, StreamingChatModel model, Executor toolExecutor) {
         AiServices<?> builder =
                 switch (mode) {
