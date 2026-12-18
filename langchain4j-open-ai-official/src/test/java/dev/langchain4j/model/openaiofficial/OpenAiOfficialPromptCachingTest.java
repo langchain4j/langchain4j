@@ -203,7 +203,8 @@ class OpenAiOfficialPromptCachingTest {
                                 .mode(OpenAiOfficialPromptCacheOptions.MODE_EXPLICIT)
                                 .ttl(OpenAiOfficialPromptCacheOptions.TTL_30M)
                                 .build())
-                        .build());
+                        .build(),
+                Map::of);
 
         assertThat(params.promptCacheOptions().orElseThrow().mode())
                 .contains(ResponseCreateParams.PromptCacheOptions.Mode.EXPLICIT);
@@ -214,7 +215,7 @@ class OpenAiOfficialPromptCachingTest {
     @Test
     void should_not_send_prompt_cache_options_on_responses_by_default() {
         ResponseCreateParams params = OpenAiOfficialResponsesStreamingChatModel.buildRequestParams(
-                ChatRequest.builder().messages(UserMessage.from("Hi")).build(), RESPONSES_PARAMETERS);
+                ChatRequest.builder().messages(UserMessage.from("Hi")).build(), RESPONSES_PARAMETERS, Map::of);
 
         assertThat(params.promptCacheOptions()).isEmpty();
     }
@@ -247,7 +248,7 @@ class OpenAiOfficialPromptCachingTest {
 
     private static List<ResponseInputItem> responsesInput(dev.langchain4j.data.message.ChatMessage... messages) {
         ResponseCreateParams params = OpenAiOfficialResponsesStreamingChatModel.buildRequestParams(
-                ChatRequest.builder().messages(messages).build(), RESPONSES_PARAMETERS);
+                ChatRequest.builder().messages(messages).build(), RESPONSES_PARAMETERS, Map::of);
         return params.input().orElseThrow().asResponse();
     }
 

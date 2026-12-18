@@ -92,4 +92,9 @@ public class WatsonxChatModelIT extends AbstractChatModelIT {
                 .modelName(model)
                 .timeout(Duration.ofSeconds(30));
     }
+
+    @Override
+    protected boolean supportsCustomHttpHeaders() {
+        return false; // not supported by watsonx.ai
+    }
 }

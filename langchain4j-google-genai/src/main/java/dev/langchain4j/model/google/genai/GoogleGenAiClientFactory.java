@@ -9,7 +9,6 @@ import com.google.genai.types.ClientOptions;
 import com.google.genai.types.HttpOptions;
 import com.google.genai.types.HttpRetryOptions;
 import java.time.Duration;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Function;
 import okhttp3.OkHttpClient;
@@ -59,20 +58,7 @@ class GoogleGenAiClientFactory {
 
         HttpOptions.Builder httpOptions = HttpOptions.builder();
 
-        // the SDK appends only a lowercase "user-agent" header to its own User-Agent, other spellings are dropped
-        Map<String, String> headers = new HashMap<>();
-        String userAgent = "LangChain4j";
-        if (customHeaders != null) {
-            for (Map.Entry<String, String> header : customHeaders.entrySet()) {
-                if ("user-agent".equalsIgnoreCase(header.getKey())) {
-                    userAgent = header.getValue();
-                } else {
-                    headers.put(header.getKey(), header.getValue());
-                }
-            }
-        }
-        headers.put("user-agent", userAgent);
-        httpOptions.headers(headers);
+        httpOptions.headers(GoogleGenAiHttpHeaders.clientHeaders(customHeaders));
 
         if (timeout != null) {
             if (timeout.compareTo(MIN_TIMEOUT) < 0 || timeout.compareTo(MAX_TIMEOUT) > 0) {
