@@ -14,6 +14,7 @@ import com.google.protobuf.Struct;
 import com.google.protobuf.Value;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import java.util.Arrays;
 import java.util.Collections;
@@ -22,6 +23,36 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class FunctionCallHelperTest {
+
+    @Test
+    void should_preserve_number_enums_in_json_tool_parameters() {
+        ToolSpecification specification = ToolSpecification.builder()
+                .name("lookup")
+                .parameters(JsonObjectSchema.builder()
+                        .addProperty(
+                                "ratio",
+                                JsonNumberSchema.builder()
+                                        .enumValues(List.of(0.25, 0.5))
+                                        .build())
+                        .build())
+                .build();
+        FunctionDeclaration declaration = FunctionCallHelper.convertToolSpecifications(List.of(specification))
+                .getFunctionDeclarations(0);
+
+        assertThat(declaration.hasParameters()).isFalse();
+        Value ratio = declaration
+                .getParametersJsonSchema()
+                .getStructValue()
+                .getFieldsOrThrow("properties")
+                .getStructValue()
+                .getFieldsOrThrow("ratio");
+        assertThat(ratio.getStructValue()
+                        .getFieldsOrThrow("enum")
+                        .getListValue()
+                        .getValuesList())
+                .extracting(Value::getNumberValue)
+                .containsExactly(0.25, 0.5);
+    }
 
     @Test
     void should_unwrap_proto_values() {

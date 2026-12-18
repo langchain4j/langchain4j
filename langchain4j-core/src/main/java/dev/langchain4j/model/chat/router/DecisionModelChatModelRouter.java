@@ -1,6 +1,8 @@
 package dev.langchain4j.model.chat.router;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
+import static dev.langchain4j.internal.Exceptions.isConfigurationError;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureBetween;
@@ -12,7 +14,10 @@ import dev.langchain4j.Experimental;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.exception.AuthenticationException;
 import dev.langchain4j.exception.ContentFilteredException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.internal.DecisionModelInputUtils;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.request.ChoiceQuestion;
@@ -58,11 +63,12 @@ import org.slf4j.LoggerFactory;
  * A minimum probability requires a decision model that reports probabilities: otherwise the call fails with an
  * {@link IllegalStateException}, whatever the {@link FallbackStrategy}. When the decision model fails or refuses to
  * choose a route, the {@link FallbackStrategy} applies: by default, the default route is used and a warning is
- * logged. When only one route can handle the request (for example, the only route supporting a JSON schema response format), that route is
+ * logged. An error in the configuration of the decision model, such as an invalid API key, fails the call whatever
+ * the strategy (see {@link FallbackStrategy}). When only one route can handle the request (for example, the only route supporting a JSON schema response format), that route is
  * selected without calling the decision model.
  * <p>
  * {@link #routeAsync(ChatModelRoutingRequest)} uses {@link DecisionModel#decideAsync(DecisionRequest)}, so it fails
- * with an {@link dev.langchain4j.exception.AsyncNotSupportedException} if the decision model does not support
+ * with an {@link AsyncNotSupportedException} if the decision model does not support
  * asynchronous calls.
  *
  * @since 1.21.0
@@ -81,7 +87,13 @@ public class DecisionModelChatModelRouter implements ChatModelRouter {
     private static final String QUESTION_NAME = "route";
 
     /**
-     * What the router does when the decision model fails.
+     * What the router does when the decision model fails or refuses to choose a route.
+     * <p>
+     * An error in the configuration of the decision model fails the request whatever the strategy, since it
+     * would happen again for every request: an invalid API key ({@link AuthenticationException}), an unknown model
+     * ({@link ModelNotFoundException}), an input or a feature that the decision model does not support
+     * ({@link UnsupportedFeatureException}) or an invalid argument, such as a missing model name
+     * ({@link IllegalArgumentException}).
      */
     public enum FallbackStrategy {
 
@@ -153,42 +165,33 @@ public class DecisionModelChatModelRouter implements ChatModelRouter {
 
     @Override
     public CompletableFuture<ChatModelRoutingResult> routeAsync(ChatModelRoutingRequest request) {
-        if (request.routes().size() == 1) {
-            return CompletableFuture.completedFuture(ChatModelRoutingResult.route(request.routes().get(0).name()));
-        }
-        DecisionRequest decisionRequest;
-        try {
-            decisionRequest = toDecisionRequest(request);
-        } catch (RuntimeException e) {
-            return CompletableFuture.failedFuture(e);
-        }
-        if (decisionRequest == null) {
-            return CompletableFuture.completedFuture(ChatModelRoutingResult.defaultRoute());
-        }
-        CompletableFuture<DecisionResponse> source;
-        try {
-            source = decisionModel.decideAsync(decisionRequest);
-        } catch (RuntimeException e) {
-            source = CompletableFuture.failedFuture(e);
-        }
-        CompletableFuture<ChatModelRoutingResult> result = source.handle((response, error) -> {
-            if (error == null) {
-                return selectOrFallBack(response, request);
+        return failOnThrow(() -> {
+            if (request.routes().size() == 1) {
+                return CompletableFuture.completedFuture(ChatModelRoutingResult.route(request.routes().get(0).name()));
             }
-            Throwable cause = unwrapCompletionException(error);
-            if (cause instanceof CancellationException
-                    || cause instanceof AsyncNotSupportedException
-                    || !(cause instanceof RuntimeException)) {
-                throw cause instanceof RuntimeException re ? re : new CompletionException(cause);
+            DecisionRequest decisionRequest = toDecisionRequest(request);
+            if (decisionRequest == null) {
+                return CompletableFuture.completedFuture(ChatModelRoutingResult.defaultRoute());
             }
-            return fallback((RuntimeException) cause);
+            CompletableFuture<DecisionResponse> source = failOnThrow(
+                    decisionModel, "decideAsync(DecisionRequest)", () -> decisionModel.decideAsync(decisionRequest));
+            CompletableFuture<ChatModelRoutingResult> result = source.handle((response, error) -> {
+                if (error == null) {
+                    return selectOrFallBack(response, request);
+                }
+                Throwable cause = unwrapCompletionException(error);
+                if (cause instanceof CancellationException || !(cause instanceof RuntimeException)) {
+                    throw cause instanceof RuntimeException re ? re : new CompletionException(cause);
+                }
+                return fallback((RuntimeException) cause);
+            });
+            propagateCancellation(result, source);
+            return result;
         });
-        propagateCancellation(result, source);
-        return result;
     }
 
     private ChatModelRoutingResult fallback(RuntimeException error) {
-        if (fallbackStrategy == FallbackStrategy.FAIL) {
+        if (fallbackStrategy == FallbackStrategy.FAIL || isConfigurationError(error)) {
             throw error;
         }
         log.warn("Failed to select a route, the default route will be used", error);
@@ -334,7 +337,8 @@ public class DecisionModelChatModelRouter implements ChatModelRouter {
         /**
          * Sets what happens when the decision model fails.
          * <p>
-         * Default value is {@link FallbackStrategy#DEFAULT_ROUTE}.
+         * Default value is {@link FallbackStrategy#DEFAULT_ROUTE}. An error in the configuration of the decision model fails
+         * the call whatever the strategy (see {@link FallbackStrategy}).
          */
         public Builder fallbackStrategy(FallbackStrategy fallbackStrategy) {
             this.fallbackStrategy = fallbackStrategy;

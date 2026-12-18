@@ -7,6 +7,7 @@ import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.agent.tool.ToolSpecifications;
 import dev.langchain4j.model.chat.request.json.JsonArraySchema;
+import dev.langchain4j.model.chat.request.json.JsonIntegerSchema;
 import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonRawSchema;
@@ -359,6 +360,23 @@ class FunctionMapperTest {
         assertThat(declaration.parametersJsonSchema()).isNull();
         assertThat(declaration.parameters().getType()).isEqualTo(GeminiType.OBJECT);
         assertThat(declaration.parameters().getProperties().keySet()).containsExactlyInAnyOrder("query", "maxResults");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void should_preserve_numeric_enum_values_in_tool_parameters() {
+        JsonObjectSchema parameters = JsonObjectSchema.builder()
+                .addProperty(
+                        "count",
+                        JsonIntegerSchema.builder().enumValues(List.of(2, 4)).build())
+                .build();
+
+        var declaration = declarationFor(parameters);
+        assertThat(declaration.parameters()).isNull();
+        assertThat((Map<String, Object>)
+                        propertiesOf(declaration.parametersJsonSchema()).get("count"))
+                .containsEntry("type", "integer")
+                .containsEntry("enum", List.of(2L, 4L));
     }
 
     @Test

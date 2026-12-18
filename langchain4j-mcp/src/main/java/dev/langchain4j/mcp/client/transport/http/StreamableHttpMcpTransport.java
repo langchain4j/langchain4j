@@ -3,11 +3,14 @@ package dev.langchain4j.mcp.client.transport.http;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import static dev.langchain4j.spi.ServiceHelper.loadFactories;
 
 import dev.langchain4j.Experimental;
+import dev.langchain4j.Internal;
 import dev.langchain4j.exception.HttpException;
 import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpClientBuilder;
+import dev.langchain4j.http.client.HttpClientBuilderLoader;
 import dev.langchain4j.http.client.HttpMethod;
 import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
@@ -24,6 +27,7 @@ import dev.langchain4j.mcp.client.transport.McpHeaderEncoding;
 import dev.langchain4j.mcp.client.transport.McpJson;
 import dev.langchain4j.mcp.client.transport.McpOperationHandler;
 import dev.langchain4j.mcp.client.transport.McpTransport;
+import dev.langchain4j.mcp.client.transport.McpTransportCustomizer;
 import dev.langchain4j.mcp.protocol.McpInitializationNotification;
 import dev.langchain4j.mcp.protocol.McpInitializeRequest;
 import dev.langchain4j.mcp.protocol.McpJsonRpcMessage;
@@ -31,6 +35,7 @@ import dev.langchain4j.spi.CapturedContext;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -40,10 +45,12 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import javax.net.ssl.SSLContext;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -52,6 +59,8 @@ public class StreamableHttpMcpTransport implements McpTransport {
     private static final long DEFAULT_SUBSIDIARY_RETRY_MS = 5000;
     private static final int DEFAULT_MAX_MESSAGE_SIZE = 20 * 1024 * 1024;
     private static final int SSE_DATA_FIELD_NAME_LENGTH = "data:".length();
+    private static final String HTTP_CLIENT_FACTORY_PROPERTY = "langchain4j.http.clientBuilderFactory";
+    private static final String JDK_HTTP_CLIENT_FACTORY = "dev.langchain4j.http.client.jdk.JdkHttpClientBuilderFactory";
     private final String url;
     private final McpHeadersSupplier customHeadersSupplier;
     private final boolean logResponses;
@@ -78,9 +87,16 @@ public class StreamableHttpMcpTransport implements McpTransport {
     private final Executor executor;
     private final Executor responseExecutor;
     private final AtomicBoolean closed = new AtomicBoolean(false);
+    // lets a reconnect that was scheduled before stop() notice that it must not run anymore
+    private final AtomicInteger stopCount = new AtomicInteger();
     private final Set<HttpExchange> activeExchanges = ConcurrentHashMap.newKeySet();
 
-    public StreamableHttpMcpTransport(StreamableHttpMcpTransport.Builder builder) {
+    /**
+     * Creates the transport, after every {@link McpTransportCustomizer} had the chance to adjust a copy of the
+     * builder. {@link Builder#build()} calls this constructor.
+     */
+    public StreamableHttpMcpTransport(StreamableHttpMcpTransport.Builder configured) {
+        Builder builder = customized(configured);
         url = ensureNotNull(builder.url, "Missing server endpoint URL");
         logRequests = builder.logRequests;
         logResponses = builder.logResponses;
@@ -98,16 +114,7 @@ public class StreamableHttpMcpTransport implements McpTransport {
         }
         if (builder.httpClientBuilder != null || builder.httpClient != null) {
             String supplied = builder.httpClient != null ? "httpClient(...)" : "httpClientBuilder(...)";
-            List<String> conflicting = new ArrayList<>();
-            if (sslContext != null) {
-                conflicting.add("sslContext(...)");
-            }
-            if (builder.forceHttpVersion1_1) {
-                conflicting.add("setHttpVersion1_1()");
-            }
-            if (builder.followRedirects) {
-                conflicting.add("followRedirects(true)");
-            }
+            List<String> conflicting = jdkOnlyOptions(builder);
             if (builder.httpClient != null && builder.timeout != null) {
                 conflicting.add("timeout(...)");
             }
@@ -127,28 +134,87 @@ public class StreamableHttpMcpTransport implements McpTransport {
                 ownedHttpClient = httpClient instanceof AutoCloseable closeable ? closeable : null;
             }
         } else {
-            java.net.http.HttpClient.Builder clientBuilder = java.net.http.HttpClient.newBuilder()
-                    .connectTimeout(timeout)
-                    .version(
-                            builder.forceHttpVersion1_1
-                                    ? java.net.http.HttpClient.Version.HTTP_1_1
-                                    : java.net.http.HttpClient.Version.HTTP_2);
-            if (builder.followRedirects) {
-                clientBuilder.followRedirects(java.net.http.HttpClient.Redirect.NORMAL);
-            }
-            if (builder.executor != null) {
-                clientBuilder.executor(builder.executor);
-            }
-            if (sslContext != null) {
-                clientBuilder.sslContext(sslContext);
-            }
-            JdkHttpClient client = JdkHttpClient.builder()
-                    .httpClientBuilder(clientBuilder)
-                    .streamingBackpressure(true)
-                    .build();
-            ownedHttpClient = client;
-            httpClient = client;
+            httpClient = createDefaultHttpClient(builder, timeout);
+            ownedHttpClient = httpClient instanceof AutoCloseable closeable ? closeable : null;
         }
+    }
+
+    private static Builder customized(Builder configured) {
+        Collection<McpTransportCustomizer> customizers = loadFactories(McpTransportCustomizer.class);
+        if (customizers.isEmpty()) {
+            return configured;
+        }
+        Builder builder = configured.copy();
+        for (McpTransportCustomizer customizer : customizers) {
+            LOG.debug(
+                    "Calling {} for a new Streamable HTTP MCP transport",
+                    customizer.getClass().getName());
+            customizer.customize(builder);
+        }
+        return builder;
+    }
+
+    private static HttpClient createDefaultHttpClient(Builder builder, Duration timeout) {
+        String selectedFactory = System.getProperty(HTTP_CLIENT_FACTORY_PROPERTY);
+        if (selectedFactory != null && !selectedFactory.equals(JDK_HTTP_CLIENT_FACTORY)) {
+            return createDiscoveredHttpClient(builder, timeout);
+        }
+        try {
+            return createJdkHttpClient(builder, timeout);
+        } catch (NoClassDefFoundError e) {
+            return createDiscoveredHttpClient(builder, timeout); // the application excluded the JDK client
+        }
+    }
+
+    private static HttpClient createJdkHttpClient(Builder builder, Duration timeout) {
+        java.net.http.HttpClient.Builder clientBuilder = java.net.http.HttpClient.newBuilder()
+                .connectTimeout(timeout)
+                .version(
+                        builder.forceHttpVersion1_1
+                                ? java.net.http.HttpClient.Version.HTTP_1_1
+                                : java.net.http.HttpClient.Version.HTTP_2);
+        if (builder.followRedirects) {
+            clientBuilder.followRedirects(java.net.http.HttpClient.Redirect.NORMAL);
+        }
+        if (builder.executor != null) {
+            clientBuilder.executor(builder.executor);
+        }
+        if (builder.sslContext != null) {
+            clientBuilder.sslContext(builder.sslContext);
+        }
+        return JdkHttpClient.builder()
+                .httpClientBuilder(clientBuilder)
+                .streamingBackpressure(true)
+                .build();
+    }
+
+    private static HttpClient createDiscoveredHttpClient(Builder builder, Duration timeout) {
+        HttpClientBuilder clientBuilder = HttpClientBuilderLoader.loadHttpClientBuilder();
+        List<String> jdkOnlyOptions = jdkOnlyOptions(builder);
+        if (!jdkOnlyOptions.isEmpty()) {
+            throw new IllegalArgumentException(String.join(", ", jdkOnlyOptions)
+                    + " can be used only with the JDK HTTP client, but "
+                    + clientBuilder.getClass().getName()
+                    + " is used; configure it on the HTTP client and pass it with httpClientBuilder(...) instead");
+        }
+        clientBuilder.connectTimeout(timeout);
+        clientBuilder.readTimeout(
+                Duration.ZERO); // MCP responses and notification streams can stay idle for a long time
+        return ensureNotNull(clientBuilder.build(), "httpClientBuilder.build()");
+    }
+
+    private static List<String> jdkOnlyOptions(Builder builder) {
+        List<String> options = new ArrayList<>();
+        if (builder.sslContext != null) {
+            options.add("sslContext(...)");
+        }
+        if (builder.forceHttpVersion1_1) {
+            options.add("setHttpVersion1_1()");
+        }
+        if (builder.followRedirects) {
+            options.add("followRedirects(true)");
+        }
+        return options;
     }
 
     @Override
@@ -266,6 +332,34 @@ public class StreamableHttpMcpTransport implements McpTransport {
     @Override
     public void onFailure(Runnable actionOnFailure) {
         this.onFailureCallback = actionOnFailure;
+    }
+
+    private void notifyFailure() {
+        Runnable callback = onFailureCallback;
+        if (callback == null || closed.get()) {
+            return;
+        }
+        executor.execute(() -> {
+            if (closed.get()) {
+                return;
+            }
+            try {
+                callback.run();
+            } catch (RuntimeException e) {
+                LOG.warn("MCP transport failure callback failed", e);
+            }
+        });
+    }
+
+    private static boolean isConnectionFailure(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof IOException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     /**
@@ -492,12 +586,13 @@ public class StreamableHttpMcpTransport implements McpTransport {
         if (closed.get() || !subsidiaryChannelEstablished) {
             return;
         }
+        int stopsWhenScheduled = stopCount.get();
         long delayMs = subsidiaryRetryMs.get();
         LOG.debug("Scheduling subsidiary SSE channel reconnect in {} ms", delayMs);
         Executor delayedExecutor = CompletableFuture.delayedExecutor(delayMs, TimeUnit.MILLISECONDS, executor);
         CompletableFuture.runAsync(
                 () -> {
-                    if (!closed.get()) {
+                    if (!closed.get() && stopCount.get() == stopsWhenScheduled) {
                         startSubsidiaryChannel(false, requestContext);
                     }
                 },
@@ -507,6 +602,22 @@ public class StreamableHttpMcpTransport implements McpTransport {
     @Override
     public boolean requiresCancellationNotification() {
         return false;
+    }
+
+    /**
+     * Forgets the session and ends the exchanges in flight, the subsidiary SSE channel included, without closing the
+     * HTTP client: the next initialization starts a new session.
+     */
+    @Override
+    public void stop() {
+        stopCount.incrementAndGet();
+        // cleared first, so that the cancelled subsidiary channel does not schedule its reconnection
+        subsidiaryChannelEstablished = false;
+        subsidiaryLastEventId.set(null);
+        activeExchanges.forEach(HttpExchange::cancel);
+        initialization = null;
+        initializeInProgress.set(null);
+        mcpSessionId.set(null);
     }
 
     @Override
@@ -548,6 +659,7 @@ public class StreamableHttpMcpTransport implements McpTransport {
         private final boolean firstAttempt;
         private final CompletableFuture<Void> opened;
         private final CapturedContext requestContext;
+        private final boolean modern = modernProtocol;
         private final AtomicBoolean finished = new AtomicBoolean();
         private final StringBuilder body = new StringBuilder();
         private long bodyBytes;
@@ -629,6 +741,10 @@ public class StreamableHttpMcpTransport implements McpTransport {
             } catch (RuntimeException e) {
                 onError(e);
             }
+        }
+
+        private boolean expiresSession(int statusCode) {
+            return statusCode == 404 && !modern && !(context.message() instanceof McpInitializeRequest);
         }
 
         private void onResponse(SuccessfulHttpResponse response) {
@@ -773,10 +889,7 @@ public class StreamableHttpMcpTransport implements McpTransport {
                     scheduleSubsidiaryReconnect(requestContext);
                 }
                 opened.complete(null);
-            } else if (error instanceof HttpException httpError
-                    && httpError.statusCode() == 404
-                    && !(context.message() instanceof McpInitializeRequest)
-                    && !modernProtocol) {
+            } else if (error instanceof HttpException httpError && expiresSession(httpError.statusCode())) {
                 if (retry) {
                     future.completeExceptionally(new HttpException(
                             404, "Session expired again after reinitialization: server returned status code 404"));
@@ -803,6 +916,9 @@ public class StreamableHttpMcpTransport implements McpTransport {
                 }
             } else {
                 future.completeExceptionally(error);
+                if (sseResponse || isConnectionFailure(error)) {
+                    notifyFailure();
+                }
             }
         }
 
@@ -833,6 +949,9 @@ public class StreamableHttpMcpTransport implements McpTransport {
                 future.completeExceptionally(new IllegalStateException("HTTP stream completed without a response"));
             } else if (sseResponse) {
                 trafficLog.debug("SSE channel closed");
+                if (future != null && !future.isDone()) {
+                    future.complete(null);
+                }
             } else {
                 String responseBody = body.toString();
                 if (logResponses) {
@@ -911,6 +1030,7 @@ public class StreamableHttpMcpTransport implements McpTransport {
         private HttpClient httpClient;
         private Executor executor;
         private String url;
+        private @Nullable String name;
         private McpHeadersSupplier customHeadersSupplier;
         private Duration timeout;
         private boolean logRequests = false;
@@ -926,7 +1046,10 @@ public class StreamableHttpMcpTransport implements McpTransport {
          * Supplies the HTTP backend used for all requests, including the subsidiary SSE channel.
          * The client must implement {@link HttpClient#stream(HttpRequest, ServerSentEventParser)}
          * and honor subscription cancellation; otherwise every request fails.
-         * Without a custom builder, the transport uses the JDK HTTP client.
+         * Without a custom builder or client, the transport uses the JDK HTTP client when it is on the classpath,
+         * even if other HTTP clients are on the classpath too. It uses another client only when the
+         * {@code langchain4j.http.clientBuilderFactory} system property names it, or when the JDK client is excluded
+         * from the classpath. {@link HttpClientBuilderLoader} then selects the client.
          * <p>
          * The transport owns the client it builds and closes it on {@link StreamableHttpMcpTransport#close()} if it implements
          * {@link AutoCloseable}; clients that do not implement it are not closed.
@@ -935,7 +1058,7 @@ public class StreamableHttpMcpTransport implements McpTransport {
          * corresponding transport options. Cannot be combined with {@code httpClient}.
          * An explicit transport {@link #timeout(Duration)} is set as the connection timeout on the supplied builder;
          * otherwise the supplied backend retains its connection timeout settings and defaults.
-         * The 60-second default applies only to the transport's default JDK backend.
+         * The 60-second default applies only when no builder or client is supplied.
          * <p>
          * The transport does not override the backend's read timeout, and MCP responses and SSE streams
          * can stay idle for a long time. Some backends have a short default read timeout (10 seconds for OkHttp),
@@ -977,6 +1100,42 @@ public class StreamableHttpMcpTransport implements McpTransport {
         public StreamableHttpMcpTransport.Builder url(String url) {
             this.url = url;
             return this;
+        }
+
+        /**
+         * The URL of the MCP server that was set with {@link #url(String)}, or {@code null} if none was set yet.
+         * A {@link McpTransportCustomizer} uses this to find out where the transport is going to connect.
+         *
+         * @since 1.25.0
+         */
+        @Internal
+        public @Nullable String getUrl() {
+            return url;
+        }
+
+        /**
+         * An optional name that tells this transport apart from the others of the application, for example
+         * the {@code key} of the MCP client that uses it. The transport itself does not use the name and never
+         * sends it to the server: it is there for a {@link McpTransportCustomizer}, which reads it
+         * with {@link #getName()} to know which transport is being built.
+         *
+         * @param name the name of the transport, may be {@code null}
+         * @return this builder
+         * @since 1.25.0
+         */
+        public StreamableHttpMcpTransport.Builder name(@Nullable String name) {
+            this.name = name;
+            return this;
+        }
+
+        /**
+         * The name that was set with {@link #name(String)}, or {@code null} if none was set.
+         *
+         * @since 1.25.0
+         */
+        @Internal
+        public @Nullable String getName() {
+            return name;
         }
 
         /**
@@ -1060,8 +1219,8 @@ public class StreamableHttpMcpTransport implements McpTransport {
         /**
          * Supplies a custom {@link SSLContext} used when establishing HTTPS connections to the MCP server,
          * allowing private CAs or certificates.
-         * Cannot be combined with {@link #httpClientBuilder(HttpClientBuilder)} or {@link #httpClient(HttpClient)};
-         * configure it on the HTTP client instead.
+         * Works only with the JDK HTTP client. Cannot be combined with {@link #httpClientBuilder(HttpClientBuilder)}
+         * or {@link #httpClient(HttpClient)}; configure it on the HTTP client instead.
          */
         public StreamableHttpMcpTransport.Builder sslContext(SSLContext sslContext) {
             this.sslContext = sslContext;
@@ -1070,8 +1229,8 @@ public class StreamableHttpMcpTransport implements McpTransport {
 
         /**
          * Forces the transport to use HTTP/1.1 instead of the default HTTP/2.
-         * Cannot be combined with {@link #httpClientBuilder(HttpClientBuilder)} or {@link #httpClient(HttpClient)};
-         * configure it on the HTTP client instead.
+         * Works only with the JDK HTTP client. Cannot be combined with {@link #httpClientBuilder(HttpClientBuilder)}
+         * or {@link #httpClient(HttpClient)}; configure it on the HTTP client instead.
          */
         public StreamableHttpMcpTransport.Builder setHttpVersion1_1() {
             this.forceHttpVersion1_1 = true;
@@ -1084,8 +1243,9 @@ public class StreamableHttpMcpTransport implements McpTransport {
          * using {@link java.net.http.HttpClient.Redirect#NORMAL} policy (always redirect,
          * except from HTTPS to HTTP).
          * Defaults to {@code false}.
-         * Enabling it cannot be combined with {@link #httpClientBuilder(HttpClientBuilder)} or
-         * {@link #httpClient(HttpClient)}; configure redirects on the HTTP client instead.
+         * Enabling it works only with the JDK HTTP client, and cannot be combined with
+         * {@link #httpClientBuilder(HttpClientBuilder)} or {@link #httpClient(HttpClient)};
+         * configure redirects on the HTTP client instead.
          */
         public StreamableHttpMcpTransport.Builder followRedirects(boolean followRedirects) {
             this.followRedirects = followRedirects;
@@ -1130,8 +1290,32 @@ public class StreamableHttpMcpTransport implements McpTransport {
             return this;
         }
 
+        /**
+         * Creates the transport, after every {@link McpTransportCustomizer} had the chance to adjust a copy
+         * of this builder. This builder itself is never changed by a customizer.
+         */
         public StreamableHttpMcpTransport build() {
             return new StreamableHttpMcpTransport(this);
+        }
+
+        private Builder copy() {
+            Builder copy = new Builder();
+            copy.httpClientBuilder = httpClientBuilder;
+            copy.httpClient = httpClient;
+            copy.executor = executor;
+            copy.url = url;
+            copy.name = name;
+            copy.customHeadersSupplier = customHeadersSupplier;
+            copy.timeout = timeout;
+            copy.logRequests = logRequests;
+            copy.logResponses = logResponses;
+            copy.logger = logger;
+            copy.sslContext = sslContext;
+            copy.forceHttpVersion1_1 = forceHttpVersion1_1;
+            copy.subsidiaryChannelEnabled = subsidiaryChannelEnabled;
+            copy.followRedirects = followRedirects;
+            copy.maxMessageSize = maxMessageSize;
+            return copy;
         }
     }
 }

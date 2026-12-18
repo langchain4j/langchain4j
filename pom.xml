@@ -4,7 +4,7 @@
 
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-aggregator</artifactId>
-    <version>1.24.0-beta34-SNAPSHOT</version>
+    <version>1.26.0-beta36-SNAPSHOT</version>
     <packaging>pom</packaging>
     <name>LangChain4j :: Aggregator</name>
 
@@ -154,17 +154,28 @@
     </modules>
 
     <properties>
-        <langchain4j.stable.version>1.24.0-SNAPSHOT</langchain4j.stable.version>
-        <langchain4j.beta.version>1.24.0-beta34-SNAPSHOT</langchain4j.beta.version>
+        <langchain4j.stable.version>1.26.0-SNAPSHOT</langchain4j.stable.version>
+        <langchain4j.beta.version>1.26.0-beta36-SNAPSHOT</langchain4j.beta.version>
         <gib.disable>true</gib.disable>
     </properties>
 
     <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <!-- the version for the CI compliance job, which calls this plugin by groupId:artifactId only;
+                         without it, Maven looks the version up on Maven Central, and fails when Central is unreachable -->
+                    <groupId>org.honton.chas</groupId>
+                    <artifactId>license-maven-plugin</artifactId>
+                    <version>0.0.6</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-deploy-plugin</artifactId>
-                <version>3.1.4</version>
+                <version>3.2.0</version>
                 <configuration>
                     <!-- do not deploy langchain4j-aggregator's pom.xml (this file) -->
                     <skip>true</skip>
@@ -174,6 +185,29 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-javadoc-plugin</artifactId>
                 <version>3.12.0</version>
+                <configuration>
+                    <!-- still reports broken links, HTML and syntax; only missing comments are not reported -->
+                    <doclint>all,-missing</doclint>
+                    <!-- the tags the JDK uses for the API notes and the implementation of a method, which javadoc
+                         does not know unless they are registered -->
+                    <tags>
+                        <tag>
+                            <name>apiNote</name>
+                            <placement>a</placement>
+                            <head>API Note:</head>
+                        </tag>
+                        <tag>
+                            <name>implSpec</name>
+                            <placement>a</placement>
+                            <head>Implementation Requirements:</head>
+                        </tag>
+                        <tag>
+                            <name>implNote</name>
+                            <placement>a</placement>
+                            <head>Implementation Note:</head>
+                        </tag>
+                    </tags>
+                </configuration>
                 <executions>
                     <execution>
                         <id>attach-javadocs</id>
@@ -210,7 +244,7 @@
             <extension>
                 <groupId>io.github.gitflow-incremental-builder</groupId>
                 <artifactId>gitflow-incremental-builder</artifactId>
-                <version>4.6.0</version>
+                <version>5.0.0</version>
             </extension>
         </extensions>
     </build>
@@ -274,7 +308,7 @@
                     <plugin>
                         <groupId>org.openrewrite.maven</groupId>
                         <artifactId>rewrite-maven-plugin</artifactId>
-                        <version>5.47.3</version>
+                        <version>6.46.1</version>
                         <configuration>
                             <activeRecipes>
                                 <recipe>org.openrewrite.java.testing.cleanup.TestsShouldNotBePublic</recipe>
@@ -287,7 +321,7 @@
                             <dependency>
                                 <groupId>org.openrewrite.recipe</groupId>
                                 <artifactId>rewrite-testing-frameworks</artifactId>
-                                <version>2.20.1</version>
+                                <version>3.44.0</version>
                             </dependency>
                         </dependencies>
                     </plugin>
@@ -302,7 +336,7 @@
                     <plugin>
                         <groupId>com.diffplug.spotless</groupId>
                         <artifactId>spotless-maven-plugin</artifactId>
-                        <version>2.46.1</version>
+                        <version>3.12.0</version>
                         <configuration>
                             <ratchetFrom>origin/main</ratchetFrom>
                             <pom>

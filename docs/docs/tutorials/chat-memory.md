@@ -1,5 +1,6 @@
 ---
 sidebar_position: 3
+description: "Chat memory in Java: keep the context of LLM conversations with ChatMemory, evict old messages by message or token count, and persist memory in a ChatMemoryStore."
 ---
 
 # Chat Memory

@@ -16,23 +16,11 @@ For ChatGLM2, ChatGLM3 and GLM4, their API are compatible with OpenAI. you can r
 Since `1.0.0-alpha1`, `langchain4j-chatglm` has migrated to `langchain4j-community` and is renamed to `langchain4j-community-chatglm`.
 :::
 
-Before `1.0.0-alpha1`:
-
-```xml
-<dependency>
-    <groupId>dev.langchain4j</groupId>
-    <artifactId>langchain4j-chatglm</artifactId>
-    <version>${previous version here}</version>
-</dependency>
-```
-
-`1.0.0-alpha1` and later:
-
 ```xml
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-chatglm</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -40,13 +28,15 @@ Or, you can use BOM to manage dependencies consistently:
 
 ```xml
 <dependencyManagement>
-    <dependency>
-        <groupId>dev.langchain4j</groupId>
-        <artifactId>langchain4j-community-bom</artifactId>
-        <version>${latest version here}</version>
-        <type>pom</type>
-        <scope>import</scope>
-    </dependency>
+    <dependencies>
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-community-bom</artifactId>
+            <version>1.25.0-beta35</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+    </dependencies>
 </dependencyManagement>
 ```
 

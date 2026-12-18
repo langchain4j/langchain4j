@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -46,8 +45,7 @@ class StreamableHttpMcpTransportMaxMessageSizeTest {
         startServer(contentType, writer, LIMIT);
     }
 
-    private void startServer(String contentType, ResponseWriter writer, Integer maxMessageSize)
-            throws IOException {
+    private void startServer(String contentType, ResponseWriter writer, Integer maxMessageSize) throws IOException {
         server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         server.createContext("/mcp", exchange -> respond(exchange, contentType, writer));
         server.start();
@@ -56,20 +54,10 @@ class StreamableHttpMcpTransportMaxMessageSizeTest {
                 .setHttpVersion1_1()
                 .maxMessageSize(maxMessageSize)
                 .build();
-        transport.start(new McpOperationHandler(
-                pendingOperations,
-                Collections::emptyList,
-                transport,
-                null,
-                () -> {},
-                null,
-                () -> {},
-                null,
-                null,
-                null,
-                null,
-                null,
-                null));
+        transport.start(McpOperationHandler.builder()
+                .pendingOperations(pendingOperations)
+                .transport(transport)
+                .build());
     }
 
     private static void respond(HttpExchange exchange, String contentType, ResponseWriter writer) throws IOException {
@@ -150,7 +138,8 @@ class StreamableHttpMcpTransportMaxMessageSizeTest {
 
         CompletableFuture<String> response = transport.sendRequest(new McpListToolsRequest(7L, null));
 
-        assertThatThrownBy(() -> response.get(10, TimeUnit.SECONDS))
+        // reading 20 MiB takes well under a second on an idle machine, but more than 10 s on a busy CI runner
+        assertThatThrownBy(() -> response.get(60, TimeUnit.SECONDS))
                 .isInstanceOf(ExecutionException.class)
                 .cause()
                 .isInstanceOf(IllegalStateException.class)

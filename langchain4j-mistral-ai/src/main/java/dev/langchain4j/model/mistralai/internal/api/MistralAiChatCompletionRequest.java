@@ -2,6 +2,7 @@ package dev.langchain4j.model.mistralai.internal.api;
 
 import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -11,6 +12,7 @@ import com.fasterxml.jackson.databind.annotation.JsonPOJOBuilder;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.StringJoiner;
 
@@ -32,6 +34,8 @@ public class MistralAiChatCompletionRequest {
     private String[] stop;
     private Double frequencyPenalty;
     private Double presencePenalty;
+    private String reasoningEffort;
+    private Map<String, Object> customParameters;
 
     @JsonCreator
     private MistralAiChatCompletionRequest(MistralAiChatCompletionRequestBuilder builder) {
@@ -49,6 +53,8 @@ public class MistralAiChatCompletionRequest {
         this.stop = builder.stop;
         this.frequencyPenalty = builder.frequencyPenalty;
         this.presencePenalty = builder.presencePenalty;
+        this.reasoningEffort = builder.reasoningEffort;
+        this.customParameters = builder.customParameters;
     }
 
     public String getModel() {
@@ -107,6 +113,15 @@ public class MistralAiChatCompletionRequest {
         return presencePenalty;
     }
 
+    public String getReasoningEffort() {
+        return reasoningEffort;
+    }
+
+    @JsonAnyGetter
+    public Map<String, Object> customParameters() {
+        return customParameters;
+    }
+
     @Override
     public int hashCode() {
         int hash = 7;
@@ -124,6 +139,8 @@ public class MistralAiChatCompletionRequest {
         hash = 83 * hash + Objects.hashCode(this.stop);
         hash = 83 * hash + Objects.hashCode(this.frequencyPenalty);
         hash = 83 * hash + Objects.hashCode(this.presencePenalty);
+        hash = 83 * hash + Objects.hashCode(this.reasoningEffort);
+        hash = 83 * hash + Objects.hashCode(this.customParameters);
         return hash;
     }
 
@@ -145,7 +162,9 @@ public class MistralAiChatCompletionRequest {
                 && Objects.equals(this.responseFormat, other.responseFormat)
                 && Arrays.equals(this.stop, other.stop)
                 && Objects.equals(this.frequencyPenalty, other.frequencyPenalty)
-                && Objects.equals(this.presencePenalty, other.presencePenalty);
+                && Objects.equals(this.presencePenalty, other.presencePenalty)
+                && Objects.equals(this.reasoningEffort, other.reasoningEffort)
+                && Objects.equals(this.customParameters, other.customParameters);
     }
 
     @Override
@@ -163,6 +182,8 @@ public class MistralAiChatCompletionRequest {
                 .add("tools=" + this.getTools())
                 .add("toolChoice=" + this.getToolChoice())
                 .add("responseFormat=" + this.getResponseFormat())
+                .add("reasoningEffort=" + this.getReasoningEffort())
+                .add("customParameters=" + this.customParameters())
                 .toString();
     }
 
@@ -188,6 +209,8 @@ public class MistralAiChatCompletionRequest {
         private String[] stop;
         private Double frequencyPenalty;
         private Double presencePenalty;
+        private String reasoningEffort;
+        private Map<String, Object> customParameters;
 
         private MistralAiChatCompletionRequestBuilder() {}
 
@@ -291,6 +314,16 @@ public class MistralAiChatCompletionRequest {
 
         public MistralAiChatCompletionRequestBuilder presencePenalty(Double presencePenalty) {
             this.presencePenalty = presencePenalty;
+            return this;
+        }
+
+        public MistralAiChatCompletionRequestBuilder reasoningEffort(String reasoningEffort) {
+            this.reasoningEffort = reasoningEffort;
+            return this;
+        }
+
+        public MistralAiChatCompletionRequestBuilder customParameters(Map<String, Object> customParameters) {
+            this.customParameters = customParameters;
             return this;
         }
 

@@ -1,7 +1,12 @@
 package dev.langchain4j.agentic.internal;
 
 import dev.langchain4j.agentic.agent.MissingArgumentException;
+import dev.langchain4j.agentic.planner.AgentArgument;
+import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.invocation.LangChain4jManaged;
+import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -11,6 +16,7 @@ import java.util.Map;
  */
 public class MapperAgentInvoker extends AbstractAgentInvoker {
 
+    private final AgentInvoker delegate;
     private final Object item;
     private final String injectionKey;
     private final String instanceName;
@@ -19,13 +25,24 @@ public class MapperAgentInvoker extends AbstractAgentInvoker {
 
     public MapperAgentInvoker(AgentInvoker delegate, Object item, int instanceIndex, String outputKeyPrefix) {
         super(delegate.method(), delegate);
+        this.delegate = delegate;
         this.item = item;
-        this.injectionKey = delegate.arguments().isEmpty()
-                ? null
-                : delegate.arguments().get(0).name();
+        this.injectionKey = itemArgumentName(delegate);
         this.instanceName = delegate.name() + "_" + instanceIndex;
         this.instanceAgentId = delegate.agentId() + "_" + instanceIndex;
         this.instanceOutputKey = outputKeyPrefix + "_" + instanceIndex;
+    }
+
+    /**
+     * The item is passed to the first argument of the subagent that is not provided by the framework, like its
+     * {@link AgenticScope} or its memory id, whose names start with {@code @}, so that such an argument can come first.
+     */
+    private static String itemArgumentName(AgentInvoker delegate) {
+        return delegate.arguments().stream()
+                .map(AgentArgument::name)
+                .filter(name -> !name.startsWith("@"))
+                .findFirst()
+                .orElse(null);
     }
 
     @Override
@@ -49,5 +66,35 @@ public class MapperAgentInvoker extends AbstractAgentInvoker {
             return AgentUtil.agentInvocationArguments(agenticScope, arguments());
         }
         return AgentUtil.agentInvocationArguments(agenticScope, arguments(), Map.of(injectionKey, item));
+    }
+
+    /**
+     * A mapped copy also registers itself as the {@link CurrentAgentInvocation}, so that the tool executions
+     * of the shared subagent are reported for this copy and not for the plain subagent.
+     */
+    @Override
+    public Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> managedParameters(
+            DefaultAgenticScope agenticScope, AgentModelResponse modelResponse, boolean compensated) {
+        Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> managedParameters =
+                new HashMap<>(super.managedParameters(agenticScope, modelResponse, compensated));
+        managedParameters.put(CurrentAgentInvocation.class, new CurrentAgentInvocation(this));
+        return managedParameters;
+    }
+
+    /**
+     * Whether this copy runs {@code agent}: the delegate chain ends at the invoker of an agent with the same id under
+     * the same parent. The two are not always the same object: {@code agent} can be the proxy of the subagent, an
+     * object created for it by an integration, or a copy built again for each scope. The id of this copy itself is
+     * never compared, since agent ids are user-chosen names: an id like {@code report_2} can be a sibling agent and
+     * not a copy of {@code report}. The parent is compared because a tool can invoke an agent of another agentic
+     * system that has the same id.
+     */
+    boolean isCopyOf(AgentInstance agent) {
+        if (delegate instanceof MapperAgentInvoker mapperDelegate) {
+            return mapperDelegate.isCopyOf(agent);
+        }
+        return delegate instanceof AbstractAgentInvoker invoker
+                && invoker.agent.agentId().equals(agent.agentId())
+                && invoker.agent.parent() == agent.parent();
     }
 }

@@ -143,7 +143,7 @@ class AzureOpenAiStreamingChatModelIT {
         StreamingChatModel model = AzureOpenAiStreamingChatModel.builder()
                 .endpoint(getAzureOpenaiEndpoint())
                 .apiKey(getAzureOpenaiKey())
-                .deploymentName("o4-mini")
+                .deploymentName("gpt-6.1-terra")
                 .logRequestsAndResponses(true)
                 .build();
 
@@ -164,7 +164,7 @@ class AzureOpenAiStreamingChatModelIT {
         StreamingChatModel model = AzureOpenAiStreamingChatModel.builder()
                 .endpoint(getAzureOpenaiEndpoint())
                 .apiKey(getAzureOpenaiKey())
-                .deploymentName("o4-mini")
+                .deploymentName("gpt-6.1-terra")
                 .maxCompletionTokens(maxCompletionTokens)
                 .logRequestsAndResponses(true)
                 .build();
@@ -189,7 +189,7 @@ class AzureOpenAiStreamingChatModelIT {
         StreamingChatModel model = AzureOpenAiStreamingChatModel.builder()
                 .endpoint(getAzureOpenaiEndpoint())
                 .apiKey(getAzureOpenaiKey())
-                .deploymentName("o4-mini")
+                .deploymentName("gpt-6.1-terra")
                 .reasoningEffort(reasoningEffort)
                 .logRequestsAndResponses(true)
                 .build();

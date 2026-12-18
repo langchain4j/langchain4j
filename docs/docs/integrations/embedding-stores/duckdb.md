@@ -12,7 +12,7 @@ https://duckdb.org/
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-duckdb</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
