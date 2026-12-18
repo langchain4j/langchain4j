@@ -486,6 +486,7 @@ public class JsonSchemaElementUtils {
             if (jsonIntegerSchema.description() != null) {
                 map.put("description", jsonIntegerSchema.description());
             }
+            putEnumValues(map, jsonIntegerSchema.enumValues(), strict, required);
             return map;
         } else if (jsonSchemaElement instanceof JsonNumberSchema jsonNumberSchema) {
             Map<String, Object> map = new LinkedHashMap<>();
@@ -493,6 +494,7 @@ public class JsonSchemaElementUtils {
             if (jsonNumberSchema.description() != null) {
                 map.put("description", jsonNumberSchema.description());
             }
+            putEnumValues(map, jsonNumberSchema.enumValues(), strict, required);
             return map;
         } else if (jsonSchemaElement instanceof JsonBooleanSchema jsonBooleanSchema) {
             Map<String, Object> map = new LinkedHashMap<>();
@@ -500,6 +502,7 @@ public class JsonSchemaElementUtils {
             if (jsonBooleanSchema.description() != null) {
                 map.put("description", jsonBooleanSchema.description());
             }
+            putEnumValues(map, jsonBooleanSchema.enumValues(), strict, required);
             return map;
         } else if (jsonSchemaElement instanceof JsonReferenceSchema) {
             Map<String, Object> map = new LinkedHashMap<>();
@@ -526,6 +529,19 @@ public class JsonSchemaElementUtils {
             return map;
         } else {
             throw new IllegalArgumentException("Unknown type: " + jsonSchemaElement.getClass());
+        }
+    }
+
+    private static void putEnumValues(Map<String, Object> map, List<?> values, boolean strict, boolean required) {
+        if (values.isEmpty()) {
+            return;
+        }
+        if (strict && !required && !values.contains(null)) {
+            List<Object> nullableValues = new ArrayList<>(values);
+            nullableValues.add(null);
+            map.put("enum", nullableValues);
+        } else {
+            map.put("enum", values);
         }
     }
 
