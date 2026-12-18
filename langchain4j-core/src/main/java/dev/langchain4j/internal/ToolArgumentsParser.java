@@ -50,6 +50,24 @@ public class ToolArgumentsParser {
     }
 
     /**
+     * Parses the arguments like {@link #argumentsAsMap(String)}, but reads every floating-point number as a
+     * {@link java.math.BigDecimal} when the position in the JSON does not determine the numeric Java type.
+     * The decimal digits of the JSON text are kept exactly as written, instead of being rounded to the nearest
+     * {@code double} (for example {@code 0.10000000000000001} would otherwise become {@code 0.1}).
+     * Integral numbers, strings, booleans and null are parsed as by {@link #argumentsAsMap(String)}; floating-point
+     * numbers are read as {@link java.math.BigDecimal} at any depth of the JSON object.
+     *
+     * @param arguments json string
+     * @return the parsed map (mutable, unless it is empty), never {@code null}
+     */
+    public static Map<String, Object> argumentsAsExactMap(@Nullable String arguments) {
+        return Optional.ofNullable(arguments)
+                .filter(not(Utils::isNullOrBlank))
+                .map(ToolArgumentsParser::parseLenientlyExact)
+                .orElseGet(Map::of);
+    }
+
+    /**
      * Parses the arguments like {@link #argumentsAsMap(String)}, into a deep, unmodifiable map: nested objects are maps,
      * nested arrays are lists, and JSON {@code null} values are kept as {@code null} map values.
      *
@@ -84,11 +102,25 @@ public class ToolArgumentsParser {
     }
 
     private static @Nullable Map<String, Object> parseLeniently(String arguments) {
+        return parseLeniently(arguments, Json::fromJson);
+    }
+
+    private static @Nullable Map<String, Object> parseLenientlyExact(String arguments) {
+        return parseLeniently(arguments, Json::fromJsonWithBigDecimalsForFloats);
+    }
+
+    private static @Nullable Map<String, Object> parseLeniently(String arguments, ArgumentsMapReader reader) {
         try {
-            return Json.fromJson(arguments, MAP_TYPE);
+            return reader.read(arguments, MAP_TYPE);
         } catch (Exception ignored) {
-            return Json.fromJson(removeTrailingComma(normalizeJsonString(arguments)), MAP_TYPE);
+            return reader.read(removeTrailingComma(normalizeJsonString(arguments)), MAP_TYPE);
         }
+    }
+
+    @FunctionalInterface
+    private interface ArgumentsMapReader {
+        @Nullable
+        Map<String, Object> read(String json, Type type);
     }
 
     /**
