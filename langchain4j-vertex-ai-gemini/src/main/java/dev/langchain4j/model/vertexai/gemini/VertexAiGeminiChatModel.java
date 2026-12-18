@@ -445,8 +445,8 @@ public class VertexAiGeminiChatModel implements ChatModel, Closeable {
             configBuilder.setResponseMimeType("application/json");
 
             if (responseFormat.jsonSchema() != null) {
-                Schema schema = SchemaHelper.from(responseFormat.jsonSchema().rootElement());
-                configBuilder.setResponseSchema(schema);
+                SchemaHelper.setResponseSchema(
+                        configBuilder, responseFormat.jsonSchema().rootElement());
             }
 
             generationConfig = configBuilder.build();

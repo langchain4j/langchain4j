@@ -1,8 +1,13 @@
 package dev.langchain4j.model.vertexai.gemini;
 
+import static dev.langchain4j.internal.JsonSchemaElementJsonUtils.toMap;
+
+import com.google.cloud.vertexai.api.GenerationConfig;
 import com.google.cloud.vertexai.api.Schema;
 import com.google.cloud.vertexai.api.Type;
+import com.google.gson.Gson;
 import com.google.protobuf.InvalidProtocolBufferException;
+import com.google.protobuf.Value;
 import com.google.protobuf.util.JsonFormat;
 import dev.langchain4j.model.chat.request.json.JsonAnyOfSchema;
 import dev.langchain4j.model.chat.request.json.JsonArraySchema;
@@ -28,6 +33,8 @@ import java.util.stream.Stream;
  * from a JSON schema string, or from a class by reflection on its public fields.
  */
 public class SchemaHelper {
+
+    private static final Gson GSON = new Gson();
 
     /**
      * Create an instance of <code>Schema</code> from a JSON schema string.
@@ -182,6 +189,45 @@ public class SchemaHelper {
             return builder.build();
         } else {
             throw new RuntimeException("Unknown type: " + jsonSchemaElement.getClass());
+        }
+    }
+
+    // The typed Schema of Vertex AI holds only string enum values, so a schema with an integer, number or boolean
+    // enum is sent as JSON Schema instead (parametersJsonSchema for tools, responseJsonSchema for response formats).
+    static boolean containsNonStringEnum(JsonSchemaElement element) {
+        if (element instanceof JsonObjectSchema object) {
+            return object.properties().values().stream().anyMatch(SchemaHelper::containsNonStringEnum)
+                    || object.definitions().values().stream().anyMatch(SchemaHelper::containsNonStringEnum);
+        }
+        if (element instanceof JsonArraySchema array) {
+            return containsNonStringEnum(array.items());
+        }
+        if (element instanceof JsonAnyOfSchema anyOf) {
+            return anyOf.anyOf().stream().anyMatch(SchemaHelper::containsNonStringEnum);
+        }
+        return (element instanceof JsonIntegerSchema integer
+                        && !integer.enumValues().isEmpty())
+                || (element instanceof JsonNumberSchema number
+                        && !number.enumValues().isEmpty())
+                || (element instanceof JsonBooleanSchema bool
+                        && !bool.enumValues().isEmpty());
+    }
+
+    static Value toJsonSchemaValue(JsonSchemaElement element) {
+        Value.Builder jsonSchema = Value.newBuilder();
+        try {
+            JsonFormat.parser().merge(GSON.toJson(toMap(element)), jsonSchema);
+        } catch (InvalidProtocolBufferException e) {
+            throw new IllegalArgumentException("Could not convert the schema to JSON Schema", e);
+        }
+        return jsonSchema.build();
+    }
+
+    static void setResponseSchema(GenerationConfig.Builder configBuilder, JsonSchemaElement rootElement) {
+        if (containsNonStringEnum(rootElement)) {
+            configBuilder.setResponseJsonSchema(toJsonSchemaValue(rootElement));
+        } else {
+            configBuilder.setResponseSchema(from(rootElement));
         }
     }
 }
