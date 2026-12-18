@@ -23,6 +23,8 @@ public class ToolArgumentsException extends LangChain4jException {
     }
 
     /**
+     * Creates an exception with an error code that may exceed the 32-bit signed range (beyond
+     * {@value Integer#MAX_VALUE}).
      */
     public ToolArgumentsException(String message, long errorCode) {
         this(new RuntimeException(message), errorCode);
@@ -38,6 +40,8 @@ public class ToolArgumentsException extends LangChain4jException {
     }
 
     /**
+     * Creates an exception with an error code that may exceed the 32-bit signed range (beyond
+     * {@value Integer#MAX_VALUE}).
      */
     public ToolArgumentsException(Throwable cause, long errorCode) {
         super(cause);
@@ -50,13 +54,28 @@ public class ToolArgumentsException extends LangChain4jException {
     }
 
     /**
+     * Creates an exception with an error code that may exceed the 32-bit signed range (beyond
+     * {@value Integer#MAX_VALUE}).
      */
     public ToolArgumentsException(String message, Throwable cause, long errorCode) {
         super(message, cause);
         this.errorCode = errorCode;
     }
 
-    public Long errorCode() {
+    /**
+     * Returns the error code as an {@code Integer}: the exact code when it fits in the 32-bit
+     * signed range, its low 32 bits (like {@code BigInteger.intValue()}) when a larger code was
+     * set, or null when there is no code. Use {@link #errorCodeAsLong()} for the exact value.
+     */
+    public Integer errorCode() {
+        return errorCode == null ? null : errorCode.intValue();
+    }
+
+    /**
+     * Returns the error code exactly, including values outside the 32-bit signed range (beyond
+     * {@value Integer#MAX_VALUE}), or null when there is no code.
+     */
+    public Long errorCodeAsLong() {
         return errorCode;
     }
 }

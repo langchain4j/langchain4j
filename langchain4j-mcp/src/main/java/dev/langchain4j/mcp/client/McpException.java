@@ -14,6 +14,14 @@ public class McpException extends LangChain4jException {
     private final String errorMessage;
     private final @Nullable String errorDataAsJson;
 
+    public McpException(int errorCode, String errorMessage) {
+        this((long) errorCode, errorMessage, (String) null);
+    }
+
+    /**
+     * Creates an exception carrying the JSON-RPC error code. Prefer this overload when the server
+     * may send a code outside the 32-bit signed range (beyond {@value Integer#MAX_VALUE}).
+     */
     public McpException(long errorCode, String errorMessage) {
         this(errorCode, errorMessage, (String) null);
     }
@@ -21,6 +29,15 @@ public class McpException extends LangChain4jException {
     /**
      * Creates an exception carrying the JSON-RPC {@code error.data} member as JSON text, or no data
      * when {@code errorDataAsJson} is null.
+     */
+    public static McpException withErrorData(int errorCode, String errorMessage, @Nullable String errorDataAsJson) {
+        return new McpException((long) errorCode, errorMessage, errorDataAsJson);
+    }
+
+    /**
+     * Creates an exception carrying the JSON-RPC {@code error.data} member as JSON text, or no data
+     * when {@code errorDataAsJson} is null. Prefer this overload when the server may send a code
+     * outside the 32-bit signed range (beyond {@value Integer#MAX_VALUE}).
      */
     public static McpException withErrorData(long errorCode, String errorMessage, @Nullable String errorDataAsJson) {
         return new McpException(errorCode, errorMessage, errorDataAsJson);
@@ -33,7 +50,20 @@ public class McpException extends LangChain4jException {
         this.errorDataAsJson = errorDataAsJson;
     }
 
-    public long errorCode() {
+    /**
+     * Returns the JSON-RPC error code, truncated to its low 32 bits when the server sent a value
+     * outside the 32-bit signed range (beyond {@value Integer#MAX_VALUE}), like
+     * {@code BigInteger.intValue()}. Use {@link #errorCodeAsLong()} for the exact value.
+     */
+    public int errorCode() {
+        return (int) errorCode;
+    }
+
+    /**
+     * Returns the JSON-RPC error code exactly, even when the server sent a value outside the
+     * 32-bit signed range (beyond {@value Integer#MAX_VALUE}).
+     */
+    public long errorCodeAsLong() {
         return errorCode;
     }
 

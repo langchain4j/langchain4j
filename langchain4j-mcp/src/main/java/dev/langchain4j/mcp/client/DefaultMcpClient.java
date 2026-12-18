@@ -334,8 +334,8 @@ public class DefaultMcpClient implements McpClient {
         try {
             initializeModern(modernVersion, true);
         } catch (McpException e) {
-            if (isModernErrorCode(e.errorCode())) {
-                if (e.errorCode() == -32022) {
+            if (isModernErrorCode(e.errorCodeAsLong())) {
+                if (e.errorCodeAsLong() == -32022) {
                     retryWithSupportedVersion(e);
                     return;
                 }
@@ -774,7 +774,7 @@ public class DefaultMcpClient implements McpClient {
     private static Long jsonRpcErrorCodeOf(Throwable error, String rejectedResponse) {
         for (Throwable t = error; t != null; t = t.getCause()) {
             if (t instanceof McpException mcp) {
-                return mcp.errorCode();
+                return mcp.errorCodeAsLong();
             }
         }
         return errorCodeOf(rejectedResponse);

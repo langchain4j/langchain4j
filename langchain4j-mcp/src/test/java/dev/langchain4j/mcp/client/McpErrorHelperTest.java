@@ -27,7 +27,8 @@ class McpErrorHelperTest {
         Throwable thrown = catchThrowable(() -> McpErrorHelper.checkForErrors(response));
 
         assertThat(thrown).isInstanceOf(McpException.class);
-        assertThat(((McpException) thrown).errorCode()).isEqualTo(10990201005L);
+        assertThat(((McpException) thrown).errorCodeAsLong()).isEqualTo(10990201005L);
+        assertThat(((McpException) thrown).errorCode()).isEqualTo((int) 10990201005L);
         assertThat(thrown).hasMessage("Code: 10990201005, message: moderation rejected the request");
     }
 
@@ -44,6 +45,7 @@ class McpErrorHelperTest {
         Throwable thrown = catchThrowable(() -> McpErrorHelper.checkForErrors(response));
 
         assertThat(thrown).isInstanceOf(McpException.class);
-        assertThat(((McpException) thrown).errorCode()).isEqualTo(-32001L);
+        assertThat(((McpException) thrown).errorCode()).isEqualTo(-32001);
+        assertThat(((McpException) thrown).errorCodeAsLong()).isEqualTo(-32001L);
     }
 }

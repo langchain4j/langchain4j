@@ -2,7 +2,6 @@ package dev.langchain4j.mcp.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.assertj.core.api.Assertions.catchThrowable;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.exception.ToolErrorVisibleToLlm;
@@ -92,10 +91,11 @@ class McpApplicationErrorTest {
                 }
                 """;
 
-        Throwable thrown = catchThrowable(() -> ToolExecutionHelper.extractResult(response, false, CONVERTER));
-
-        assertThat(thrown).isInstanceOf(ToolExecutionException.class);
-        assertThat(((ToolExecutionException) thrown).errorCode()).isEqualTo(10990201005L);
+        assertThatThrownBy(() -> ToolExecutionHelper.extractResult(response, false, CONVERTER))
+                .isInstanceOfSatisfying(ToolExecutionException.class, exception -> {
+                    assertThat(exception.errorCodeAsLong()).isEqualTo(10990201005L);
+                    assertThat(exception.errorCode()).isEqualTo((int) 10990201005L);
+                });
     }
 
     @Test

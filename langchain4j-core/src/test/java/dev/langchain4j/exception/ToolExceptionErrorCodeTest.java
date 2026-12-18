@@ -11,20 +11,25 @@ class ToolExceptionErrorCodeTest {
         ToolExecutionException execution = new ToolExecutionException("boom", 10990201005L);
         ToolArgumentsException arguments = new ToolArgumentsException("bad input", 10990201005L);
 
-        assertThat(execution.errorCode()).isEqualTo(10990201005L);
-        assertThat(arguments.errorCode()).isEqualTo(10990201005L);
+        assertThat(execution.errorCodeAsLong()).isEqualTo(10990201005L);
+        assertThat(arguments.errorCodeAsLong()).isEqualTo(10990201005L);
+        // the legacy Integer accessor truncates out-of-range codes to their low 32 bits
+        assertThat(execution.errorCode()).isEqualTo((int) 10990201005L);
+        assertThat(arguments.errorCode()).isEqualTo((int) 10990201005L);
     }
 
     @Test
     void should_carry_64_bit_error_code_with_cause() {
         RuntimeException cause = new RuntimeException("boom");
 
-        assertThat(new ToolExecutionException("boom", cause, 10990201005L).errorCode())
+        assertThat(new ToolExecutionException("boom", cause, 10990201005L).errorCodeAsLong())
                 .isEqualTo(10990201005L);
-        assertThat(new ToolArgumentsException("bad input", cause, 10990201005L).errorCode())
+        assertThat(new ToolArgumentsException("bad input", cause, 10990201005L).errorCodeAsLong())
                 .isEqualTo(10990201005L);
-        assertThat(new ToolExecutionException(cause, 10990201005L).errorCode()).isEqualTo(10990201005L);
-        assertThat(new ToolArgumentsException(cause, 10990201005L).errorCode()).isEqualTo(10990201005L);
+        assertThat(new ToolExecutionException(cause, 10990201005L).errorCodeAsLong())
+                .isEqualTo(10990201005L);
+        assertThat(new ToolArgumentsException(cause, 10990201005L).errorCodeAsLong())
+                .isEqualTo(10990201005L);
     }
 
     @Test
