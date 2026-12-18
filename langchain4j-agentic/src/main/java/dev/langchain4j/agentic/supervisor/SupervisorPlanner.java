@@ -500,7 +500,12 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         AgenticScope agenticScope = planningContext.agenticScope();
         Object result = result(planningContext, request, lastResponse, done);
         if (outputKey != null) {
-            DefaultAgenticScope.settleState(agenticScope, outputKey, result);
+            if (agenticScope instanceof DefaultAgenticScope scope) {
+                // computed by the agents of this supervisor, and not a new value written by somebody else
+                scope.settleState(outputKey, result);
+            } else {
+                agenticScope.writeState(outputKey, result);
+            }
         }
         return done(output != null ? output.apply(agenticScope) : result);
     }

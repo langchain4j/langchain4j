@@ -5,6 +5,8 @@ import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.agentic.scope.PendingAsyncInvocation;
+import dev.langchain4j.internal.Utils;
 import dev.langchain4j.invocation.LangChain4jManaged;
 import java.util.HashMap;
 import java.util.Map;
@@ -60,18 +62,21 @@ public class MapperAgentInvoker extends AbstractAgentInvoker {
         return instanceOutputKey;
     }
 
-    @Override
-    public boolean replaysRecordedArguments() {
-        return true;
-    }
-
     /**
      * An instance is created by the planner of its mapper for one item, so it is not in the tree of the agentic
      * system: the agent to invoke again is the one it wraps, with the arguments of the instance, which hold its item.
      */
     @Override
-    public String asyncReplayTargetId() {
-        return agent.agentId();
+    public PendingAsyncInvocation asyncInvocation(Map<String, Object> arguments, boolean compensated, long order) {
+        return new PendingAsyncInvocation(
+                Utils.randomUUID(),
+                agent.agentId(),
+                agentId(),
+                name(),
+                outputKey(),
+                new HashMap<>(arguments),
+                compensated,
+                order);
     }
 
     @Override

@@ -63,8 +63,6 @@ public class BlackboardPlanner implements Planner {
     private static final String AGENTS_TO_RUN_KEY = "agentsToRun";
 
     private AgentInstance plannerAgent;
-    // whether this invocation resumes an interrupted one, instead of being a new one
-    private boolean resumed;
 
     private Map<String, AgentActivator> agentActivators;
     private int invocationCounter = 0;
@@ -123,11 +121,6 @@ public class BlackboardPlanner implements Planner {
     @Override
     public Action firstAction(PlanningContext planningContext) {
         AgenticScope scope = planningContext.agenticScope();
-        if (!resumed && scope instanceof DefaultAgenticScope agenticScope) {
-            // its goal is tested on what the scope holds: with the values that its agents computed in its previous
-            // invocations, this one would find its work already done
-            agenticScope.forgetComputedKeys(plannerAgent.agentId());
-        }
         if (goalPredicate.test(scope)) {
             return done();
         }
@@ -220,7 +213,6 @@ public class BlackboardPlanner implements Planner {
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        this.resumed = true;
         Object savedCounter = state.get(INVOCATION_COUNTER_KEY);
         if (savedCounter instanceof Number n) {
             this.invocationCounter = n.intValue();

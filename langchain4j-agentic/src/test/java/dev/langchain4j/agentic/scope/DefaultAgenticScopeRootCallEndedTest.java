@@ -28,7 +28,7 @@ class DefaultAgenticScopeRootCallEndedTest {
         scope.writeState("realOutput", new AsyncResponse<>(() -> "value"));
         scope.writeState("plainOutput", "kept");
 
-        assertThatCode(() -> scope.rootCallEnded(null, null, false)).doesNotThrowAnyException();
+        assertThatCode(() -> scope.rootCallEnded(null, false)).doesNotThrowAnyException();
 
         assertThat(scope.readState("nullOutput")).isNull();
         assertThat(scope.readState("realOutput")).isEqualTo("value");
@@ -58,7 +58,7 @@ class DefaultAgenticScopeRootCallEndedTest {
             ended.countDown();
         });
 
-        scope.rootCallEnded(registry, listener, false);
+        scope.rootCallEnded(listener, false);
 
         // the root call ended without waiting, and the scope was evicted with the response still pending
         assertThat(destroyed).containsExactly(String.valueOf(scope.memoryId()));
@@ -98,7 +98,7 @@ class DefaultAgenticScopeRootCallEndedTest {
         DefaultAgenticScope scope = new DefaultAgenticScope(DefaultAgenticScope.Kind.REGISTERED);
         scope.writeState("deferred", new PendingResponseCompletedBy("human", "approved"));
 
-        scope.rootCallEnded(null, null, false);
+        scope.rootCallEnded(null, false);
 
         assertThat(scope.state().get("deferred")).isEqualTo("approved");
     }
@@ -151,7 +151,7 @@ class DefaultAgenticScopeRootCallEndedTest {
                 return "late";
             });
             scope.writeState("late", response);
-            scope.rootCallEnded(registry, null, false);
+            scope.rootCallEnded(null, false);
             assertThat(store.getJson(key)).isNotNull();
 
             registry.evict("session-1", null);
@@ -177,9 +177,9 @@ class DefaultAgenticScopeRootCallEndedTest {
         });
         scope.writeState("late", response);
         scope.asyncPending(pending("lateAgent", "late"), response);
-        scope.rootCallEnded(null, null, false);
+        scope.rootCallEnded(null, false);
 
-        CompletableFuture<Void> nextCall = CompletableFuture.runAsync(() -> scope.rootCallStarted(null));
+        CompletableFuture<Void> nextCall = CompletableFuture.runAsync(() -> scope.rootCallStarted());
         assertThat(nextCall).isNotDone();
 
         release.countDown();
@@ -199,12 +199,12 @@ class DefaultAgenticScopeRootCallEndedTest {
         });
         scope.writeState("fix", response);
         scope.asyncPending(pending("remediate", "fix"), response);
-        scope.rootCallEnded(null, null, false);
+        scope.rootCallEnded(null, false);
 
         // kept during the call that produced it, so that a reader of the result fails
         assertThatThrownBy(() -> scope.readState("fix")).isInstanceOf(IllegalStateException.class);
 
-        scope.rootCallStarted(null);
+        scope.rootCallStarted();
 
         // dropped at the next root call, as the saved copy of a persistent scope would have dropped it
         assertThat(scope.hasState("fix")).isFalse();
@@ -215,8 +215,8 @@ class DefaultAgenticScopeRootCallEndedTest {
         JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
         AgenticScopeRegistry registry = new AgenticScopeRegistry("root", store);
         DefaultAgenticScope scope = registry.create("session-1");
-        scope.rootCallStarted(registry);
-        scope.rootCallEnded(registry, null, false);
+        scope.rootCallStarted();
+        scope.rootCallEnded(null, false);
         AsyncResponse<String> response = new AsyncResponse<>(() -> "late");
         response.blockingGet();
         scope.writeState("late", response);
@@ -248,11 +248,11 @@ class DefaultAgenticScopeRootCallEndedTest {
                 await(release);
                 return "late";
             });
-            scope.rootCallStarted(registry);
+            scope.rootCallStarted();
             scope.writeState("late", response);
             scope.asyncPending(pending("lateAgent", "late"), response);
 
-            scope.rootCallSuspended(registry, null);
+            scope.rootCallSuspended(null);
 
             // the root call returned, suspended: the result of the agent completing afterwards is saved as after a
             // completed root call
@@ -273,7 +273,7 @@ class DefaultAgenticScopeRootCallEndedTest {
         scope.writeState("a2a.response.remediate", suspended);
 
         // a suspended response is meant to suspend the system, never to be awaited: left in place for the next call
-        CompletableFuture<Void> rootEnd = CompletableFuture.runAsync(() -> scope.rootCallEnded(null, null, false));
+        CompletableFuture<Void> rootEnd = CompletableFuture.runAsync(() -> scope.rootCallEnded(null, false));
         rootEnd.get(2, TimeUnit.SECONDS);
 
         assertThat(scope.state().get("a2a.response.remediate")).isSameAs(suspended);
@@ -290,9 +290,9 @@ class DefaultAgenticScopeRootCallEndedTest {
 
         // the root call ended without noticing the suspension, landed after its last check: the listener is told at
         // root end, once, so that the next call does not suspend without warning
-        scope.rootCallEnded(null, suspensionCounter(suspensions), false);
+        scope.rootCallEnded(suspensionCounter(suspensions), false);
         assertThat(suspensions).hasValue(1);
-        scope.rootCallEnded(null, suspensionCounter(suspensions), false);
+        scope.rootCallEnded(suspensionCounter(suspensions), false);
         assertThat(suspensions).hasValue(1);
     }
 
@@ -308,7 +308,7 @@ class DefaultAgenticScopeRootCallEndedTest {
         scope.writeState("late", late);
 
         // the suspension of the completed agent is among the pending responses the root call notifies
-        scope.rootCallSuspended(null, suspensionCounter(suspensions));
+        scope.rootCallSuspended(suspensionCounter(suspensions));
         assertThat(suspensions).hasValue(1);
 
         // the one of the agent still running is notified when it happens
@@ -330,7 +330,7 @@ class DefaultAgenticScopeRootCallEndedTest {
         Awaitility.await().atMost(10, TimeUnit.SECONDS).until(() -> !scope.pendingResponseIds().isEmpty());
 
         // the agent left its pending response just before completing, in time for the root call to suspend on it
-        scope.rootCallSuspended(null, suspensionCounter(suspensions));
+        scope.rootCallSuspended(suspensionCounter(suspensions));
         release.countDown();
 
         assertThatThrownBy(response::blockingGet).isInstanceOf(AgenticSystemSuspendedException.class);
@@ -361,7 +361,7 @@ class DefaultAgenticScopeRootCallEndedTest {
             }
         };
 
-        scope.rootCallSuspended(null, listener);
+        scope.rootCallSuspended(listener);
 
         // the listener may have read the pending responses before it was left: it is notified again rather than never
         Awaitility.await().atMost(10, TimeUnit.SECONDS).until(() -> suspensions.get() == 2);

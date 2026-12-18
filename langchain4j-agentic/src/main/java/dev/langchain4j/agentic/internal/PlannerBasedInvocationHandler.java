@@ -396,15 +396,14 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
 
     private Object executeAgentMethod(AgenticScopeRegistry registry, Method method, Object[] args) {
         DefaultAgenticScope currentScope = currentAgenticScope(registry, method, args);
-        if (!isRootCall()) {
-            return executeAgentMethod(registry, method, args, currentScope);
-        }
         try {
             return executeAgentMethod(registry, method, args, currentScope);
         } finally {
-            // however the call ended, also in a way that the scope is not told about, like a failure before its
-            // first agent or an error that is not an exception
-            currentScope.rootCallOver();
+            if (isRootCall()) {
+                // however the call ended, also in a way that the scope is not told about, like a failure before its
+                // first agent or an error that is not an exception
+                currentScope.rootCallOver();
+            }
         }
     }
 
@@ -416,7 +415,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         if (isRootCall()) {
             // before writing the inputs of this call to the scope, which the asynchronous agents of the previous
             // call could read: the ones still running, and the ones that were lost and are invoked again
-            currentScope.rootCallStarted(registry);
+            currentScope.rootCallStarted();
             if (interruptedCall) {
                 // the ones of the interrupted call are found before its inputs are written again, since one of them
                 // can be under the output key of an agent that was lost, which would look completed
@@ -449,19 +448,17 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             }
             // a failed call is over, and what its agents did was just compensated: its position is not kept, so that
             // the next call on this scope is a new one, whatever its arguments, instead of a resume of this one
+            forgetExecutionStates(currentScope);
             if (isRootCall()) {
-                forgetExecutionStates(currentScope);
                 agentError(agentListener, currentScope, this, namedArgs, e);
-                currentScope.rootCallEnded(registry, agentListener, true);
-            } else {
-                currentScope.writeState(EXECUTION_STATE_PREFIX + agentId(), null);
+                currentScope.rootCallEnded(agentListener, true);
             }
             throw e;
         }
 
         if (result instanceof Action action && action.isSuspended()) {
             if (isRootCall()) {
-                currentScope.rootCallSuspended(registry, agentListener);
+                currentScope.rootCallSuspended(agentListener);
             } else {
                 onAgenticSystemSuspended(agentListener, currentScope);
             }
@@ -476,7 +473,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
 
         if (isRootCall()) {
             afterAgentInvocation(agentListener, currentScope, this, namedArgs, output);
-            currentScope.rootCallEnded(registry, agentListener, false);
+            currentScope.rootCallEnded(agentListener, false);
         }
 
         return method.getReturnType().equals(ResultWithAgenticScope.class)
@@ -758,8 +755,6 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         private final Set<String> completedAgentIds = new java.util.HashSet<>();
         // the agents of the action in flight that did not notify the planner yet
         private int agentsInFlight;
-        // whether the completed agents are the ones restored for the first action of a resumed planner
-        private boolean resumingAction;
 
         private volatile Action nextAction = null;
         // whether this invocation compensates on error, which every invocation of its subagents is told
@@ -788,6 +783,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 if (!savedState.isEmpty()) {
                     restoreCompletedAgents(savedState);
                     planner.restoreExecutionState(savedState);
+                } else {
+                    // a new run: the values that the agents of this planner computed in its previous runs, which
+                    // it recorded as such, would make a planner deciding from what the scope holds find its work
+                    // already done
+                    agenticScope.forgetComputedKeys(agentId());
                 }
                 nextAction = filterCompletedAgents(planner.firstAction(
                         new PlanningContext(agenticScope, null, PlannerBasedInvocationHandler.this)));
@@ -816,24 +816,16 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 if (agents.isEmpty()) {
                     throw noProgress();
                 }
-                startAction(agents.size());
+                actionInFlight(agents.size());
                 nextAction = null;
-                // an asynchronous agent goes on after this action: its step starts and ends with its response
-                List<String> steps = agents.stream()
-                        .filter(agent -> agent.leaf() && !agent.async())
-                        .map(AgentExecutor::agentId)
-                        .toList();
-                steps.forEach(agenticScope::stepStarted);
-                try {
-                    if (agents.size() == 1) {
-                        agents.get(0).execute(agenticScope, this, compensated);
-                    } else {
-                        parallelExecution(agents);
-                    }
-                } finally {
-                    // the ones that completed were ended with the saving of their step
-                    steps.forEach(agenticScope::stepEnded);
+                if (agents.size() == 1) {
+                    agents.get(0).execute(agenticScope, this, compensated);
+                } else {
+                    parallelExecution(agents);
                 }
+                // the agents recorded as completed are the ones of the action in flight only, also when they were
+                // restored for the first action of a resumed planner
+                actionInFlight(0);
             }
 
             if (nextAction != null && nextAction.isSuspended()) {
@@ -895,23 +887,19 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                     completedAgentIds.add(id.toString());
                 }
             }
-            resumingAction = !completedAgentIds.isEmpty();
         }
 
         /**
-         * Starts an action calling the given number of agents. The agents recorded as completed are the ones of the
-         * action in flight only, so they are forgotten, unless this is the first action of a planner resumed while
-         * an action was in flight, which they were restored for.
+         * Starts an action calling the given number of agents, or ends it when there is none left to call: the
+         * agents of an action that ended are not recorded as completed anymore.
          */
-        private void startAction(int agentsToCall) {
+        private void actionInFlight(int agentsToCall) {
             lock.lock();
             try {
-                if (resumingAction) {
-                    resumingAction = false;
-                } else {
+                agentsInFlight = agentsToCall;
+                if (agentsToCall == 0) {
                     completedAgentIds.clear();
                 }
-                agentsInFlight = agentsToCall;
             } finally {
                 lock.unlock();
             }
@@ -1051,24 +1039,13 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             }
         }
 
-        @Override
-        public void onSubagentInvoked(AgentInvocation agentInvocation) {
-            subagentInvoked(agentInvocation, null);
-        }
-
-        @Override
-        public void onAsyncSubagentSubmitted(AgentInvocation agentInvocation, Runnable trackInvocation) {
-            subagentInvoked(agentInvocation, trackInvocation);
-        }
-
         /**
-         * @param trackInvocation for an asynchronous subagent, what makes the scope track its pending invocation,
-         *        otherwise {@code null}. It runs together with the saving of the state of the planner, which moved
-         *        past that agent, so that every saved copy of the scope has both or none: resumed from a copy with
-         *        the state alone the agent would be lost, and from one with the invocation alone it would run twice
+         * The invocation is settled together with the saving of the state of the planner, which moved past that
+         * agent, so that every saved copy of the scope has both or none.
          */
-        private void subagentInvoked(AgentInvocation agentInvocation, Runnable trackInvocation) {
-            boolean tracked = trackInvocation == null;
+        @Override
+        public void onSubagentInvoked(AgentInvocation agentInvocation, Runnable settleInvocation) {
+            boolean settled = false;
             lock.lock();
             try {
                 completedAgentIds.add(agentInvocation.agentId());
@@ -1077,24 +1054,17 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                         this.nextAction,
                         planner.nextAction(new PlanningContext(
                                 agenticScope, agentInvocation, PlannerBasedInvocationHandler.this)));
-                if (trackInvocation == null) {
-                    agenticScope.withoutBeingSaved(() -> {
-                        agenticScope.stepEnded(agentInvocation.agentId());
-                        saveExecutionState();
-                    });
-                } else {
-                    tracked = true;
-                    agenticScope.withoutBeingSaved(() -> {
-                        trackInvocation.run();
-                        saveExecutionState();
-                    });
-                }
+                settled = true;
+                agenticScope.withoutBeingSaved(() -> {
+                    settleInvocation.run();
+                    saveExecutionState();
+                });
                 saveStep(savedFor(agentInvocation), agentInvocation.agentName(), agentInvocation.agentId());
             } finally {
                 lock.unlock();
-                if (!tracked) {
-                    // the planner failed: the response of the agent is in the scope, and has to be tracked anyway
-                    trackInvocation.run();
+                if (!settled) {
+                    // the planner failed: what the agent left in the scope has to be settled anyway
+                    settleInvocation.run();
                 }
             }
         }

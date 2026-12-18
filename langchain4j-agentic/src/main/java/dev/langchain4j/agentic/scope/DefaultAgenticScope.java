@@ -42,6 +42,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -118,12 +119,11 @@ public class DefaultAgenticScope implements AgenticScope {
     private final Map<String, RecordedChatMemory> chatMemories = new ConcurrentHashMap<>();
 
     /**
-     * The ids of the agents whose invocation is in progress and whose step is not saved yet, and what they recorded
-     * of their chat memory in the meantime: see {@link #stepStarted(String)}.
+     * What the agents whose invocation is in progress, and whose step is not saved yet, recorded of their chat memory
+     * in the meantime, if anything, by agent id: see {@link #stepStarted(String)}.
      */
-    private final transient Set<String> stepsInProgress = ConcurrentHashMap.newKeySet();
-
-    private final transient Map<String, RecordedChatMemory> chatMemoriesOfStepsInProgress = new ConcurrentHashMap<>();
+    private final transient Map<String, Optional<RecordedChatMemory>> chatMemoriesOfStepsInProgress =
+            new ConcurrentHashMap<>();
 
     /**
      * Whether the chat memories were recorded ever since this scope was created, so that an agent without a record is
@@ -156,15 +156,15 @@ public class DefaultAgenticScope implements AgenticScope {
     private transient Function<ErrorContext, ErrorRecoveryResult> errorHandler = DEFAULT_ERROR_RECOVERY;
 
     /**
-     * The registry where a persistent scope is saved again when an asynchronous agent, which the root call does not
-     * wait for, completes after the end of that call: set at the end of the root call and cleared at the start of
-     * the next one, so that it also tells whether the root call ended, see {@link #asyncEnded(PendingAsyncInvocation, AsyncResponse)}.
+     * Whether a persistent scope is saved again when an asynchronous agent, which the root call does not wait for,
+     * completes: from the end of a root call until the next one has waited for the agents still running, since no
+     * call saves the scope in the meantime, see {@link #asyncEnded(PendingAsyncInvocation, AsyncResponse)}.
      */
-    private transient volatile AgenticScopeRegistry registryAfterRootCall;
+    private transient volatile boolean betweenRootCalls;
 
     /**
      * The asynchronous agents of this scope still running: the next root call on this scope waits for them, see
-     * {@link #rootCallStarted(AgenticScopeRegistry)}.
+     * {@link #rootCallStarted()}.
      */
     private final transient Map<CompletableFuture<Void>, RunningAsyncAgent> runningAsyncAgents =
             new ConcurrentHashMap<>();
@@ -175,12 +175,6 @@ public class DefaultAgenticScope implements AgenticScope {
             return invocation.agentName();
         }
     }
-
-    /**
-     * The asynchronous invocations submitted on this instance of the scope, by {@link PendingAsyncInvocation#key()},
-     * see {@link #lostAsyncInvocations()}.
-     */
-    private final transient Set<String> asyncInvocationsSubmitted = ConcurrentHashMap.newKeySet();
 
     private transient volatile boolean evicted;
 
@@ -363,17 +357,6 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
-     * Does {@link #settleState(String, Object)} on a scope of this type, and writes the value to another one.
-     */
-    public static void settleState(AgenticScope agenticScope, String key, Object value) {
-        if (agenticScope instanceof DefaultAgenticScope scope) {
-            scope.settleState(key, value);
-        } else {
-            agenticScope.writeState(key, value);
-        }
-    }
-
-    /**
      * Puts in the place of a value read from the state the one obtained from it: the result of a response, or the
      * value converted to the type that an agent reads. It does nothing when the state does not hold the value that
      * was read anymore, since an agent running in parallel wrote another one in the meantime, which is newer.
@@ -417,12 +400,15 @@ public class DefaultAgenticScope implements AgenticScope {
      * like the input of a call, a {@code beforeCall} function, another agent or the caller editing the scope, since
      * the value is then a new one for the planner to start from. A write made through {@link #state()} is noticed only
      * when it puts another object there. It is saved with the scope.
+     *
+     * @param plannerAgentId the id of the planner agent, which is {@code null} for the root agent of a system that was
+     *        given no name
      */
     public void recordComputedKey(String plannerAgentId, String key) {
         if (key == null || key.isBlank()) {
             return;
         }
-        withReadLock(() -> computedKeys.compute(plannerAgentId, (id, recorded) -> {
+        withReadLock(() -> computedKeys.compute(String.valueOf(plannerAgentId), (id, recorded) -> {
             Set<String> keys = new LinkedHashSet<>(recorded == null ? List.of() : recorded);
             keys.add(key);
             return new ArrayList<>(keys);
@@ -446,7 +432,7 @@ public class DefaultAgenticScope implements AgenticScope {
      */
     public void forgetComputedKeys(String plannerAgentId) {
         withReadLock(() -> {
-            List<String> keys = computedKeys.remove(plannerAgentId);
+            List<String> keys = computedKeys.remove(String.valueOf(plannerAgentId));
             if (keys != null) {
                 keys.stream().filter(key -> !isWrittenBySomebodyElse(key)).forEach(key -> putState(key, null));
             }
@@ -611,14 +597,14 @@ public class DefaultAgenticScope implements AgenticScope {
      * failure was reported, and an agent of this call must not fail for it, like a skipped agent returning the
      * current value of its output key would.
      */
-    public void rootCallStarted(AgenticScopeRegistry registry) {
+    public void rootCallStarted() {
         rootCallsRunning.incrementAndGet();
         awaitRunningAsyncAgents("call the root agent on");
         saveFailureNotSavedYet();
         forgetCompensations();
         dropFailedAsyncResponses();
         dropOvertakenAsyncInvocations();
-        registryAfterRootCall = null;
+        betweenRootCalls = false;
     }
 
     /**
@@ -672,7 +658,8 @@ public class DefaultAgenticScope implements AgenticScope {
      */
     public List<PendingAsyncInvocation> lostAsyncInvocations() {
         return pendingAsyncInvocations.values().stream()
-                .filter(invocation -> !asyncInvocationsSubmitted.contains(invocation.key()))
+                .filter(invocation -> runningAsyncAgents.values().stream()
+                        .noneMatch(running -> running.invocation() == invocation))
                 .filter(invocation -> !invocation.hasOutputKey() || !state.containsKey(invocation.outputKey()))
                 .sorted(Comparator.comparingLong(PendingAsyncInvocation::order))
                 .toList();
@@ -699,7 +686,7 @@ public class DefaultAgenticScope implements AgenticScope {
 
     /**
      * Waits for the asynchronous agents of a previous root call that the starting one invoked again because their
-     * responses were lost, as {@link #rootCallStarted(AgenticScopeRegistry)} waits for the ones still running when
+     * responses were lost, as {@link #rootCallStarted()} waits for the ones still running when
      * nothing was lost. One that fails is logged and its response dropped, as the failed response of an agent of a
      * previous call is, and the starting call goes on. The tool executions of those agents are dropped too, so that a
      * failure of the starting call does not compensate them.
@@ -744,7 +731,7 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
-     * Tells this scope that the call of the root agent started with {@link #rootCallStarted(AgenticScopeRegistry)}
+     * Tells this scope that the call of the root agent started with {@link #rootCallStarted()}
      * is over, however it ended. A call that ends or suspends tells it with {@link #rootCallEnded} or
      * {@link #rootCallSuspended}; this is for the one that leaves in a way that neither of them sees, like a failure
      * before its first agent is invoked, or an error that is not an exception: no call is running on the scope
@@ -763,7 +750,7 @@ public class DefaultAgenticScope implements AgenticScope {
      * have suspended on it, and notified it, while the agent was still running. The pending responses are taken
      * before notifying, so that one left while the listener runs is notified again rather than never.
      */
-    public void rootCallSuspended(AgenticScopeRegistry registry, AgentListener agentListener) {
+    public void rootCallSuspended(AgentListener agentListener) {
         Set<String> notifiedResponseIds = pendingResponseIds();
         onAgenticSystemSuspended(agentListener, this);
         Map.copyOf(state).forEach((key, value) -> {
@@ -774,9 +761,7 @@ public class DefaultAgenticScope implements AgenticScope {
                 });
             }
         });
-        if (kind == Kind.PERSISTENT) {
-            registryAfterRootCall = registry;
-        }
+        betweenRootCalls = kind == Kind.PERSISTENT;
     }
 
     /**
@@ -786,7 +771,7 @@ public class DefaultAgenticScope implements AgenticScope {
      * otherwise, while a failed root call already surfaced the failure of the response it read, and a suspension of
      * the agentic system by one of them, which the call returned without noticing, is notified to the listener.
      */
-    public void rootCallEnded(AgenticScopeRegistry registry, AgentListener agentListener, boolean failed) {
+    public void rootCallEnded(AgentListener agentListener, boolean failed) {
         // ensure that all pending streaming and deferred responses are completed before ending the root call, which
         // keeps running until then, so that the scope is not rolled back while the call waits for them
         List<String> stillRunning = new ArrayList<>();
@@ -813,14 +798,14 @@ public class DefaultAgenticScope implements AgenticScope {
         } else if (kind == Kind.PERSISTENT) {
             // saved now without the results still pending, and again when each of them arrives: the registry is
             // published before saving, so that a result arriving during the save is saved again by its agent
-            registryAfterRootCall = registry;
+            betweenRootCalls = true;
             if (failed && compensatedSince != null) {
                 // what the agents of this call did was undone: the ones it left running go on, and are not invoked
                 // again by the next call if this instance is lost before they complete
                 withReadLock(pendingAsyncInvocations::clear);
             }
             failureNotSaved = failed && compensatedSince != null;
-            flush(registry, failed ? Event.CALL_FAILED : Event.CALL_ENDED, null, null, null, null);
+            flush(failed ? Event.CALL_FAILED : Event.CALL_ENDED, null, null, null, null);
             failureNotSaved = false;
         }
 
@@ -841,7 +826,7 @@ public class DefaultAgenticScope implements AgenticScope {
         lock.writeLock().lock();
         try {
             if (failureNotSaved) {
-                flush(registry, Event.CALL_FAILED, null, null, null, null);
+                flush(Event.CALL_FAILED, null, null, null, null);
                 failureNotSaved = false;
                 forgetCompensations();
             }
@@ -890,7 +875,6 @@ public class DefaultAgenticScope implements AgenticScope {
      * with the scope. Called after the write, so that the result of an agent completing before it is settled anyway.
      */
     public void asyncPending(PendingAsyncInvocation invocation, AsyncResponse<?> response) {
-        asyncInvocationsSubmitted.add(invocation.key());
         withReadLock(() -> pendingAsyncInvocations.put(invocation.key(), invocation));
         CompletableFuture<Void> ended = new CompletableFuture<>();
         runningAsyncAgents.put(ended, new RunningAsyncAgent(invocation, response));
@@ -935,15 +919,10 @@ public class DefaultAgenticScope implements AgenticScope {
             pendingAsyncInvocations.computeIfPresent(
                     invocation.key(), (key, pending) -> pending == invocation ? null : pending);
             stepEnded(invocation.agentId());
-            if (!invocation.hasOutputKey()) {
-                // its key is its own id, which nothing will ask for anymore
-                asyncInvocationsSubmitted.remove(invocation.key());
-            }
         });
-        AgenticScopeRegistry registry = registryAfterRootCall;
-        if (registry != null && !cannotBeSavedByThisThread()) {
+        if (betweenRootCalls && !cannotBeSavedByThisThread()) {
             try {
-                flush(registry, Event.ASYNC_COMPLETED, null, invocation.agentName(), invocation.agentId(), null);
+                flush(Event.ASYNC_COMPLETED, null, invocation.agentName(), invocation.agentId(), null);
             } catch (RuntimeException e) {
                 LOG.error(
                         "Failed to save AgenticScope '{}' after the completion of its asynchronous agent", memoryId, e);
@@ -975,12 +954,7 @@ public class DefaultAgenticScope implements AgenticScope {
      * @return the checkpoint that was saved, or {@code null} when the scope has no history or was evicted
      */
     private AgenticScopeCheckpoint flush(
-            AgenticScopeRegistry registry,
-            Event event,
-            String name,
-            String agentName,
-            String agentId,
-            AgenticScopeCheckpoint.Source source) {
+            Event event, String name, String agentName, String agentId, AgenticScopeCheckpoint.Source source) {
         lock.writeLock().lock();
         try {
             return evicted ? null : registry.save(this, event, name, agentName, agentId, source);
@@ -1021,8 +995,8 @@ public class DefaultAgenticScope implements AgenticScope {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("The name of a checkpoint cannot be null or blank");
         }
-        AgenticScopeCheckpoint checkpoint =
-                flush(registryOfHistory("save a checkpoint of"), Event.NAMED, name, null, null, null);
+        registryOfHistory("save a checkpoint of");
+        AgenticScopeCheckpoint checkpoint = flush(Event.NAMED, name, null, null, null);
         if (checkpoint == null) {
             throw new IllegalStateException(
                     "Cannot save a checkpoint of the AgenticScope '" + memoryId + "': it was evicted");
@@ -1076,8 +1050,7 @@ public class DefaultAgenticScope implements AgenticScope {
      *
      * @return the checkpoint recording the rollback
      */
-    AgenticScopeCheckpoint rolledBackTo(
-            DefaultAgenticScope content, long checkpointId, AgenticScopeRegistry registry) {
+    AgenticScopeCheckpoint rolledBackTo(DefaultAgenticScope content, long checkpointId) {
         awaitRunningAsyncAgents("roll back");
         lock.writeLock().lock();
         try {
@@ -1090,11 +1063,7 @@ public class DefaultAgenticScope implements AgenticScope {
             }
             DefaultAgenticScope previous = new DefaultAgenticScope(memoryId, kind);
             previous.takeContentOf(this);
-            Set<String> previouslySubmitted = Set.copyOf(asyncInvocationsSubmitted);
-            List<CompensableExecution> previousCompensations = new ArrayList<>(compensableExecutions);
             takeContentOf(content);
-            asyncInvocationsSubmitted.clear();
-            compensableExecutions.clear();
             AgenticScopeCheckpoint checkpoint;
             boolean saved = false;
             try {
@@ -1109,8 +1078,6 @@ public class DefaultAgenticScope implements AgenticScope {
             } finally {
                 if (!saved) {
                     takeContentOf(previous);
-                    asyncInvocationsSubmitted.addAll(previouslySubmitted);
-                    compensableExecutions.addAll(previousCompensations);
                 }
             }
             return checkpoint;
@@ -1164,8 +1131,8 @@ public class DefaultAgenticScope implements AgenticScope {
     /**
      * Saves this scope, just created as a fork of the given checkpoint, as the first checkpoint of its history.
      */
-    void savedAsForkOf(AgenticScopeCheckpoint.Source source, AgenticScopeRegistry registry) {
-        flush(registry, Event.FORKED, null, null, null, source);
+    void savedAsForkOf(AgenticScopeCheckpoint.Source source) {
+        flush(Event.FORKED, null, null, null, source);
     }
 
     /**
@@ -1218,22 +1185,23 @@ public class DefaultAgenticScope implements AgenticScope {
         withReadLock(() -> {
             synchronized (chatMemories) {
                 long last = Stream.concat(
-                                chatMemories.values().stream(), chatMemoriesOfStepsInProgress.values().stream())
+                                chatMemories.values().stream(),
+                                chatMemoriesOfStepsInProgress.values().stream().flatMap(Optional::stream))
                         .mapToLong(RecordedChatMemory::order)
                         .max()
                         .orElse(0);
                 RecordedChatMemory recorded = new RecordedChatMemory(
                         memoryId.equals(chatMemoryId) ? null : chatMemoryId, persistableMessages, last + 1);
-                (stepsInProgress.contains(agentId) ? chatMemoriesOfStepsInProgress : chatMemories)
-                        .put(agentId, recorded);
+                if (chatMemoriesOfStepsInProgress.replace(agentId, Optional.of(recorded)) == null) {
+                    chatMemories.put(agentId, recorded);
+                }
             }
         });
-        AgenticScopeRegistry registry = registryAfterRootCall;
         boolean savedByItsCompletion = runningAsyncAgents.values().stream()
                 .anyMatch(agent -> agentId.equals(agent.invocation().agentId()));
-        if (registry != null && !savedByItsCompletion) {
+        if (betweenRootCalls && !savedByItsCompletion) {
             try {
-                flush(registry, Event.ASYNC_COMPLETED, null, agentName, agentId, null);
+                flush(Event.ASYNC_COMPLETED, null, agentName, agentId, null);
             } catch (RuntimeException e) {
                 LOG.error("Failed to save AgenticScope '{}' after the completion of its agent '{}'", memoryId, agentName, e);
             }
@@ -1251,7 +1219,7 @@ public class DefaultAgenticScope implements AgenticScope {
      * conversation of its planner, belongs to the copies saved for those steps.
      */
     public void stepStarted(String agentId) {
-        stepsInProgress.add(agentId);
+        chatMemoriesOfStepsInProgress.put(agentId, Optional.empty());
     }
 
     /**
@@ -1260,16 +1228,14 @@ public class DefaultAgenticScope implements AgenticScope {
      * completed one, so that the saved copies have both or none, and also when the agent failed.
      */
     public void stepEnded(String agentId) {
-        if (stepsInProgress.remove(agentId)) {
-            withReadLock(() -> {
-                synchronized (chatMemories) {
-                    RecordedChatMemory recorded = chatMemoriesOfStepsInProgress.remove(agentId);
-                    if (recorded != null) {
-                        chatMemories.put(agentId, recorded);
-                    }
+        withReadLock(() -> {
+            synchronized (chatMemories) {
+                Optional<RecordedChatMemory> recorded = chatMemoriesOfStepsInProgress.remove(agentId);
+                if (recorded != null) {
+                    recorded.ifPresent(chatMemory -> chatMemories.put(agentId, chatMemory));
                 }
-            });
-        }
+            }
+        });
     }
 
     /**
@@ -1506,9 +1472,8 @@ public class DefaultAgenticScope implements AgenticScope {
      * @param agentId the id of that agent
      */
     public void save(Event event, String agentName, String agentId) {
-        AgenticScopeRegistry registry = this.registry;
         if (kind == Kind.PERSISTENT && registry != null) {
-            flush(registry, event, null, agentName, agentId, null);
+            flush(event, null, agentName, agentId, null);
         }
     }
 

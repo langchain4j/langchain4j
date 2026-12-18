@@ -57,13 +57,10 @@ class AsyncAgentAlreadyCompletedTest {
                         scope,
                         new PlannerExecutor() {
                             @Override
-                            public void onAsyncSubagentSubmitted(AgentInvocation invocation, Runnable trackInvocation) {
+                            public void onSubagentInvoked(AgentInvocation invocation, Runnable settleInvocation) {
                                 found.set(scope.hasState("goal") ? scope.state().get("goal") : null);
-                                trackInvocation.run();
+                                settleInvocation.run();
                             }
-
-                            @Override
-                            public void onSubagentInvoked(AgentInvocation agentInvocation) {}
 
                             @Override
                             public boolean propagateStreaming() {

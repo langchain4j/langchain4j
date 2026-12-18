@@ -53,8 +53,6 @@ public class BDIPlanner implements Planner {
     // the agent dispatched for the current step
     private AgentInstance dispatchedAgent;
     private AgentInstance plannerAgent;
-    // whether this invocation resumes an interrupted one, instead of being a new one
-    private boolean resumed;
 
     public BDIPlanner(List<Desire> desires) {
         this(desires, DEFAULT_MAX_INVOCATIONS);
@@ -97,13 +95,7 @@ public class BDIPlanner implements Planner {
 
     @Override
     public Action firstAction(PlanningContext planningContext) {
-        AgenticScope scope = planningContext.agenticScope();
-        if (!resumed && scope instanceof DefaultAgenticScope agenticScope) {
-            // its desires are tested on what the scope holds: with the values that its agents computed in its previous
-            // invocations, this one would find its work already done
-            agenticScope.forgetComputedKeys(plannerAgent.agentId());
-        }
-        return deliberate(scope);
+        return deliberate(planningContext.agenticScope());
     }
 
     @Override
@@ -208,7 +200,6 @@ public class BDIPlanner implements Planner {
      */
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        this.resumed = true;
         Object savedCounter = state.get(INVOCATION_COUNTER_KEY);
         if (savedCounter instanceof Number n) {
             this.invocationCounter = n.intValue();

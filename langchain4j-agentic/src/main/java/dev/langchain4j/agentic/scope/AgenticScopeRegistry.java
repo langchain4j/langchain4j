@@ -220,7 +220,7 @@ public class AgenticScopeRegistry {
                 agenticScope,
                 checkpointId,
                 "roll back the AgenticScope '" + agenticScope.memoryId() + "' to its checkpoint " + checkpointId);
-        AgenticScopeCheckpoint checkpoint = agenticScope.rolledBackTo(content, checkpointId, this);
+        AgenticScopeCheckpoint checkpoint = agenticScope.rolledBackTo(content, checkpointId);
         afterAgenticScopeRolledBack(listener(), agenticScope, checkpoint);
         restoreChatMemories(agenticScope);
     }
@@ -249,7 +249,7 @@ public class AgenticScopeRegistry {
         try {
             // saved before its chat memories are written: a fork that the store does not take, also because another
             // instance just saved a scope with that memory id, does not exist and leaves no chat memory behind
-            fork.savedAsForkOf(AgenticScopeCheckpoint.Source.from(origin.memoryId(), checkpointId), this);
+            fork.savedAsForkOf(AgenticScopeCheckpoint.Source.from(origin.memoryId(), checkpointId));
             saved = true;
         } finally {
             if (!saved) {

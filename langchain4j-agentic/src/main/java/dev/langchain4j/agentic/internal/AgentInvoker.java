@@ -16,11 +16,13 @@ import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeConflictException;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.agentic.scope.PendingAsyncInvocation;
 import dev.langchain4j.internal.Utils;
 import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.service.ParameterNameResolver;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -51,19 +53,22 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
     }
 
     /**
-     * @return the id of the agent to look for, in the tree of the agentic system, to invoke again an asynchronous
-     *         invocation of this invoker that was lost: its own, unless this invoker is not in that tree
+     * The record of an asynchronous invocation of this invoker, which the scope keeps and saves while the agent
+     * runs, so that the invocation is made again if it is lost: see {@link PendingAsyncInvocation}. The agent to
+     * invoke again is this one, which is found in the tree of the agentic system by its id.
+     *
+     * @param arguments the arguments of the invocation, by name
      */
-    default String asyncReplayTargetId() {
-        return agentId();
-    }
-
-    /**
-     * @return the id of an asynchronous invocation of this invoker: a new one, unless it makes again an invocation
-     *         that was lost
-     */
-    default String asyncInvocationId() {
-        return Utils.randomUUID();
+    default PendingAsyncInvocation asyncInvocation(Map<String, Object> arguments, boolean compensated, long order) {
+        return new PendingAsyncInvocation(
+                Utils.randomUUID(),
+                agentId(),
+                agentId(),
+                name(),
+                outputKey(),
+                replaysRecordedArguments() ? new HashMap<>(arguments) : null,
+                compensated,
+                order);
     }
 
     /**

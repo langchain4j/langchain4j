@@ -43,19 +43,12 @@ final class ReplayedAgentInvoker extends AbstractAgentInvoker {
         return invocation.outputKey();
     }
 
+    /**
+     * The invocation that was lost is the one that is pending again, as it was recorded.
+     */
     @Override
-    public String asyncReplayTargetId() {
-        return invocation.targetAgentId();
-    }
-
-    @Override
-    public String asyncInvocationId() {
-        return invocation.id();
-    }
-
-    @Override
-    public boolean replaysRecordedArguments() {
-        return invocation.arguments() != null;
+    public PendingAsyncInvocation asyncInvocation(Map<String, Object> arguments, boolean compensated, long order) {
+        return invocation;
     }
 
     /**

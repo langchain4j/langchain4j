@@ -110,6 +110,20 @@ class ComputedKeysTest {
         assertThat(scope.readState("key")).isEqualTo("computed");
     }
 
+    /** The root agent of a system that was given no name has no id. */
+    @Test
+    void value_computed_by_a_planner_agent_without_an_id_is_removed_too() {
+        DefaultAgenticScope scope = new DefaultAgenticScope("memory", DefaultAgenticScope.Kind.PERSISTENT);
+        scope.settleState("key", "computed");
+        scope.recordComputedKey(null, "key");
+
+        scope.forgetComputedKeys(PLANNER);
+        assertThat(scope.readState("key")).isEqualTo("computed");
+        scope.forgetComputedKeys(null);
+
+        assertThat(scope.hasState("key")).isFalse();
+    }
+
     @Test
     void result_of_an_asynchronous_agent_is_the_computed_value() {
         CompletableFuture<Object> result = new CompletableFuture<>();
