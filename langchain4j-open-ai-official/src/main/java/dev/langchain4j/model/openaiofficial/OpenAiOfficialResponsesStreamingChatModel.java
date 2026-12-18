@@ -405,18 +405,25 @@ public class OpenAiOfficialResponsesStreamingChatModel implements StreamingChatM
                         .inputTokenCount(usage.inputTokens())
                         .outputTokenCount(usage.outputTokens())
                         .totalTokenCount(usage.totalTokens())
-                        .inputTokensDetails(OpenAiOfficialTokenUsage.InputTokensDetails.builder()
-                                .cachedTokens(usage.inputTokensDetails().cachedTokens())
-                                // read through the JsonField so that "not reported" stays distinct from
-                                // a reported zero: the accessor returns a primitive long
-                                .cacheWriteTokens(usage.inputTokensDetails()
-                                        ._cacheWriteTokens()
-                                        .asKnown()
-                                        .orElse(null))
-                                .build())
-                        .outputTokensDetails(OpenAiOfficialTokenUsage.OutputTokensDetails.builder()
-                                .reasoningTokens(usage.outputTokensDetails().reasoningTokens())
-                                .build())
+                        // some OpenAI-compatible servers do not send these objects, so read them as optional
+                        .inputTokensDetails(usage._inputTokensDetails()
+                                .asKnown()
+                                .map(inputTokensDetails -> OpenAiOfficialTokenUsage.InputTokensDetails.builder()
+                                        .cachedTokens(inputTokensDetails.cachedTokens())
+                                        // read through the JsonField so that "not reported" stays distinct from
+                                        // a reported zero: the accessor returns a primitive long
+                                        .cacheWriteTokens(inputTokensDetails
+                                                ._cacheWriteTokens()
+                                                .asKnown()
+                                                .orElse(null))
+                                        .build())
+                                .orElse(null))
+                        .outputTokensDetails(usage._outputTokensDetails()
+                                .asKnown()
+                                .map(outputTokensDetails -> OpenAiOfficialTokenUsage.OutputTokensDetails.builder()
+                                        .reasoningTokens(outputTokensDetails.reasoningTokens())
+                                        .build())
+                                .orElse(null))
                         .build())
                 .orElse(null);
     }
