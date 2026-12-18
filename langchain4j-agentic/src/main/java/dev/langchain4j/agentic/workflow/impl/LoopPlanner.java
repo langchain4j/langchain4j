@@ -97,9 +97,8 @@ public class LoopPlanner implements Planner {
 
     @Override
     public Map<String, Object> executionState() {
-        // Save the current cursor and iteration counter.
-        // LoopPlanner's firstAction() does NOT advance state (it just calls agents.get(agentCursor)),
-        // so the saved values can be restored directly.
+        // Save the current cursor and iteration counter, which firstAction() restarts from: it calls the agent
+        // under the cursor again, or, when the loop was waiting for an answer, goes on with nextAction().
         return pending
                 ? Map.of("cursor", agentCursor, "iteration", iterationsCounter, "pending", true)
                 : Map.of("cursor", agentCursor, "iteration", iterationsCounter);

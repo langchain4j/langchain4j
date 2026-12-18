@@ -264,7 +264,6 @@ class HumanStepResumeTest {
         Object answering = AgenticServices.agentAction(scope -> {
             try {
                 assertThat(branchSuspended.await(10, SECONDS)).isTrue();
-                Thread.sleep(200); // until the parallel workflow is told about the suspension of its branch
             } catch (InterruptedException e) {
                 throw new IllegalStateException(e);
             }

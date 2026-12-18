@@ -564,12 +564,13 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
 
         @SuppressWarnings("unchecked")
         public Object loop() {
-            Map<String, Object> savedState = agenticScope.readState(executionStateId(), Map.of());
-            resubmitPendingAsyncAgents(savedState);
             if (hasSuspendedResponses(agenticScope)) {
-                // called again before the human answered: the planner, which can need the answer, is not asked
+                // called again before the human answered: nothing runs, and the planner, which can need the answer,
+                // is not asked
                 return planner.suspend();
             }
+            Map<String, Object> savedState = agenticScope.readState(executionStateId(), Map.of());
+            resubmitPendingAsyncAgents(savedState);
             if (Boolean.TRUE.equals(savedState.get(DONE_KEY))) {
                 // the planner had completed when this state was saved: its result is returned without asking it again
                 nextAction = savedState.containsKey(RESULT_KEY)
@@ -796,9 +797,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 }
             } else {
                 execState.putAll(planner.executionState());
-                // once its action completed and the planner chose another one, a resumed planner returns that new
-                // action, whose agents all have to run, also the ones that the completed action had called already
-                boolean choseAnotherAction = actionCompleted && action != null && !action.isDone();
+                // once its action completed and the planner chose another one, or suspended by itself, a resumed
+                // planner returns a new action, whose agents all have to run, also the ones that the completed action
+                // had called already
+                boolean choseAnotherAction =
+                        actionCompleted && action != null && (!action.isDone() || action.isSuspended());
                 if (!choseAnotherAction && !completedAgentIds.isEmpty()) {
                     execState.put(COMPLETED_AGENTS_KEY, new ArrayList<>(completedAgentIds));
                 }

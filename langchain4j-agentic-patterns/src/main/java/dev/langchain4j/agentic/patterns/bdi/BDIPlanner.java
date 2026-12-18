@@ -12,6 +12,7 @@ import dev.langchain4j.agentic.scope.AgenticScope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -139,9 +140,18 @@ public class BDIPlanner implements Planner {
     }
 
     private Action deliberate(AgenticScope scope) {
-        return desires.stream()
-                .filter(d -> d.achievable().test(scope))
-                .filter(d -> !d.satisfied().test(scope))
+        List<Desire> unsatisfied = new ArrayList<>();
+        for (Desire desire : desires) {
+            if (desire.achievable().test(scope)) {
+                if (desire.satisfied().test(scope)) {
+                    // its intention starts again from its first agent if the desire is no longer satisfied later
+                    desireProgress.remove(desire.name());
+                } else {
+                    unsatisfied.add(desire);
+                }
+            }
+        }
+        return unsatisfied.stream()
                 .max(Comparator.comparingInt(Desire::priority))
                 .map(desire -> {
                     currentDesire = desire;
