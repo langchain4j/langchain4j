@@ -4,6 +4,7 @@ import dev.langchain4j.rag.content.Content;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Collection;
 import java.util.List;
@@ -88,6 +89,12 @@ class ReciprocalRankFuserTest {
                         asList(A, C, B, D)))
 
                 .build();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {Integer.MAX_VALUE - 1, Integer.MAX_VALUE})
+    void should_fuse_with_large_ranking_constant(int k) {
+        assertThat(fuse(List.of(List.of(A, B), List.of(C, B)), k)).containsExactly(B, A, C);
     }
 
     private static List<Content> list(Content... contents) {
