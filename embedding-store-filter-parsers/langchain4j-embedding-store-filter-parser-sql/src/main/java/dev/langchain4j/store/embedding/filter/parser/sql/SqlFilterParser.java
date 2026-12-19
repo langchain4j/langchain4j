@@ -82,6 +82,10 @@ import org.jspecify.annotations.Nullable;
  *
  * - Parentheses: {@code (name = 'Klaus' OR name = 'Francine') AND age = 18}. Expressions within parentheses are evaluated first.
  * </pre>
+ * A key can be a quoted identifier, for example {@code "year" > 2000} or {@code `release date` > 2000}:
+ * the quotes are not part of the metadata key, so these are parsed into {@code key("year")}
+ * and {@code key("release date")}.
+ * <br>
  * Values inside {@code IN}/{@code NOT IN} lists can be any of the expressions listed above,
  * for example {@code age IN (-1, 2 + 3)} or {@code year IN (YEAR(CURDATE()), YEAR(CURDATE()) - 1)}.
  * <br>
@@ -220,8 +224,7 @@ public class SqlFilterParser implements FilterParser {
                     preScan.nestingDepth(), maxNestingDepth);
         }
         if (preScan.unsupportedConstruct() != null) {
-            throw illegalArgument(
-                    "The SQL filter contains %s, which is not supported", preScan.unsupportedConstruct());
+            throw illegalArgument("The SQL filter contains %s, which is not supported", preScan.unsupportedConstruct());
         }
 
         if (!isKeywordAt(sql, 0, "SELECT")) {
@@ -230,9 +233,10 @@ public class SqlFilterParser implements FilterParser {
 
         try {
             AtomicReference<CCJSqlParser> parser = new AtomicReference<>();
-            Statement statement = CCJSqlParserUtil.parse(sql, newParser -> parser.set(newParser
-                    .withTimeOut(parseTimeoutMillis)
-                    .withAllowComplexParsing(false)));
+            Statement statement = CCJSqlParserUtil.parse(
+                    sql,
+                    newParser ->
+                            parser.set(newParser.withTimeOut(parseTimeoutMillis).withAllowComplexParsing(false)));
             if (parser.get().getToken(1).kind != EOF) {
                 throw illegalArgument("The SQL filter must contain a single statement");
             }
@@ -342,7 +346,8 @@ public class SqlFilterParser implements FilterParser {
 
     private static boolean isQuotedTextWithUnknownEndAt(String sql, int index) {
         boolean startsToken = index == 0 || !isIdentifierPart(sql.charAt(index - 1));
-        return startsToken && (sql.startsWith("$$", index) || sql.startsWith("q'", index) || sql.startsWith("Q'", index));
+        return startsToken
+                && (sql.startsWith("$$", index) || sql.startsWith("q'", index) || sql.startsWith("Q'", index));
     }
 
     private static @Nullable String unsupportedKeywordAt(
@@ -579,7 +584,7 @@ public class SqlFilterParser implements FilterParser {
 
     private String getKey(Expression expression) {
         if (expression instanceof Column column) {
-            return column.getColumnName();
+            return column.getUnquotedColumnName();
         } else if (expression instanceof Function function) {
             String name = function.getName();
             if (name.equalsIgnoreCase("YEAR")
@@ -592,7 +597,7 @@ public class SqlFilterParser implements FilterParser {
                 if (parameters != null && parameters.size() == 1) {
                     Expression parameter = parameters.get(0);
                     if (parameter instanceof Column parameterColumn) {
-                        return parameterColumn.getColumnName();
+                        return parameterColumn.getUnquotedColumnName();
                     }
                 }
             }
