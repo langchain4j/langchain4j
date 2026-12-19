@@ -9,7 +9,8 @@ import java.time.Duration;
 import java.util.Objects;
 
 /**
- * A tool that executes JS code using the Judge0 service, hosted by Rapid API.
+ * A tool that executes JS code using the Judge0 service, hosted by Rapid API,
+ * or a self-hosted Judge0 server set with {@link Builder#baseUrl(String)}.
  */
 public class Judge0JavaScriptExecutionTool {
 
@@ -70,12 +71,17 @@ public class Judge0JavaScriptExecutionTool {
      * @throws NullPointerException if timeout is null
      */
     public Judge0JavaScriptExecutionTool(String apiKey, boolean fixCodeIfNeeded, Duration timeout) {
-        if (isNullOrBlank(apiKey)) {
+        this(null, apiKey, JAVASCRIPT, fixCodeIfNeeded, timeout);
+    }
+
+    private Judge0JavaScriptExecutionTool(
+            String baseUrl, String apiKey, int languageId, boolean fixCodeIfNeeded, Duration timeout) {
+        if (isNullOrBlank(baseUrl) && isNullOrBlank(apiKey)) {
             throw new IllegalArgumentException("Please provide a valid Rapid API key");
         }
         Objects.requireNonNull(timeout, "Timeout must not be null");
 
-        this.engine = new Judge0JavaScriptEngine(apiKey, JAVASCRIPT, timeout);
+        this.engine = new Judge0JavaScriptEngine(baseUrl, apiKey, languageId, timeout);
         this.fixCodeIfNeeded = fixCodeIfNeeded;
     }
 
@@ -130,18 +136,45 @@ public class Judge0JavaScriptExecutionTool {
      * Builder for creating a configured Judge0JavaScriptExecutionTool.
      */
     public static class Builder {
+        private String baseUrl;
         private String apiKey;
+        private int languageId = JAVASCRIPT;
         private boolean fixCodeIfNeeded = true;
         private Duration timeout = DEFAULT_TIMEOUT;
 
         /**
-         * Sets the Rapid API key for Judge0.
+         * Sets the base URL of a Judge0 server, such as a self-hosted one, instead of Judge0 CE on Rapid API.
+         * Submissions are then sent to {baseUrl}/submissions, and the API key, if set, in the X-Auth-Token header.
+         *
+         * @param baseUrl the base URL, for example http://localhost:2358
+         * @return this builder
+         */
+        public Builder baseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
+            return this;
+        }
+
+        /**
+         * Sets the Rapid API key for Judge0, or, with {@link #baseUrl(String)}, the optional key for that server.
          *
          * @param apiKey the API key
          * @return this builder
          */
         public Builder apiKey(String apiKey) {
             this.apiKey = apiKey;
+            return this;
+        }
+
+        /**
+         * Sets the Judge0 language ID of JavaScript on the server. Defaults to {@link #JAVASCRIPT} (102), its ID on
+         * Judge0 CE on Rapid API; a server running the open-source Judge0 release may number it differently (63 in
+         * Judge0 1.13.1, for example), as listed by its {@code /languages} endpoint.
+         *
+         * @param languageId the language ID
+         * @return this builder
+         */
+        public Builder languageId(int languageId) {
+            this.languageId = languageId;
             return this;
         }
 
@@ -171,10 +204,10 @@ public class Judge0JavaScriptExecutionTool {
          * Builds a new Judge0JavaScriptExecutionTool with the configured properties.
          *
          * @return a new Judge0JavaScriptExecutionTool
-         * @throws IllegalArgumentException if apiKey is null, empty or blank
+         * @throws IllegalArgumentException if no base URL is set and apiKey is null, empty or blank
          */
         public Judge0JavaScriptExecutionTool build() {
-            return new Judge0JavaScriptExecutionTool(apiKey, fixCodeIfNeeded, timeout);
+            return new Judge0JavaScriptExecutionTool(baseUrl, apiKey, languageId, fixCodeIfNeeded, timeout);
         }
     }
 }

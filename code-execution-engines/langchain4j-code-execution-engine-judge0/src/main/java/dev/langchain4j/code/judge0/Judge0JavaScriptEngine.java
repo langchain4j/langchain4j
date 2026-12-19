@@ -6,8 +6,8 @@ import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import dev.langchain4j.code.CodeExecutionEngine;
 import dev.langchain4j.exception.HttpException;
 import dev.langchain4j.http.client.HttpClient;
-import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.HttpClientBuilderLoader;
+import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -20,7 +20,8 @@ import org.slf4j.LoggerFactory;
 /**
  * A JavaScript code execution engine that uses Judge0 API for code execution.
  * <p>
- * This class connects to the Judge0 API via RapidAPI to execute JavaScript code.
+ * This class connects to the Judge0 API via RapidAPI to execute JavaScript code,
+ * or, when a base URL is given, to a self-hosted Judge0 server or another Judge0-compatible API.
  */
 class Judge0JavaScriptEngine implements CodeExecutionEngine {
 
@@ -30,6 +31,8 @@ class Judge0JavaScriptEngine implements CodeExecutionEngine {
     private static final String RAPID_API_HOST = "judge0-ce.p.rapidapi.com";
     private static final String API_URL =
             "https://judge0-ce.p.rapidapi.com/submissions?base64_encoded=true&wait=true&fields=*";
+    private static final String SUBMISSIONS = "/submissions?base64_encoded=true&wait=true&fields=*";
+    private static final String AUTH_TOKEN_HEADER = "X-Auth-Token";
 
     // Judge0 status codes
     private static final int STATUS_ACCEPTED = 3;
@@ -48,6 +51,8 @@ class Judge0JavaScriptEngine implements CodeExecutionEngine {
     private static final long RETRY_DELAY_MS = 1000;
 
     private final String apiKey;
+    private final String url;
+    private final boolean rapidApi;
     private final int languageId;
     private final HttpClient httpClient;
 
@@ -61,12 +66,30 @@ class Judge0JavaScriptEngine implements CodeExecutionEngine {
      * @throws NullPointerException if timeout is null
      */
     Judge0JavaScriptEngine(String apiKey, int languageId, Duration timeout) {
-        if (isNullOrBlank(apiKey)) {
+        this(null, apiKey, languageId, timeout);
+    }
+
+    /**
+     * Creates a new Judge0JavaScriptEngine that sends submissions to the Judge0 server at the given base URL.
+     *
+     * @param baseUrl The base URL of a Judge0 server, such as a self-hosted one (requests go to {baseUrl}/submissions);
+     *                when null or blank, Judge0 CE on RapidAPI is used
+     * @param apiKey The key sent in the X-Auth-Token header, or none when null or blank;
+     *               without a base URL, the RapidAPI key for Judge0, which is then required
+     * @param languageId The language ID for the Judge0 API (e.g., 102 for JavaScript)
+     * @param timeout The timeout duration for HTTP requests
+     * @throws IllegalArgumentException if no base URL is given and apiKey is null or blank
+     * @throws NullPointerException if timeout is null
+     */
+    Judge0JavaScriptEngine(String baseUrl, String apiKey, int languageId, Duration timeout) {
+        this.rapidApi = isNullOrBlank(baseUrl);
+        if (rapidApi && isNullOrBlank(apiKey)) {
             throw new IllegalArgumentException("API key must not be null or blank");
         }
         Objects.requireNonNull(timeout, "Timeout must not be null");
 
         this.apiKey = apiKey;
+        this.url = rapidApi ? API_URL : baseUrl.replaceAll("/+$", "") + SUBMISSIONS;
         this.languageId = languageId;
         this.httpClient = HttpClientBuilderLoader.loadHttpClientBuilder()
                 .connectTimeout(timeout)
@@ -100,14 +123,13 @@ class Judge0JavaScriptEngine implements CodeExecutionEngine {
      * @return The built request
      */
     private HttpRequest buildRequest(String body) {
-        return HttpRequest.builder()
-                .method(POST)
-                .url(API_URL)
-                .addHeader("x-rapidapi-host", RAPID_API_HOST)
-                .addHeader("x-rapidapi-key", apiKey)
-                .addHeader("Content-Type", "application/json")
-                .body(body)
-                .build();
+        HttpRequest.Builder builder = HttpRequest.builder().method(POST).url(url);
+        if (rapidApi) {
+            builder.addHeader("x-rapidapi-host", RAPID_API_HOST).addHeader("x-rapidapi-key", apiKey);
+        } else if (!isNullOrBlank(apiKey)) {
+            builder.addHeader(AUTH_TOKEN_HEADER, apiKey);
+        }
+        return builder.addHeader("Content-Type", "application/json").body(body).build();
     }
 
     /**
